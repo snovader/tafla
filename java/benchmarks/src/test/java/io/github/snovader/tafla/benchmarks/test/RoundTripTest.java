@@ -170,6 +170,18 @@ public class RoundTripTest {
         assertArrayEquals(shape.expected().get(), BuilderShapes.buildChecked(name, shape));
     }
 
+    @Provide
+    Arbitrary<String> bufferBuilderShapes() {
+        return Arbitraries.of(List.copyOf(BufferBuilderShapes.all().keySet()));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_build_each_buffer_builder_shape_as_it_writes_it_otherwise(@ForAll("bufferBuilderShapes") String name) {
+        var shape = BufferBuilderShapes.named(name);
+
+        assertArrayEquals(shape.expected().get(), BufferBuilderShapes.buildChecked(name, shape));
+    }
+
     @Example
     void should_write_the_builders_tables_from_generated_code() {
         var built = TaflaCodec.create();

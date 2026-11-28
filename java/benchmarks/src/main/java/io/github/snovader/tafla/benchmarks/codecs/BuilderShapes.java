@@ -19,6 +19,13 @@ public final class BuilderShapes {
     private static final int CHAIN_DEPTH = 100;
     /** The depth of the chain of tables whose padding moves the tables in them */
     private static final int PADDED_CHAIN_DEPTH = 1000;
+    /** The builders of the vector of many small builders */
+    private static final int MANY_BUILDERS = 100_000;
+    /**
+     * A name one byte shorter than the documents', so that their columns, nested after it, start
+     * a byte short of their alignment, and are padded
+     */
+    static final String PADDING_NAME = "tafla-benchmark";
 
     private static final TableLayout DOCUMENT_LAYOUT = TableLayout.builder().sized(true).version(1).build();
 
@@ -26,6 +33,7 @@ public final class BuilderShapes {
     private static final byte[] INT8_255 = int8Array(255);
     private static final byte[] INT8_256 = int8Array(256);
     private static final double[] FLOAT64_16 = float64Array(16);
+    private static final double[] FLOAT64_100 = float64Array(100);
     private static final long[] INT64_4 = {1, -2, 3, -4};
     private static final String NAME = "tafla-benchmarks";
 
@@ -47,17 +55,24 @@ public final class BuilderShapes {
         shapes.put("8 int8[255]", arrays(8, INT8_255));
         shapes.put("8 int8[256]", arrays(8, INT8_256));
         shapes.put("1000 int8[255]", arrays(1000, INT8_255));
-        shapes.put("10 float64[16]", new Shape(BuilderShapes::float64Arrays, BuilderShapes::writtenFloat64Arrays));
+        shapes.put("10 float64[16]", float64Arrays(10, FLOAT64_16));
+        shapes.put("5 float64[100]", float64Arrays(5, FLOAT64_100));
+        shapes.put("33 float64[100]", float64Arrays(33, FLOAT64_100));
         shapes.put("mixed", new Shape(BuilderShapes::mixed, BuilderShapes::writtenMixed));
         shapes.put("nested builder", new Shape(BuilderShapes::nestedBuilder, BuilderShapes::nestedInPlace));
         shapes.put("chain of builders", new Shape(() -> builderChain(CHAIN_DEPTH), () -> chainInPlace(CHAIN_DEPTH)));
-        shapes.put("padded chain in place", new Shape(BuilderShapes::paddedChainInPlace, BuilderShapes::paddedBuilderChain));
+        for (var depth : List.of(10, 100, PADDED_CHAIN_DEPTH)) {
+            var name = depth == PADDED_CHAIN_DEPTH ? "padded chain in place" : "padded chain in place of " + depth;
+            shapes.put(name, new Shape(() -> paddedChainInPlace(depth), () -> paddedBuilderChain(depth)));
+        }
         for (var rows : Workloads.DOCUMENT_ROWS) {
             shapes.put("document of " + rows + " rows from builders", documents(rows, false));
             shapes.put("document of " + rows + " rows from bytes", documents(rows, true));
+            shapes.put("padded document of " + rows + " rows", paddedDocuments(rows));
         }
         shapes.put("vector of 100 tables from builders", vectors(false));
         shapes.put("vector of 100 tables from bytes", vectors(true));
+        shapes.put("vector of 100000 builders of 4 uint32", new Shape(BuilderShapes::manyBuilders, BuilderShapes::manyInPlace));
 
         return shapes;
     }
@@ -117,27 +132,31 @@ public final class BuilderShapes {
         return new Shape(build, expected);
     }
 
-    private static byte[] float64Arrays() {
-        var builder = new TableBuilder(10);
-        for (int i = 0; i < 10; i++) {
-            builder.setFloat64Array(FLOAT64_16);
-        }
+    /** A table of {@code fields} float64 arrays, each of {@code values} */
+    private static Shape float64Arrays(int fields, double[] values) {
+        Supplier<byte[]> build = () -> {
+            var builder = new TableBuilder(fields);
+            for (int i = 0; i < fields; i++) {
+                builder.setFloat64Array(values);
+            }
 
-        return builder.bytes();
-    }
+            return builder.bytes();
+        };
+        Supplier<byte[]> expected = () -> {
+            var sizer = new TableSizer(fields);
+            for (int i = 0; i < fields; i++) {
+                sizer.addFloat64Array(values.length);
+            }
 
-    private static byte[] writtenFloat64Arrays() {
-        var sizer = new TableSizer(10);
-        for (int i = 0; i < 10; i++) {
-            sizer.addFloat64Array(FLOAT64_16.length);
-        }
+            var writer = sizer.writer();
+            for (int i = 0; i < fields; i++) {
+                writer.setFloat64Array(i, values);
+            }
 
-        var writer = sizer.writer();
-        for (int i = 0; i < 10; i++) {
-            writer.setFloat64Array(i, FLOAT64_16);
-        }
+            return writer.bytes();
+        };
 
-        return writer.bytes();
+        return new Shape(build, expected);
     }
 
     /** A table of an int32, a string, a float64 array, an int8 array and a float64 */
@@ -229,13 +248,13 @@ public final class BuilderShapes {
     }
 
     /**
-     * A chain of tables of an int8 and the next table, whose innermost table holds an int64 array
-     * instead, so that each table is padded to 8 bytes, written in place, where the padding moves
-     * the tables written in it
+     * A chain of {@code depth} tables of an int8 and the next table, whose innermost table holds an
+     * int64 array instead, so that each table is padded to 8 bytes, written in place, where the
+     * padding moves the tables written in it
      */
-    private static byte[] paddedChainInPlace() {
+    private static byte[] paddedChainInPlace(int depth) {
         var builder = new TableBuilder(1);
-        builder.setTable(2, table -> paddedChainInPlace(table, PADDED_CHAIN_DEPTH));
+        builder.setTable(2, table -> paddedChainInPlace(table, depth));
 
         return builder.bytes();
     }
@@ -249,13 +268,13 @@ public final class BuilderShapes {
         }
     }
 
-    private static byte[] paddedBuilderChain() {
+    static byte[] paddedBuilderChain(int depth) {
         var table = new TableBuilder(2);
         table.setInt8((byte) 0);
         table.setInt64Array(INT64_4);
-        for (int depth = 1; depth <= PADDED_CHAIN_DEPTH; depth++) {
+        for (int level = 1; level <= depth; level++) {
             var parent = new TableBuilder(2);
-            parent.setInt8((byte) depth);
+            parent.setInt8((byte) level);
             parent.setTable(table);
             table = parent;
         }
@@ -294,6 +313,75 @@ public final class BuilderShapes {
         };
 
         return new Shape(build, () -> inPlace.serialize(input));
+    }
+
+    /**
+     * The document of {@code rows} rows, with a name a byte shorter, so that its columns, written
+     * in place as {@link TaflaCodec} writes them, are moved by their padding, which writes the
+     * bytes of the columns nested from their builder
+     */
+    private static Shape paddedDocuments(int rows) {
+        var input = Workloads.documentInput(rows);
+        Supplier<byte[]> build = () -> {
+            var document = new TableBuilder(4, DOCUMENT_LAYOUT);
+            document.setFloat64(input.x());
+            document.setFloat64(input.y());
+            document.setString(PADDING_NAME);
+            document.setTable(4, columns -> {
+                columns.setInt64(input.base());
+                columns.setUint32Array(input.keys());
+                columns.setFloat32Array(input.a());
+                columns.setFloat32Array(input.b());
+            });
+
+            return document.bytes();
+        };
+
+        return new Shape(build, () -> paddedDocumentFromBuilder(input));
+    }
+
+    static byte[] paddedDocumentFromBuilder(DocumentInput input) {
+        var columns = new TableBuilder(4);
+        columns.setInt64(input.base());
+        columns.setUint32Array(input.keys());
+        columns.setFloat32Array(input.a());
+        columns.setFloat32Array(input.b());
+
+        var document = new TableBuilder(4, DOCUMENT_LAYOUT);
+        document.setFloat64(input.x());
+        document.setFloat64(input.y());
+        document.setString(PADDING_NAME);
+        document.setTable(columns);
+
+        return document.bytes();
+    }
+
+    /** A vector of {@link #MANY_BUILDERS} tables of 4 uint32s, each from a builder of its own */
+    private static byte[] manyBuilders() {
+        var items = new ArrayList<TableBuilder>(MANY_BUILDERS);
+        for (int i = 0; i < MANY_BUILDERS; i++) {
+            var item = new TableBuilder(4);
+            for (int j = 0; j < 4; j++) {
+                item.setUint32(i + j);
+            }
+            items.add(item);
+        }
+
+        var builder = new TableBuilder(1);
+        builder.setVector(items);
+
+        return builder.bytes();
+    }
+
+    private static byte[] manyInPlace() {
+        var builder = new TableBuilder(1);
+        builder.setVector(MANY_BUILDERS, 4, (item, i) -> {
+            for (int j = 0; j < 4; j++) {
+                item.setUint32(i + j);
+            }
+        });
+
+        return builder.bytes();
     }
 
     /**

@@ -6,9 +6,10 @@ import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
 import net.jqwik.api.statistics.*;
 
+import java.io.*;
+import java.nio.*;
 import java.nio.charset.*;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.function.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -197,9 +198,9 @@ public class TableBuilderTest {
     }
 
     /**
-     * Arrays, strings and arrays of structs of 64 bytes or more, and nested tables as long, are
-     * written into the table by {@code bytes()} rather than copied when they're set, from builders,
-     * from bytes and in place
+     * Arrays, strings and arrays of structs of 64 bytes or more, and nested tables as long, which
+     * grow the builder's buffer, read back and hold the writer's bytes, from builders, from bytes
+     * and in place
      */
     @Property(tries = 300)
     void a_table_of_long_arrays_and_strings_reads_back_and_holds_the_bytes_that_a_table_writer_writes(
@@ -248,21 +249,23 @@ public class TableBuilderTest {
      * throws. The table then holds what a builder whose fills never failed holds only if each
      * failure left the builder as it was: fills that throw, leave a field unset or set one too
      * many, in tables and vectors written in place at any depth, in tables of every offset type,
-     * with runs of 64 bytes or more too, and tables declared with a field more or fewer than set.
+     * with runs of 64 bytes or more too, tables declared with a field more or fewer than set, and
+     * tables in place with an alignment declared, or none.
      */
     @Property(tries = 1000)
     void a_fill_that_fails_leaves_the_builder_as_it_was(
         @ForAll("tablesToFail") TableDescription described,
         @ForAll @IntRange(min = -1, max = 1) int extraFields,
         @ForAll FillFaults.Kind fault,
-        @ForAll @IntRange(max = 3) int faultAt
+        @ForAll @IntRange(max = 3) int faultAt,
+        @ForAll("declaredAlignments") int declaredAlignment
     ) {
         var table = Tables.nestedInPlace(described);
         var fields = table.fields().size() + extraFields;
         Assume.that(fields >= 0);
 
-        var expected = settings(table, fields, FillFaults.none());
-        var actual = settings(table, fields, new FillFaults(fault, faultAt));
+        var expected = settings(table, fields, FillFaults.none(), declaredAlignment);
+        var actual = settings(table, fields, new FillFaults(fault, faultAt), declaredAlignment);
 
         Statistics.label("fill").collect(actual.failures() > expected.failures() ? "failed" : "didn't fail");
         var written = expected.outcomes().get(expected.outcomes().size() - 2);
@@ -294,9 +297,15 @@ public class TableBuilderTest {
      */
     private record Settings(List<String> outcomes, int failures) {}
 
-    private static Settings settings(TableDescription table, int fields, FillFaults faults) {
+    @Provide
+    Arbitrary<Integer> declaredAlignments() {
+        // None, or one of the alignments that a table can need
+        return Arbitraries.of(0, 1, 2, 4, 8);
+    }
+
+    private static Settings settings(TableDescription table, int fields, FillFaults faults, int declaredAlignment) {
         var builder = Tables.createBuilder(table, fields);
-        var setters = new InPlaceTables(faults);
+        var setters = new InPlaceTables(faults, declaredAlignment);
         var offsetType = table.layout().offsetType();
 
         var outcomes = new ArrayList<String>();
@@ -332,9 +341,10 @@ public class TableBuilderTest {
     }
 
     /**
-     * A string of fewer than 64 chars, which the builder encodes before it knows its length, at the
-     * end of a table of bytes, or of one written in place, which it fits or makes too long by up to
-     * 200 bytes. A string that doesn't fit throws from its setter, and an empty one takes its place.
+     * A string of fewer than 64 chars, which the builder encodes before it knows its length if it
+     * has fewer than 32, at the end of a table of bytes, or of one written in place, which it fits
+     * or makes too long by up to 200 bytes. A string that doesn't fit throws from its setter, and
+     * an empty one takes its place.
      */
     @Property(tries = 500)
     void a_short_string_at_the_end_of_a_table_is_written_if_it_fits_and_otherwise_leaves_the_builder_as_it_was(
@@ -574,77 +584,40 @@ public class TableBuilderTest {
 
     /**
      * A chain of builders, each nested in the next, with an array in each, writes what a writer
-     * writes for the same tables nested in one another, whether the builders are kept whole or
-     * copied into the next, and whether each is written after the next nests it or not at all
+     * writes for the same tables nested in one another, whether each builder is written after the
+     * next nests it or not at all, and whatever the array's length
      */
     @Example
     void should_write_a_chain_of_nested_builders_as_a_writer_writes_it() {
         var depth = 2_000;
-        for (var values : List.of(keptChainValues(), copiedChainValues())) {
-            var table = builderChain(depth, values, true);
+        for (var length : List.of(0, 63, 100)) {
+            var values = new byte[length];
+            Arrays.fill(values, (byte) 7);
+            var table = builderChain(depth, values);
 
-            assertArrayEquals(writtenChain(depth, values), table.bytes(), values.length + " bytes");
+            assertArrayEquals(writtenChain(depth, values), table.bytes(), length + " bytes");
         }
-    }
-
-    /**
-     * A chain of builders kept whole in one another, deeper than a small thread stack holds if
-     * each were written from within the next, writes what a writer writes
-     */
-    @Example
-    void should_write_a_chain_of_nested_builders_deeper_than_the_stack_allows_as_a_writer_writes_it()
-        throws Exception {
-        var depth = 50_000;
-        var values = keptChainValues();
-        var table = builderChain(depth, values, false);
-
-        var bytes = new FutureTask<>(table::bytes);
-        new Thread(null, bytes, "chain", 256 * 1024).start();
-
-        assertArrayEquals(writtenChain(depth, values), bytes.get());
     }
 
     /**
      * {@return a chain of {@code depth} builders} from its outermost, each of {@code values} and
      * the next, but for the innermost, which holds {@code values} alone, with every third written
-     * after the next nests it if {@code writeSome}
+     * after the next nests it
      */
-    private static TableBuilder builderChain(int depth, byte[] values, boolean writeSome) {
+    private static TableBuilder builderChain(int depth, byte[] values) {
         var table = new TableBuilder(1);
         table.setInt8Array(values);
         for (int i = 0; i < depth; i++) {
             var parent = new TableBuilder(2);
             parent.setInt8Array(values);
             parent.setTable(table);
-            if (writeSome && i % 3 == 0) {
+            if (i % 3 == 0) {
                 table.bytes();
             }
             table = parent;
         }
 
         return table;
-    }
-
-    /**
-     * {@return the array in each table of a chain}, shorter than the 64 bytes that the builder
-     * keeps, so that it's copied, and each builder is as long as that and kept whole
-     */
-    private static byte[] keptChainValues() {
-        var values = new byte[63];
-        Arrays.fill(values, (byte) 7);
-
-        return values;
-    }
-
-    /**
-     * {@return the array in each table of a chain}, long enough that the builder keeps it, so that
-     * the builders are short without it, and most are copied into the next
-     */
-    private static byte[] copiedChainValues() {
-        var values = new byte[100];
-        Arrays.fill(values, (byte) 7);
-
-        return values;
     }
 
     /**
@@ -1002,6 +975,330 @@ public class TableBuilderTest {
 
         var reader = new TableReader(parent.bytes());
         assertEquals(1, reader.getVectorOffsets(reader.rootOffset(0)).length);
+    }
+
+    /**
+     * Each setter copies what it's given, so changing an array, a struct's bytes, a nested table's
+     * bytes, a vector or a list once its setter returns, or resetting a nested builder, changes
+     * nothing in the table
+     */
+    @Example
+    void should_copy_each_value_when_its_set() {
+        var values = new SetValues();
+        var builder = new TableBuilder(SetValues.FIELDS);
+        values.setOn(builder);
+        values.change();
+
+        var unchanged = new TableBuilder(SetValues.FIELDS);
+        new SetValues().setOn(unchanged);
+        assertArrayEquals(unchanged.bytes(), builder.bytes());
+    }
+
+    /** A value for each setter that takes an array, a list or a builder, which can change after it */
+    private static final class SetValues {
+        static final int FIELDS = 17;
+
+        final byte[] int8 = {1, -2};
+        final short[] uint8 = {1, 255};
+        final short[] int16 = {1, -2};
+        final int[] uint16 = {1, 65_535};
+        final int[] int32 = {1, -2};
+        final long[] uint32 = {1, 4_294_967_295L};
+        final long[] int64 = {1, -2};
+        final float[] float32 = {1.5f, -2};
+        final double[] float64 = {1.5, -2};
+        final boolean[] bools = {true, false};
+        final byte[] struct = {1, 2, 3};
+        final byte[] structs = {1, 2, 3, 4};
+        /** A table of one uint8, 7 */
+        final byte[] table = {4, 0, 0, 0, 7};
+        final byte[][] tables = {{4, 0, 0, 0, 8}};
+        final TableBuilder nested = new TableBuilder(1);
+        final List<TableBuilder> builders = new ArrayList<>();
+        final List<String> strings = new ArrayList<>(List.of("a", "bc"));
+
+        SetValues() {
+            nested.setUint8((short) 9);
+            builders.add(nested);
+        }
+
+        void setOn(TableBuilder builder) {
+            builder.setInt8Array(int8);
+            builder.setUint8Array(uint8);
+            builder.setInt16Array(int16);
+            builder.setUint16Array(uint16);
+            builder.setInt32Array(int32);
+            builder.setUint32Array(uint32);
+            builder.setInt64Array(int64);
+            builder.setFloat32Array(float32);
+            builder.setFloat64Array(float64);
+            builder.setBoolArray(bools);
+            builder.setStruct(struct);
+            builder.setStructArray(structs, 2, 2);
+            builder.setTable(table);
+            builder.setVector(tables);
+            builder.setTable(nested);
+            builder.setVector(builders);
+            builder.setStringVector(strings);
+        }
+
+        void change() {
+            int8[0] = 9;
+            uint8[0] = 9;
+            int16[0] = 9;
+            uint16[0] = 9;
+            int32[0] = 9;
+            uint32[0] = 9;
+            int64[0] = 9;
+            float32[0] = 9;
+            float64[0] = 9;
+            bools[0] = false;
+            struct[0] = 9;
+            structs[0] = 9;
+            table[4] = 9;
+            tables[0][4] = 9;
+            tables[0] = new byte[0];
+            nested.reset(1);
+            nested.setUint8((short) 1);
+            builders.add(new TableBuilder(0));
+            strings.set(0, "z");
+            strings.add("y");
+        }
+    }
+
+    /**
+     * The table that {@code finish()} views, that {@code writeTo()} writes and that {@code bytes()}
+     * copies is the same, and the view is read-only, little-endian and holds the table alone
+     */
+    @Property
+    void finish_write_to_and_bytes_give_the_same_table(@ForAll("anyTables") TableDescription table) throws IOException {
+        var builder = Tables.build(table);
+
+        var view = builder.finish();
+        var out = new ByteArrayOutputStream();
+        builder.writeTo(out);
+        var bytes = builder.bytes();
+
+        assertArrayEquals(bytes, out.toByteArray());
+        assertTrue(view.isReadOnly());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, view.order());
+        assertEquals(0, view.position());
+        assertEquals(bytes.length, view.capacity());
+
+        var viewed = new byte[view.remaining()];
+        view.get(viewed);
+        assertArrayEquals(bytes, viewed);
+        assertArrayEquals(bytes, bytesOf(builder.finish()));
+    }
+
+    private static byte[] bytesOf(ByteBuffer view) {
+        var bytes = new byte[view.remaining()];
+        view.get(bytes);
+
+        return bytes;
+    }
+
+    @Example
+    void should_reject_finishing_a_table_with_fields_left_to_set_or_while_a_fill_writes_a_table_in_it() {
+        var builder = new TableBuilder(2);
+        builder.setUint8((short) 1);
+
+        var message = "Only 1 of the table's 2 fields were set";
+        assertEquals(message, assertThrows(IllegalStateException.class, builder::finish).getMessage());
+        assertEquals(
+            message,
+            assertThrows(IllegalStateException.class, () -> builder.writeTo(OutputStream.nullOutputStream())).getMessage()
+        );
+
+        var writing = "The table can't be written while a fill writes a table in it";
+        builder.setTable(0, table -> {
+            assertEquals(writing, assertThrows(IllegalStateException.class, builder::finish).getMessage());
+            var stream = OutputStream.nullOutputStream();
+            assertEquals(writing, assertThrows(IllegalStateException.class, () -> builder.writeTo(stream)).getMessage());
+        });
+        assertArrayEquals(new byte[] {8, 0, 0, 0, 9, 0, 0, 0, 1}, bytesOf(builder.finish()));
+    }
+
+    /** How far a builder got with a table before it was reset */
+    enum Stage {
+        WRITTEN,
+        COMPLETE,
+        INCOMPLETE,
+        FAILED
+    }
+
+    /**
+     * A builder reset after a table, written, complete, incomplete or after a fill failed, writes
+     * the next table, of any layout, as a new builder does, into a buffer that held other bytes,
+     * and the bytes that it wrote before stay the caller's
+     */
+    @Property
+    void a_reset_builder_writes_the_next_table_as_a_new_builder_does(
+        @ForAll("anyTables") TableDescription first,
+        @ForAll("anyTables") TableDescription next,
+        @ForAll Stage stage
+    ) {
+        var builder = Tables.createBuilder(first);
+        var fields = first.fields();
+        var set = stage == Stage.WRITTEN || stage == Stage.COMPLETE ? fields.size() : Math.max(0, fields.size() - 1);
+        var setters = new InPlaceTables();
+        for (var field : fields.subList(0, set)) {
+            setters.setField(builder, field, first.layout().offsetType());
+        }
+
+        var written = stage == Stage.WRITTEN ? builder.bytes() : new byte[0];
+        var copy = written.clone();
+        if (stage == Stage.FAILED) {
+            assertThrows(RuntimeException.class, () -> builder.setTable(1, table -> {
+                table.setUint8((short) 1);
+                throw new FillFaults.FillFailure();
+            }));
+        }
+
+        builder.reset(next.fields().size(), next.writtenLayout());
+        for (var field : next.fields()) {
+            setters.setField(builder, field, next.layout().offsetType());
+        }
+
+        assertArrayEquals(Tables.build(next).bytes(), builder.bytes());
+        assertArrayEquals(copy, written);
+    }
+
+    @Example
+    void a_reset_that_fails_leaves_the_builder_as_it_was() {
+        var builder = new TableBuilder(2);
+        builder.setUint8((short) 1);
+
+        var exception = assertThrows(IllegalArgumentException.class, () -> builder.reset(-1));
+        assertEquals("A table can't hold -1 fields", exception.getMessage());
+        var narrow = TableLayout.builder().offsetType(OffsetType.UINT8).build();
+        assertThrows(IllegalArgumentException.class, () -> builder.reset(256, narrow));
+
+        builder.setUint8((short) 2);
+        assertArrayEquals(new byte[] {8, 0, 0, 0, 9, 0, 0, 0, 1, 2}, builder.bytes());
+    }
+
+    @Example
+    void should_reject_resetting_the_builder_within_a_fill_and_leave_it_as_it_was() {
+        var builder = new TableBuilder(1);
+
+        var exception = assertThrows(IllegalStateException.class, () -> builder.setTable(1, table -> {
+            table.setUint8((short) 1);
+            builder.reset(1);
+        }));
+        assertEquals("The builder can't be reset while a fill writes a table in it", exception.getMessage());
+
+        builder.setTable(1, table -> table.setUint8((short) 2));
+        assertArrayEquals(new byte[] {4, 0, 0, 0, 4, 0, 0, 0, 2}, builder.bytes());
+    }
+
+    @Example
+    void should_write_a_new_array_after_a_reset() {
+        var builder = new TableBuilder(1);
+        builder.setUint8((short) 1);
+        var first = builder.bytes();
+
+        builder.reset(1);
+        builder.setUint8((short) 2);
+
+        assertNotSame(first, builder.bytes());
+        assertArrayEquals(new byte[] {4, 0, 0, 0, 1}, first);
+        assertArrayEquals(new byte[] {4, 0, 0, 0, 2}, builder.bytes());
+    }
+
+    @Property
+    void a_builder_of_any_capacity_writes_the_same_table(
+        @ForAll("anyTables") TableDescription table,
+        @ForAll @IntRange(max = 1 << 16) int capacity
+    ) {
+        var builder = TableBuilder.withCapacity(table.fields().size(), table.writtenLayout(), capacity);
+        var setters = new InPlaceTables();
+        for (var field : table.fields()) {
+            setters.setField(builder, field, table.layout().offsetType());
+        }
+
+        assertArrayEquals(Tables.build(table).bytes(), builder.bytes());
+    }
+
+    @Example
+    void should_reject_a_negative_capacity() {
+        var exception = assertThrows(
+            IllegalArgumentException.class,
+            () -> TableBuilder.withCapacity(1, TableLayout.DEFAULT, -1)
+        );
+        assertEquals("A capacity must not be negative, not -1", exception.getMessage());
+    }
+
+    /**
+     * A table written in place with an alignment declared writes what a builder nested at that
+     * alignment writes, or at its own if its fields need more, and throws what that throws, at
+     * any depth
+     */
+    @Property
+    void a_table_in_place_with_an_alignment_declared_writes_what_a_builder_nested_at_it_or_its_own_writes(
+        @ForAll("tablesToWriteInPlace") TableDescription described,
+        @ForAll("alignments") int declared
+    ) {
+        var table = Tables.nestedInPlace(described);
+        var inPlace = new InPlaceTables(FillFaults.none(), declared);
+
+        var inPlaceBytes = outcome(() -> inPlace.build(table).bytes());
+        var fromBuilders = outcome(() -> Tables.build(alignedAtLeast(table, declared)).bytes());
+
+        // As for tables in place without an alignment declared
+        if (!inPlaceBytes.equals(fromBuilders) && inPlace.failedBeforeItems()) {
+            var tooLong = String.format(" bytes, too long for %s offsets", table.layout().offsetType());
+            assertTrue(inPlaceBytes.endsWith(tooLong), inPlaceBytes);
+            assertTrue(fromBuilders.endsWith(tooLong), fromBuilders);
+        } else {
+            assertEquals(fromBuilders, inPlaceBytes);
+        }
+    }
+
+    @Provide
+    Arbitrary<Integer> alignments() {
+        return Arbitraries.of(1, 2, 4, 8);
+    }
+
+    /**
+     * {@return the table with each nested table that {@link InPlaceTables} writes in place given
+     * an alignment}: {@code alignment}, or its own if that's larger
+     */
+    private static TableDescription alignedAtLeast(TableDescription table, int alignment) {
+        var offsetType = table.layout().offsetType();
+        var fields = table.fields().stream().map(field -> alignedAtLeast(field, alignment, offsetType)).toList();
+
+        return new TableDescription(table.layout(), table.version(), fields);
+    }
+
+    private static FieldDescription alignedAtLeast(FieldDescription field, int alignment, OffsetType offsetType) {
+        return switch (field) {
+            case TableField nested when InPlaceTables.writesInPlace(nested, offsetType) -> {
+                var aligned = alignedAtLeast(nested.table(), alignment);
+                var own = Tables.alignmentOf(new TableField(nested.from(), aligned, OptionalInt.empty()));
+                yield new TableField(nested.from(), aligned, OptionalInt.of(Math.max(alignment, own)));
+            }
+            case VectorField vector when InPlaceTables.writesInPlace(vector, offsetType) ->
+                new VectorField(vector.items().stream()
+                    .map(item -> new NestedTable(item.from(), alignedAtLeast(item.table(), alignment)))
+                    .toList());
+            default -> field;
+        };
+    }
+
+    @Example
+    void should_pad_a_table_in_place_to_the_alignment_declared_for_it_or_to_its_own_if_larger() {
+        for (var declared : new int[] {1, 2, 4, 8}) {
+            var builder = new TableBuilder(2);
+            builder.setUint8((short) 1);
+            builder.setTable(1, declared, table -> table.setInt32Array(new int[] {7}));
+
+            // After the uint8 at 8, padded to the declared alignment or the int32 array's 4
+            var reader = new TableReader(builder.bytes());
+            var table = reader.rootOffset(1);
+            assertEquals(declared == 8 ? 16 : 12, table, "declared " + declared);
+            assertArrayEquals(new int[] {7}, reader.getInt32Array(reader.fieldOffset(table, 0)));
+        }
     }
 
     private static TableLayout versioned(OffsetType offsetType) {

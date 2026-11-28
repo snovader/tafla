@@ -2,6 +2,9 @@ package io.github.snovader.tafla;
 
 import org.jspecify.annotations.*;
 
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.*;
 import java.util.function.*;
 
@@ -13,15 +16,23 @@ import java.util.function.*;
  * start of the table. Fields are read back by index with {@link TableReader#rootOffset}, or
  * {@link TableReader#fieldOffset} for a table nested in another.
  *
- * <p>Setting a field writes it, and its offset, at once, after the fields before it, into bytes
- * that grow to twice their length when a field doesn't fit. {@link #bytes()} then copies them into
- * an array of the table's exact length. Arrays, strings, structs and nested tables of 64 bytes or
- * more aren't copied when they're set: {@code bytes()} copies them straight into the table, so
- * array elements must not change in between. A nested builder is kept so too, and written straight
- * into the table, when its bytes apart from such runs are 64 or more. A shorter one is copied into
- * this table when it's set, and its runs are kept. {@link #setTable(int, Consumer)} and
+ * <p>The builder writes the table into one buffer that grows as it needs to. Setting a field copies
+ * its value into the buffer and writes its offset, so an array or a nested builder can change, or
+ * be reused, as soon as its setter returns. {@link #setTable(int, Consumer)} and
  * {@link #setVector(int, int, ObjIntConsumer)} write a nested table, or each item of a vector, in
- * place among this table's own fields instead, without a builder of its own.</p>
+ * place in the same buffer, without a builder of its own.</p>
+ *
+ * <p>Once every field is set, the table comes out of the buffer in one of three ways:</p>
+ * <ul>
+ *   <li>{@link #finish()} returns a read-only view of the buffer, without copying it, which holds
+ *     the table until {@link #reset} starts another one.</li>
+ *   <li>{@link #writeTo(OutputStream)} writes the table to a stream, without copying it.</li>
+ *   <li>{@link #bytes()} copies the table into an array of its exact length.</li>
+ * </ul>
+ *
+ * <p>{@link #reset} starts the next table in the same buffer, so a loop that writes many tables
+ * with one builder allocates the buffer once. The buffer starts with room for 256 bytes, and more
+ * for a table of many fields, or with {@link #withCapacity}'s room for a table known to be large.</p>
  *
  * <p>A setter throws, and leaves the builder as it was, when the table already holds all its
  * fields, or when its field would make the table longer than the layout's offset type addresses:
@@ -29,25 +40,27 @@ import java.util.function.*;
  */
 public final class TableBuilder {
     /**
-     * Runs of at least this many bytes, such as long arrays and strings, are kept as segments that
-     * {@link #bytes()} copies into the table, rather than copied when they're set and again when
-     * the table is written. So a large column is copied once, and shorter runs, whose copies cost
-     * less than keeping them, are copied when they're set. Copying every run when it's set made the
-     * benchmarks' document of 100,000 rows take 3.3 times as long. Keeping only runs of 256 bytes
-     * or more made a table of 1,000 arrays of 255 bytes take 41 µs rather than 22, and allocate 4.3
-     * times as much, and the table of eight such arrays 262 ns rather than 194.
+     * The least room that a builder's buffer starts with, which holds a small table whole: the
+     * benchmarks' record of 60 bytes, with room to encode its string without counting it first,
+     * and the 96 bytes of their document besides its columns
      */
-    private static final int SEGMENT_LENGTH = 64;
+    private static final int FIRST_CAPACITY = 256;
 
     /**
-     * The bytes that a builder starts with: 128, which hold the benchmarks' record of 60 bytes with
-     * room to encode its string without counting it first, and the 96 bytes of their document
-     * besides its columns. With 64, the record took 26 ns rather than 20, and the document grew its
-     * bytes. Starting with 32 bytes for each field instead saved the 144 bytes that their structs,
-     * one long array, allocate for this, and took 142 ns rather than 148, but took the document of
-     * 100 rows from builders 140 ns rather than 132, and 8% more memory for 1,000 arrays.
+     * The bytes that a builder's buffer starts with room for, for each field of its table, beyond
+     * its header, up to {@link #MOST_ROOM_FOR_FIELDS}, so that a table of many fields grows its
+     * buffer fewer times
      */
-    private static final int INITIAL_CAPACITY = 128;
+    private static final int ROOM_FOR_A_FIELD = 64;
+
+    /** The most room that a builder's buffer starts with beyond its header */
+    private static final int MOST_ROOM_FOR_FIELDS = 64 * 1024;
+
+    /**
+     * The length below which the buffer grows fourfold rather than twofold, which grows it fewer
+     * times for a table of many short fields, and above which it wastes no more than half
+     */
+    private static final int FOURFOLD_BELOW = 64 * 1024;
 
     /**
      * The most room that a vector in place makes for its other items once its first is written,
@@ -56,84 +69,30 @@ public final class TableBuilder {
      */
     private static final int MAX_ITEM_ROOM = 64 * 1024;
 
-    /**
-     * The number of segments kept in the builder's fields, which escape analysis removes along with
-     * the builder, after which they go in arrays
-     */
-    private static final int FIELD_SEGMENTS = 4;
-
     private static final String WRITING_IN_PLACE = "The table can't be written while a fill writes a table in it";
 
-    private static final byte[] NO_BYTES = {};
-    /** The values of a segment that isn't set */
-    private static final Object NO_VALUES = NO_BYTES;
-    private static final Object[] NO_OBJECTS = {};
-    private static final long[] NO_PLACES = {};
-
-    // The types of a segment's values, each written by its Elements setter
-    private static final int INT8 = 0;
-    private static final int UINT8 = 1;
-    private static final int INT16 = 2;
-    private static final int UINT16 = 3;
-    private static final int INT32 = 4;
-    private static final int UINT32 = 5;
-    private static final int INT64 = 6;
-    private static final int FLOAT32 = 7;
-    private static final int FLOAT64 = 8;
-    private static final int BOOL = 9;
-    /** A nested builder, which {@link #writeNested} writes after the rest of the table */
-    private static final int TABLE = 10;
-
-    /** The table's bytes, once written, after which it takes no more fields */
+    /** The table's bytes, once {@link #bytes()} copied them, which later calls return */
     private byte @Nullable [] written;
 
-    private final TableLayout layout;
+    private TableLayout layout;
     /** The width in bytes of offsets, lengths and header slots */
-    private final int offsetSize;
+    private int offsetSize;
     /**
      * The longest table that the layout's offsets and lengths address, which a Java array's length
      * limits to an {@code int}
      */
-    private final int maxLength;
+    private int maxLength;
 
-    /** The table so far, without its segments, and with a sized table's length still 0 */
+    /** The table so far, from its start, with a sized table's length written when it's finished */
     private byte[] buffer;
-    /** The number of {@link #buffer}'s bytes that hold the table */
+    /** The number of {@link #buffer}'s bytes that hold the table, which is where the next field goes */
     private int length;
-    /**
-     * The table's length so far, segments included, which is where the next field goes. It may
-     * pass an {@code int} while a vector in place writes items that make it too long.
-     */
-    private long position;
-
-    // The segments: runs that go between the buffer's bytes, each an array of values of a type, and
-    // its place, which holds the index in the buffer that it goes before in its low 32 bits, and its
-    // type in the high ones. The first 4 are kept in fields, which escape analysis removes along
-    // with a builder, where arrays aren't removed. With every segment in arrays, a table of one
-    // array of 100 bytes took 32 ns rather than 21, and the benchmarks' document of 100 rows 161
-    // rather than 142 with its columns nested from a builder, though 117 rather than 126 with its
-    // columns written in place.
-
-    private int segmentCount;
-    /** Whether a segment may be a nested builder, which {@link #bytes()} then writes last */
-    private boolean nestsBuilders;
-    private Object values0 = NO_VALUES;
-    private Object values1 = NO_VALUES;
-    private Object values2 = NO_VALUES;
-    private Object values3 = NO_VALUES;
-    private long place0;
-    private long place1;
-    private long place2;
-    private long place3;
-    /** The segments after the first 4 */
-    private Object[] moreValues = NO_OBJECTS;
-    private long[] morePlaces = NO_PLACES;
 
     // The table whose fields are being set: the builder's own, or one that a fill writes in place
 
-    /** Where the table starts, which its offsets count from */
-    private long tableStart = 0;
-    /** The index in {@link #buffer} of the table's first offset */
+    /** Where the table starts in the buffer, which its offsets count from */
+    private int tableStart;
+    /** The index in the buffer of the table's first offset */
     private int slots;
     /** The number of fields that the table holds */
     private int fields;
@@ -142,7 +101,7 @@ public final class TableBuilder {
      * The largest alignment that a field needs from the table's start, which a parent pads this
      * table to when it nests it
      */
-    private int alignment = Byte.BYTES;
+    private int alignment;
 
     /** Builds a table of {@link TableLayout#DEFAULT}, such as one to nest in another */
     public TableBuilder(int fields) {
@@ -159,25 +118,141 @@ public final class TableBuilder {
      */
     public TableBuilder(int fields, TableLayout layout) {
         var header = layout.headerLength(fields);
-        this.layout = layout;
-        this.offsetSize = layout.offsetSize();
-        this.maxLength = (int) layout.maxLength();
 
-        this.buffer = new byte[Math.max(INITIAL_CAPACITY, header)];
-        this.length = header;
-        this.position = header;
+        this.layout = layout;
+        this.buffer = new byte[firstCapacity(fields, header)];
+        start(fields, header);
+    }
+
+    private TableBuilder(int fields, TableLayout layout, int capacity) {
+        var header = layout.headerLength(fields);
+
+        this.layout = layout;
+        this.buffer = new byte[Math.max(capacity, header)];
+        start(fields, header);
+    }
+
+    /**
+     * {@return a builder whose buffer starts with room for {@code capacity} bytes}, or for the
+     * table's header if that's longer, for a table known to be large, which the buffer then holds
+     * without growing. It grows past that as it needs to, as any builder's buffer does.
+     *
+     * @param fields the number of fields that the table will hold
+     * @param layout the table's header and offset type, as {@link #TableBuilder(int, TableLayout)}
+     *     takes them
+     * @throws IllegalArgumentException if the capacity or the number of fields is negative, or the
+     *     header alone is longer than the layout addresses
+     */
+    public static TableBuilder withCapacity(int fields, TableLayout layout, int capacity) {
+        if (capacity < 0) {
+            throw new IllegalArgumentException("A capacity must not be negative, not " + capacity);
+        }
+
+        return new TableBuilder(fields, layout, capacity);
+    }
+
+    /**
+     * Starts another table of {@link TableLayout#DEFAULT} in the same buffer
+     *
+     * @see #reset(int, TableLayout)
+     */
+    public void reset(int fields) {
+        reset(fields, TableLayout.DEFAULT);
+    }
+
+    /**
+     * Starts another table in the same buffer, as a new builder of {@code fields} fields and
+     * {@code layout} would, whatever state this one is in: written or not, complete or not. The
+     * buffer keeps its length, so a loop that writes many tables allocates it once. The next
+     * table's fields overwrite what a view that {@link #finish()} returned holds, but not the
+     * arrays that {@link #bytes()} returned, which are the caller's.
+     *
+     * @throws IllegalArgumentException if the number of fields is negative, or the header alone is
+     *     longer than the layout addresses, which leaves the builder as it was
+     * @throws IllegalStateException if a fill is writing a table in place in it
+     */
+    public void reset(int fields, TableLayout layout) {
+        if (tableStart != 0) {
+            throw new IllegalStateException("The builder can't be reset while a fill writes a table in it");
+        }
+        var header = layout.headerLength(fields);
+
+        var capacity = firstCapacity(fields, header);
+        if (capacity > buffer.length) {
+            buffer = new byte[capacity];
+        }
+        this.layout = layout;
+        this.written = null;
+        start(fields, header);
+    }
+
+    /**
+     * {@return the room that a builder's buffer starts with}, for a table of {@code fields} fields
+     * after a header of {@code header} bytes
+     */
+    private static int firstCapacity(int fields, int header) {
+        var room = Math.min((long) fields * ROOM_FOR_A_FIELD, MOST_ROOM_FOR_FIELDS);
+        return (int) Math.max(FIRST_CAPACITY, header + room);
+    }
+
+    /** Starts the table of the layout, with {@code fields} fields after a header of {@code header} bytes */
+    private void start(int fields, int header) {
+        offsetSize = layout.offsetSize();
+        maxLength = (int) layout.maxLength();
+
+        length = header;
         if (layout.versioned()) {
             store(buffer, layout.sized() ? offsetSize : 0, offsetSize, layout.headerVersion());
         }
 
-        this.slots = layout.headerSize();
+        tableStart = 0;
+        slots = layout.headerSize();
         this.fields = fields;
+        fieldsSet = 0;
+        alignment = Byte.BYTES;
     }
 
     /**
-     * Writes the table, once; later calls return the same bytes.
+     * {@return a read-only view of the table in the builder's buffer}, little-endian, from its
+     * first byte to its last, without copying it. It holds the table until {@link #reset} starts
+     * another one, whose fields overwrite it. A builder that's never reset keeps the table for as
+     * long as the view is held, as an array of its own would. Later calls return views of the same
+     * bytes.
      *
-     * @throws IllegalStateException if fewer fields were set than the table holds
+     * {@snippet :
+     * channel.write(builder.finish());
+     * }
+     *
+     * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
+     *     writing a table in place in it
+     */
+    public ByteBuffer finish() {
+        checkFinished();
+
+        return ByteBuffer.wrap(buffer, 0, length).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /**
+     * Writes the table to {@code out} from the builder's buffer, without copying it, as
+     * {@link ByteArrayOutputStream#writeTo} writes its bytes
+     *
+     * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
+     *     writing a table in place in it
+     * @throws IOException if {@code out} throws one
+     */
+    public void writeTo(OutputStream out) throws IOException {
+        checkFinished();
+
+        out.write(buffer, 0, length);
+    }
+
+    /**
+     * {@return the table, copied into an array of its exact length}. Later calls return the same
+     * array, until {@link #reset} starts another table. The array is the caller's: the builder
+     * never changes it.
+     *
+     * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
+     *     writing a table in place in it
      */
     public byte[] bytes() {
         var written = this.written;
@@ -185,6 +260,20 @@ public final class TableBuilder {
             return written;
         }
 
+        checkFinished();
+        written = Arrays.copyOf(buffer, length);
+        this.written = written;
+
+        return written;
+    }
+
+    /**
+     * Checks that the table can be written, and writes a sized table's length
+     *
+     * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
+     *     writing a table in place in it
+     */
+    private void checkFinished() {
         if (tableStart != 0) {
             throw new IllegalStateException(WRITING_IN_PLACE);
         }
@@ -194,23 +283,13 @@ public final class TableBuilder {
             );
         }
 
-        // Every field checked that the table fits in an array
-        written = new byte[(int) position];
-        copyInto(written, 0);
-        if (nestsBuilders) {
-            writeNested(written);
+        if (layout.sized()) {
+            store(buffer, 0, offsetSize, length);
         }
-
-        // Release the bytes, and the segments, whose values may be large arrays
-        this.buffer = NO_BYTES;
-        clearSegments(0);
-        this.written = written;
-
-        return written;
     }
 
     public void setInt8(byte value) {
-        var at = startField(0, Byte.BYTES, Byte.BYTES);
+        var at = startField(0, Byte.BYTES);
         buffer[at] = value;
     }
 
@@ -219,7 +298,7 @@ public final class TableBuilder {
     }
 
     public void setInt16(short value) {
-        var at = startField(0, Short.BYTES, Short.BYTES);
+        var at = startField(0, Short.BYTES);
         Elements.INT16.set(buffer, at, value);
     }
 
@@ -228,7 +307,7 @@ public final class TableBuilder {
     }
 
     public void setInt32(int value) {
-        var at = startField(0, Integer.BYTES, Integer.BYTES);
+        var at = startField(0, Integer.BYTES);
         Elements.INT32.set(buffer, at, value);
     }
 
@@ -237,7 +316,7 @@ public final class TableBuilder {
     }
 
     public void setInt64(long value) {
-        var at = startField(0, Long.BYTES, Long.BYTES);
+        var at = startField(0, Long.BYTES);
         Elements.INT64.set(buffer, at, value);
     }
 
@@ -247,90 +326,48 @@ public final class TableBuilder {
     }
 
     public void setFloat32(float value) {
-        var at = startField(0, Float.BYTES, Float.BYTES);
+        var at = startField(0, Float.BYTES);
         Elements.FLOAT32.set(buffer, at, value);
     }
 
     public void setFloat64(double value) {
-        var at = startField(0, Double.BYTES, Double.BYTES);
+        var at = startField(0, Double.BYTES);
         Elements.FLOAT64.set(buffer, at, value);
     }
 
     public void setInt8Array(byte[] values) {
-        var byteLength = (long) values.length;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Byte.BYTES, segment);
-        if (segment) {
-            addSegment(at, INT8, values, values.length);
-        } else {
-            Elements.setInt8(buffer, at, values);
-        }
+        var at = startArray(values.length, values.length, Byte.BYTES);
+        Elements.setInt8(buffer, at, values);
     }
 
     public void setUint8Array(short[] values) {
-        var byteLength = (long) values.length;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Byte.BYTES, segment);
-        if (segment) {
-            addSegment(at, UINT8, values, values.length);
-        } else {
-            Elements.setUint8(buffer, at, values);
-        }
+        var at = startArray(values.length, values.length, Byte.BYTES);
+        Elements.setUint8(buffer, at, values);
     }
 
     public void setInt16Array(short[] values) {
-        var byteLength = (long) values.length * Short.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Short.BYTES, segment);
-        if (segment) {
-            addSegment(at, INT16, values, (int) byteLength);
-        } else {
-            Elements.setInt16(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Short.BYTES, Short.BYTES);
+        Elements.setInt16(buffer, at, values);
     }
 
     public void setUint16Array(int[] values) {
-        var byteLength = (long) values.length * Short.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Short.BYTES, segment);
-        if (segment) {
-            addSegment(at, UINT16, values, (int) byteLength);
-        } else {
-            Elements.setUint16(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Short.BYTES, Short.BYTES);
+        Elements.setUint16(buffer, at, values);
     }
 
     public void setInt32Array(int[] values) {
-        var byteLength = (long) values.length * Integer.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Integer.BYTES, segment);
-        if (segment) {
-            addSegment(at, INT32, values, (int) byteLength);
-        } else {
-            Elements.setInt32(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Integer.BYTES, Integer.BYTES);
+        Elements.setInt32(buffer, at, values);
     }
 
     public void setUint32Array(long[] values) {
-        var byteLength = (long) values.length * Integer.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Integer.BYTES, segment);
-        if (segment) {
-            addSegment(at, UINT32, values, (int) byteLength);
-        } else {
-            Elements.setUint32(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Integer.BYTES, Integer.BYTES);
+        Elements.setUint32(buffer, at, values);
     }
 
     public void setInt64Array(long[] values) {
-        var byteLength = (long) values.length * Long.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Long.BYTES, segment);
-        if (segment) {
-            addSegment(at, INT64, values, (int) byteLength);
-        } else {
-            Elements.setInt64(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Long.BYTES, Long.BYTES);
+        Elements.setInt64(buffer, at, values);
     }
 
     /** Sets {@code uint64}s from {@code long}s with their bits */
@@ -339,25 +376,13 @@ public final class TableBuilder {
     }
 
     public void setFloat32Array(float[] values) {
-        var byteLength = (long) values.length * Float.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Float.BYTES, segment);
-        if (segment) {
-            addSegment(at, FLOAT32, values, (int) byteLength);
-        } else {
-            Elements.setFloat32(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Float.BYTES, Float.BYTES);
+        Elements.setFloat32(buffer, at, values);
     }
 
     public void setFloat64Array(double[] values) {
-        var byteLength = (long) values.length * Double.BYTES;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Double.BYTES, segment);
-        if (segment) {
-            addSegment(at, FLOAT64, values, (int) byteLength);
-        } else {
-            Elements.setFloat64(buffer, at, values);
-        }
+        var at = startArray(values.length, (long) values.length * Double.BYTES, Double.BYTES);
+        Elements.setFloat64(buffer, at, values);
     }
 
     /**
@@ -365,20 +390,14 @@ public final class TableBuilder {
      * for each false one. {@link TableReader#getBoolArray} reads it back.
      */
     public void setBoolArray(boolean[] values) {
-        var byteLength = (long) values.length;
-        var segment = byteLength >= SEGMENT_LENGTH;
-        var at = startArray(values.length, byteLength, Byte.BYTES, segment);
-        if (segment) {
-            addSegment(at, BOOL, values, values.length);
-        } else {
-            Elements.setBool(buffer, at, values);
-        }
+        var at = startArray(values.length, values.length, Byte.BYTES);
+        Elements.setBool(buffer, at, values);
     }
 
     /** Writes {@code string} as UTF-8, with lone surrogates replaced by U+FFFD */
     public void setString(String string) {
-        // As the sizer adds strings: a short one is encoded straight into the bytes, and a long one
-        // is encoded once, faster than counting it, and then copied, or kept as a segment
+        // As the sizer adds strings: a short one is encoded straight into the buffer, and a long
+        // one is encoded once, faster than counting it, and then copied
         if (string.length() < Utf8.SHORT_LENGTH) {
             setShortString(string);
         } else {
@@ -392,24 +411,18 @@ public final class TableBuilder {
      * more bytes for each string than its end, where a vector of tables of one string takes each
      * table's offset and the string's count too. {@link TableReader#getStringVector} and
      * {@link StringVector} read it back.
-     *
-     * <p>The list is copied, so later changes to it don't change the table.</p>
      */
     public void setStringVector(List<String> strings) {
         var items = strings.toArray(new String[0]);
 
         // As setString() writes a string: a short one is counted here, and encoded straight into
-        // the bytes, and a long one is encoded once here, in order, and then copied, or kept as a
-        // segment
+        // the buffer, and a long one is encoded once here, in order, and then copied
         List<byte[]> longStrings = List.of();
         var slotBytes = (items.length + 1L) * offsetSize;
         var byteLength = slotBytes;
-        var bufferBytes = slotBytes;
         for (var string : items) {
             if (string.length() < Utf8.SHORT_LENGTH) {
-                var utf8Length = Utf8.length(string);
-                byteLength += utf8Length;
-                bufferBytes += utf8Length;
+                byteLength += Utf8.length(string);
                 continue;
             }
 
@@ -419,36 +432,30 @@ public final class TableBuilder {
             var utf8 = Utf8.encode(string);
             longStrings.add(utf8);
             byteLength += utf8.length;
-            bufferBytes += utf8.length >= SEGMENT_LENGTH ? 0 : utf8.length;
         }
 
-        var vector = startField(0, byteLength, bufferBytes);
+        var vector = startField(0, byteLength);
         store(buffer, vector, offsetSize, items.length);
         writeStrings(items, longStrings, vector, (int) slotBytes);
     }
 
     /**
-     * Writes the strings of a vector whose count is at {@code vector} in the bytes, after room for
+     * Writes the strings of a vector whose count is at {@code vector} in the buffer, after room for
      * their ends, with its long strings from {@code longStrings}, the UTF-8 of each in order
      */
     private void writeStrings(String[] items, List<byte[]> longStrings, int vector, int slotBytes) {
         var at = vector + slotBytes;
-        long end = slotBytes;
         var next = 0;
         for (int i = 0; i < items.length; i++) {
             var string = items[i];
             if (string.length() < Utf8.SHORT_LENGTH) {
-                var utf8Length = Utf8.encodeInto(string, buffer, at);
-                at += utf8Length;
-                end += utf8Length;
+                at += Utf8.encodeInto(string, buffer, at);
             } else {
                 var utf8 = longStrings.get(next++);
-                var segment = utf8.length >= SEGMENT_LENGTH;
-                append(utf8, at, segment);
-                at += segment ? 0 : utf8.length;
-                end += utf8.length;
+                System.arraycopy(utf8, 0, buffer, at, utf8.length);
+                at += utf8.length;
             }
-            store(buffer, vector + (i + 1) * offsetSize, offsetSize, end);
+            store(buffer, vector + (i + 1) * offsetSize, offsetSize, at - vector);
         }
     }
 
@@ -473,13 +480,8 @@ public final class TableBuilder {
     public void setStructArray(byte[] bytes, int size, int alignment) {
         var count = TableWriter.structCount(bytes.length, size);
 
-        var segment = bytes.length >= SEGMENT_LENGTH;
-        var at = startArray(count, bytes.length, alignment, segment);
-        if (segment) {
-            addSegment(at, INT8, bytes, bytes.length);
-        } else {
-            System.arraycopy(bytes, 0, buffer, at, bytes.length);
-        }
+        var at = startArray(count, bytes.length, alignment);
+        System.arraycopy(bytes, 0, buffer, at, bytes.length);
     }
 
     /**
@@ -499,23 +501,21 @@ public final class TableBuilder {
      * {@link TableReader#fieldOffset} from the field's offset, so its layout must be
      * {@link TableLayout#DEFAULT}.
      *
-     * <p>The builder must have all its fields set. It's copied into this table now, apart from its
-     * runs of 64 bytes or more, which {@link #bytes()} copies straight into this table, so its
-     * arrays must not change until then either. If its bytes apart from those runs are 64 or more,
-     * it's kept whole instead, and {@code bytes()} writes it straight into this table, once,
-     * however deeply it's nested. It can still be written itself or nested elsewhere
-     * too, since a complete builder doesn't change.</p>
+     * <p>The builder must have all its fields set. Its table is copied into this one, so it can be
+     * reset and reused at once. A builder nested in a builder nested in another is copied once
+     * for each, so a deep tree of tables takes less time written in place, with
+     * {@link #setTable(int, Consumer)}.</p>
      *
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
      * @throws IllegalArgumentException if the builder has fields left to set, or a fill is writing
      *     a table in it
      */
     public void setTable(TableBuilder table, int alignment) {
-        var padding = TableLayout.padding(position - tableStart, alignment);
+        var padding = TableLayout.padding(length - tableStart, alignment);
         var tableLength = lengthOf(table);
 
-        var at = startField(padding, tableLength, bufferLengthOf(table));
-        append(table, at);
+        var at = startField(padding, tableLength);
+        copyTable(table, at);
         alignTo(alignment);
     }
 
@@ -541,11 +541,10 @@ public final class TableBuilder {
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
      */
     public void setTable(byte[] table, int alignment) {
-        var padding = TableLayout.padding(position - tableStart, alignment);
+        var padding = TableLayout.padding(length - tableStart, alignment);
 
-        var segment = table.length >= SEGMENT_LENGTH;
-        var at = startField(padding, table.length, segment ? 0 : table.length);
-        append(table, at, segment);
+        var at = startField(padding, table.length);
+        System.arraycopy(table, 0, buffer, at, table.length);
         alignTo(alignment);
     }
 
@@ -562,53 +561,41 @@ public final class TableBuilder {
 
         var slotBytes = (items.length + 1L) * offsetSize;
         var byteLength = slotBytes;
-        var bufferBytes = slotBytes;
         for (var item : items) {
             byteLength += lengthOf(item);
-            bufferBytes += bufferLengthOf(item);
         }
 
-        var vector = startField(0, byteLength, bufferBytes);
+        var vector = startField(0, byteLength);
         store(buffer, vector, offsetSize, items.length);
 
         var at = vector + (int) slotBytes;
-        var end = slotBytes;
         for (int i = 0; i < items.length; i++) {
             var item = items[i];
-            append(item, at);
+            copyTable(item, at);
 
-            at += bufferLengthOf(item);
-            end += item.position;
-            store(buffer, vector + (i + 1) * offsetSize, offsetSize, end);
+            at += item.length;
+            store(buffer, vector + (i + 1) * offsetSize, offsetSize, at - vector);
         }
     }
 
     /** Writes a vector of tables from their bytes, after the end of each */
     public void setVector(byte[][] tables) {
-        // A copy, so that the items can't change before the table is written
-        var items = tables.clone();
-
-        var slotBytes = (items.length + 1L) * offsetSize;
+        var slotBytes = (tables.length + 1L) * offsetSize;
         var byteLength = slotBytes;
-        var bufferBytes = slotBytes;
-        for (var item : items) {
+        for (var item : tables) {
             byteLength += item.length;
-            bufferBytes += item.length >= SEGMENT_LENGTH ? 0 : item.length;
         }
 
-        var vector = startField(0, byteLength, bufferBytes);
-        store(buffer, vector, offsetSize, items.length);
+        var vector = startField(0, byteLength);
+        store(buffer, vector, offsetSize, tables.length);
 
         var at = vector + (int) slotBytes;
-        var end = slotBytes;
-        for (int i = 0; i < items.length; i++) {
-            var item = items[i];
-            var segment = item.length >= SEGMENT_LENGTH;
-            append(item, at, segment);
+        for (int i = 0; i < tables.length; i++) {
+            var item = tables[i];
+            System.arraycopy(item, 0, buffer, at, item.length);
 
-            at += segment ? 0 : item.length;
-            end += item.length;
-            store(buffer, vector + (i + 1) * offsetSize, offsetSize, end);
+            at += item.length;
+            store(buffer, vector + (i + 1) * offsetSize, offsetSize, at - vector);
         }
     }
 
@@ -627,14 +614,38 @@ public final class TableBuilder {
      * <p>The table's alignment is known once {@code fill} returns, so it's written unpadded, and
      * then moved by its padding, if it needs any, with the tables written in it. So in a chain of
      * tables in place that are each padded, each table is moved once for every table around it,
-     * and the time grows with the square of the chain's depth: the benchmarks' chain of 1,000
-     * tables, each of an int8 and the next, takes 166 µs.</p>
+     * and the time grows with the square of the chain's depth. {@link #setTable(int, int, Consumer)}
+     * pads the table before {@code fill} runs, for an alignment that the caller knows, which
+     * avoids the move.</p>
      *
      * @throws IllegalArgumentException if the number of fields is negative or their offsets don't fit
      *     in the offset type, if {@code fill} leaves fields unset, or as the setters do
      * @throws IllegalStateException as the setters do
      */
     public void setTable(int fields, Consumer<Item> fill) {
+        setTable(fields, Byte.BYTES, fill);
+    }
+
+    /**
+     * Writes a table nested in place as {@link #setTable(int, Consumer)} does, padded before
+     * {@code fill} runs to start at a multiple of {@code alignment}, as
+     * {@link #setTable(TableBuilder, int)} pads a builder. Pass the largest alignment of the
+     * table's arrays, arrays of structs and nested tables, which its type fixes, and the table is
+     * written where it stays. If its fields need more, it's moved forward by the rest of its
+     * padding once they're set, as {@code setTable(int, Consumer)} moves a table.
+     *
+     * {@snippet :
+     * // A table of a float64 array, aligned to 8 from the start
+     * builder.setTable(1, Double.BYTES, values -> values.setFloat64Array(samples));
+     * }
+     *
+     * @param alignment what the table's start is padded to a multiple of, at least: 1, 2, 4 or 8
+     * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8, or as
+     *     {@link #setTable(int, Consumer)} throws
+     * @throws IllegalStateException as {@link #setTable(int, Consumer)} throws
+     */
+    public void setTable(int fields, int alignment, Consumer<Item> fill) {
+        var declared = TableLayout.padding(length - tableStart, alignment);
         var index = nextField();
         var header = headerOf(fields);
 
@@ -642,21 +653,19 @@ public final class TableBuilder {
         var parentStart = tableStart;
         var parentSlots = slots;
         var parentFields = this.fields;
-        var parentAlignment = alignment;
-        var startLength = length;
-        var start = position;
-        var startSegments = segmentCount;
+        var parentAlignment = this.alignment;
+        var start = length;
         try {
-            startInPlace(fields, header);
+            startInPlace(fields, header, declared, alignment);
             fill.accept(new Item());
             checkComplete();
 
-            var tableAlignment = alignment;
+            var tableAlignment = this.alignment;
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
-            nestInPlace(index, start, startLength, startSegments, tableAlignment);
+            nestInPlace(index, start, declared, tableAlignment);
         } catch (Throwable failure) {
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
-            truncate(startLength, start, startSegments);
+            length = start;
             throw failure;
         }
     }
@@ -683,14 +692,12 @@ public final class TableBuilder {
      * fields, are checked before any item is written. A vector that they alone make too long fails
      * without calling {@code fill}, as a vector of as many tables of their offsets' bytes would.
      * Once the items make the vector longer than the table can address, the rest are still filled
-     * and counted, so that the exception gives the vector's whole length, but not kept. What
-     * {@code fill} throws is passed on, and whatever is thrown, the builder is left as it was.</p>
+     * and counted, so that the exception gives the vector's whole length, but not kept, so the
+     * buffer holds no more than one item past what the table addresses. What {@code fill} throws
+     * is passed on, and whatever is thrown, the builder is left as it was.</p>
      *
-     * <p>The items before then are kept, though: up to 64 KiB of them in a table of
-     * {@code uint16} offsets, but up to the 2 GiB that a Java array holds in one of
-     * {@code uint32} offsets. Their arrays, strings and nested builders of 64 bytes or more aren't
-     * copied, but shorter fields are, so a vector of those that makes such a table too long may
-     * need that much memory before it's rejected, and throw {@link OutOfMemoryError} first.</p>
+     * <p>In a table of {@code uint32} offsets, the items before then can take up to the 2 GiB that a
+     * Java array holds, and throw {@link OutOfMemoryError} before the vector is found too long.</p>
      *
      * @throws IllegalArgumentException if the count or the number of fields is negative, if an
      *     item's offsets don't fit in the offset type, if the vector would make the table too long
@@ -702,7 +709,7 @@ public final class TableBuilder {
         var header = headerOf(fields);
 
         var slotBytes = (TableSizer.checkCount(count) + 1L) * offsetSize;
-        var offset = position - tableStart;
+        var offset = length - tableStart;
         var fewest = offset + slotBytes + (long) count * header;
         if (fewest > maxLength) {
             throw tooLong(index, fewest);
@@ -713,14 +720,12 @@ public final class TableBuilder {
         var parentFields = this.fields;
         var parentAlignment = alignment;
         var vector = length;
-        var start = position;
-        var startSegments = segmentCount;
         try {
             startVector(count, (int) slotBytes);
-            var counted = writeItems(count, fields, fill, header, vector, start, parentStart + maxLength);
+            var counted = writeItems(count, fields, fill, header, vector, (long) parentStart + maxLength);
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
 
-            var end = offset + (position - start) + counted;
+            var end = offset + (long) (length - vector) + counted;
             if (end > maxLength) {
                 throw tooLong(index, end);
             }
@@ -729,7 +734,7 @@ public final class TableBuilder {
             fieldsSet = index + 1;
         } catch (Throwable failure) {
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
-            truncate(vector, start, startSegments);
+            length = vector;
             throw failure;
         }
     }
@@ -739,37 +744,28 @@ public final class TableBuilder {
         ensure(slotBytes);
         store(buffer, length, offsetSize, count);
         length += slotBytes;
-        position += slotBytes;
     }
 
     /**
      * Writes the {@code count} items of a vector of tables in place, whose count is at
-     * {@code vector} in the bytes, and {@code start} in the table, {@return the bytes of the items
-     * that it counted but didn't keep}. The first item is written before the others, so that room
-     * for them is made outside their loop, which C2 compiles faster without the call. Once the
-     * items pass {@code reach}, where the table's offsets end, the vector will be rejected, so the
-     * rest are counted rather than kept, which bounds the bytes to what the table addresses.
+     * {@code vector} in the buffer, {@return the bytes of the items that it counted but didn't
+     * keep}. The first item is written before the others, so that room for them is made outside
+     * their loop, which C2 compiles faster without the call. Once the items pass {@code reach},
+     * where the table's offsets end in the buffer, the vector will be rejected, so the rest are
+     * counted rather than kept, which bounds the buffer to what the table addresses.
      */
-    private long writeItems(
-        int count,
-        int fields,
-        ObjIntConsumer<Item> fill,
-        int header,
-        int vector,
-        long start,
-        long reach
-    ) {
+    private long writeItems(int count, int fields, ObjIntConsumer<Item> fill, int header, int vector, long reach) {
         var item = new Item();
         if (count > 0) {
-            var itemLength = length;
-            writeItem(item, 0, fill, fields, header, vector, start);
-            reserveItems(count - 1, length - itemLength, reach);
+            var itemStart = length;
+            writeItem(item, 0, fill, fields, header, vector);
+            reserveItems(count - 1, length - itemStart, reach);
         }
         for (int i = 1; i < count; i++) {
-            if (position > reach) {
-                return countItems(item, i, count, fill, fields, header, vector, start);
+            if (length > reach) {
+                return countItems(item, i, count, fill, fields, header, vector);
             }
-            writeItem(item, i, fill, fields, header, vector, start);
+            writeItem(item, i, fill, fields, header, vector);
         }
 
         return 0;
@@ -786,18 +782,15 @@ public final class TableBuilder {
         ObjIntConsumer<Item> fill,
         int fields,
         int header,
-        int vector,
-        long start
+        int vector
     ) {
         long counted = 0;
         for (int i = from; i < count; i++) {
-            var itemLength = length;
-            var itemStart = position;
-            var itemSegments = segmentCount;
-            writeItem(item, i, fill, fields, header, vector, start);
+            var itemStart = length;
+            writeItem(item, i, fill, fields, header, vector);
 
-            counted += position - itemStart;
-            truncate(itemLength, itemStart, itemSegments);
+            counted += length - itemStart;
+            length = itemStart;
         }
 
         return counted;
@@ -805,49 +798,40 @@ public final class TableBuilder {
 
     /**
      * Writes item {@code i} of a vector of tables in place, whose count is at {@code vector} in the
-     * bytes, and {@code start} in the table, and then its end
+     * buffer, and then its end
      */
-    private void writeItem(
-        Item item,
-        int i,
-        ObjIntConsumer<Item> fill,
-        int fields,
-        int header,
-        int vector,
-        long start
-    ) {
-        startInPlace(fields, header);
+    private void writeItem(Item item, int i, ObjIntConsumer<Item> fill, int fields, int header, int vector) {
+        startInPlace(fields, header, 0, Byte.BYTES);
         fill.accept(item, i);
         checkComplete();
 
-        store(buffer, vector + (i + 1) * offsetSize, offsetSize, position - start);
+        store(buffer, vector + (i + 1) * offsetSize, offsetSize, length - vector);
     }
 
     /**
-     * Checks a field of {@code byteLength} bytes after {@code padding} bytes, of which the first
-     * {@code bufferBytes} go in the builder's bytes, and the rest in segments that its setter adds.
-     * Then writes the padding and the field's offset, makes room for those bytes, and moves past
-     * them, so the setter writes the field's bytes {@return from where the padding ends}.
+     * Checks a field of {@code byteLength} bytes after {@code padding} bytes, then writes the
+     * padding and the field's offset, makes room for its bytes, and moves past them, so the setter
+     * writes the field's bytes {@return from where the padding ends}.
      *
-     * <p>Checking the table's length here, rather than in {@link #bytes()}, reports a field too long
+     * <p>Checking the table's length here, rather than when it's written, reports a field too long
      * for the layout from its own setter, before it changes the builder. Every offset and length is
      * shorter than the table, so the table's length is the one value to check.</p>
      *
-     * @throws IllegalStateException if the table is already written, or holds all its fields
+     * @throws IllegalStateException if the table holds all its fields
      * @throws IllegalArgumentException if the field would make the table longer than the layout
      *     addresses
      */
-    private int startField(int padding, long byteLength, long bufferBytes) {
+    private int startField(int padding, long byteLength) {
         var index = nextField();
 
-        var offset = position - tableStart + padding;
+        var offset = length - tableStart + padding;
         var end = offset + byteLength;
         if (end > maxLength) {
             throw tooLong(index, end);
         }
 
         // The field fits in the table, which fits in an array
-        var room = padding + (int) bufferBytes;
+        var room = padding + (int) byteLength;
         ensure(room);
 
         var at = length;
@@ -856,27 +840,23 @@ public final class TableBuilder {
         }
         setOffset(index, offset);
         fieldsSet = index + 1;
-
         length = at + room;
-        position += room;
 
         return at + padding;
     }
 
     /**
      * Starts an array of {@code byteLength} bytes of {@code count} elements, padded so that they
-     * start at a multiple of {@code alignment}, after their count, {@return where they go}, which is
-     * the end of the builder's bytes when they're a segment
+     * start at a multiple of {@code alignment}, after their count, {@return where they go}
      *
      * @throws IllegalArgumentException if the alignment isn't 1, 2, 4 or 8, or as
      *     {@link #startField} throws
      * @throws IllegalStateException as {@link #startField} throws
      */
-    private int startArray(int count, long byteLength, int alignment, boolean segment) {
-        var padding = TableLayout.padding(position - tableStart + offsetSize, alignment);
-        var bufferBytes = offsetSize + (segment ? 0 : byteLength);
+    private int startArray(int count, long byteLength, int alignment) {
+        var padding = TableLayout.padding(length - tableStart + offsetSize, alignment);
 
-        var at = startField(padding, offsetSize + byteLength, bufferBytes);
+        var at = startField(padding, offsetSize + byteLength);
         store(buffer, at, offsetSize, count);
         alignTo(alignment);
 
@@ -885,14 +865,14 @@ public final class TableBuilder {
 
     /**
      * Writes a string of fewer than {@link Utf8#SHORT_LENGTH} {@code char}s, encoding it into the
-     * room after the bytes, and keeping it only if the table holds it
+     * room after the table, and keeping it only if the table holds it
      */
     private void setShortString(String string) {
         var index = nextField();
-        var offset = position - tableStart;
+        var offset = length - tableStart;
 
         // Each char takes at most 3 bytes; if that doesn't fit, the string is counted, so that
-        // the bytes grow only as far as they need to
+        // the buffer grows only as far as it needs to
         if (offsetSize + 3 * string.length() > buffer.length - length) {
             ensure(offsetSize + (int) Utf8.length(string));
         }
@@ -900,7 +880,7 @@ public final class TableBuilder {
         var utf8Length = Utf8.encodeInto(string, buffer, at + offsetSize);
 
         var byteLength = offsetSize + utf8Length;
-        var end = offset + byteLength;
+        var end = (long) offset + byteLength;
         if (end > maxLength) {
             throw tooLong(index, end);
         }
@@ -908,302 +888,53 @@ public final class TableBuilder {
         setOffset(index, offset);
         store(buffer, at, offsetSize, utf8Length);
         fieldsSet = index + 1;
-
         length = at + byteLength;
-        position += byteLength;
     }
 
-    /** Writes {@code bytes}, after their length if {@code counted}, copied or as a segment */
+    /** Writes {@code bytes}, after their length if {@code counted} */
     private void setBytes(byte[] bytes, boolean counted) {
         var head = counted ? offsetSize : 0;
-        var segment = bytes.length >= SEGMENT_LENGTH;
 
-        var at = startField(0, head + (long) bytes.length, head + (segment ? 0 : bytes.length));
+        var at = startField(0, head + (long) bytes.length);
         if (counted) {
             store(buffer, at, offsetSize, bytes.length);
         }
-        append(bytes, at + head, segment);
-    }
-
-    /** Copies {@code bytes} to {@code at}, or adds them as a segment there */
-    private void append(byte[] bytes, int at, boolean segment) {
-        if (segment) {
-            addSegment(at, INT8, bytes, bytes.length);
-        } else {
-            System.arraycopy(bytes, 0, buffer, at, bytes.length);
-        }
+        System.arraycopy(bytes, 0, buffer, at + head, bytes.length);
     }
 
     /**
-     * Copies a nested builder's bytes to {@code at}, which has room for them, with a sized
-     * table's length, and adds its segments. A builder of any layout is copied so, as its own
-     * {@link #bytes()} would write it.
+     * Copies a nested builder's table to {@code at}, which has room for it, with a sized table's
+     * length. A builder of any layout is copied so, as its own {@link #bytes()} would write it.
      */
-    private void append(TableBuilder table, int at) {
-        var tableBytes = table.written;
-        if (tableBytes != null) {
-            append(tableBytes, at, tableBytes.length >= SEGMENT_LENGTH);
-            return;
-        }
-        if (table.length >= SEGMENT_LENGTH) {
-            addSegment(at, TABLE, table, (int) table.position);
-            nestsBuilders = true;
-            return;
-        }
-
+    private void copyTable(TableBuilder table, int at) {
         System.arraycopy(table.buffer, 0, buffer, at, table.length);
         if (table.layout.sized()) {
-            store(buffer, at, table.offsetSize, table.position);
-        }
-
-        for (int i = 0; i < table.segmentCount; i++) {
-            var place = table.placeOf(i);
-            var values = table.valuesOf(i);
-            addSegment(at + atOf(place), typeOf(place), values, byteLengthOf(typeOf(place), values));
-        }
-        nestsBuilders |= table.nestsBuilders;
-    }
-
-    /** {@return the number of a nested builder's bytes that go in this builder's bytes} */
-    private static int bufferLengthOf(TableBuilder table) {
-        var tableBytes = table.written;
-        var length = tableBytes != null ? tableBytes.length : table.length;
-
-        return length >= SEGMENT_LENGTH ? 0 : length;
-    }
-
-    /**
-     * Adds a segment of {@code byteLength} bytes before byte {@code at}, the end of the builder's
-     * bytes so far, which a setter checked
-     */
-    private void addSegment(int at, int type, Object values, int byteLength) {
-        setSegment(segmentCount++, values, (long) type << 32 | at);
-        position += byteLength;
-    }
-
-    private Object valuesOf(int segment) {
-        return switch (segment) {
-            case 0 -> values0;
-            case 1 -> values1;
-            case 2 -> values2;
-            case 3 -> values3;
-            default -> moreValues[segment - FIELD_SEGMENTS];
-        };
-    }
-
-    private long placeOf(int segment) {
-        return switch (segment) {
-            case 0 -> place0;
-            case 1 -> place1;
-            case 2 -> place2;
-            case 3 -> place3;
-            default -> morePlaces[segment - FIELD_SEGMENTS];
-        };
-    }
-
-    private void setSegment(int segment, Object values, long place) {
-        switch (segment) {
-            case 0 -> {
-                values0 = values;
-                place0 = place;
-            }
-            case 1 -> {
-                values1 = values;
-                place1 = place;
-            }
-            case 2 -> {
-                values2 = values;
-                place2 = place;
-            }
-            case 3 -> {
-                values3 = values;
-                place3 = place;
-            }
-            default -> setMoreSegment(segment - FIELD_SEGMENTS, values, place);
-        }
-    }
-
-    private void setMoreSegment(int index, Object values, long place) {
-        if (index == moreValues.length) {
-            var length = Math.max(FIELD_SEGMENTS, 2 * index);
-            moreValues = Arrays.copyOf(moreValues, length);
-            morePlaces = Arrays.copyOf(morePlaces, length);
-        }
-
-        moreValues[index] = values;
-        morePlaces[index] = place;
-    }
-
-    /** Releases the values of the segments from {@code segment}, which may be large arrays */
-    private void clearSegments(int segment) {
-        for (int i = segment; i < segmentCount; i++) {
-            setSegment(i, NO_VALUES, 0);
-        }
-        segmentCount = segment;
-    }
-
-    private static int atOf(long place) {
-        return (int) place;
-    }
-
-    private static int typeOf(long place) {
-        return (int) (place >>> 32);
-    }
-
-    private static int byteLengthOf(int type, Object values) {
-        return switch (type) {
-            case INT8 -> ((byte[]) values).length;
-            case UINT8 -> ((short[]) values).length;
-            case INT16 -> ((short[]) values).length * Short.BYTES;
-            case UINT16 -> ((int[]) values).length * Short.BYTES;
-            case INT32 -> ((int[]) values).length * Integer.BYTES;
-            case UINT32 -> ((long[]) values).length * Integer.BYTES;
-            case INT64 -> ((long[]) values).length * Long.BYTES;
-            case FLOAT32 -> ((float[]) values).length * Float.BYTES;
-            case FLOAT64 -> ((double[]) values).length * Double.BYTES;
-            case BOOL -> ((boolean[]) values).length;
-            default -> (int) ((TableBuilder) values).position;
-        };
-    }
-
-    /**
-     * Writes the table, with its segments and a sized table's length, into {@code bytes} at
-     * {@code at}, apart from the builders nested in it as segments, which {@link #writeNested}
-     * writes
-     */
-    private void copyInto(byte[] bytes, int at) {
-        var from = 0;
-        var to = at;
-        for (int i = 0; i < segmentCount; i++) {
-            var place = placeOf(i);
-            var run = atOf(place) - from;
-            System.arraycopy(buffer, from, bytes, to, run);
-            from = atOf(place);
-            to += run;
-
-            to = writeSegment(typeOf(place), valuesOf(i), bytes, to);
-        }
-        System.arraycopy(buffer, from, bytes, to, length - from);
-
-        if (layout.sized()) {
-            store(bytes, at, offsetSize, position);
+            store(buffer, at, table.offsetSize, table.length);
         }
     }
 
     /**
-     * Writes the builders nested in the table as segments into its {@code bytes}, which
-     * {@link #copyInto} wrote, and those nested in them. They're written in a loop, after the
-     * tables that nest them rather than from within them, so that a chain of them takes no stack
-     * frame for each table in it. Keeping them out of {@link #copyInto} also keeps it small enough
-     * to inline, which took the benchmarks' document of 100 rows 111 ns rather than 120.
+     * Starts the fields of a table written in place, at the end of the buffer after
+     * {@code padding} bytes: {@code fields} fields after offsets of {@code header} bytes, which
+     * need {@code alignment} from the table's start so far
      */
-    private void writeNested(byte[] bytes) {
-        var nested = writeNestedAt(bytes, 0, null);
-        while (nested != null && !nested.isEmpty()) {
-            var table = nested.pop();
-            nested = table.builder().writeNestedAt(bytes, table.at(), nested);
-        }
-    }
-
-    /**
-     * Writes the builders nested in the table as segments, at their places in {@code bytes}, where
-     * {@link #copyInto} wrote the table at {@code at}, {@return and adds those of them that nest
-     * builders to {@code nested}}
-     */
-    private @Nullable ArrayDeque<NestedBuilder> writeNestedAt(
-        byte[] bytes,
-        int at,
-        @Nullable ArrayDeque<NestedBuilder> nested
-    ) {
-        var from = 0;
-        var to = at;
-        for (int i = 0; i < segmentCount; i++) {
-            var place = placeOf(i);
-            to += atOf(place) - from;
-            from = atOf(place);
-
-            var type = typeOf(place);
-            var values = valuesOf(i);
-            if (type == TABLE) {
-                nested = writeBuilder((TableBuilder) values, bytes, to, nested);
-            }
-            to += byteLengthOf(type, values);
+    private void startInPlace(int fields, int header, int padding, int alignment) {
+        ensure(padding + header);
+        if (padding != 0) {
+            Arrays.fill(buffer, length, length + padding, (byte) 0);
         }
 
-        return nested;
-    }
-
-    /**
-     * Writes a builder nested as a segment at {@code at}: its bytes if it was written after its
-     * parent nested it, which released all but its bytes, or else the builder, {@return with
-     * {@code nested}, to which it adds the builder if it nests builders itself}
-     */
-    private static @Nullable ArrayDeque<NestedBuilder> writeBuilder(
-        TableBuilder table,
-        byte[] bytes,
-        int at,
-        @Nullable ArrayDeque<NestedBuilder> nested
-    ) {
-        var written = table.written;
-        if (written != null) {
-            System.arraycopy(written, 0, bytes, at, written.length);
-            return nested;
-        }
-
-        table.copyInto(bytes, at);
-        if (!table.nestsBuilders) {
-            return nested;
-        }
-
-        var queue = nested != null ? nested : new ArrayDeque<NestedBuilder>();
-        queue.push(new NestedBuilder(table, at));
-
-        return queue;
-    }
-
-    /** A builder that nests builders, and where in the bytes it goes */
-    private record NestedBuilder(TableBuilder builder, int at) {}
-
-    /** Writes a segment's values at {@code at}, {@return where they end} */
-    private static int writeSegment(int type, Object values, byte[] bytes, int at) {
-        switch (type) {
-            case INT8 -> Elements.setInt8(bytes, at, (byte[]) values);
-            case UINT8 -> Elements.setUint8(bytes, at, (short[]) values);
-            case INT16 -> Elements.setInt16(bytes, at, (short[]) values);
-            case UINT16 -> Elements.setUint16(bytes, at, (int[]) values);
-            case INT32 -> Elements.setInt32(bytes, at, (int[]) values);
-            case UINT32 -> Elements.setUint32(bytes, at, (long[]) values);
-            case INT64 -> Elements.setInt64(bytes, at, (long[]) values);
-            case FLOAT32 -> Elements.setFloat32(bytes, at, (float[]) values);
-            case FLOAT64 -> Elements.setFloat64(bytes, at, (double[]) values);
-            case BOOL -> Elements.setBool(bytes, at, (boolean[]) values);
-            default -> {
-                // A nested builder, which writeNested() writes
-            }
-        }
-
-        return at + byteLengthOf(type, values);
-    }
-
-    /**
-     * Starts the fields of a table written in place, at the end of the bytes: {@code fields}
-     * fields after offsets of {@code header} bytes
-     */
-    private void startInPlace(int fields, int header) {
-        ensure(header);
-
-        tableStart = position;
-        slots = length;
+        tableStart = length + padding;
+        slots = tableStart;
         this.fields = fields;
         fieldsSet = 0;
-        alignment = Byte.BYTES;
+        this.alignment = alignment;
 
-        length += header;
-        position += header;
+        length = tableStart + header;
     }
 
     /** Goes back to setting field {@code index} of the parent of a table written in place */
-    private void endInPlace(long parentStart, int parentSlots, int parentFields, int index, int parentAlignment) {
+    private void endInPlace(int parentStart, int parentSlots, int parentFields, int index, int parentAlignment) {
         tableStart = parentStart;
         slots = parentSlots;
         fields = parentFields;
@@ -1212,22 +943,24 @@ public final class TableBuilder {
     }
 
     /**
-     * Nests the table written in place from {@code start}, which is {@code startLength} in the
-     * bytes, as field {@code index}, padded as a nested builder is, and moved by its padding. Its
-     * offsets count from its own start, so none of them changes.
+     * Nests the table written in place after {@code declared} bytes of padding from {@code start},
+     * as field {@code index}, padded as a nested builder is: moved forward by the rest of its
+     * padding, if its alignment needs more. Its offsets count from its own start, so none of them
+     * changes.
      *
      * @throws IllegalArgumentException if it makes its parent too long
      */
-    private void nestInPlace(int index, long start, int startLength, int startSegments, int tableAlignment) {
+    private void nestInPlace(int index, int start, int declared, int tableAlignment) {
+        var table = start + declared;
         var padding = TableLayout.padding(start - tableStart, tableAlignment);
         var offset = start - tableStart + padding;
-        var end = offset + (position - start);
+        var end = offset + (long) (length - table);
         if (end > maxLength) {
             throw tooLong(index, end);
         }
 
-        if (padding != 0) {
-            moveBy(padding, startLength, startSegments);
+        if (padding != declared) {
+            moveBy(padding - declared, table);
         }
 
         setOffset(index, offset);
@@ -1235,40 +968,23 @@ public final class TableBuilder {
         alignTo(tableAlignment);
     }
 
-    /**
-     * Moves the bytes from {@code startLength}, and the segments from {@code startSegments}, forward
-     * by {@code distance} bytes, which are then 0
-     */
-    private void moveBy(int distance, int startLength, int startSegments) {
+    /** Moves the bytes from {@code from} forward by {@code distance} bytes, which are then 0 */
+    private void moveBy(int distance, int from) {
         ensure(distance);
 
-        System.arraycopy(buffer, startLength, buffer, startLength + distance, length - startLength);
-        Arrays.fill(buffer, startLength, startLength + distance, (byte) 0);
-        for (int i = startSegments; i < segmentCount; i++) {
-            setSegment(i, valuesOf(i), placeOf(i) + distance);
-        }
-
+        System.arraycopy(buffer, from, buffer, from + distance, length - from);
+        Arrays.fill(buffer, from, from + distance, (byte) 0);
         length += distance;
-        position += distance;
     }
 
     /**
      * Makes room for {@code count} more items of a vector of tables in place, each of
      * {@code itemLength} bytes, as long as its first, up to {@link #MAX_ITEM_ROOM} and what the
-     * table can address. Growing as each item is written instead took as long on the benchmarks'
-     * vector of nested tables, and allocated a fifth more.
+     * table can address
      */
     private void reserveItems(int count, int itemLength, long reach) {
-        var room = Math.min(Math.min((long) count * itemLength, reach - position), MAX_ITEM_ROOM);
+        var room = Math.min(Math.min((long) count * itemLength, reach - length), MAX_ITEM_ROOM);
         ensure((int) Math.max(0, room));
-    }
-
-    /** Undoes what a fill wrote, from where it started */
-    private void truncate(int length, long position, int segmentCount) {
-        this.length = length;
-        this.position = position;
-
-        clearSegments(segmentCount);
     }
 
     /** Makes room for {@code byteLength} more bytes */
@@ -1279,9 +995,11 @@ public final class TableBuilder {
     }
 
     /**
-     * Copies the bytes into bytes with room for {@code byteLength} more, and twice as long or more
+     * Copies the buffer into one with room for {@code byteLength} more bytes: four times as long
+     * while it's shorter than {@link #FOURFOLD_BELOW}, and twice as long after, or longer if that
+     * doesn't make room
      *
-     * @throws OutOfMemoryError if they'd be longer than an array can be, which only fields of a
+     * @throws OutOfMemoryError if it'd be longer than an array can be, which only fields of a
      *     table written in place can ask for, before its parent is found too long
      */
     private void grow(int byteLength) {
@@ -1290,13 +1008,12 @@ public final class TableBuilder {
             throw new OutOfMemoryError("The table's bytes would be longer than an array can be: " + needed);
         }
 
-        var doubled = Math.min(2L * buffer.length, TableLayout.MAX_ARRAY_LENGTH);
-        var grown = new byte[(int) Math.max(needed, doubled)];
-        System.arraycopy(buffer, 0, grown, 0, length);
-        buffer = grown;
+        var capacity = buffer.length;
+        var grown = Math.min((long) capacity * (capacity < FOURFOLD_BELOW ? 4 : 2), TableLayout.MAX_ARRAY_LENGTH);
+        buffer = Arrays.copyOf(buffer, (int) Math.max(needed, grown));
     }
 
-    private void setOffset(int index, long offset) {
+    private void setOffset(int index, int offset) {
         store(buffer, slots + index * offsetSize, offsetSize, offset);
     }
 
@@ -1319,7 +1036,7 @@ public final class TableBuilder {
      * @throws IllegalArgumentException if the builder has fields left to set, or a fill is writing
      *     a table in it
      */
-    private static long lengthOf(TableBuilder table) {
+    private static int lengthOf(TableBuilder table) {
         // Its counters are then those of the table that the fill writes
         if (table.tableStart != 0) {
             throw new IllegalArgumentException(WRITING_IN_PLACE);
@@ -1328,7 +1045,7 @@ public final class TableBuilder {
             throw new IllegalArgumentException(incomplete(table.fieldsSet, table.fields));
         }
 
-        return table.position;
+        return table.length;
     }
 
     private static String incomplete(int fieldsSet, int fields) {
@@ -1356,13 +1073,14 @@ public final class TableBuilder {
 
     /**
      * {@return the index of the next field of the table being written}. Its exceptions are built
-     * out of line, which keeps it, and the setters that C2 inlines it into, small.
+     * out of line, which keeps it, and the setters that C2 inlines it into, small. A table that
+     * {@link #bytes()} wrote holds all its fields, so it's checked only for the message.
      *
-     * @throws IllegalStateException if the table is already written, or holds all its fields
+     * @throws IllegalStateException if the table holds all its fields
      */
     private int nextField() {
         var index = fieldsSet;
-        if (index == fields || written != null) {
+        if (index == fields) {
             throw full();
         }
 
@@ -1534,6 +1252,10 @@ public final class TableBuilder {
 
         public void setTable(int fields, Consumer<Item> fill) {
             TableBuilder.this.setTable(fields, fill);
+        }
+
+        public void setTable(int fields, int alignment, Consumer<Item> fill) {
+            TableBuilder.this.setTable(fields, alignment, fill);
         }
 
         public void setVector(List<TableBuilder> tables) {

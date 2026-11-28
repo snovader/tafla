@@ -22,16 +22,23 @@ public class BuilderBenchmark {
         "8 int8[256]",
         "1000 int8[255]",
         "10 float64[16]",
+        "5 float64[100]",
+        "33 float64[100]",
         "mixed",
         "nested builder",
         "chain of builders",
+        "padded chain in place of 10",
+        "padded chain in place of 100",
         "padded chain in place",
         "document of 100 rows from builders",
         "document of 100 rows from bytes",
+        "padded document of 100 rows",
         "document of 100000 rows from builders",
         "document of 100000 rows from bytes",
+        "padded document of 100000 rows",
         "vector of 100 tables from builders",
-        "vector of 100 tables from bytes"
+        "vector of 100 tables from bytes",
+        "vector of 100000 builders of 4 uint32"
     })
     public String shape;
 

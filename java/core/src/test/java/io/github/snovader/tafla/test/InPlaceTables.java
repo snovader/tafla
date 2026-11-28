@@ -12,16 +12,26 @@ import java.util.function.*;
  * {@link TableBuilder#setTable(int, Consumer)}, and each vector of them whose items hold as many
  * fields with {@link TableBuilder#setVector(int, int, ObjIntConsumer)}, rather than from their
  * builders. It remembers whether a vector failed before its fill set any item, and injects its
- * {@link FillFaults} into the tables and vectors that it writes in place.
+ * {@link FillFaults} into the tables and vectors that it writes in place. Given an alignment, it
+ * declares it for every table that it writes in place, with
+ * {@link TableBuilder#setTable(int, int, Consumer)}.
  */
 final class InPlaceTables {
     private final FillFaults faults;
+    /** The alignment to declare for each table in place, or 0 to declare none */
+    private final int declaredAlignment;
     private boolean failedBeforeItems = false;
 
     /** Sets a table in place, with the setter of a builder or of an item */
     @FunctionalInterface
     private interface TableSetter {
         void setTable(int fields, Consumer<TableBuilder.Item> fill);
+    }
+
+    /** Sets a table in place, declaring its alignment, with the setter of a builder or of an item */
+    @FunctionalInterface
+    private interface DeclaredTableSetter {
+        void setTable(int fields, int alignment, Consumer<TableBuilder.Item> fill);
     }
 
     /** Sets a vector's items in place, with the setter of a builder or of an item */
@@ -35,7 +45,13 @@ final class InPlaceTables {
     }
 
     InPlaceTables(FillFaults faults) {
+        this(faults, 0);
+    }
+
+    /** @param declaredAlignment the alignment to declare for each table in place, or 0 for none */
+    InPlaceTables(FillFaults faults, int declaredAlignment) {
         this.faults = faults;
+        this.declaredAlignment = declaredAlignment;
     }
 
     /** {@return a builder of the table with all its fields set} */
@@ -57,7 +73,7 @@ final class InPlaceTables {
     void setField(TableBuilder builder, FieldDescription field, OffsetType offsetType) {
         switch (field) {
             case TableField nested when writesInPlace(nested, offsetType) ->
-                setTable(builder::setTable, nested.table(), offsetType);
+                setTable(builder::setTable, builder::setTable, nested.table(), offsetType);
             case VectorField vector when writesInPlace(vector, offsetType) ->
                 setVector(builder::setVector, vector.items(), offsetType);
             default -> Tables.setField(builder, field);
@@ -84,7 +100,7 @@ final class InPlaceTables {
                 StructBytes.alignment(array.fields())
             );
             case TableField nested when writesInPlace(nested, offsetType) ->
-                setTable(item::setTable, nested.table(), offsetType);
+                setTable(item::setTable, item::setTable, nested.table(), offsetType);
             case TableField nested -> setTable(item, nested);
             case VectorField vector when writesInPlace(vector, offsetType) ->
                 setVector(item::setVector, vector.items(), offsetType);
@@ -136,14 +152,25 @@ final class InPlaceTables {
         };
     }
 
-    private void setTable(TableSetter setter, TableDescription table, OffsetType offsetType) {
+    private void setTable(
+        TableSetter setter,
+        DeclaredTableSetter declaredSetter,
+        TableDescription table,
+        OffsetType offsetType
+    ) {
         var fault = faults.next();
         var fill = fill(table, offsetType);
-
-        setter.setTable(FillFaults.declared(fault, table.fields().size()), item -> {
+        var fields = FillFaults.declared(fault, table.fields().size());
+        Consumer<TableBuilder.Item> faultyFill = item -> {
             fill.accept(item);
             FillFaults.afterFill(fault, true);
-        });
+        };
+
+        if (declaredAlignment == 0) {
+            setter.setTable(fields, faultyFill);
+        } else {
+            declaredSetter.setTable(fields, declaredAlignment, faultyFill);
+        }
     }
 
     private void setVector(VectorSetter setter, List<NestedTable> items, OffsetType offsetType) {
