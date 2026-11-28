@@ -184,11 +184,14 @@ repository's first commits, for code built from its source before the release.
   - An array-like whose length isn't a non-negative integer throws its
     `RangeError` from the setter, which leaves the builder as it was.
   - A nested builder is copied into its parent when it's nested, whatever
-    its layout, rather than written into it when the parent is written, and
-    so copied again into each table that nests that one in turn. A parent
-    no longer finalizes a builder that it nests, so setting a field of one
-    afterwards throws the `RangeError` of a table that holds all its fields,
-    rather than the `TypeError` of one that's finalized.
+    its layout, rather than written into it when the parent is written,
+    unless its table is 128 bytes or longer: its table is then written once,
+    when the parent is, rather than copied into each table that nests it in
+    turn. A complete builder doesn't change, so keeping it is safe where
+    keeping a caller's value wouldn't be. A parent no longer finalizes a
+    builder that it nests, so setting a field of one afterwards throws the
+    `RangeError` of a table that holds all its fields, rather than the
+    `TypeError` of one that's finalized.
   - A table written in place that needs padding is moved by it once its
     fields are set, with the tables in it. `setTableInPlace()` takes the
     alignment as an optional third argument, and pads for it before `fill`

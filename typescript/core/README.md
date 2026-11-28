@@ -225,7 +225,8 @@ byte; its README describes them. This package writes them, and
   of each, and allocated 14 KB on V8's heap rather than 42 KB and 90 KB.
 - **Nest builders rather than bytes.** `setTable()` and `setVector()` copy
   a `TableBuilder`'s table into its parent from the builder's bytes of the
-  buffer, without bytes of its own. A table nested
+  buffer, without bytes of its own, or, if it's 128 bytes or longer, keep the
+  builder and write its table once, into the parent's bytes. A table nested
   as bytes was copied out of a builder into bytes of its own first. In
   Node 26, the vector of 100 tables that each nest another took 13 µs from
   builders and 24 µs from bytes. In Node 27, the comparison suite's document

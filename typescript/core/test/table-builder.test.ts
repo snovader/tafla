@@ -1345,6 +1345,41 @@ describe('finish()', () => {
         expect(lent).toStrictEqual(expected);
     });
 
+    // Each builder's table is 128 bytes or longer, so its parent keeps it,
+    // and finish() writes them all once, after the bytes that builders hold
+    it('should lend a table of builders nested 64 deep, each kept by its parent', () => {
+        let table = tableOf([{ type: 'uint8', value: 0 }]);
+        for (let depth = 1; depth <= 64; depth++) {
+            table = tableOf([
+                { type: 'uint8', value: depth },
+                { type: 'float64[]', value: new Array<number>(16).fill(depth) },
+                { type: 'table', from: 'builder', table }
+            ]);
+        }
+        const expected = writeTable(table);
+
+        expect(buildTable(table).finish()).toStrictEqual(expected);
+    });
+
+    it('should leave the bytes of a builder that a parent keeps when it lends its own table', () => {
+        const nestedTable = tableOf([arrayField('uint8', 200)]);
+        const nested = buildTable(nestedTable);
+        const parent = new TableBuilder(TableArena.DEFAULT, 2);
+        parent.setTable(nested);
+
+        expect(nested.finish()).toStrictEqual(writeTable(nestedTable));
+        leaveFilledBuffer();
+        parent.setString('parent');
+        expect(parent.bytes()).toStrictEqual(
+            writeTable(
+                tableOf([
+                    { type: 'table', from: 'builder', table: nestedTable },
+                    { type: 'string', value: 'parent' }
+                ])
+            )
+        );
+    });
+
     it('should reject a table with fields left to set, and lend it once they are', () => {
         const builder = new TableBuilder(TableArena.DEFAULT, 2);
         builder.setUint8(1);

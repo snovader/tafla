@@ -34,6 +34,35 @@ import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
  */
 const FIELD_ROOM = 16;
 /**
+ * The shortest table of a complete nested builder that's kept, and written
+ * once, by `bytes()` or `finish()`, rather than copied into its parent. A
+ * builder doesn't change once its fields are set, so its bytes can be read
+ * later, as a value of the caller's can't. Copied into each table that nests
+ * it in turn, builders nested in builders are copied once for each level:
+ * 256 builders, each of an array of 2 KiB and the one before it, took 79–89
+ * times as long, and 2,048 builders of a uint32 11 times. From 128 bytes,
+ * rather than 256, 32 builders of a uint32, each nested in the next, took
+ * 0.92 of the time, and from 64 the same.
+ */
+const KEPT_TABLE_BYTES = 128;
+/**
+ * The slots of a kept table in `_segments`: the position in the buffer that
+ * its bytes go before, their length, and the {@link NestedTable}
+ */
+const SEGMENT_SLOTS = 3;
+
+/**
+ * A complete builder's table, kept by its parent: the bytes that its buffer
+ * holds, and the tables that it keeps in turn. A kept builder doesn't give
+ * its bytes back when it's written itself.
+ */
+interface NestedTable {
+    readonly bytes: Uint8Array;
+    readonly base: number;
+    readonly end: number;
+    readonly segments: unknown[] | undefined;
+}
+/**
  * The fields of a table that a {@link TableBuilder} writes in place, which
  * its `setTableInPlace()` and `setVectorInPlace()` give to `fill`: the
  * builder itself, without `bytes()`, `finalize()` and `finish()`, whose
@@ -92,8 +121,11 @@ const EMPTY_VIEW = new DataView(EMPTY.buffer);
  * needed that much; a longer table is written in a buffer of its own.
  *
  * A table nested with `setTable()` or `setVector()` is copied in when it's
- * set, from its bytes or its builder's buffer, and the builder can still be
- * written, or nested again. `setTableInPlace()` and `setVectorInPlace()`
+ * set, from its bytes or its builder's buffer. A builder whose table is 128
+ * bytes or longer is kept instead, and its table written once, by `bytes()`
+ * or `finish()`, rather than copied into each table that nests it in turn: a
+ * builder doesn't change once its fields are set. Either way, it can still
+ * be written, or nested again. `setTableInPlace()` and `setVectorInPlace()`
  * write a nested table, or each item of a vector, among this builder's own
  * fields instead, without a builder of its own, and write the same bytes as
  * nested builders without copying them.
@@ -132,6 +164,15 @@ export class TableBuilder {
     private _capacity = 0;
     /** The bytes of the buffer written so far */
     private _end = 0;
+    /**
+     * The bytes of the tables kept so far, by which the table's positions
+     * after them are ahead of the buffer's
+     */
+    private _shift = 0;
+    /** The kept tables, {@link SEGMENT_SLOTS} slots each, once there are any */
+    private _segments: unknown[] | undefined = undefined;
+    /** Whether a parent keeps the builder's bytes */
+    private _kept = false;
 
     // What the builder counts of the table whose fields it's writing: its
     // own, or, while a `fill` runs, those of the table that it writes in
@@ -234,7 +275,10 @@ export class TableBuilder {
      * sets a field. So use it, or copy it, before building the next table,
      * as a loop that writes each table out as it's built does. A table
      * longer than the arena keeps is lent from a buffer of its own, which
-     * nothing else writes, with that buffer's spare room after it.
+     * nothing else writes, with that buffer's spare room after it. A table
+     * that keeps nested builders is written once, with their tables, into
+     * the arena's buffer after the bytes that its builders hold, or into new
+     * bytes when it's longer than the arena keeps.
      *
      * The builder's table is then lent, and can't be written again, nor
      * nested. After `bytes()` or `finalize()`, `finish()` returns the bytes
@@ -249,17 +293,44 @@ export class TableBuilder {
         }
 
         this.#assertComplete();
-        const length = this._end;
-        const bytes = this._bytes;
-        const base = this._base;
-        if (this._layout.sized()) {
-            setSlot(bytes, base, this._size, length);
+        const length = this._end + this._shift;
+        const segments = this._segments;
+        let table: Uint8Array;
+        if (segments !== undefined && segments.length > 0) {
+            table = this.#writeAfterTop(length, segments);
+        } else {
+            const base = this._base;
+            table = this._bytes.subarray(base, base + length);
         }
 
-        const table = bytes.subarray(base, base + length);
+        if (this._layout.sized()) {
+            setSlot(table, 0, this._size, length);
+        }
+
         this.#release();
         this._written = null;
 
+        return table;
+    }
+
+    /**
+     * Writes the table with the tables that it keeps into the arena's bytes
+     * after those that its builders hold, which the next builder takes, or
+     * into new bytes when it's longer than the arena keeps
+     */
+    #writeAfterTop(length: number, segments: unknown[]): Uint8Array {
+        const arena = this._arena;
+        let table: Uint8Array;
+        if (length <= arena.max) {
+            if (arena.top + length > arena.bytes.length) {
+                arena.replace(length);
+            }
+            table = arena.bytes.subarray(arena.top, arena.top + length);
+        } else {
+            table = new Uint8Array(length);
+        }
+
+        writeRuns(table, 0, this._bytes, this._base, this._end, segments);
         return table;
     }
 
@@ -520,7 +591,7 @@ export class TableBuilder {
         const units = string.length;
         const at = this._end;
         const start = at + this._size;
-        const before = at - this._table + this._size;
+        const before = at + this._shift - this._table + this._size;
 
         // With room for its longest UTF-8, 3 bytes for each UTF-16 code
         // unit, a string needs no count, which took 10-14 times as long as
@@ -558,7 +629,7 @@ export class TableBuilder {
         const count = strings.length;
         const size = this._size;
         const at = this._end;
-        const before = at - this._table;
+        const before = at + this._shift - this._table;
         const ends = (count + 1) * size;
 
         // With room for each string's longest UTF-8, 3 bytes for each UTF-16
@@ -642,7 +713,8 @@ export class TableBuilder {
      * A builder must have all its fields set. Its table is written as
      * `bytes()` would write it, header included, so its layout may have a
      * header or another offset type, but without bytes of its own: copied
-     * in from its buffer. It can still be written or nested elsewhere too,
+     * in from its buffer, or, if it's 128 bytes or longer, kept until this
+     * table is written. It can still be written or nested elsewhere too,
      * since a complete builder doesn't change, but not once `finish()` has
      * lent its table.
      *
@@ -668,7 +740,7 @@ export class TableBuilder {
 
         const byteLength = TableBuilder.#lengthOf(table);
         const end = this._end;
-        const pad = padding(end - this._table, alignment);
+        const pad = padding(end + this._shift - this._table, alignment);
         const index = this.#check(pad, byteLength);
 
         const at = end + pad;
@@ -699,6 +771,7 @@ export class TableBuilder {
 
         const index = this.#check(0, byteLength);
         const at = this.#reserve(size + count * size);
+        const position = at + this._shift;
 
         this.#setOffset(index, at);
         this.#setUnsigned(at, count);
@@ -706,7 +779,10 @@ export class TableBuilder {
 
         for (let i = 0; i < count; i++) {
             this.#append(vector[i]);
-            this.#setUnsigned(at + (i + 1) * size, this._end - at);
+            this.#setUnsigned(
+                at + (i + 1) * size,
+                this._end + this._shift - position
+            );
         }
 
         this._count = index + 1;
@@ -756,9 +832,13 @@ export class TableBuilder {
         const parentAlignment = this._alignment;
         const nesting = this._nesting;
         const at = this._end;
-        const start = at + padding(at - parentTable, alignment);
+        const shift = this._shift;
+        const segments = this._segments?.length ?? 0;
+        // Its start in the buffer, and in the table
+        const first = at + padding(at + shift - parentTable, alignment);
+        const start = first + shift;
 
-        this.#pad(start);
+        this.#pad(first);
         this.#startTable(fields, header);
         try {
             fill(this);
@@ -772,11 +852,11 @@ export class TableBuilder {
                 parentAlignment
             );
             this._nesting = nesting;
-            this._end = at;
+            this.#truncate(at, shift, segments);
             throw error;
         }
 
-        const length = this._end - start;
+        const length = this._end + this._shift - start;
         const needed = this._alignment;
         const tableAlignment = needed > alignment ? needed : alignment;
         this.#restore(parentFields, index, parentTable, slots, parentAlignment);
@@ -787,12 +867,12 @@ export class TableBuilder {
         const pad = padding(start - parentTable, tableAlignment);
         const total = start - parentTable + pad + length;
         if (!(total <= this._maxLength)) {
-            this._end = at;
+            this.#truncate(at, shift, segments);
             throw tooLong(index, total, this._layout.offsetType());
         }
 
         if (pad !== 0) {
-            this.#moveTable(start, pad);
+            this.#moveTable(first, segments, pad);
         }
 
         this.#setUnsigned(
@@ -829,8 +909,11 @@ export class TableBuilder {
         const header = nestedHeaderLength(fields, this._layout);
         const index = this._count;
         const at = this._end;
+        const shift = this._shift;
         const parentTable = this._table;
-        const headers = at - parentTable + size + count * size + count * header;
+        const position = at + shift;
+        const headers =
+            position - parentTable + size + count * size + count * header;
         if (!(headers <= this._maxLength)) {
             throw tooLong(index, headers, this._layout.offsetType());
         }
@@ -839,6 +922,7 @@ export class TableBuilder {
         const slots = this._slots;
         const alignment = this._alignment;
         const nesting = this._nesting;
+        const segments = this._segments?.length ?? 0;
 
         const ends = at + size;
         this.#reserve(size + count * size);
@@ -852,24 +936,27 @@ export class TableBuilder {
                 this.#assertSet();
                 this._nesting = nesting;
 
-                this.#setUnsigned(ends + item * size, this._end - at);
+                this.#setUnsigned(
+                    ends + item * size,
+                    this._end + this._shift - position
+                );
             }
         } catch (error) {
             this.#restore(parentFields, index, parentTable, slots, alignment);
             this._nesting = nesting;
-            this._end = at;
+            this.#truncate(at, shift, segments);
             throw error;
         }
 
         this.#restore(parentFields, index, parentTable, slots, alignment);
 
-        const length = this._end - parentTable;
+        const length = this._end + this._shift - parentTable;
         if (!(length <= this._maxLength)) {
-            this._end = at;
+            this.#truncate(at, shift, segments);
             throw tooLong(index, length, this._layout.offsetType());
         }
 
-        this.#setUnsigned(slots + index * size, at - parentTable);
+        this.#setUnsigned(slots + index * size, position - parentTable);
         this._count = index + 1;
     }
 
@@ -883,7 +970,7 @@ export class TableBuilder {
 
         this._fields = fields;
         this._count = 0;
-        this._table = at;
+        this._table = at + this._shift;
         this._slots = at;
         this._alignment = SIZEOF_8;
         this._end = at + header;
@@ -910,10 +997,24 @@ export class TableBuilder {
     }
 
     /**
-     * Moves the table written in place from `at` forward by `pad` bytes of
-     * padding. Its offsets count from its own start, so none changes.
+     * Removes what was written from `end` in the buffer, with `shift` bytes
+     * of kept tables before it, and the kept tables from slot `segments` on
      */
-    #moveTable(at: number, pad: number): void {
+    #truncate(end: number, shift: number, segments: number): void {
+        this._end = end;
+        this._shift = shift;
+
+        if (this._segments !== undefined) {
+            this._segments.length = segments;
+        }
+    }
+
+    /**
+     * Moves the table written in place from `at` forward by `pad` bytes of
+     * padding, with its kept tables from slot `segments` on. Its offsets
+     * count from its own start, so none changes.
+     */
+    #moveTable(at: number, segments: number, pad: number): void {
         const end = this.#reserve(pad);
         const bytes = this._bytes;
         const base = this._base;
@@ -921,6 +1022,17 @@ export class TableBuilder {
         bytes.copyWithin(base + at + pad, base + at, base + end);
         bytes.fill(0, base + at, base + at + pad);
         this._end = end + pad;
+
+        const list = this._segments;
+        if (list !== undefined) {
+            for (
+                let slot = segments;
+                slot < list.length;
+                slot += SEGMENT_SLOTS
+            ) {
+                (list[slot] as number) += pad;
+            }
+        }
     }
 
     /**
@@ -940,7 +1052,7 @@ export class TableBuilder {
     ): number {
         assertCount(count);
         const start = this._end + this._size;
-        const pad = padding(start - this._table, alignment);
+        const pad = padding(start + this._shift - this._table, alignment);
         this.#check(pad, this._size + byteLength);
 
         const elements = start + pad;
@@ -979,8 +1091,12 @@ export class TableBuilder {
     }
 
     /**
-     * Appends a table: its bytes, or a complete builder's table, copied
-     * from its buffer, with its length written into a sized header
+     * Appends a table: its bytes, or a complete builder's table, with its
+     * length written into a sized header. The builder's buffer is copied in,
+     * unless its table is {@link KEPT_TABLE_BYTES} or longer: then it's
+     * kept, so that a table nested in tables nested in others is written
+     * once, by `bytes()` or `finish()`, rather than copied into each parent
+     * in turn. A shorter table keeps none, since none is shorter.
      */
     #append(table: TableBuilder | Uint8Array): void {
         if (!(table instanceof TableBuilder)) {
@@ -996,8 +1112,22 @@ export class TableBuilder {
         }
 
         const length = table._end;
+        const tableLength = length + table._shift;
         if (table._layout.sized()) {
-            setSlot(table._bytes, table._base, table._size, length);
+            setSlot(table._bytes, table._base, table._size, tableLength);
+        }
+
+        if (tableLength >= KEPT_TABLE_BYTES) {
+            const nested: NestedTable = {
+                bytes: table._bytes,
+                base: table._base,
+                end: length,
+                segments: table._segments
+            };
+
+            table._kept = true;
+            this.#keep(nested, tableLength);
+            return;
         }
 
         const at = this.#reserve(length);
@@ -1020,6 +1150,14 @@ export class TableBuilder {
         }
         /* oxlint-enable eslint/no-underscore-dangle */
         this._end = at + length;
+    }
+
+    /** Keeps a nested table of `byteLength` bytes at the end of the buffer */
+    #keep(nested: NestedTable, byteLength: number): void {
+        this._segments ??= [];
+
+        this._segments.push(this._end, byteLength, nested);
+        this._shift += byteLength;
     }
 
     /** Writes zero padding from the end of the buffer to `at` */
@@ -1051,7 +1189,10 @@ export class TableBuilder {
 
     /** Writes the offset of field `index`, which starts at `at` in the buffer */
     #setOffset(index: number, at: number): void {
-        this.#setUnsigned(this._slots + index * this._size, at - this._table);
+        this.#setUnsigned(
+            this._slots + index * this._size,
+            at + this._shift - this._table
+        );
     }
 
     /**
@@ -1112,7 +1253,12 @@ export class TableBuilder {
                 return;
             }
 
-            arena.live--;
+            // With no builder holding bytes, the next takes them from the start
+            const live = arena.live - 1;
+            arena.live = live;
+            if (live === 0) {
+                arena.top = 0;
+            }
         }
 
         this.#take(capacity);
@@ -1181,7 +1327,7 @@ export class TableBuilder {
         const written = table._written;
         // A lent table, null, failed #assertComplete()
         if (written == null) {
-            return table._end;
+            return table._end + table._shift;
         }
         /* oxlint-enable eslint/no-underscore-dangle */
 
@@ -1266,16 +1412,17 @@ export class TableBuilder {
         const index = this.#checkRoom();
         this.#checkLength(
             index,
-            this._end - this._table + padding + byteLength
+            this._end + this._shift - this._table + padding + byteLength
         );
 
         return index;
     }
 
     /**
-     * Writes the table into bytes of its exact length, a copy of the
-     * builder's, with the length in a sized header, and gives the builder's
-     * bytes back.
+     * Writes the table into bytes of its exact length: the builder's bytes,
+     * with the tables that it keeps between them, and the length in a sized
+     * header. It then gives the builder's bytes back, unless a parent keeps
+     * them.
      *
      * A table is copied out of a buffer of the builder's own, longer than
      * its arena keeps, too, rather than cut from it by `transfer()`.
@@ -1291,9 +1438,18 @@ export class TableBuilder {
     #write(): Uint8Array {
         this.#assertComplete();
 
-        const length = this._end;
+        const length = this._end + this._shift;
+        const segments = this._segments;
+        const bytes = this._bytes;
         const base = this._base;
-        const table = this._bytes.slice(base, base + length);
+        let table: Uint8Array;
+        if (segments !== undefined && segments.length > 0) {
+            table = new Uint8Array(length);
+            writeRuns(table, 0, bytes, base, this._end, segments);
+        } else {
+            table = bytes.slice(base, base + length);
+        }
+
         if (this._layout.sized()) {
             setSlot(table, 0, this._size, length);
         }
@@ -1306,12 +1462,13 @@ export class TableBuilder {
 
     /**
      * Gives the builder's bytes back to its arena, which the next builder
-     * takes, or lets the buffer of its own go
+     * takes, unless a parent keeps them, or lets the buffer of its own go,
+     * and lets the tables that it keeps go
      */
     #release(): void {
         const arena = this._arena;
         const base = this._base;
-        if (this._bytes === arena.bytes) {
+        if (this._bytes === arena.bytes && !this._kept) {
             const live = arena.live - 1;
             arena.live = live;
             if (live === 0) {
@@ -1323,7 +1480,48 @@ export class TableBuilder {
 
         this._bytes = EMPTY;
         this._view = EMPTY_VIEW;
+        this._segments = undefined;
     }
+}
+
+/**
+ * Writes a buffer's first `end` bytes, with the tables kept between them,
+ * from `start` in the table, and the bytes and kept tables of each kept
+ * table in turn
+ */
+function writeRuns(
+    table: Uint8Array,
+    start: number,
+    bytes: Uint8Array,
+    base: number,
+    end: number,
+    segments: unknown[] | undefined
+): void {
+    let from = 0;
+    let position = start;
+    if (segments !== undefined) {
+        for (let slot = 0; slot < segments.length; slot += SEGMENT_SLOTS) {
+            const at = segments[slot] as number;
+            const byteLength = segments[slot + 1] as number;
+            const nested = segments[slot + 2] as NestedTable;
+
+            copyBytes(bytes, base + from, base + at, table, position);
+            position += at - from;
+            from = at;
+
+            writeRuns(
+                table,
+                position,
+                nested.bytes,
+                nested.base,
+                nested.end,
+                nested.segments
+            );
+            position += byteLength;
+        }
+    }
+
+    copyBytes(bytes, base + from, base + end, table, position);
 }
 
 /**
