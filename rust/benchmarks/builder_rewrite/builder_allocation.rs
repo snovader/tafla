@@ -1,5 +1,6 @@
 //! Prints the allocations, and the bytes that they ask for, of each builder
-//! that `builder_comparison` times, per call of each row, counted by a global
+//! that `builder_comparison` times, per call of each row, with the length of
+//! the table that the row writes, counted by a global
 //! allocator that wraps the system's, as the `allocation` binary counts the
 //! codecs', and the most bytes that it held at once in a call, beyond what
 //! it held before, which for the reused builder is its buffer. A
@@ -91,7 +92,8 @@ fn peak<T>(call: impl FnOnce() -> T) -> usize {
 /// The counts of each builder, per row
 struct Counts {
     inputs: &'static Inputs,
-    rows: Vec<(&'static str, Vec<String>)>,
+    /// Each row's name, the length of its table, and each builder's counts
+    rows: Vec<(&'static str, usize, Vec<String>)>,
     peaks: Vec<String>,
 }
 
@@ -125,6 +127,9 @@ impl Rows for Counter<'_> {
         I: 'static,
         F: Fn(&I, &mut Out) -> Result<(), Error> + Copy + 'static,
     {
+        let mut out = Out::checking();
+        let length = write(input, &mut out).map_or(0, |()| out.take_kept().len());
+
         let mut out = Out::timing();
         let (bytes, allocations) = counts(|| write(input, &mut out));
         let held = peak(|| write(input, &mut out));
@@ -135,9 +140,9 @@ impl Rows for Counter<'_> {
 
         let rows = &mut self.counts.rows;
         if self.row == rows.len() {
-            rows.push((name, Vec::new()));
+            rows.push((name, length, Vec::new()));
         }
-        rows[self.row].1.push(line);
+        rows[self.row].2.push(line);
         self.row += 1;
     }
 }
@@ -170,8 +175,8 @@ fn main() {
     print_sizes();
 
     println!("\nBytes allocated and allocations per call of each builder, and the most bytes held at once");
-    for (name, lines) in &counts.rows {
-        println!("\n{name}: serialize");
+    for (name, length, lines) in &counts.rows {
+        println!("\n{name}: serialize, a table of {length} B");
         for line in lines {
             println!("{line}");
         }

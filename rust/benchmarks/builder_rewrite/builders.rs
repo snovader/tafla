@@ -20,7 +20,9 @@
 //! from a builder per table, rather than in place, tables of 32 medium and
 //! 32 short values, the shapes of #217's second review, the strings
 //! comparison's tables of 16 strings, the documents with their columns
-//! padded, and the document of 100,000 rows into a buffer with room for it. `uneven()` and `too_long()` are the vectors
+//! padded, the document of 100,000 rows into a buffer with room for it,
+//! and builders nested in builders: chains, trees, and a vector of 5,000,
+//! in Go's #381's shapes. `uneven()` and `too_long()` are the vectors
 //! whose peak memory `builder_allocation` counts.
 
 use std::hint::black_box;
@@ -30,7 +32,7 @@ use tafla::{Alignment, BuildError, OffsetType, TableLayout};
 
 use crate::codec::Error;
 use crate::string_workloads::{COUNT, StringWorkload, Strings, string_workloads};
-use crate::workloads::{self, Document, Item, LIST_ITEMS, List, RECORD, Record};
+use crate::workloads::{self, Document, Item, LIST_ITEMS, List, RECORD, Record, thousands};
 
 const DOCUMENT_VERSION: u32 = 1;
 const DOCUMENT_LAYOUT: TableLayout<true> =
@@ -202,6 +204,60 @@ pub fn scalars(builders: usize, fields: usize, owned: bool) -> Scalars {
         name: format!("vector of {builders} builders of {fields} uint32, {how}"),
         builders,
         fields,
+    }
+}
+
+/// A chain of builders, each of a string, and the builder before it nested
+/// with `set_table()`: `depth` builders of a string and the one before,
+/// around a builder of the string alone, as Go's #381 chains them
+pub struct Chain {
+    pub name: String,
+    pub depth: usize,
+    pub value: String,
+}
+
+pub fn chain(depth: usize) -> Chain {
+    Chain {
+        name: format!("chain of {} builders, 100 B string each", thousands(depth)),
+        depth,
+        value: "c".repeat(100),
+    }
+}
+
+/// A tree of builders, as Go's #381 builds it: `depth` levels of builders
+/// of a `uint32` and a vector of `fanout` builders, around leaves of a
+/// `uint32`, a `float64` and a string of 20 bytes
+pub struct Tree {
+    pub name: String,
+    pub depth: usize,
+    pub fanout: usize,
+    pub value: String,
+}
+
+pub fn tree(depth: usize, fanout: usize) -> Tree {
+    Tree {
+        name: format!("tree of builders, depth {depth}, fanout {fanout}"),
+        depth,
+        fanout,
+        value: "d".repeat(20),
+    }
+}
+
+/// A vector of `count` builders, each of a `uint32` and a string
+pub struct StringBuilders {
+    pub name: String,
+    pub count: usize,
+    pub value: String,
+}
+
+pub fn string_builders(count: usize, length: usize) -> StringBuilders {
+    StringBuilders {
+        name: format!(
+            "vector of {} builders, {length} B string each",
+            thousands(count)
+        ),
+        count,
+        value: "e".repeat(length),
     }
 }
 
@@ -526,6 +582,81 @@ macro_rules! borrowing_serializers {
             }
 
             #[inline(never)]
+            pub fn chain(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                let value = input.value.as_str();
+                let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+                inner.set_str(value)?;
+                for _ in 1..input.depth {
+                    let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    outer.set_str(value)?;
+                    outer.set_table(inner)?;
+                    inner = outer;
+                }
+
+                root!(fresh, out, builder, sink, 2, TableLayout::DEFAULT);
+                builder.set_str(value)?;
+                builder.set_table(inner)?;
+                finish!(copy, builder, sink);
+
+                Ok(())
+            }
+
+            #[allow(clippy::cast_possible_truncation)]
+            #[inline(never)]
+            pub fn tree(input: &Tree, out: &mut Out) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.fanout);
+                for _ in 0..input.fanout {
+                    items.push(node(input, input.depth - 1)?);
+                }
+
+                root!(fresh, out, builder, sink, 2, TableLayout::DEFAULT);
+                builder.set_u32(input.depth as u32)?;
+                builder.set_vector(items)?;
+                finish!(copy, builder, sink);
+
+                Ok(())
+            }
+
+            /// A node of the tree `depth` levels above its leaves
+            #[allow(clippy::cast_possible_truncation)]
+            fn node(input: &Tree, depth: usize) -> Result<TableBuilder<'_>, BuildError> {
+                if depth == 0 {
+                    let mut leaf = TableBuilder::new(3, TableLayout::DEFAULT)?;
+                    leaf.set_u32(1)?;
+                    leaf.set_f64(2.0)?;
+                    leaf.set_str(input.value.as_str())?;
+                    return Ok(leaf);
+                }
+
+                let mut items = Vec::with_capacity(input.fanout);
+                for _ in 0..input.fanout {
+                    items.push(node(input, depth - 1)?);
+                }
+                let mut builder = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                builder.set_u32(depth as u32)?;
+                builder.set_vector(items)?;
+
+                Ok(builder)
+            }
+
+            #[inline(never)]
+            pub fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.count);
+                for _ in 0..input.count {
+                    let mut item = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    item.set_u32(1)?;
+                    item.set_str(input.value.as_str())?;
+                    items.push(item);
+                }
+
+                root!(fresh, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items)?;
+                finish!(copy, builder, sink);
+
+                Ok(())
+            }
+
+            #[inline(never)]
             pub fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
                 let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
                 builder.set_vector_with(UNEVEN_ITEMS, 12, |index, item| {
@@ -764,6 +895,81 @@ macro_rules! copying_serializers {
             }
 
             #[inline(never)]
+            pub fn chain(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                let value = input.value.as_str();
+                let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+                inner.set_str(value)?;
+                for _ in 1..input.depth {
+                    let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    outer.set_str(value)?;
+                    outer.set_table(inner)?;
+                    inner = outer;
+                }
+
+                root!($start, out, builder, sink, 2, TableLayout::DEFAULT);
+                builder.set_str(value)?;
+                builder.set_table(inner)?;
+                finish!($finish, builder, sink);
+
+                Ok(())
+            }
+
+            #[allow(clippy::cast_possible_truncation)]
+            #[inline(never)]
+            pub fn tree(input: &Tree, out: &mut Out) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.fanout);
+                for _ in 0..input.fanout {
+                    items.push(node(input, input.depth - 1)?);
+                }
+
+                root!($start, out, builder, sink, 2, TableLayout::DEFAULT);
+                builder.set_u32(input.depth as u32)?;
+                builder.set_vector(items)?;
+                finish!($finish, builder, sink);
+
+                Ok(())
+            }
+
+            /// A node of the tree `depth` levels above its leaves
+            #[allow(clippy::cast_possible_truncation)]
+            fn node(input: &Tree, depth: usize) -> Result<TableBuilder, BuildError> {
+                if depth == 0 {
+                    let mut leaf = TableBuilder::new(3, TableLayout::DEFAULT)?;
+                    leaf.set_u32(1)?;
+                    leaf.set_f64(2.0)?;
+                    leaf.set_str(input.value.as_str())?;
+                    return Ok(leaf);
+                }
+
+                let mut items = Vec::with_capacity(input.fanout);
+                for _ in 0..input.fanout {
+                    items.push(node(input, depth - 1)?);
+                }
+                let mut builder = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                builder.set_u32(depth as u32)?;
+                builder.set_vector(items)?;
+
+                Ok(builder)
+            }
+
+            #[inline(never)]
+            pub fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.count);
+                for _ in 0..input.count {
+                    let mut item = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    item.set_u32(1)?;
+                    item.set_str(input.value.as_str())?;
+                    items.push(item);
+                }
+
+                root!($start, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items)?;
+                finish!($finish, builder, sink);
+
+                Ok(())
+            }
+
+            #[inline(never)]
             pub fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
                 let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
                 builder.set_vector_with(UNEVEN_ITEMS, 12, |index, item| {
@@ -831,6 +1037,9 @@ pub trait Builder: 'static {
     fn columns(input: &Columns, out: &mut Out) -> Result<(), Error>;
     fn by_reference(input: &Scalars, out: &mut Out) -> Result<(), Error>;
     fn owned(input: &Scalars, out: &mut Out) -> Result<(), Error>;
+    fn chain(input: &Chain, out: &mut Out) -> Result<(), Error>;
+    fn tree(input: &Tree, out: &mut Out) -> Result<(), Error>;
+    fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error>;
     fn uneven(name: &str) -> Result<Vec<u8>, BuildError>;
     fn too_long(name: &str) -> Result<Vec<u8>, BuildError>;
 }
@@ -903,6 +1112,21 @@ macro_rules! builder {
             #[inline]
             fn owned(input: &Scalars, out: &mut Out) -> Result<(), Error> {
                 $module::owned(input, out)
+            }
+
+            #[inline]
+            fn chain(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                $module::chain(input, out)
+            }
+
+            #[inline]
+            fn tree(input: &Tree, out: &mut Out) -> Result<(), Error> {
+                $module::tree(input, out)
+            }
+
+            #[inline]
+            fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+                $module::string_builders(input, out)
             }
 
             #[inline]
@@ -1005,6 +1229,21 @@ impl<T: Builder> Builder for Again<T> {
     }
 
     #[inline]
+    fn chain(input: &Chain, out: &mut Out) -> Result<(), Error> {
+        T::chain(input, out)
+    }
+
+    #[inline]
+    fn tree(input: &Tree, out: &mut Out) -> Result<(), Error> {
+        T::tree(input, out)
+    }
+
+    #[inline]
+    fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+        T::string_builders(input, out)
+    }
+
+    #[inline]
     fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
         T::uneven(name)
     }
@@ -1061,6 +1300,9 @@ pub struct Inputs {
     pub columns: Vec<Columns>,
     pub by_reference: Vec<Scalars>,
     pub owned: Vec<Scalars>,
+    pub chains: Vec<Chain>,
+    pub trees: Vec<Tree>,
+    pub string_builders: StringBuilders,
 }
 
 impl Inputs {
@@ -1106,6 +1348,9 @@ impl Inputs {
             columns: [5, 8, 16, 33].map(columns).into(),
             by_reference: [1, 4, 32].map(|fields| scalars(100_000, fields, false)).into(),
             owned: vec![scalars(100_000, 4, true)],
+            chains: [10, 200, 2_000].map(chain).into(),
+            trees: vec![tree(4, 10), tree(12, 2)],
+            string_builders: string_builders(5_000, 300),
         }
     }
 }
@@ -1165,4 +1410,12 @@ pub fn for_each_row<T: Builder>(inputs: &'static Inputs, rows: &mut impl Rows) {
     for input in &inputs.owned {
         rows.row(&input.name, input, T::owned);
     }
+    for input in &inputs.chains {
+        rows.row(&input.name, input, T::chain);
+    }
+    for input in &inputs.trees {
+        rows.row(&input.name, input, T::tree);
+    }
+    let input = &inputs.string_builders;
+    rows.row(&input.name, input, T::string_builders);
 }

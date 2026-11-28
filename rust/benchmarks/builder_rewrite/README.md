@@ -46,16 +46,24 @@ default.
   1 to 1,000 deep, each padded for an array of float64 in the innermost,
   tables of more values than #217's builder keeps within itself, of values
   just shorter than its segments, and of 100-byte values, and 100,000
-  builders nested by reference or owned. Each builder makes the tafla
+  builders nested by reference or owned. Last are builders nested in
+  builders, in the shapes of Go's #381: chains of 10, 200 and 2,000
+  builders, each of a string of 100 bytes and the builder before it, nested
+  with `set_table()`; trees of builders of depth 4 and fanout 10, and of
+  depth 12 and fanout 2, each node a `uint32` and a vector of its children,
+  around leaves of a `uint32`, a `float64` and a string of 20 bytes; and a
+  vector of 5,000 builders, each of a `uint32` and a string of 300 bytes.
+  Each builder makes the tafla
   codec's calls in a function of its own, in a loop of its own, after a
   check that it writes main's builder's bytes twice with the same output,
   and the codec's; rounds rotate the builders' order and reverse it every
   other round, after warm-up rounds, and it reports the fastest round and
   the median. Options: `--rounds` (30), `--warm-up` (5) and `--sample-ms`
   (10).
-- `builder_allocation` prints the builders' sizes, the bytes and
-  allocations of each row, and the most bytes held at once while it's
-  written, and while an uneven vector in place is written, whose first item
+- `builder_allocation` prints the builders' sizes, the length of each
+  row's table, the bytes and allocations of each row, and the most bytes
+  held at once while it's written, and while an uneven vector in place is
+  written, whose first item
   is long and the others empty, and a vector in place that makes a table
   of `uint16` offsets too long.
 - `differential.rs`, in the runtime's tests, builds every conformance case
