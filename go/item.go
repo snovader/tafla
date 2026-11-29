@@ -39,6 +39,9 @@ func (i Item) SetInt64(value int64) error { return i.builder.SetInt64(value) }
 // SetUint64 sets a uint64 field, as [TableBuilder.SetUint64] does.
 func (i Item) SetUint64(value uint64) error { return i.builder.SetUint64(value) }
 
+// SetFloat16 sets a float16 field, as [TableBuilder.SetFloat16] does.
+func (i Item) SetFloat16(value float32) error { return i.builder.SetFloat16(value) }
+
 // SetFloat32 sets a float32 field, as [TableBuilder.SetFloat32] does.
 func (i Item) SetFloat32(value float32) error { return i.builder.SetFloat32(value) }
 
@@ -76,6 +79,10 @@ func (i Item) SetInt64Array(values []int64) error { return i.builder.SetInt64Arr
 // SetUint64Array sets an array field of uint64s, as
 // [TableBuilder.SetUint64Array] does.
 func (i Item) SetUint64Array(values []uint64) error { return i.builder.SetUint64Array(values) }
+
+// SetFloat16Array sets an array field of float16s, as
+// [TableBuilder.SetFloat16Array] does.
+func (i Item) SetFloat16Array(values []Float16) error { return i.builder.SetFloat16Array(values) }
 
 // SetFloat32Array sets an array field of float32s, as
 // [TableBuilder.SetFloat32Array] does.

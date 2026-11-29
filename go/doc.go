@@ -39,6 +39,12 @@
 //     [TableBuilder.SetBoolArray] writes from bools and
 //     [TableReader.GetBoolArray] reads into new bools, true where a byte
 //     isn't 0. [TableReader.GetUint8Array] reads its bytes in place.
+//   - A float16 is an IEEE 754 binary16, which Go has no type of:
+//     [TableBuilder.SetFloat16] takes a float32 and rounds it to the nearest
+//     float16, as [Float16FromFloat32] does, and [TableReader.GetFloat16]
+//     widens it to a float32, which holds it exactly. An array of float16s
+//     is aligned to 2, and is read and written as [Float16]s, their bits,
+//     which [TableReader.GetFloat16Array] reads in place, as other arrays.
 //   - A vector starts with its item count, then the end of each item, counted
 //     from the vector's start, and then the items, so [Vector.Get] finds any
 //     item from two ends without reading the others.

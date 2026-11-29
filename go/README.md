@@ -84,6 +84,13 @@ and then the fields in the order they were set:
 - An array of bools is a `uint8` array of 1 and 0, which `SetBoolArray()`
   writes from bools and `GetBoolArray()` reads into new bools, true where a
   byte isn't 0. `GetUint8Array()` reads its bytes in place.
+- A `float16` is an IEEE 754 binary16, which Go has no type of:
+  `SetFloat16()` takes a `float32` and rounds it to the nearest float16, and
+  `GetFloat16()` widens it to a `float32`, which holds it exactly. An array
+  of float16s is aligned to 2, and is read and written as `tafla.Float16`s,
+  their bits, which `GetFloat16Array()` reads in place, as other arrays, and
+  `SetFloat16Array()` writes unconverted. `Float16FromFloat32()` and
+  `Float16.Float32()` convert them.
 - A vector starts with its item count, then the end of each item, counted
   from the vector's start, and then the items, so `Vector.Get()` finds any
   item from two ends without reading the others. An item without a header and
@@ -248,15 +255,16 @@ runtimes share:
 ## Conversions
 
 Each setter takes its field's own Go type, such as `uint8` for a `uint8` and
-`float32` for a `float32`, so the caller converts a value to it, as Go
-converts:
+`float32` for a `float32`, or a `float32` for a `float16`, which Go has no
+type of, so the caller converts a value to it, as Go converts:
 
-| Value                                  | Written as                                                                                                  |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| An integer outside its field's range   | A conversion keeps the low bits: `uint8(300)` of a variable is 44, and a constant out of range won't compile |
-| A fraction or NaN for an integer field | A conversion truncates toward zero, and is implementation-defined for NaN and values out of range            |
-| A `float64` too large for a `float32`  | `float32()` makes it infinity of its sign, and rounds other values to the nearest `float32`                  |
-| Invalid UTF-8 in a string              | Written as its bytes, which readers reject: Go's strings can hold any bytes                                  |
+| Value                                     | Written as                                                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| An integer outside its field's range      | A conversion keeps the low bits: `uint8(300)` of a variable is 44, and a constant out of range won't compile |
+| A fraction or NaN for an integer field    | A conversion truncates toward zero, and is implementation-defined for NaN and values out of range            |
+| A `float64` too large for a `float32`     | `float32()` makes it infinity of its sign, and rounds other values to the nearest `float32`                  |
+| A `float32` that a `float16` doesn't hold | Rounded to the nearest float16, ties to even, as `SPEC.md` describes, and a NaN to the quiet NaN of its sign |
+| Invalid UTF-8 in a string                 | Written as its bytes, which readers reject: Go's strings can hold any bytes                                  |
 
 ## Development
 

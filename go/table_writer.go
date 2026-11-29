@@ -227,6 +227,9 @@ func (s *TableSizer) AddInt64() { s.add(8) }
 // AddUint64 adds a uint64 field.
 func (s *TableSizer) AddUint64() { s.add(8) }
 
+// AddFloat16 adds a float16 field.
+func (s *TableSizer) AddFloat16() { s.add(2) }
+
 // AddFloat32 adds a float32 field.
 func (s *TableSizer) AddFloat32() { s.add(4) }
 
@@ -256,6 +259,9 @@ func (s *TableSizer) AddInt64Array(count int) { s.addArray(elements(count)*8, Al
 
 // AddUint64Array adds an array field of count uint64s.
 func (s *TableSizer) AddUint64Array(count int) { s.addArray(elements(count)*8, Align8) }
+
+// AddFloat16Array adds an array field of count float16s.
+func (s *TableSizer) AddFloat16Array(count int) { s.addArray(elements(count)*2, Align2) }
 
 // AddFloat32Array adds an array field of count float32s.
 func (s *TableSizer) AddFloat32Array(count int) { s.addArray(elements(count)*4, Align4) }
@@ -625,6 +631,12 @@ func (w *TableWriter) SetUint64(index int, value uint64) {
 	w.position += 8
 }
 
+// SetFloat16 writes float16 field index, of value rounded to the nearest
+// float16, as [Float16FromFloat32] rounds it.
+func (w *TableWriter) SetFloat16(index int, value float32) {
+	w.SetUint16(index, uint16(Float16FromFloat32(value)))
+}
+
 // SetFloat32 writes float32 field index.
 func (w *TableWriter) SetFloat32(index int, value float32) {
 	w.SetUint32(index, math.Float32bits(value))
@@ -673,6 +685,12 @@ func (w *TableWriter) SetInt64Array(index int, values []int64) {
 // SetUint64Array writes array field index of uint64s.
 func (w *TableWriter) SetUint64Array(index int, values []uint64) {
 	putElements(w.reserveArray(index, len(values), Align8), values)
+}
+
+// SetFloat16Array writes array field index of float16s, as their bits,
+// unconverted.
+func (w *TableWriter) SetFloat16Array(index int, values []Float16) {
+	putElements(w.reserveArray(index, len(values), Align2), values)
 }
 
 // SetFloat32Array writes array field index of float32s.

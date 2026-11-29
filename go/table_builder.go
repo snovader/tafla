@@ -167,6 +167,13 @@ func (b *TableBuilder) SetInt64(value int64) error { return b.setScalar(uint64(v
 // SetUint64 sets a uint64 field. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetUint64(value uint64) error { return b.setScalar(value, 8) }
 
+// SetFloat16 sets a float16 field, of value rounded to the nearest float16,
+// as [Float16FromFloat32] rounds it. It fails as [TableBuilder.SetInt8]
+// does.
+func (b *TableBuilder) SetFloat16(value float32) error {
+	return b.setScalar(uint64(Float16FromFloat32(value)), 2)
+}
+
 // SetFloat32 sets a float32 field. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetFloat32(value float32) error {
 	return b.setScalar(uint64(math.Float32bits(value)), 4)
@@ -208,6 +215,11 @@ func (b *TableBuilder) SetInt64Array(values []int64) error { return setArray(b, 
 // SetUint64Array sets an array field of uint64s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetUint64Array(values []uint64) error { return setArray(b, values) }
+
+// SetFloat16Array sets an array field of float16s, written as their bits,
+// unconverted, which the builder keeps until the table is written. It fails
+// as [TableBuilder.SetInt8] does.
+func (b *TableBuilder) SetFloat16Array(values []Float16) error { return setArray(b, values) }
 
 // SetFloat32Array sets an array field of float32s, which the builder keeps
 // until the table is written. It fails as [TableBuilder.SetInt8] does.

@@ -166,7 +166,7 @@ func fixedSize(field Field, width int) (int, bool) {
 			return 0, false
 		}
 		return len(table.Fields)*width + fixedLength(table.Fields, width), true
-	case Int8, Uint8, Int16, Uint16, Int32, Uint32, Int64, Uint64, Float32, Float64:
+	case Int8, Uint8, Int16, Uint16, Int32, Uint32, Int64, Uint64, Float16, Float32, Float64:
 		return ScalarTypeOf(value).Size(), true
 	default:
 		return 0, false

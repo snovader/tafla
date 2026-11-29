@@ -13,6 +13,7 @@ import (
 	"math"
 	"testing"
 
+	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"pgregory.net/rapid"
 )
@@ -312,7 +313,7 @@ func valueOf(field tables.Field) (value, bool) {
 
 	switch field := field.(type) {
 	case tables.Int8, tables.Uint8, tables.Int16, tables.Uint16, tables.Int32, tables.Uint32,
-		tables.Int64, tables.Uint64, tables.Float32, tables.Float64:
+		tables.Int64, tables.Uint64, tables.Float16, tables.Float32, tables.Float64:
 		return scalar(tables.AppendScalar(nil, field))
 	case tables.Bool:
 		if field {
@@ -329,6 +330,10 @@ func valueOf(field tables.Field) (value, bool) {
 		})
 	case tables.Uint16Array:
 		return arrayValue(field, 2, binary.LittleEndian.AppendUint16)
+	case tables.Float16Array:
+		return arrayValue(field, 2, func(b []byte, v tafla.Float16) []byte {
+			return binary.LittleEndian.AppendUint16(b, uint16(v))
+		})
 	case tables.Int32Array:
 		return arrayValue(field, 4, func(b []byte, v int32) []byte {
 			return binary.LittleEndian.AppendUint32(b, uint32(v))
