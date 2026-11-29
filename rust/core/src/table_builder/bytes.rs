@@ -89,6 +89,13 @@ impl Bytes {
         }
     }
 
+    /// Makes room for exactly `additional` more bytes, for what's known to
+    /// be all that's left to write
+    #[inline]
+    pub fn reserve_exact(&mut self, additional: usize) {
+        self.vec.reserve_exact(additional);
+    }
+
     /// Makes room for `additional` more bytes if the allocator can, which
     /// is room that the bytes may need, rather than room they do
     pub fn try_reserve(&mut self, additional: usize) {

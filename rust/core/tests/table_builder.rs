@@ -911,8 +911,8 @@ fn nested_between_scalars(
     parent.to_bytes()
 }
 
-/// A builder nested in its parent, borrowed or owned, is copied in as its
-/// bytes are, with a sized header's length
+/// A builder nested in its parent, borrowed and copied or owned and kept,
+/// is written as its bytes are, with a sized header's length
 #[test]
 fn test_a_nested_builder_is_copied_with_its_length() {
     let layout = TableLayout::DEFAULT.sized();
@@ -1029,6 +1029,208 @@ fn nested_tables(depth: usize, strings: usize, in_place: bool) -> Result<Vec<u8>
         root.set_table(builder(depth - 1, strings)?)?;
     }
     root.to_bytes()
+}
+
+/// A chain of `depth` builders of a table of a 100-byte string and the
+/// builder before it, from a builder of the string alone, each moved into
+/// the next, or borrowed by it and copied
+fn chain_of_builders(depth: usize, moved: bool) -> Result<TableBuilder, BuildError> {
+    let value = "c".repeat(100);
+    let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    inner.set_str(value.as_str())?;
+    for _ in 0..depth {
+        let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+        outer.set_str(value.as_str())?;
+        if moved {
+            outer.set_table(inner)?;
+        } else {
+            outer.set_table(&inner)?;
+        }
+        inner = outer;
+    }
+
+    Ok(inner)
+}
+
+/// A long chain of builders, each moved into the next and kept by it, is
+/// written as the chain copied level by level is, whether it's finished,
+/// taken as its buffer or copied, and reads back at every level
+#[test]
+fn test_a_chain_of_builders_each_moved_into_the_next_writes_each_level() {
+    // Copying the chain level by level copies 55 MB, which Miri takes
+    // too long for
+    const DEPTH: usize = if cfg!(miri) { 30 } else { 1_000 };
+    let copied = chain_of_builders(DEPTH, false).unwrap().to_bytes().unwrap();
+
+    let mut moved = chain_of_builders(DEPTH, true).unwrap();
+    assert_eq!(moved.to_bytes().as_ref(), Ok(&copied));
+    assert_eq!(moved.finish(), Ok(copied.as_slice()));
+    assert_eq!(moved.finish(), Ok(copied.as_slice()));
+    assert_eq!(
+        chain_of_builders(DEPTH, true).unwrap().into_bytes(),
+        Ok(copied.clone())
+    );
+
+    let reader = TableReader::new(&copied, TableLayout::DEFAULT);
+    let mut table = 0;
+    for _ in 0..DEPTH {
+        let string = reader.field_offset(table, 0).unwrap();
+        assert_eq!(reader.get_str(string), Ok("c".repeat(100).as_str()));
+        table = reader.field_offset(table, 1).unwrap();
+    }
+    assert_eq!(
+        reader.get_str(reader.field_offset(table, 0).unwrap()),
+        Ok("c".repeat(100).as_str())
+    );
+
+    // A reset drops the kept builders, and the buffer writes the chain again
+    moved.reset(2, TableLayout::DEFAULT).unwrap();
+    moved.set_str("c".repeat(100)).unwrap();
+    moved
+        .set_table(chain_of_builders(DEPTH - 1, true).unwrap())
+        .unwrap();
+    assert_eq!(moved.finish(), Ok(copied.as_slice()));
+}
+
+/// The builder of a sized layout that `long_builder()` returns: a uint8, a
+/// float64 array that needs it padded and a string, 368 bytes, which its
+/// parent keeps when it's moved in
+fn long_builder(value: u8) -> Result<TableBuilder, BuildError> {
+    let mut builder = TableBuilder::new(3, TableLayout::DEFAULT.sized())?;
+    builder.set_u8(value)?;
+    builder.set_f64_array(long_column())?;
+    builder.set_str("x".repeat(20))?;
+    Ok(builder)
+}
+
+/// A builder that keeps builders moved into it is copied whole, kept tables
+/// and all, when it's borrowed, and its table is the bytes that it writes
+#[test]
+fn test_a_borrowed_builder_is_copied_with_the_tables_that_it_keeps() {
+    let keeping = || -> Result<TableBuilder, BuildError> {
+        let mut keeping = TableBuilder::new(4, TableLayout::DEFAULT.sized())?;
+        keeping.set_table(long_builder(1)?)?;
+        keeping.set_u8(2)?;
+        keeping.set_vector([long_builder(3)?, long_builder(4)?])?;
+        keeping.set_table(long_builder(5)?)?;
+        Ok(keeping)
+    };
+
+    let borrowed = keeping().unwrap();
+    let bytes = borrowed.to_bytes().unwrap();
+    let expected = nested_between_scalars(|parent| {
+        parent.set_table_aligned(bytes.as_slice(), Alignment::Eight)
+    });
+    assert!(expected.is_ok());
+    assert_eq!(
+        nested_between_scalars(|parent| parent.set_table(&borrowed)),
+        expected
+    );
+    assert_eq!(
+        nested_between_scalars(|parent| parent.set_table(keeping()?)),
+        expected
+    );
+
+    let reader = TableReader::new(&bytes, TableLayout::DEFAULT.sized());
+    let length = u32::try_from(bytes.len()).unwrap();
+    assert_eq!(bytes[..4], length.to_le_bytes());
+    let last = reader.root_offset(3).unwrap();
+    let table = long_builder(5).unwrap().to_bytes().unwrap();
+    assert_eq!(bytes[last..], table);
+}
+
+/// A builder kept in a table nested in place moves with that table when
+/// it's moved forward by its padding
+#[test]
+fn test_a_kept_builder_moves_with_the_table_in_place_that_holds_it() {
+    let build = |kept: bool| -> Result<Vec<u8>, BuildError> {
+        let mut builder = TableBuilder::new(3, TableLayout::DEFAULT)?;
+        builder.set_table(long_builder(2)?)?;
+        // The table in place starts after the uint8, unaligned
+        builder.set_u8(1)?;
+        builder.set_table_with(3, |table| {
+            table.set_u8(3)?;
+            if kept {
+                table.set_table(long_builder(4)?)?;
+            } else {
+                table.set_table_aligned(long_builder(4)?.to_bytes()?, Alignment::Eight)?;
+            }
+            table.set_f64_array(long_column())
+        })?;
+        builder.to_bytes()
+    };
+
+    let bytes = build(false).unwrap();
+    assert_eq!(build(true).as_ref(), Ok(&bytes));
+}
+
+/// A fill that fails, or panics, after a builder was moved in and kept
+/// leaves the builder as it was, without the kept builder
+#[test]
+fn test_a_fill_that_fails_drops_the_builders_kept_in_it() {
+    let complete = |builder: &mut TableBuilder| -> Result<Vec<u8>, BuildError> {
+        builder.set_table(long_builder(3)?)?;
+        builder.to_bytes()
+    };
+    let mut expected = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    expected.set_table(long_builder(1).unwrap()).unwrap();
+    let expected = complete(&mut expected).unwrap();
+
+    let mut builder = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    builder.set_table(long_builder(1).unwrap()).unwrap();
+    let failed = builder.set_table_with(2, |table| {
+        table.set_table(long_builder(2)?)?;
+        table.set_table(long_builder(2)?)?;
+        table.set_u8(2)
+    });
+    assert_eq!(failed, Err(BuildError::TooManyFields { fields: 2 }));
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        builder.set_vector_with(2, 1, |index, item| {
+            item.set_table(long_builder(2)?)?;
+            assert!(index < 1, "The caller's panic, which the test expects");
+            Ok::<_, BuildError>(())
+        })
+    }));
+    assert!(panicked.is_err());
+
+    assert_eq!(complete(&mut builder), Ok(expected));
+}
+
+/// A vector in place whose items keep builders fails, once the items make
+/// the table too long, as the same items given as bytes do, and leaves the
+/// builder as it was
+#[test]
+fn test_a_vector_in_place_of_kept_builders_too_long_fails_as_of_bytes() {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    let item = || -> Result<TableBuilder, BuildError> {
+        let mut item = TableBuilder::new(1, layout)?;
+        item.set_str("y".repeat(300))?;
+        Ok(item)
+    };
+    let vector = |kept: bool| -> Result<TableBuilder, BuildError> {
+        let mut builder = TableBuilder::new(2, layout)?;
+        builder.set_u8(1)?;
+        let error = builder.set_vector_with(300, 1, |_, table| {
+            if kept {
+                table.set_table(item()?)
+            } else {
+                table.set_table_aligned(item()?.to_bytes()?, Alignment::One)
+            }
+        });
+        assert!(
+            matches!(error, Err(BuildError::TooLong { .. })),
+            "{error:?}"
+        );
+        assert_eq!(
+            builder.set_vector_with(300, 1, |_, table| table.set_table(item()?)),
+            error
+        );
+        builder.set_u8(2)?;
+        Ok(builder)
+    };
+
+    let expected = vector(false).unwrap().to_bytes().unwrap();
+    assert_eq!(vector(true).unwrap().to_bytes(), Ok(expected));
 }
 
 /// Tables nested in place one in another, each moved by its padding once

@@ -15,6 +15,17 @@ use crate::{Alignment, BuildError, Element, OffsetType, TableLayout};
 /// its first, each as long as the first
 const MOST_ROOM_FOR_ITEMS: usize = 64 * 1024;
 
+/// The length from which an owned builder nested in another is kept, rather
+/// than copied into its parent's buffer when it's set. A shorter table costs
+/// less to copy than to keep.
+#[cfg(not(tafla_keep_stress))]
+const KEEP_FROM: usize = 256;
+
+/// Every owned builder is kept, so that the tests write tables of every
+/// size from kept builders, with `--cfg tafla_keep_stress`
+#[cfg(tafla_keep_stress)]
+const KEEP_FROM: usize = 0;
+
 /// Builds a table, which a `TableReader` reads back.
 ///
 /// A table is a header with one offset per field, after the table's total
@@ -53,7 +64,12 @@ const MOST_ROOM_FOR_ITEMS: usize = 64 * 1024;
 /// place, among this builder's own fields, with
 /// [`TableBuilder::set_table_with()`] and
 /// [`TableBuilder::set_vector_with()`], without a builder of its own. A
-/// table from another builder, or from bytes, is copied in.
+/// table from bytes, or from a builder that's borrowed, is copied in. A
+/// builder moved in, of a table of 256 bytes or more, is kept as it is, and
+/// its table written once, into the outermost builder's buffer, when that
+/// builder's table is finished. So a chain of builders, each moved into the
+/// next, writes each table once, where copying each into the next would
+/// copy it again at every level.
 ///
 /// A setter returns a [`BuildError`], and leaves the builder as it was, when
 /// the table already holds all its fields or the field would make it too
@@ -64,7 +80,14 @@ const MOST_ROOM_FOR_ITEMS: usize = 64 * 1024;
 /// aborts as a `Vec` does, which a 32-bit target's tables of 2 to 4 GiB do.
 #[derive(Debug)]
 pub struct TableBuilder {
+    /// The table's bytes but for the tables that it keeps
     bytes: Bytes,
+    /// The builders moved in that the builder keeps, rather than copying
+    /// their tables into its bytes, in the order of their places
+    kept: Vec<Kept>,
+    /// The length of the kept builders' tables, which the table holds but
+    /// the bytes don't
+    kept_length: usize,
     /// The table whose fields are being set: the root, a table nested in
     /// place or a vector's item
     current: Counters,
@@ -72,12 +95,22 @@ pub struct TableBuilder {
     offset_type: OffsetType,
 }
 
+/// A builder that another keeps, and the place of its table
+#[derive(Debug)]
+struct Kept {
+    /// Where the table goes in the keeping builder's bytes: before the byte
+    /// there, which is written after it
+    at: usize,
+    builder: TableBuilder,
+}
+
 /// What a builder counts of the table whose fields it's setting
 #[derive(Clone, Copy, Debug)]
 struct Counters {
-    /// Where the table starts in the builder's bytes
+    /// Where the table starts in the root's table, which holds the kept
+    /// tables before it
     table: usize,
-    /// Where its first offset lies in the builder's bytes
+    /// Where its first offset lies in the builder's bytes, which don't
     slots: usize,
     /// The number of fields that the table holds, which a header of `uint32`
     /// offsets limits to fewer than 2^30
@@ -96,6 +129,7 @@ struct Counters {
 struct Saved {
     counters: Counters,
     bytes: usize,
+    kept: usize,
 }
 
 macro_rules! scalar_setters {
@@ -197,6 +231,8 @@ impl TableBuilder {
 
         let mut builder = Self {
             bytes: Bytes::new(buffer),
+            kept: Vec::new(),
+            kept_length: 0,
             current: Counters {
                 table: 0,
                 slots: 0,
@@ -266,6 +302,8 @@ impl TableBuilder {
         let sized = layout.is_sized();
 
         self.bytes.start_table(header as usize, fields);
+        self.kept.clear();
+        self.kept_length = 0;
         if sized {
             self.bytes.push_zeros(offset_type.size());
         }
@@ -289,9 +327,11 @@ impl TableBuilder {
 
     /// The table's bytes, which the builder lends until it's changed, with
     /// its length in a sized header. A table nested in place, with
-    /// [`TableBuilder::set_table_with()`], is already among them. They're
-    /// the start of the builder's buffer, which [`TableBuilder::reset()`]
-    /// reuses and [`TableBuilder::into_bytes()`] returns.
+    /// [`TableBuilder::set_table_with()`], is already among them, and the
+    /// tables of the builders that it kept are written into them, once,
+    /// with those that they kept. They're the start of the builder's
+    /// buffer, which [`TableBuilder::reset()`] reuses and
+    /// [`TableBuilder::into_bytes()`] returns.
     ///
     /// # Errors
     ///
@@ -301,6 +341,7 @@ impl TableBuilder {
     pub fn finish(&mut self) -> Result<&[u8], BuildError> {
         self.check_complete()?;
 
+        self.write_kept();
         self.write_length();
 
         Ok(self.bytes.as_slice())
@@ -318,6 +359,7 @@ impl TableBuilder {
     pub fn into_bytes(mut self) -> Result<Vec<u8>, BuildError> {
         self.check_complete()?;
 
+        self.write_kept();
         self.write_length();
 
         Ok(self.bytes.into_vec())
@@ -333,10 +375,10 @@ impl TableBuilder {
     pub fn to_bytes(&self) -> Result<Vec<u8>, BuildError> {
         self.check_complete()?;
 
-        let mut table = self.bytes.as_slice().to_vec();
-        self.write_length_into(&mut table);
+        let mut table = Bytes::new(Vec::with_capacity(self.position()));
+        self.append_table(&mut table);
 
-        Ok(table)
+        Ok(table.into_vec())
     }
 
     scalar_setters!(
@@ -511,10 +553,14 @@ impl TableBuilder {
     /// the table should have no header and the parent's offset type: that's
     /// [`TableLayout::DEFAULT`] in a parent of `uint32` offsets.
     ///
-    /// A builder, borrowed or owned, must have all its fields set. Its bytes
-    /// are copied into this table, in its own layout, with its length in a
-    /// sized header. [`TableBuilder::set_table_with()`] writes a table in
-    /// place, rather than copying it.
+    /// A builder, borrowed or owned, must have all its fields set. Its table
+    /// is nested in its own layout, with its length in a sized header. A
+    /// borrowed builder's is copied into this table. An owned builder's,
+    /// of 256 bytes or more, is kept, as it can't change, and written into
+    /// the table that holds this one when that's finished, with the tables
+    /// that it kept in turn, so that each is written once however deep it's
+    /// nested; a shorter one is copied. [`TableBuilder::set_table_with()`]
+    /// writes a table in place, rather than copying or keeping it.
     ///
     /// The nested table's arrays are aligned from its own start, so it's
     /// padded to start at a multiple of an alignment, which they need to be
@@ -529,7 +575,7 @@ impl TableBuilder {
     /// an error of any setter.
     #[inline]
     pub fn set_table<'n>(&mut self, table: impl Into<NestedTable<'n>>) -> Result<(), BuildError> {
-        self.add_table(&table.into())
+        self.add_table(table.into())
     }
 
     /// Embeds a table like [`TableBuilder::set_table()`], padded to start at
@@ -545,14 +591,14 @@ impl TableBuilder {
         table: impl Into<NestedTable<'n>>,
         alignment: Alignment,
     ) -> Result<(), BuildError> {
-        self.add_table(&table.into().aligned(alignment))
+        self.add_table(table.into().aligned(alignment))
     }
 
     /// Writes a vector of tables, from their builders or their bytes, after
     /// the end of each, which lets readers find any item without reading the
-    /// others. Builders must have all their fields set, and are copied as
-    /// `set_table()` copies them. Items aren't padded, so their arrays are
-    /// read in place only when they happen to be aligned.
+    /// others. Builders must have all their fields set, and are copied or
+    /// kept as `set_table()` copies or keeps them. Items aren't padded, so
+    /// their arrays are read in place only when they happen to be aligned.
     ///
     /// # Errors
     ///
@@ -575,15 +621,23 @@ impl TableBuilder {
         });
         self.check_field(byte_length)?;
 
-        // The length fits in the offsets, and so in a `usize`
-        self.bytes.reserve(byte_length as usize);
+        // Room for what's copied rather than kept, which is at most the
+        // length, which fits in the offsets, and so in a `usize`
+        let copied = items
+            .iter()
+            .fold((items.len() + 1) * width, |length, item| {
+                length + item.copied_length()
+            });
+        self.bytes.reserve(copied);
+        let kept = items.iter().filter(|item| item.is_kept()).count();
+        self.kept.reserve_exact(kept);
         let vector = self.position();
         self.write_offset(vector);
         let ends = self.bytes.len() + width;
         self.push_slot(items.len());
         self.bytes.push_zeros(items.len() * width);
 
-        for (index, item) in items.iter().enumerate() {
+        for (index, item) in items.into_iter().enumerate() {
             self.append(item);
             self.write_item_end(ends, index, vector);
         }
@@ -708,7 +762,9 @@ impl TableBuilder {
         let padding = table.alignment.padding(start) - declared;
         builder.check_field(padding as u64)?;
         if padding != 0 {
-            builder.move_by(padding, table.table);
+            // Its bytes start where its offsets do, as it has no header
+            // slots
+            builder.move_by(padding, table.slots);
         }
 
         builder.write_offset(table.table + padding);
@@ -787,7 +843,7 @@ impl TableBuilder {
         let mut dropped = 0;
         let max_length = u64::from(builder.offset_type.max_value());
         for index in 0..count {
-            let item = builder.bytes.len();
+            let item = (builder.bytes.len(), builder.kept.len(), builder.position());
             // The header holds an offset of at least a byte per field
             builder.start_in_place(fields as u32, header);
             fill(
@@ -803,12 +859,12 @@ impl TableBuilder {
             // with it, are kept only as lengths. After the first item, there's
             // room for the others, up to 64 KiB, each as long.
             if builder.table_length() as u64 + dropped > max_length {
-                dropped += (builder.bytes.len() - item) as u64;
-                builder.bytes.truncate(item);
+                dropped += (builder.position() - item.2) as u64;
+                builder.truncate(item.0, item.1);
             } else {
                 builder.write_item_end(ends, index, vector);
                 if index == 0 {
-                    builder.reserve_items_like(builder.bytes.len() - item, count - 1);
+                    builder.reserve_items_like(builder.bytes.len() - item.0, count - 1);
                 }
             }
         }
@@ -863,7 +919,7 @@ impl TableBuilder {
         Ok(())
     }
 
-    fn add_table(&mut self, table: &NestedTable<'_>) -> Result<(), BuildError> {
+    fn add_table(&mut self, table: NestedTable<'_>) -> Result<(), BuildError> {
         table.check_complete()?;
         let alignment = table.alignment();
         let padding = alignment.padding(self.table_length());
@@ -877,21 +933,104 @@ impl TableBuilder {
         Ok(())
     }
 
-    /// Appends a nested table's bytes, after its offset or before its end,
-    /// with its length in a sized header
-    fn append(&mut self, table: &NestedTable<'_>) {
-        match &table.0 {
-            Nested::Builder(builder, _) => self.append_builder(builder),
-            Nested::OwnedBuilder(builder) => self.append_builder(builder),
-            Nested::Bytes(bytes, _) => self.bytes.push(bytes),
+    /// Appends a nested table, after its offset or before its end: copies
+    /// it, with its length in a sized header, or keeps an owned builder's
+    fn append(&mut self, table: NestedTable<'_>) {
+        match table.0 {
+            Nested::Builder(builder, _) => builder.append_table(&mut self.bytes),
+            Nested::OwnedBuilder(builder) if builder.position() >= KEEP_FROM => {
+                self.kept_length += builder.position();
+                // A builder that keeps one table, as each of a chain does,
+                // holds room for that one alone, rather than `Vec`'s four
+                if self.kept.capacity() == 0 {
+                    self.kept.reserve_exact(1);
+                }
+                self.kept.push(Kept {
+                    at: self.bytes.len(),
+                    builder,
+                });
+            }
+            Nested::OwnedBuilder(builder) => builder.append_table(&mut self.bytes),
+            Nested::Bytes(bytes, _) => self.bytes.push(&bytes),
         }
     }
 
-    /// Appends another builder's bytes, with its length in a sized header
-    fn append_builder(&mut self, builder: &Self) {
-        let start = self.bytes.len();
-        self.bytes.push(builder.bytes.as_slice());
-        builder.write_length_into(&mut self.bytes.as_mut_slice()[start..]);
+    /// Appends the builder's table to `bytes`, with its length in a sized
+    /// header, and the tables that it keeps in their places
+    #[inline]
+    fn append_table(&self, bytes: &mut Bytes) {
+        if self.kept.is_empty() {
+            let start = bytes.len();
+            bytes.push(self.bytes.as_slice());
+            self.write_length_into(&mut bytes.as_mut_slice()[start..]);
+        } else {
+            self.append_with_kept(bytes);
+        }
+    }
+
+    /// Appends the builder's table, with those that it keeps, and that they
+    /// keep, each in its place, from a stack of the builders whose tables
+    /// are being appended rather than by recursion, so that a chain of
+    /// builders, each kept by the next, doesn't overflow the call stack
+    #[inline(never)]
+    fn append_with_kept(&self, bytes: &mut Bytes) {
+        bytes.reserve(self.position());
+
+        let mut stack = vec![Appending {
+            builder: self,
+            start: bytes.len(),
+            kept: 0,
+            appended: 0,
+        }];
+        while let Some(appending) = stack.last_mut() {
+            let builder = appending.builder;
+            let own = builder.bytes.as_slice();
+            if let Some(kept) = builder.kept.get(appending.kept) {
+                bytes.push(&own[appending.appended..kept.at]);
+                appending.kept += 1;
+                appending.appended = kept.at;
+                stack.push(Appending {
+                    builder: &kept.builder,
+                    start: bytes.len(),
+                    kept: 0,
+                    appended: 0,
+                });
+            } else {
+                bytes.push(&own[appending.appended..]);
+                let start = appending.start;
+                stack.pop();
+                builder.write_length_into(&mut bytes.as_mut_slice()[start..]);
+            }
+        }
+    }
+
+    /// Writes the tables of the builders that the builder keeps into its
+    /// bytes, in their places, so that its bytes hold the whole table. Its
+    /// own bytes after the first kept table are copied aside and back once,
+    /// and the kept tables' once each. The kept builders are dropped.
+    #[inline]
+    fn write_kept(&mut self) {
+        if !self.kept.is_empty() {
+            self.write_kept_tables();
+        }
+    }
+
+    #[inline(never)]
+    fn write_kept_tables(&mut self) {
+        let kept = mem::take(&mut self.kept);
+        let first = kept[0].at;
+        let after = self.bytes.as_slice()[first..].to_vec();
+        self.bytes.truncate(first);
+        self.bytes.reserve_exact(self.kept_length + after.len());
+        self.kept_length = 0;
+
+        let mut appended = first;
+        for Kept { at, builder } in kept {
+            self.bytes.push(&after[appended - first..at - first]);
+            builder.append_table(&mut self.bytes);
+            appended = at;
+        }
+        self.bytes.push(&after[appended - first..]);
     }
 
     /// Appends a count or length slot
@@ -906,18 +1045,20 @@ impl TableBuilder {
     #[inline(always)]
     fn start_in_place(&mut self, fields: u32, header: u32) {
         let table = self.position();
+        let slots = self.bytes.len();
         self.bytes.push_zeros(header as usize);
 
         self.current = Counters {
             table,
-            slots: table,
+            slots,
             fields,
             set: 0,
             alignment: Alignment::One,
         };
     }
 
-    /// Moves the table written in place from `start` forward by `padding`,
+    /// Moves the table written in place from `start` in the builder's bytes
+    /// forward by `padding`, with the places of the tables that it keeps,
     /// and zeros the padding before it. A table of the benchmarks never
     /// needs it, so it's out of line. A table nested in place in another,
     /// each padded, is moved again with the table that holds it.
@@ -930,6 +1071,15 @@ impl TableBuilder {
         let bytes = self.bytes.as_mut_slice();
         bytes.copy_within(start..end, start + padding);
         bytes[start..start + padding].fill(0);
+
+        // A table kept at `start` goes before the table moved, which starts
+        // with its offsets
+        for kept in self.kept.iter_mut().rev() {
+            if kept.at <= start {
+                break;
+            }
+            kept.at += padding;
+        }
     }
 
     /// Makes room, after a vector's first item wrote `first` bytes, for its
@@ -1019,10 +1169,11 @@ impl TableBuilder {
         self.offset_type.size()
     }
 
-    /// The root's length so far, which is where the next byte goes
+    /// The root's length so far, with the tables that it keeps, which is
+    /// where the next byte goes in the table
     #[inline(always)]
     const fn position(&self) -> usize {
-        self.bytes.len()
+        self.bytes.len() + self.kept_length
     }
 
     /// The length so far of the table whose fields are being set
@@ -1051,9 +1202,30 @@ impl TableBuilder {
     /// Returns to where the builder was before a table or vector nested in
     /// place
     fn restore(&mut self, saved: Saved) {
-        self.bytes.truncate(saved.bytes);
+        self.truncate(saved.bytes, saved.kept);
         self.current = saved.counters;
     }
+
+    /// Removes the bytes past the first `bytes`, and drops the builders
+    /// kept past the first `kept`
+    #[inline]
+    fn truncate(&mut self, bytes: usize, kept: usize) {
+        self.bytes.truncate(bytes);
+        for dropped in self.kept.drain(kept..) {
+            self.kept_length -= dropped.builder.position();
+        }
+    }
+}
+
+/// A builder whose table is being appended, with those that it keeps
+struct Appending<'b> {
+    builder: &'b TableBuilder,
+    /// Where its table starts in the bytes appended to
+    start: usize,
+    /// The next of the tables that it keeps
+    kept: usize,
+    /// How many of its own bytes are appended
+    appended: usize,
 }
 
 /// A table or vector being written in place. Until it's committed, dropping
@@ -1069,6 +1241,7 @@ impl<'g> Checkpoint<'g> {
         let saved = Saved {
             counters: builder.current,
             bytes: builder.bytes.len(),
+            kept: builder.kept.len(),
         };
 
         Self { builder, saved }
@@ -1212,8 +1385,10 @@ impl InPlaceTable<'_> {
 }
 
 /// A table to nest with [`TableBuilder::set_table()`] or in
-/// [`TableBuilder::set_vector()`]: a builder, borrowed or owned, or bytes,
-/// which are copied into the parent.
+/// [`TableBuilder::set_vector()`]: a builder, borrowed or owned, or bytes.
+///
+/// The parent copies it, but for an owned builder's table of 256 bytes or
+/// more, which the parent keeps.
 #[derive(Debug)]
 pub struct NestedTable<'a>(Nested<'a>);
 
@@ -1237,6 +1412,22 @@ impl NestedTable<'_> {
             Nested::OwnedBuilder(builder) => builder.position(),
             Nested::Bytes(bytes, _) => bytes.len(),
         }
+    }
+
+    /// The bytes that nesting the table copies into its parent's: none for
+    /// an owned builder that's kept
+    fn copied_length(&self) -> usize {
+        if self.is_kept() {
+            0
+        } else {
+            self.byte_length()
+        }
+    }
+
+    /// Whether the parent keeps the table, rather than copying it: an owned
+    /// builder's table of `KEEP_FROM` bytes or more
+    const fn is_kept(&self) -> bool {
+        matches!(&self.0, Nested::OwnedBuilder(builder) if builder.position() >= KEEP_FROM)
     }
 
     /// The alignment that the table is padded to as a field: by default,

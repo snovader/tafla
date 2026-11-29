@@ -164,8 +164,17 @@ repository's conformance suite, which covers the whole format.
   # Ok::<(), BuildError>(())
   ```
 - **Nest builders or bytes.** `set_table()` and `set_vector()` take a
-  `TableBuilder`, owned or borrowed, or a table's bytes, and copy it into
-  their parent, whatever its layout, with its length in a sized header.
+  `TableBuilder`, owned or borrowed, or a table's bytes, whatever its
+  layout, with its length in a sized header. Bytes and a borrowed builder
+  are copied into the parent. An owned builder, moved in, of a table of
+  256 bytes or more, is kept as it is, since it can't change, and its
+  table written once, with those that it kept in turn, into the outermost
+  builder's buffer when that builder's table is finished, by `finish()`,
+  `into_bytes()` or `to_bytes()`; a shorter one is copied. So builders
+  nested many levels deep, as a chain of builders each moved into the
+  next, are written once each, where a borrowed builder copied into its
+  parent is copied again at every level above it. Move builders in, or
+  write the tables in place, to nest deeply.
 - **Write nested tables in place.** `set_table_with()` and
   `set_vector_with()` write a nested table, or each item of a vector of
   them, straight among the builder's own fields, rather than from a builder

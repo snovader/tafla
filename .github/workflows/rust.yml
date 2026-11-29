@@ -204,6 +204,15 @@ jobs:
       - name: Run tests
         run: cargo +${{ matrix.toolchain }} test
 
+      # The builder keeps an owned builder nested in it, rather than copying
+      # its table, from 256 bytes, which few of the tests' tables hold, and
+      # built so, every owned builder
+      - name: Run the runtime's tests with every nested builder kept
+        if: matrix.toolchain == 'stable'
+        env:
+          RUSTFLAGS: -D warnings --cfg tafla_keep_stress
+        run: cargo test -p tafla
+
   miri:
     name: Test (${{ matrix.name }}, Miri)
     needs: changes

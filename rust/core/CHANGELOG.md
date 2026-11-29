@@ -147,8 +147,8 @@ first commits, for code built from its source before the release.
   bytes and errors are unchanged, and a setter that fails still leaves the
   builder as it was. The buffer starts with room for 64 bytes a field
   beyond the header, up to 64 KiB more and at least 256 bytes, and grows
-  fourfold below 64 KiB and twofold above. A builder is 64 bytes rather
-  than 48. On an Apple M2 Pro, against the builder that recorded its fields
+  fourfold below 64 KiB and twofold above. A builder is 96 bytes rather
+  than 48, with the builders that it keeps, as the next entry says. On an Apple M2 Pro, against the builder that recorded its fields
   with their recording inlined, with each table taken with `into_bytes()`,
   the benchmarks' record took 36 ns rather than 68 ns, in one allocation
   rather than two; the vector of 100 nested tables, written in place,
@@ -168,6 +168,23 @@ first commits, for code built from its source before the release.
   again with each padded table in place that holds it: tables nested in
   place 10, 100 and 1,000 deep, each padded, took 2.1, 11 and 30 times as
   long, and a document of 100,000 rows whose columns are padded 2.6 times.
+- An owned `TableBuilder` nested with `set_table()` or `set_vector()`, of a
+  table of 256 bytes or more, is kept by its parent rather than copied into
+  the parent's buffer, and its table written once, with those that it kept
+  in turn, into the outermost builder's buffer when that builder's table
+  is finished, by `finish()`, `into_bytes()` or `to_bytes()`. A chain of
+  builders, each moved into the next, is so written in linear time rather
+  than quadratic: 2,000 builders of a 100-byte string took 148 µs rather
+  than 5.15 ms, and 1.12 times as long as with the builder that recorded
+  its fields, and allocated 1.1 MB rather than 225 MB for a table of
+  224 KB, holding 1.0 MB at once rather than 0.45 MB. A borrowed builder,
+  and bytes, are still copied, so a chain of borrowed builders still takes
+  quadratic time; move builders in, or nest tables in place, to nest
+  deeply. A shorter table is copied too, which costs less than keeping it.
+  A builder is 96 bytes rather than 64, which made vectors of 100,000
+  builders of one to four `uint32` 1.25 times as long to write, trees of
+  builders 1.08 to 1.13 times, and vectors of builders of 300 bytes 1.06
+  to 1.11 times. The bytes and errors are unchanged.
 
 ### Fixed
 

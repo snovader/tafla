@@ -44,6 +44,15 @@ comparison and 9 for the strings comparison, as `benchmarks/README.md`
 describes, and the suite of lists of strings alone with
 `cargo bench -p tafla-benchmarks --bench lists`.
 
+`TableBuilder` keeps an owned builder nested in another, rather than
+copying its table, from 256 bytes, which few of the tests' tables hold.
+Built with `--cfg tafla_keep_stress`, it keeps every owned builder so, and
+CI runs the runtime's tests that way too:
+
+```sh
+RUSTFLAGS="--cfg tafla_keep_stress" cargo test -p tafla
+```
+
 Miri runs the runtime's tests to check its `unsafe` code for undefined
 behavior, on the host and on a big-endian target, which reads every array
 through its byte-swapping path. Each takes several minutes:
