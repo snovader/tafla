@@ -14,7 +14,9 @@ struct BenchmarkResult {
 func report(_ results: [BenchmarkResult], reference: String) {
     let columns = columns(of: results)
 
-    print("Fastest call in µs, and its ratio to \(reference)'s:\n")
+    // The builders', rather than the builders's
+    let possessive = reference.hasSuffix("s") ? "\(reference)'" : "\(reference)'s"
+    print("Fastest call in µs, and its ratio to \(possessive):\n")
     table(results, columns) { measurement, first in
         let ratio = measurement.name == first.name ? "" : " (\(significant(measurement.fastest / first.fastest))×)"
         return micros(measurement.fastest) + ratio

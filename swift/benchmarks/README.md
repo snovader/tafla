@@ -4,8 +4,10 @@
 library of `..`, with other Swift libraries that encode small tables and
 numeric columns. It runs the workloads of the TypeScript comparison in
 `typescript/benchmarks/`, with the same values, so that the languages'
-numbers compare, and `swift run -c release Lists` how tafla-gen's code
+numbers compare, `swift run -c release Lists` how tafla-gen's code
 writes and reads lists of strings, as [Lists of strings](#lists-of-strings)
+describes, and `swift run -c release Builders` how `TableBuilder` writes
+builders nested in builders, as [Nested builders](#nested-builders)
 describes. It's a package of its own, which depends on the runtime's
 package at `..`, so that the runtime's package depends on none of the
 libraries. Run the commands below from this directory.
@@ -247,7 +249,7 @@ would change:
 
 ```sh
 swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sources/Codecs \
-    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Encoding \
+    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Builders Sources/Encoding \
     Sources/GeneratedTafla Sources/GeneratedLists
 ```
 
@@ -583,3 +585,57 @@ Fastest call in µs, and its ratio to the vector of strings':
   is one of three that alternated with three of that build: the vector of
   tables now reads every string in 0.52–0.62 of the time, and finds the last
   in 0.56–0.62, and every other row, and the A/A pair's, stayed within 3.2%.
+
+## Nested builders
+
+`swift run -c release Builders` times how `TableBuilder` writes tables
+nested in tables, many and deep, in two ways: from a builder of each table,
+nested in its parent with `setTable(_:alignment:)` or `setVector(_:)`, and in
+place, with `setTable(fields:_:)` and `setVector(count:fields:_:)`, which
+write the same bytes. Every language's builders suite writes the same
+shapes, with the same values, which `Sources/Codecs/BuilderShapes.swift`
+writes here:
+
+- **chain of 10, 200 and 2,000 tables**: a table of a string of 100 `c`s
+  and the table before it, as deep as the chain, around a table of the
+  string alone.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
+  10)**: a node of its level, a uint32, and a vector of `fanout` nodes of the
+  level below, around leaves of a uint32 1, a float64 2 and a string of 20
+  `d`s: 4,096 and 10,000 leaves.
+- **vector of 100,000 tables of a uint32**, each the item's index, and
+  **vector of 5,000 tables of a string**, each a uint32 1 and a string of
+  300 `e`s.
+- **padded nesting of depth 1, 10, 100 and 1,000**: a table of a uint8 1 and
+  the next, `depth + 1` deep, nested in the root, around a table of a float64
+  array of four 1.5s and 500 uint8 arrays of 200 7s. The float64 array makes
+  every table around it need 8-byte alignment, so each is padded.
+
+A builder is a value, and `setTable(_:alignment:)` and `setVector(_:)`
+take its `NestedTable` by value, so Swift has no rows of builders nested by
+reference, as Rust and C++ have. Each row's ratio is to the builders'.
+Before timing, both ways must write the same bytes, which must read back as
+the shape: each table of a chain and its string, each node of a tree and the
+values of its leaves, each item of a vector, and each table of a padded
+nesting and the innermost one's arrays, with the float64 array aligned in
+place. `swift test -c release` checks the same, and each shape's length. The
+variants are timed as [Method](#method) describes, interleaved, and the
+suite prints the tables' lengths after its report.
+
+The chain of 2,000 tables, the vector of 100,000 tables and the padded
+nesting of depth 1,000 run only with `--long`, as in the other languages'
+suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick` work as
+they do for the comparison.
+
+```sh
+uptime
+swift run -c release Builders
+swift run -c release Builders --long
+swift run -c release Builders --long --run 'padded'
+```
+
+A table nested in place is set within a call of its fill closure, inside its
+parent's, so the chain of 2,000 tables and the padded nesting of depth 1,000
+need more stack than the 512 KiB of a secondary thread, such as those that
+run tests; the tests check them on a thread of 8 MiB, as the main thread
+has.
