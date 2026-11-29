@@ -19,9 +19,12 @@ import (
 //
 // Setting a field copies its value into the builder's buffer, after the
 // fields set before it, and writes its offset, so the builder keeps nothing
-// of its caller's: a slice can change, and a nested builder be reset, once
-// the setter returns. The buffer then holds the table, which
-// [TableBuilder.Bytes] returns without copying it.
+// of its caller's: a slice can change once the setter returns. The buffer
+// then holds the table, which [TableBuilder.Bytes] returns without copying
+// it. A nested builder's table is copied in too, or kept, when it's long and
+// no one but the builder can write its bytes, and written once by the
+// outermost builder's Bytes, as [TableBuilder.SetTable] describes: either
+// way, a nested builder can be reset once it's set.
 //
 // [TableBuilder.Reset] starts the next table after the bytes of a slice of
 // its caller's, into its capacity when it has room, as append does. So a
@@ -55,12 +58,54 @@ type TableBuilder struct {
 	// after the bytes before the table
 	limit  uint32
 	layout TableLayout
+	// Whose the buffer's bytes are, which decides whether a parent keeps the
+	// table or copies it
+	owner owner
+	// The tables of nested builders that the table keeps rather than copies,
+	// in order, and their bytes, which the buffer leaves out until Bytes
+	// writes them
+	kept    []keptTable
+	skipped int
+}
+
+// owner is whose a builder's buffer is
+type owner uint8
+
+const (
+	// The caller's: the bytes that Reset was given, or that Bytes returned,
+	// which the caller can write into, so a parent copies the table
+	callers owner = iota
+	// The builder's own: new bytes that it hasn't returned, which no one else
+	// writes, so a parent keeps the table rather than copying it
+	builders
+	// A parent's, which keeps the table, so no one writes them again: the
+	// builder's Bytes returns a copy, and its Reset starts new bytes
+	parents
+)
+
+// keptTable is a nested builder's table that a parent keeps, until the
+// parent's table is written, which writes it once in its place
+type keptTable struct {
+	// Where the table goes in the parent's buffer
+	at int
+	// The builder's buffer from the table's start, which leaves out the
+	// tables that it keeps in turn, and where the table starts in its buffer,
+	// which their at counts from too
+	bytes []byte
+	kept  []keptTable
+	from  int
+	// The table's length, with its kept tables
+	length int
+	// The size of the length that a sized table starts with, or 0
+	sized uint8
 }
 
 // counters are those of the table whose fields are being set, which a table
 // nested in place sets aside
 type counters struct {
-	// Where the table starts in the buffer, and where its first offset is
+	// Where the table starts in the buffer, less the bytes of the tables
+	// that it keeps, which the buffer leaves out, so that its length is the
+	// buffer's less start, and where its first offset is
 	start, slots int
 	// The number of the table's fields, and of those set
 	fields, set uint32
@@ -70,10 +115,12 @@ type counters struct {
 }
 
 // checkpoint is what a table nested in place that fails cuts the builder
-// back to: its counters, and the buffer's length
+// back to: its counters, the buffer's length, and its kept tables
 type checkpoint struct {
 	counters
 	written int
+	kept    int
+	skipped int
 }
 
 // NewTableBuilder starts a table of fields fields in layout, which its
@@ -132,8 +179,16 @@ func (b *TableBuilder) reset(dst []byte, fields int, layout TableLayout) (*Table
 // bytes its layout checked, with the header written but for its length,
 // which Bytes writes, and its offsets, which each setter writes
 func (b *TableBuilder) begin(dst []byte, fields int, header uint32, layout TableLayout) {
+	// A parent that keeps the table keeps its kept tables too
+	if b.owner == parents {
+		b.kept = nil
+	} else if len(b.kept) != 0 {
+		b.dropKept(0)
+	}
+	b.skipped = 0
+
 	at := len(dst)
-	b.buffer = dst
+	b.buffer, b.owner = dst, callers
 	if int(header) > cap(dst)-at {
 		b.grow(firstRoom(header, fields))
 	}
@@ -171,15 +226,61 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 		return nil, err
 	}
 
+	if len(b.kept) != 0 || b.owner == parents {
+		b.writeKept()
+	}
 	if b.layout.sized {
 		putSlot(b.buffer, b.start, b.layout.offsetType.Size(), uint32(len(b.buffer)-b.start))
 	}
+	b.owner = callers
 	// A table of no bytes, after none, is empty rather than nil, as tables are
 	if b.buffer == nil {
 		return []byte{}, nil
 	}
 
 	return b.buffer, nil
+}
+
+// writeKept writes the tables that the builder keeps into its buffer, each
+// in its place, or into new bytes if a parent keeps the buffer, which then
+// holds the table whole
+func (b *TableBuilder) writeKept() {
+	from := b.start + b.skipped
+	end := len(b.buffer) + b.skipped
+
+	if b.owner == parents {
+		buffer := make([]byte, end)
+		copy(buffer, b.buffer[:from])
+		table := b.keptTable()
+		table.write(buffer[from:])
+		b.buffer, b.kept = buffer, nil
+	} else {
+		if b.skipped > cap(b.buffer)-len(b.buffer) {
+			b.grow(b.skipped)
+		}
+		// From the last kept table back, the bytes after each move forward to
+		// their place, and the table is written before them, into bytes that
+		// those before it don't hold
+		buffer, to, written := b.buffer[:end], end, len(b.buffer)
+		for index := len(b.kept) - 1; index >= 0; index-- {
+			kept := &b.kept[index]
+			to -= written - kept.at
+			copy(buffer[to:], buffer[kept.at:written])
+			to -= kept.length
+			kept.write(buffer[to : to+kept.length])
+			written = kept.at
+		}
+		b.buffer = buffer
+		b.dropKept(0)
+	}
+	b.start, b.skipped = from, 0
+}
+
+// dropKept drops the kept tables from index on, which the builder no longer
+// writes
+func (b *TableBuilder) dropKept(index int) {
+	clear(b.kept[index:])
+	b.kept = b.kept[:index]
 }
 
 // SetInt8 sets an int8 field. It fails with TooManyFields if the table
@@ -474,8 +575,9 @@ func (b *TableBuilder) setField(alignment Alignment) {
 }
 
 // NestedTable is a table to nest with [TableBuilder.SetTable] or in
-// [TableBuilder.SetVector]: a *[TableBuilder], or [TableBytes]. Either is
-// copied in when it's set.
+// [TableBuilder.SetVector]: a *[TableBuilder], or [TableBytes]. Bytes are
+// copied in when they're set, and a builder's table is copied or kept, as
+// SetTable describes.
 type NestedTable interface {
 	nestedTable()
 }
@@ -494,11 +596,17 @@ func (TableBytes) nestedTable() {}
 // table should have no header and the parent's offset type: that's the
 // default layout in a parent of uint32 offsets.
 //
-// A builder must have all its fields set, and its table is copied in as its
-// [TableBuilder.Bytes] would return it, in its own layout. So nesting
-// builders in builders copies each table once for each builder that it's
-// nested in: [TableBuilder.SetTableFunc] writes a nested table in place,
-// without copying it.
+// A builder must have all its fields set, and its table is written as its
+// [TableBuilder.Bytes] would return it, in its own layout. A table shorter
+// than 128 bytes is copied in. A longer one is kept, rather than copied, when
+// its bytes are new bytes that the builder allocated and hasn't returned from
+// Bytes, which no one else can write: Bytes writes it, once, with the table
+// that keeps it, so builders nested in builders at any depth are written
+// once, as [TableBuilder.SetTableFunc] writes a table nested in place. The
+// builder can still be reset, which starts new bytes, and its Bytes returns a
+// copy of its table, since its own bytes are kept. A table in bytes that the
+// builder was given by Reset or returned from Bytes is copied in, since its
+// caller can write into them.
 //
 // The nested table's arrays are aligned from its own start, so it's padded
 // to start at a multiple of an alignment, which they need to be read in
@@ -535,19 +643,28 @@ func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
 	if b.set == b.fields {
 		return b.tooManyFields()
 	}
-	bytes := nestedBytes(table)
+	nested := nestedTableOf(table)
 	position := len(b.buffer) - b.start
 	padding := alignment.padding(uint64(position))
-	length := uint64(position) + padding + uint64(len(bytes))
+	length := uint64(position) + padding + uint64(nested.length)
 	if length > uint64(b.limit) {
 		return b.tooLong(length)
 	}
 
-	buffer, at := b.reserve(int(length) - position)
+	keeps := keeps(table, nested.length)
+	written := int(padding)
+	if !keeps {
+		written += nested.length
+	}
+	buffer, at := b.reserve(written)
 	clear(buffer[at : at+int(padding)])
 	at += int(padding)
 	b.putOffset(buffer, uint32(position)+uint32(padding))
-	putNested(buffer[at:at+len(bytes)], table, bytes)
+	if keeps {
+		b.keep(table, nested, at)
+	} else {
+		nested.write(buffer[at : at+nested.length])
+	}
 	b.setField(alignment)
 
 	return nil
@@ -555,9 +672,9 @@ func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
 
 // SetVector writes a vector of tables, from their builders or their bytes,
 // after the end of each, which lets readers find any item without reading
-// the others. Builders must have all their fields set, and are copied in as
-// [TableBuilder.SetTable] copies them. Items aren't padded, so their arrays
-// are read in place only when they happen to be aligned.
+// the others. Builders must have all their fields set, and are copied in or
+// kept as [TableBuilder.SetTable] copies or keeps them. Items aren't padded,
+// so their arrays are read in place only when they happen to be aligned.
 //
 // It fails with Incomplete if a builder has fields left to set, or as
 // [TableBuilder.SetInt8] does, and panics if an item is nil.
@@ -573,24 +690,35 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 	width := b.layout.offsetType.Size()
 	position := len(b.buffer) - b.start
 	length := uint64(position) + uint64(width)
+	// The bytes written into the buffer, of the items that aren't kept
+	written := (len(items) + 1) * width
 	for _, item := range items {
-		length += uint64(width) + uint64(len(nestedBytes(item)))
+		itemLength := nestedLength(item)
+		length += uint64(width) + uint64(itemLength)
+		if !keeps(item, itemLength) {
+			written += itemLength
+		}
 	}
 	if length > uint64(b.limit) {
 		return b.tooLong(length)
 	}
 
-	buffer, vector := b.reserve(int(length) - position)
+	buffer, vector := b.reserve(written)
 	b.putOffset(buffer, uint32(position))
 	putSlot(buffer, vector, width, uint32(len(items)))
 
 	// Each end counts from the vector's count, after the ends
-	at := vector + (len(items)+1)*width
+	at, end := vector+(len(items)+1)*width, (len(items)+1)*width
 	for index, item := range items {
-		bytes := nestedBytes(item)
-		putNested(buffer[at:at+len(bytes)], item, bytes)
-		at += len(bytes)
-		putSlot(buffer, vector+(index+1)*width, width, uint32(at-vector))
+		nested := nestedTableOf(item)
+		if keeps(item, nested.length) {
+			b.keep(item, nested, at)
+		} else {
+			nested.write(buffer[at : at+nested.length])
+			at += nested.length
+		}
+		end += nested.length
+		putSlot(buffer, vector+(index+1)*width, width, uint32(end))
 	}
 	b.setField(Align1)
 
@@ -698,10 +826,16 @@ func (b *TableBuilder) endTable(saved checkpoint, declared Alignment, err error)
 		return b.tooLong(length)
 	}
 
-	// The padding that its declared alignment gave it is at most this
-	if moved := padding - (table.start - saved.written); moved > 0 {
-		b.moveForward(table.start, moved)
+	// The padding that its declared alignment gave it is at most this, and
+	// the tables that it keeps move with it
+	kept := b.skipped - saved.skipped
+	if moved := padding - (table.start + kept - saved.written); moved > 0 {
+		b.moveForward(table.start+kept, moved)
+		for index := saved.kept; index < len(b.kept); index++ {
+			b.kept[index].at += moved
+		}
 	}
+	b.start -= kept
 	b.putOffset(b.buffer, uint32(position+padding))
 	b.setField(alignment)
 
@@ -741,6 +875,9 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 type vectorInPlace struct {
 	// What the builder was before the vector
 	saved checkpoint
+	// The tables that the builder kept, and their bytes, before the item
+	// being written
+	kept, skipped int
 	// Where the vector's count is in the buffer
 	at int
 	// The end of the items written so far, from the vector's count
@@ -783,7 +920,10 @@ func (b *TableBuilder) startVector(count, fields int) (vectorInPlace, error) {
 	buffer, at := b.reserve(int(ends))
 	putSlot(buffer, at, int(width), uint32(count))
 
-	return vectorInPlace{saved: saved, at: at, end: ends, count: count, header: header}, nil
+	return vectorInPlace{
+		saved: saved, kept: saved.kept, skipped: saved.skipped,
+		at: at, end: ends, count: count, header: header,
+	}, nil
 }
 
 // endItem finishes item index of a vector in place, whose fill returned
@@ -800,18 +940,21 @@ func (b *TableBuilder) endItem(vector *vectorInPlace, index int, err error) erro
 	// Once the items make the table too long, which fails once they're all
 	// written, unless one fails first, they aren't kept, so that the buffer
 	// holds no more than a table that fits
-	item := len(b.buffer) - b.start
+	item, kept := len(b.buffer)-b.start, b.skipped-vector.skipped
 	vector.end += uint64(item)
 	if uint64(vector.saved.written-vector.saved.start)+vector.end > uint64(b.limit) {
-		b.buffer = b.buffer[:b.start]
+		b.buffer = b.buffer[:b.start+kept]
+		b.dropKept(vector.kept)
+		b.skipped = vector.skipped
 		return nil
 	}
 
 	width := b.layout.offsetType.Size()
 	putSlot(b.buffer, vector.at+(index+1)*width, width, uint32(vector.end))
 	if index == 0 {
-		b.reserveItems(vector.count-1, item)
+		b.reserveItems(vector.count-1, item-kept)
 	}
+	vector.kept, vector.skipped = len(b.kept), b.skipped
 
 	return nil
 }
@@ -827,6 +970,8 @@ func (b *TableBuilder) endVector(vector *vectorInPlace) error {
 		return b.tooLong(length)
 	}
 
+	// The table's length counts the tables that its items keep
+	b.start -= b.skipped - vector.saved.skipped
 	b.putOffset(b.buffer, uint32(position))
 	b.setField(Align1)
 
@@ -848,22 +993,75 @@ func checkNested(table NestedTable) error {
 	}
 }
 
-// nestedBytes returns the bytes of a nested table: a builder's table, but
-// for the length of a sized one, which putNested writes, or the bytes
-func nestedBytes(table NestedTable) []byte {
+// nestedLength returns the length of a nested table, with the tables that a
+// builder keeps
+func nestedLength(table NestedTable) int {
 	if builder, ok := table.(*TableBuilder); ok {
-		return builder.buffer[builder.start:]
+		return len(builder.buffer) - builder.start
 	}
 
-	return table.(TableBytes)
+	return len(table.(TableBytes))
 }
 
-// putNested writes a nested table into bytes of its length: its bytes, and
-// a builder's length, when it's sized, as its Bytes would write it
-func putNested(into []byte, table NestedTable, bytes []byte) {
-	copy(into, bytes)
-	if builder, ok := table.(*TableBuilder); ok && builder.layout.sized {
-		putSlot(into, 0, builder.layout.offsetType.Size(), uint32(len(bytes)))
+// nestedTableOf returns a nested table as a parent writes or keeps it
+func nestedTableOf(table NestedTable) keptTable {
+	if builder, ok := table.(*TableBuilder); ok {
+		return builder.keptTable()
+	}
+
+	bytes := table.(TableBytes)
+	return keptTable{bytes: bytes, length: len(bytes)}
+}
+
+// keptTable returns the builder's table, which has all its fields set, as a
+// parent writes or keeps it
+func (b *TableBuilder) keptTable() keptTable {
+	// A table that has all its fields set has its own counters
+	from := b.start + b.skipped
+	table := keptTable{bytes: b.buffer[from:], kept: b.kept, from: from, length: len(b.buffer) - b.start}
+	if b.layout.sized {
+		table.sized = uint8(b.layout.offsetType.Size())
+	}
+
+	return table
+}
+
+// keeps reports whether a parent keeps a nested table of length bytes,
+// rather than copying it: a builder's table of keepFrom bytes or more, in
+// bytes that no one but the builder writes
+func keeps(table NestedTable, length int) bool {
+	builder, ok := table.(*TableBuilder)
+	return ok && builder.owner != callers && length >= keepFrom
+}
+
+// keep keeps a builder's nested table, which goes at at in the buffer, and
+// leaves it out of the buffer until Bytes writes it, so that no one but the
+// builder writes the builder's bytes from then on
+func (b *TableBuilder) keep(table NestedTable, nested keptTable, at int) {
+	nested.at = at
+	b.kept = append(b.kept, nested)
+	b.start -= nested.length
+	b.skipped += nested.length
+	table.(*TableBuilder).owner = parents
+}
+
+// write writes the table into bytes of its length: its builder's bytes, with
+// each table that it keeps in its place, and its length, when it's sized, as
+// its Bytes would write it
+func (k *keptTable) write(into []byte) {
+	at, from := 0, 0
+	for index := range k.kept {
+		kept := &k.kept[index]
+		to := kept.at - k.from
+		at += copy(into[at:], k.bytes[from:to])
+		kept.write(into[at : at+kept.length])
+		at += kept.length
+		from = to
+	}
+	copy(into[at:], k.bytes[from:])
+
+	if k.sized != 0 {
+		putSlot(into, 0, int(k.sized), uint32(k.length))
 	}
 }
 
@@ -913,14 +1111,20 @@ func (b *TableBuilder) reserveItems(count, bytes int) {
 }
 
 func (b *TableBuilder) checkpoint() checkpoint {
-	return checkpoint{counters: b.counters, written: len(b.buffer)}
+	return checkpoint{counters: b.counters, written: len(b.buffer), kept: len(b.kept), skipped: b.skipped}
 }
 
-// rollBack cuts the buffer back to saved, and counts the fields of its table
-// again, leaving the builder as it was, but for the buffer's capacity
+// rollBack cuts the buffer and its kept tables back to saved, and counts the
+// fields of its table again, leaving the builder as it was, but for the
+// buffer's capacity, and for the builders that it kept, whose Bytes copy
+// their tables from then on
 func (b *TableBuilder) rollBack(saved checkpoint) {
 	b.buffer = b.buffer[:saved.written]
 	b.counters = saved.counters
+	if len(b.kept) != saved.kept {
+		b.dropKept(saved.kept)
+	}
+	b.skipped = saved.skipped
 }
 
 func (b *TableBuilder) checkComplete() error {
@@ -954,13 +1158,15 @@ func (b *TableBuilder) reserve(count int) ([]byte, int) {
 }
 
 // grow makes room for count more bytes, in new bytes of at least
-// grownCapacity's capacity, with the buffer's bytes copied in
+// grownCapacity's capacity, with the buffer's bytes copied in, which are the
+// builder's own
 func (b *TableBuilder) grow(count int) {
 	length := len(b.buffer)
 	capacity := max(grownCapacity(cap(b.buffer)), length+count)
 
 	// Appended, so that only the bytes past the buffer's are zeroed
 	b.buffer = append(b.buffer, make([]byte, capacity-length)...)[:length]
+	b.owner = builders
 }
 
 // putOffset writes the offset of the next field of the table being set

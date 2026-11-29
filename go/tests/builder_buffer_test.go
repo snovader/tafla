@@ -2,9 +2,11 @@ package tafla_test
 
 // A builder copies each value into its buffer when it's set, Bytes returns
 // that buffer, and Reset starts the next table after the bytes of a slice
-// of its caller's. These tests check, through the public API, that a table
-// is written alike into any bytes, after any table before it, and that the
-// caller's values and bytes are its own once a setter or Reset returns.
+// of its caller's. A parent keeps a nested builder's table, rather than
+// copying it, when no one but the builder can write its bytes. These tests
+// check, through the public API, that a table is written alike into any
+// bytes, after any table before it, and that the caller's values, bytes and
+// nested builders are its own once a setter or Reset returns.
 
 import (
 	"bytes"
@@ -103,9 +105,9 @@ func expectBuildError(t *rapid.T, err error, kind tafla.BuildErrorKind) {
 	}
 }
 
-// A setter copies its value, and SetTable and SetVector copy the table, so
-// that changing a slice, the bytes of a table or a nested builder once its
-// setter returns doesn't change the table
+// A setter copies its value, and SetTable and SetVector copy the table, or
+// keep a builder's, so that changing a slice, the bytes of a table or a
+// nested builder once its setter returns doesn't change the table
 func TestSettersCopyTheirValues(t *testing.T) {
 	write := func(change bool) []byte {
 		integers := []uint32{1, 2, 3}
@@ -324,6 +326,214 @@ func TestTablesNestedDeeplyInPlaceAllocateInProportionToTheirTable(t *testing.T)
 		}
 		if level < depth {
 			position = must(reader.FieldOffset(position, 1))
+		}
+	}
+}
+
+// A nested builder's table is written as it was when it was set, whether its
+// parent copies it or keeps it: resetting the builder, into new bytes, into
+// the bytes that it was given or into those that its Bytes returned, and
+// writing into the bytes that its Bytes returned, before it's set or after,
+// leave its parent's table as it was, here with builders of 200-byte
+// strings, which a parent keeps unless their bytes are their caller's
+func TestNestedBuildersCanBeReusedOnceTheyreSet(t *testing.T) {
+	long := strings.Repeat("l", 200)
+	sized := tafla.TableLayout{}.Sized()
+	start := func(builder *tafla.TableBuilder, dst []byte, layout tafla.TableLayout, value string) {
+		check(t, builder.Reset(dst, 2, layout))
+		check(t, builder.SetUint32(uint32(len(value))))
+		check(t, builder.SetString(value))
+	}
+	write := func(reuse bool) []byte {
+		var own, returned, given, inner, outer, ofSized, again, innerAgain tafla.TableBuilder
+		start(&own, nil, tafla.TableLayout{}, long)
+		start(&returned, nil, tafla.TableLayout{}, long)
+		returnedBytes := must(returned.Bytes())
+		givenBytes := make([]byte, 0, 1024)
+		start(&given, givenBytes, tafla.TableLayout{}, long)
+		start(&inner, nil, tafla.TableLayout{}, long)
+		check(t, outer.Reset(nil, 2, tafla.TableLayout{}))
+		check(t, outer.SetString(long))
+		check(t, outer.SetTable(&inner))
+		start(&ofSized, nil, sized, long)
+		start(&innerAgain, nil, tafla.TableLayout{}, long)
+		check(t, again.Reset(nil, 1, tafla.TableLayout{}))
+		check(t, again.SetTable(&innerAgain))
+
+		builder := must(tafla.NewTableBuilder(7, tafla.TableLayout{}))
+		check(t, builder.SetTable(&again))
+		check(t, builder.SetTable(&own))
+		check(t, builder.SetTable(&returned))
+		check(t, builder.SetTable(&given))
+		check(t, builder.SetTable(&outer))
+		check(t, builder.SetVector(&own, &ofSized, &own))
+		check(t, builder.SetTableFunc(2, func(table tafla.Item) error {
+			return errors.Join(table.SetTable(&own), table.SetTable(&ofSized))
+		}))
+
+		if reuse {
+			for _, nested := range []*tafla.TableBuilder{&own, &outer, &ofSized} {
+				table := must(nested.Bytes())
+				table[len(table)-1] = '!'
+				start(nested, table[:0], tafla.TableLayout{}, "another table")
+			}
+			returnedBytes[len(returnedBytes)-1] = '!'
+			start(&returned, returnedBytes[:0], tafla.TableLayout{}, "another table")
+			start(&given, givenBytes, tafla.TableLayout{}, "another table")
+			start(&inner, nil, tafla.TableLayout{}, "another table")
+			// Reset without its Bytes, keeping another table
+			check(t, again.Reset(nil, 1, tafla.TableLayout{}))
+			start(&innerAgain, nil, tafla.TableLayout{}, long)
+			check(t, again.SetTable(&innerAgain))
+			// A table of scalars and strings needs no alignment
+			expected := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+			check(t, expected.SetTableAligned(tafla.TableBytes(must(innerAgain.Bytes())), tafla.Align1))
+			if written := must(again.Bytes()); !bytes.Equal(written, must(expected.Bytes())) {
+				t.Errorf("the builder reset wrote % x", written)
+			}
+		}
+
+		return must(builder.Bytes())
+	}
+
+	if reused, unchanged := write(true), write(false); !bytes.Equal(reused, unchanged) {
+		t.Errorf("wrote % x\nrather than % x", reused, unchanged)
+	}
+}
+
+// A builder that a parent keeps is written by every parent that it's set in,
+// before or after another writes its table
+func TestABuilderCanBeNestedInSeveralParents(t *testing.T) {
+	nested := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+	check(t, nested.SetString(strings.Repeat("n", 200)))
+	expected := tafla.TableBytes(bytes.Clone(must(nested.Bytes())))
+	nested = must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+	check(t, nested.SetString(strings.Repeat("n", 200)))
+
+	write := func(table tafla.NestedTable) *tafla.TableBuilder {
+		builder := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+		check(t, builder.SetUint8(1))
+		check(t, builder.SetTableAligned(table, tafla.Align1))
+		return builder
+	}
+	first, second := write(nested), write(nested)
+	expectedBytes := must(write(expected).Bytes())
+	for _, builder := range []*tafla.TableBuilder{first, second, first} {
+		if written := must(builder.Bytes()); !bytes.Equal(written, expectedBytes) {
+			t.Errorf("wrote % x\nrather than % x", written, expectedBytes)
+		}
+	}
+	if written := must(nested.Bytes()); !bytes.Equal(written, expected) {
+		t.Errorf("the nested builder returned % x\nrather than % x", written, expected)
+	}
+}
+
+// The tables that a table nested in place keeps are written where its
+// builder writes them, after it's moved forward by its padding, as are those
+// of a vector's items in place, and a fill that fails after keeping one
+// leaves the builder as it was: here with a table of two 200-byte strings
+// around a float64 array, after a byte, and a vector of such strings
+func TestNestedBuildersInATableInPlaceAreWrittenAsItsBuilderWritesThem(t *testing.T) {
+	long := strings.Repeat("s", 200)
+	nested := func() *tafla.TableBuilder {
+		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetString(long))
+		return builder
+	}
+	// A table of a string needs no alignment
+	reference := tafla.TableBytes(bytes.Clone(must(nested().Bytes())))
+	setFields := func(table nestedFields, first, second tafla.NestedTable) error {
+		return errors.Join(
+			table.SetTableAligned(first, tafla.Align1),
+			table.SetFloat64Array([]float64{1.5}),
+			table.SetTableAligned(second, tafla.Align1),
+		)
+	}
+	write := func(setTable func(builder *tafla.TableBuilder, last tafla.NestedTable) error) []byte {
+		builder := must(tafla.NewTableBuilder(4, tafla.TableLayout{}))
+		check(t, builder.SetUint8(1))
+		check(t, setTable(builder, nested()))
+		check(t, builder.SetVectorFunc(2, 1, func(_ int, item tafla.Item) error {
+			return item.SetTableAligned(nested(), tafla.Align1)
+		}))
+
+		failing := nested()
+		err := builder.SetTableFunc(2, func(table tafla.Item) error {
+			return errors.Join(table.SetTable(failing), errFill)
+		})
+		if !errors.Is(err, errFill) {
+			t.Errorf("failed with %v", err)
+		}
+		check(t, builder.SetTableAligned(failing, tafla.Align1))
+
+		return must(builder.Bytes())
+	}
+
+	inPlace := write(func(builder *tafla.TableBuilder, last tafla.NestedTable) error {
+		return builder.SetTableFunc(3, func(table tafla.Item) error { return setFields(table, nested(), last) })
+	})
+	fromBuilder := write(func(builder *tafla.TableBuilder, last tafla.NestedTable) error {
+		table := must(tafla.NewTableBuilder(3, tafla.TableLayout{}))
+		check(t, setFields(table, nested(), last))
+		return builder.SetTable(table)
+	})
+	ofBytes := write(func(builder *tafla.TableBuilder, _ tafla.NestedTable) error {
+		return builder.SetTableFunc(3, func(table tafla.Item) error { return setFields(table, reference, reference) })
+	})
+	for _, written := range [][]byte{inPlace, fromBuilder} {
+		if !bytes.Equal(written, ofBytes) {
+			t.Errorf("wrote % x\nrather than % x", written, ofBytes)
+		}
+	}
+}
+
+// nestedFields are the setters of a TableBuilder and an Item that
+// TestNestedBuildersInATableInPlaceAreWrittenAsItsBuilderWritesThem calls
+type nestedFields interface {
+	SetTableAligned(table tafla.NestedTable, alignment tafla.Alignment) error
+	SetFloat64Array(values []float64) error
+}
+
+// A vector in place whose items keep builders' tables fails with TooLong
+// when they make its table too long, leaving the builder as it was, and
+// keeps no more of them than a table that fits holds: here past what uint16
+// offsets address, with 30,000 items of a 200-byte string's table, and 3 of
+// a 30,000-byte string's
+func TestAVectorInPlaceOfKeptTablesTooLongLeavesTheBuilderAsItWas(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+	for _, shape := range []struct{ length, count int }{{200, 30_000}, {30_000, 3}} {
+		nested := func() *tafla.TableBuilder {
+			builder := must(tafla.NewTableBuilder(1, layout))
+			check(t, builder.SetString(strings.Repeat("v", shape.length)))
+			return builder
+		}
+		// A table of a string needs no alignment
+		reference := tafla.TableBytes(bytes.Clone(must(nested().Bytes())))
+		write := func(table tafla.NestedTable, tooLong bool) []byte {
+			setItem := func(_ int, item tafla.Item) error { return item.SetTableAligned(table, tafla.Align1) }
+			builder := must(tafla.NewTableBuilder(3, layout))
+			check(t, builder.SetTableAligned(table, tafla.Align1))
+			if tooLong {
+				var err error
+				allocated := allocatedBy(func() { err = builder.SetVectorFunc(shape.count, 1, setItem) })
+				// After 3 offsets and the table, a count, and the items' ends
+				// and their offset and table each
+				length := 6 + len(reference) + 2 + shape.count*(2+2+len(reference))
+				expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: uint64(length), OffsetType: tafla.Uint16})
+				if allocated > 1<<20 {
+					t.Errorf("allocated %d bytes", allocated)
+				}
+			}
+			check(t, builder.SetVectorFunc(1, 1, setItem))
+			check(t, builder.SetUint8(1))
+			return must(builder.Bytes())
+		}
+
+		expected := write(reference, false)
+		for _, tooLong := range []bool{false, true} {
+			if written := write(nested(), tooLong); !bytes.Equal(written, expected) {
+				t.Errorf("wrote % x\nrather than % x", written, expected)
+			}
 		}
 	}
 }

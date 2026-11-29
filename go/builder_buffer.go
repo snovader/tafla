@@ -20,6 +20,9 @@ const (
 	// which grows a table of many short fields fewer times, and above which it
 	// wastes no more than half its capacity
 	fourfoldBelow = 64 << 10
+	// The least length of a nested builder's table that a parent keeps,
+	// rather than copying it
+	keepFrom = 128
 )
 
 // grownCapacity returns the capacity that the buffer grows to from capacity,

@@ -56,7 +56,9 @@
 // string, or a nested builder or its bytes, can change once its setter
 // returns. [TableBuilder.Reset] starts the next table after the bytes of a
 // slice of the caller's, into its capacity, as append does. A nested
-// builder is copied into its parent when it's set.
+// builder's table is copied into its parent when it's set, or kept, when no
+// one but the builder can write its bytes, and written once by the outermost
+// builder's Bytes.
 // [TableBuilder.SetTableFunc] and [TableBuilder.SetVectorFunc] write a
 // nested table, or each item of a vector, straight into the builder's own
 // bytes, without a builder of its own to copy.

@@ -138,11 +138,17 @@ with the code that tafla-gen generates.
   A builder is a value, as `bytes.Buffer` is, so it can live on the stack
   or in a struct of its own. It isn't copied once it's started, since the
   copy would share its buffer.
-- **Nested builders and bytes are copied in.** `SetTable()` and
-  `SetVector()` take a `*TableBuilder` or `TableBytes`, and copy the table
-  in when they're set. So builders nested in builders copy each table once
-  for each builder that holds it: a chain of builders, each nested in the
-  next, copies in time that grows with the square of its depth.
+- **Nested bytes are copied in, and nested builders kept.** `SetTable()`
+  and `SetVector()` take a `*TableBuilder` or `TableBytes`. Bytes are copied
+  in when they're set. A builder's table of 128 bytes or more is kept rather
+  than copied, when its bytes are new bytes that the builder allocated and
+  hasn't returned from `Bytes()`, which no one else can write, and the
+  outermost builder's `Bytes()` writes it into its place, once. So builders
+  nested in builders at any depth are written once. A nested builder can
+  still be reset, which starts its next table in other bytes, and its
+  `Bytes()` returns a copy of a table that a parent keeps. A shorter table,
+  and one in bytes that the builder was given by `Reset()` or returned from
+  `Bytes()`, which its caller can write into, is copied in.
 - **Nested tables can be written in place.** `SetTableFunc()` and
   `SetVectorFunc()` write a nested table, or each item of a vector,
   straight into the builder's buffer, through the `Item` that their
