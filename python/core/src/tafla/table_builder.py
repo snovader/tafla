@@ -2,7 +2,14 @@ from collections.abc import Buffer, Callable, Collection, Iterable, Sequence
 from typing import Any
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .elements import as_elements, bool_bytes, byte_view, str_vector_error, struct_count
+from .elements import (
+    as_elements,
+    as_float16_elements,
+    bool_bytes,
+    byte_view,
+    str_vector_error,
+    struct_count,
+)
 from .implementation import TableLayout, TableReader, TableWriter
 from .layout import MAX_LENGTHS, header_length, padding_to
 from .types import ElementSize, OffsetSize, TypeCode
@@ -158,6 +165,11 @@ class TableBuilder:
     def set_uint64(self, value: int) -> None:
         self.__add_field(TableWriter.set_uint64, value, SIZEOF_64)
 
+    def set_float16(self, value: float) -> None:
+        """Sets a float16: ``value`` rounded to the nearest float16, ties to
+        even, as ``TableWriter.set_float16()`` writes it."""
+        self.__add_field(TableWriter.set_float16, value, SIZEOF_16)
+
     def set_float32(self, value: float) -> None:
         self.__add_field(TableWriter.set_float32, value, SIZEOF_32)
 
@@ -225,6 +237,15 @@ class TableBuilder:
         as bytes; anything else, such as a list, is converted as
         ``array("Q", values)`` would, which takes several times as long."""
         self.__add_array("Q", SIZEOF_64, TableWriter.set_uint64_array, values)
+
+    def set_float16_array(self, values: Buffer | Iterable[float]) -> None:
+        """Sets an array field. A contiguous buffer of float16s in the host's
+        byte order, such as a numpy float16 array, is copied as its bytes;
+        anything else, such as a list, is converted as ``array("d", values)``
+        would, and each float rounded to the nearest float16 as
+        ``set_float16()`` rounds it."""
+        elements = as_float16_elements(values)
+        self.__add_array("e", SIZEOF_16, TableWriter.set_float16_array, elements)
 
     def set_float32_array(self, values: Buffer | Iterable[float]) -> None:
         """Sets an array field. A contiguous buffer of float32s in the host's

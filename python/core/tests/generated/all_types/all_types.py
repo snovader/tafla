@@ -14,6 +14,7 @@ from tafla import (
     TableLayout,
     TableReader,
     TableWriter,
+    float16_bits,
 )
 
 
@@ -100,13 +101,15 @@ class Word(enum.IntEnum):
 
 
 class Scalars:
-    """A field of every scalar type, and a bool"""
+    """A field of every scalar type, and a bool, and then a float16, which
+    writers round to
+    """
 
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
     _FIXED_FIELDS: Final = FixedFields(
-        11, "b", "B", "h", "H", "i", "I", "q", "Q", "f", "d", "?", layout=_LAYOUT
+        12, "b", "B", "h", "H", "i", "I", "q", "Q", "f", "d", "?", "e", layout=_LAYOUT
     )
 
     def __init__(self, data: Buffer) -> None:
@@ -130,6 +133,7 @@ class Scalars:
                 fields["float32"],
                 fields["float64"],
                 fields["bool_"],
+                fields["float16"],
             ),
         )
 
@@ -147,6 +151,7 @@ class Scalars:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
         /,
     ) -> bytes:
         """Writes a ``Scalars`` from every field's value, in their order, as
@@ -166,6 +171,7 @@ class Scalars:
                 float32,
                 float64,
                 bool_,
+                float16,
             ),
         )
 
@@ -202,6 +208,9 @@ class Scalars:
     def bool_(self) -> bool:
         return self._reader.get_uint8(self._reader.root_offset(10)) != 0
 
+    def float16(self) -> float:
+        return self._reader.get_float16(self._reader.root_offset(11))
+
     def fields(self) -> ScalarsFields:
         """Reads every field at once, as ``serialize()`` takes them.
 
@@ -223,6 +232,7 @@ class Scalars:
                 "float32": self.float32(),
                 "float64": self.float64(),
                 "bool_": self.bool_(),
+                "float16": self.float16(),
             }
 
         return {
@@ -237,6 +247,7 @@ class Scalars:
             "float32": values[8],
             "float64": values[9],
             "bool_": values[10],
+            "float16": values[11],
         }
 
     def field_values(self) -> ScalarsFieldValues:
@@ -261,6 +272,7 @@ class Scalars:
                 self.float32(),
                 self.float64(),
                 self.bool_(),
+                self.float16(),
             )
 
         return values
@@ -294,15 +306,18 @@ class ScalarsFields(TypedDict):
     float32: float
     float64: float
     bool_: bool
+    float16: float
 
 
 type ScalarsFieldValues = tuple[
-    int, int, int, int, int, int, int, int, float, float, bool
+    int, int, int, int, int, int, int, int, float, float, bool, float
 ]
 
 
 class Arrays:
-    """An array of every scalar type, and of bools, which are bytes of 0 and 1"""
+    """An array of every scalar type, and of bools, which are bytes of 0 and 1,
+    and of float16s, which are aligned to 2
+    """
 
     __slots__ = ("_reader",)
 
@@ -315,7 +330,7 @@ class Arrays:
     @classmethod
     def serialize(cls, **fields: Unpack[ArraysFields]) -> memoryview:
         """Writes an ``Arrays`` with every field"""
-        writer = TableWriter(11, cls._LAYOUT)
+        writer = TableWriter(12, cls._LAYOUT)
         writer.set_int8_array(0, fields["int8"])
         writer.set_uint8_array(1, fields["uint8"])
         writer.set_int16_array(2, fields["int16"])
@@ -327,6 +342,7 @@ class Arrays:
         writer.set_float32_array(8, fields["float32"])
         writer.set_float64_array(9, fields["float64"])
         writer.set_bool_array(10, fields["bool_"])
+        writer.set_float16_array(11, fields["float16"])
 
         return writer.bytes()
 
@@ -344,12 +360,13 @@ class Arrays:
         float32: Buffer | Iterable[float],
         float64: Buffer | Iterable[float],
         bool_: Iterable[bool],
+        float16: Buffer | Iterable[float],
         /,
     ) -> memoryview:
         """Writes an ``Arrays`` from every field's value, in their order, as
         ``field_values()`` returns them
         """
-        writer = TableWriter(11, cls._LAYOUT)
+        writer = TableWriter(12, cls._LAYOUT)
         writer.set_int8_array(0, int8)
         writer.set_uint8_array(1, uint8)
         writer.set_int16_array(2, int16)
@@ -361,6 +378,7 @@ class Arrays:
         writer.set_float32_array(8, float32)
         writer.set_float64_array(9, float64)
         writer.set_bool_array(10, bool_)
+        writer.set_float16_array(11, float16)
 
         return writer.bytes()
 
@@ -398,6 +416,9 @@ class Arrays:
         """A byte for each bool, which is true where it isn't 0"""
         return self._reader.get_uint8_array(self._reader.root_offset(10))
 
+    def float16(self) -> memoryview[float]:
+        return self._reader.get_float16_array(self._reader.root_offset(11))
+
     def fields(self) -> ArraysFields:
         """Reads every field at once, as ``serialize()`` takes them.
 
@@ -416,6 +437,7 @@ class Arrays:
             "float32": reader.get_float32_array(reader.root_offset(8)),
             "float64": reader.get_float64_array(reader.root_offset(9)),
             "bool_": reader.get_bool_array(reader.root_offset(10)),
+            "float16": reader.get_float16_array(reader.root_offset(11)),
         }
 
     def field_values(self) -> ArraysFieldValues:
@@ -437,6 +459,7 @@ class Arrays:
             reader.get_float32_array(reader.root_offset(8)),
             reader.get_float64_array(reader.root_offset(9)),
             reader.get_bool_array(reader.root_offset(10)),
+            reader.get_float16_array(reader.root_offset(11)),
         )
 
     @classmethod
@@ -460,6 +483,7 @@ class Arrays:
             reader.get_float32_array(reader.root_offset(8)),
             reader.get_float64_array(reader.root_offset(9)),
             reader.get_bool_array(reader.root_offset(10)),
+            reader.get_float16_array(reader.root_offset(11)),
         )
 
 
@@ -477,6 +501,7 @@ class ArraysFields(TypedDict):
     float32: Buffer | Iterable[float]
     float64: Buffer | Iterable[float]
     bool_: Iterable[bool]
+    float16: Buffer | Iterable[float]
 
 
 type ArraysFieldValues = tuple[
@@ -491,6 +516,7 @@ type ArraysFieldValues = tuple[
     memoryview[float],
     memoryview[float],
     list[bool],
+    memoryview[float],
 ]
 
 
@@ -2008,14 +2034,18 @@ class PointArray:
 @dataclass(frozen=True, slots=True, init=False)
 class Packed:
     """A struct of every scalar type and a bool, at fixed offsets without
-    padding
+    padding, whose float16 lies at an odd one
     """
 
-    SIZE: ClassVar[int] = 43
+    SIZE: ClassVar[int] = 45
     """The byte length of a ``Packed``"""
     ALIGNMENT: ClassVar[Literal[8]] = 8
     """The alignment of an array of a ``Packed``: its largest scalar's size"""
-    _STRUCT: ClassVar[Struct] = Struct("<bBhHiIqQfd?")
+    _STRUCT: ClassVar[Struct] = Struct("<bBhHiIqQfd?e")
+    _PACKING: ClassVar[Struct] = Struct("<bBhHiIqQfd?H")
+    """Packs the float16s' bits, which ``float16_bits()`` rounds them to, as
+    ``TableWriter.set_float16()`` does
+    """
 
     int8: int
     uint8: int
@@ -2028,6 +2058,7 @@ class Packed:
     float32: float
     float64: float
     bool_: bool
+    float16: float
 
     def __init__(
         self,
@@ -2042,6 +2073,7 @@ class Packed:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
     ) -> None:
         """Sets each slot directly, not through ``object.__setattr__()``"""
         _Packed_int8(self, int8)
@@ -2055,6 +2087,7 @@ class Packed:
         _Packed_float32(self, float32)
         _Packed_float64(self, float64)
         _Packed_bool_(self, bool_)
+        _Packed_float16(self, float16)
 
     @classmethod
     def read(cls, data: Buffer, offset: int = 0) -> Self:
@@ -2089,6 +2122,7 @@ class Packed:
             values[8],
             values[9],
             values[10],
+            values[11],
         )
 
     @classmethod
@@ -2112,6 +2146,7 @@ class Packed:
                     values[8],
                     values[9],
                     values[10],
+                    values[11],
                 )
                 for values in cls._STRUCT.iter_unpack(data)
             ]
@@ -2130,7 +2165,7 @@ class Packed:
         Raises ``ValueError`` if a field's value doesn't fit its type.
         """
         try:
-            return self._STRUCT.pack(
+            return self._PACKING.pack(
                 self.int8,
                 self.uint8,
                 self.int16,
@@ -2142,6 +2177,7 @@ class Packed:
                 self.float32,
                 self.float64,
                 self.bool_,
+                float16_bits(self.float16),
             )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -2154,7 +2190,7 @@ class Packed:
         Raises ``ValueError`` if a field's value doesn't fit its type.
         """
         size = cls.SIZE
-        pack_into = cls._STRUCT.pack_into
+        pack_into = cls._PACKING.pack_into
         data = bytearray(len(items) * size)
         try:
             for index, item in enumerate(items):
@@ -2172,6 +2208,7 @@ class Packed:
                     item.float32,
                     item.float64,
                     item.bool_,
+                    float16_bits(item.float16),
                 )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -2181,7 +2218,7 @@ class Packed:
     @classmethod
     def read_values(
         cls, data: Buffer, offset: int = 0
-    ) -> tuple[int, int, int, int, int, int, int, int, float, float, bool]:
+    ) -> tuple[int, int, int, int, int, int, int, int, float, float, bool, float]:
         """Reads the values of a ``Packed`` at ``offset`` in ``data``, in its fields'
         order, as ``read()`` reads them, and raises as it does
         """
@@ -2202,7 +2239,7 @@ class Packed:
     @classmethod
     def read_array_values(
         cls, data: Buffer
-    ) -> list[tuple[int, int, int, int, int, int, int, int, float, float, bool]]:
+    ) -> list[tuple[int, int, int, int, int, int, int, int, float, float, bool, float]]:
         """Reads the values of the ``Packed``s one after another in ``data``, as
         ``read_array()`` reads them, and raises as it does
         """
@@ -2231,6 +2268,7 @@ class Packed:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
         /,
     ) -> bytes:
         """Returns the bytes of a ``Packed`` of these values, in its fields' order,
@@ -2239,7 +2277,7 @@ class Packed:
         Raises ``ValueError`` if a value doesn't fit its field's type.
         """
         try:
-            return cls._STRUCT.pack(
+            return cls._PACKING.pack(
                 int8,
                 uint8,
                 int16,
@@ -2251,6 +2289,7 @@ class Packed:
                 float32,
                 float64,
                 bool_,
+                float16_bits(float16),
             )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -2267,6 +2306,7 @@ _Packed_uint64 = Packed.__dict__["uint64"].__set__
 _Packed_float32 = Packed.__dict__["float32"].__set__
 _Packed_float64 = Packed.__dict__["float64"].__set__
 _Packed_bool_ = Packed.__dict__["bool_"].__set__
+_Packed_float16 = Packed.__dict__["float16"].__set__
 
 
 class PackedFields(Protocol):
@@ -2307,6 +2347,9 @@ class PackedFields(Protocol):
 
     @_builtins.property
     def bool_(self) -> bool: ...
+
+    @_builtins.property
+    def float16(self) -> float: ...
 
 
 @dataclass(frozen=True, slots=True, init=False)

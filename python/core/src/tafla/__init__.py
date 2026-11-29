@@ -96,6 +96,10 @@ then the fields in the order they were set:
   no header, and its offsets count from its own start.
 - Arrays and strings start with their element count. Typed arrays are padded so
   that their elements are aligned to their size from the table's start.
+- A ``float16`` is an IEEE 754 binary16, which ``set_float16()`` rounds a
+  float to, straight from its float64, and ``get_float16()`` widens exactly.
+  An array of them is aligned to 2, and ``get_float16_array()`` reads it as
+  a view of the format ``e``, whose elements read as floats.
 - An array of bools is a ``uint8`` array of 1 and 0, which
   ``set_bool_array()`` writes from bools and ``get_bool_array()`` reads into
   a list of bools, true wherever a byte isn't 0. ``get_uint8_array()`` reads
@@ -219,6 +223,15 @@ A float too large for a float32             ``ValueError`` from a scalar, and
                                             as ``array("f")`` converts it.
                                             Other floats round to the nearest
                                             float32.
+A float for a float16 field                 The nearest float16, ties to even,
+                                            from the float64 itself: infinity
+                                            of its sign from 65,520, subnormals
+                                            and zeros of its sign below 2^-14,
+                                            and a NaN as the quiet NaN of its
+                                            sign, ``0x7e00`` or ``0xfe00``. A
+                                            buffer of float16s is written as
+                                            its bits. ``float16_bits()``
+                                            rounds a float so.
 A lone surrogate in a string                ``UnicodeEncodeError``, a
                                             ``ValueError``
 A value in an array of bools                1 if it's true, as ``bool()``
@@ -320,6 +333,7 @@ Hand-written tables use ``TableBuilder``, which checks every field.
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .errors import DecodeError
+from .float16 import float16_bits
 from .implementation import (
     IMPLEMENTATION,
     FixedFields,
@@ -342,6 +356,7 @@ __all__ = [
     "TableBuilder",
     "TableLayout",
     "TableWriter",
+    "float16_bits",
     "SIZEOF_8",
     "SIZEOF_16",
     "SIZEOF_32",

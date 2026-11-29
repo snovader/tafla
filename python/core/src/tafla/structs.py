@@ -15,6 +15,9 @@ uint32 = struct.Struct("<I")
 int64 = struct.Struct("<q")
 uint64 = struct.Struct("<Q")
 
+# A float16, which writers pack through tafla.float16, since this rounds
+# neither overflows nor NaNs as SPEC.md does, and readers unpack exactly
+float16 = struct.Struct("<e")
 float32 = struct.Struct("<f")
 float64 = struct.Struct("<d")
 
