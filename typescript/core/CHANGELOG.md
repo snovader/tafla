@@ -187,8 +187,10 @@ repository's first commits, for code built from its source before the release.
     its layout, rather than written into it when the parent is written,
     unless its table is 128 bytes or longer: its table is then written once,
     when the parent is, rather than copied into each table that nests it in
-    turn. A complete builder doesn't change, so keeping it is safe where
-    keeping a caller's value wouldn't be. A parent no longer finalizes a
+    turn. Builders are kept and values copied: a nested builder's fields
+    are all set, so it can't change, and `finish()` on a builder that a
+    parent keeps lends a copy of its table, so that writing in the view
+    can't change the parent's. A parent no longer finalizes a
     builder that it nests, so setting a field of one afterwards throws the
     `RangeError` of a table that holds all its fields, rather than the
     `TypeError` of one that's finalized.

@@ -225,9 +225,15 @@ byte; its README describes them. This package writes them, and
   of each, and allocated 14 KB on V8's heap rather than 42 KB and 90 KB.
 - **Nest builders rather than bytes.** `setTable()` and `setVector()` copy
   a `TableBuilder`'s table into its parent from the builder's bytes of the
-  buffer, without bytes of its own, or, if it's 128 bytes or longer, keep the
-  builder and write its table once, into the parent's bytes. A table nested
-  as bytes was copied out of a builder into bytes of its own first. In
+  buffer, without bytes of its own. A builder whose table is 128 bytes or
+  longer is kept instead, and its table written once, into the bytes of the
+  table that holds it, rather than copied into each parent in turn. Builders
+  are kept and values copied, since a nested builder can't change: its
+  fields are all set, so its setters throw, and once a parent keeps it, it
+  keeps its bytes when it's written or nested again, and `finish()` lends a
+  copy of them. A value, such as a typed array, is copied when it's set,
+  whatever its length, since the caller can change it afterwards. A table
+  nested as bytes was copied out of a builder into bytes of its own first. In
   Node 26, the vector of 100 tables that each nest another took 13 µs from
   builders and 24 µs from bytes. In Node 27, the comparison suite's document
   of 100,000 rows took 33 µs with its columns from a builder and 86 µs from
@@ -310,7 +316,9 @@ Using the API wrongly throws other errors, whatever the bytes:
   type throws a `RangeError` from its setter and isn't added. A field set
   after `finalize()` throws a `TypeError`. A builder copies each value when
   it's set, so a value can change afterwards without changing the table.
-  Once `finish()` has lent a builder's table, `bytes()`, `finalize()`,
+  A nested builder's fields are all set, so its setters throw a
+  `RangeError`, and nothing else that it does changes the tables that nest
+  it. Once `finish()` has lent a builder's table, `bytes()`, `finalize()`,
   `finish()` and nesting the builder throw a `TypeError`.
 - `TableSizer` throws as `TableBuilder`'s constructor does for its header,
   and its `byteLength()` and `writer()` throw a `RangeError` for a

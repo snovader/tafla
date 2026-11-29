@@ -123,9 +123,13 @@ const EMPTY_VIEW = new DataView(EMPTY.buffer);
  * A table nested with `setTable()` or `setVector()` is copied in when it's
  * set, from its bytes or its builder's buffer. A builder whose table is 128
  * bytes or longer is kept instead, and its table written once, by `bytes()`
- * or `finish()`, rather than copied into each table that nests it in turn: a
- * builder doesn't change once its fields are set. Either way, it can still
- * be written, or nested again. `setTableInPlace()` and `setVectorInPlace()`
+ * or `finish()`, rather than copied into each table that nests it in turn.
+ * Only builders are kept, since a nested builder can't change: its fields
+ * are all set, so every setter throws, and one that a parent keeps holds
+ * its bytes when it's written, and lends a copy of them from `finish()`.
+ * Values are copied when they're set, whatever their length, since the
+ * caller can change them afterwards. A nested builder can still be written,
+ * or nested again. `setTableInPlace()` and `setVectorInPlace()`
  * write a nested table, or each item of a vector, among this builder's own
  * fields instead, without a builder of its own, and write the same bytes as
  * nested builders without copying them.
@@ -278,7 +282,9 @@ export class TableBuilder {
      * nothing else writes, with that buffer's spare room after it. A table
      * that keeps nested builders is written once, with their tables, into
      * the arena's buffer after the bytes that its builders hold, or into new
-     * bytes when it's longer than the arena keeps.
+     * bytes when it's longer than the arena keeps. So is the table of a
+     * builder that a parent keeps, since the parent writes its table from
+     * the builder's bytes.
      *
      * The builder's table is then lent, and can't be written again, nor
      * nested. After `bytes()` or `finalize()`, `finish()` returns the bytes
@@ -296,7 +302,9 @@ export class TableBuilder {
         const length = this._end + this._shift;
         const segments = this._segments;
         let table: Uint8Array;
-        if (segments !== undefined && segments.length > 0) {
+        // A builder that a parent keeps is lent a copy too, so that writing
+        // in the view can't change the parent's table
+        if ((segments !== undefined && segments.length > 0) || this._kept) {
             table = this.#writeAfterTop(length, segments);
         } else {
             const base = this._base;
@@ -314,11 +322,14 @@ export class TableBuilder {
     }
 
     /**
-     * Writes the table with the tables that it keeps into the arena's bytes
+     * Writes the table, with any tables that it keeps, into the arena's bytes
      * after those that its builders hold, which the next builder takes, or
      * into new bytes when it's longer than the arena keeps
      */
-    #writeAfterTop(length: number, segments: unknown[]): Uint8Array {
+    #writeAfterTop(
+        length: number,
+        segments: unknown[] | undefined
+    ): Uint8Array {
         const arena = this._arena;
         let table: Uint8Array;
         if (length <= arena.max) {

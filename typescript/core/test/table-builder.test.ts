@@ -357,6 +357,59 @@ it.each([1.5, -1, Number.NaN, 2000.5])(
     }
 );
 
+// A builder of 128 bytes or more, which a parent keeps rather than copies
+const KEPT_TABLE = tableOf([arrayField('uint8', 200), { type: 'string', value: 'kept' }]);
+
+const KEPT_NESTINGS: ReadonlyArray<
+    readonly [string, (parent: TableBuilder, kept: TableBuilder) => void, FieldDescription]
+> = [
+    [
+        'setTable()',
+        (parent, kept) => parent.setTable(kept),
+        { type: 'table', from: 'builder', table: KEPT_TABLE }
+    ],
+    [
+        'setVector()',
+        (parent, kept) => parent.setVector([kept, kept]),
+        {
+            type: 'vector',
+            items: [
+                { from: 'builder', table: KEPT_TABLE },
+                { from: 'builder', table: KEPT_TABLE }
+            ]
+        }
+    ]
+];
+
+const KEPT_TOO_MANY = new RangeError("Can't add field 3 to a table of 2");
+
+const KEPT_CALLS: ReadonlyArray<readonly [string, (kept: TableBuilder) => void]> = [
+    ['a setter', kept => expect(() => kept.setUint8(1)).toThrow(KEPT_TOO_MANY)],
+    [
+        'a table set in place',
+        kept =>
+            expect(() => kept.setTableInPlace(1, table => table.setUint8(1))).toThrow(KEPT_TOO_MANY)
+    ],
+    [
+        'a vector set in place',
+        kept =>
+            expect(() => kept.setVectorInPlace(1, 1, item => item.setUint8(1))).toThrow(
+                KEPT_TOO_MANY
+            )
+    ],
+    ['bytes(), and a write in their copy', kept => kept.bytes().fill(0xee)],
+    ['finalize()', kept => kept.finalize()],
+    ['finish(), and a write in the table that it lends', kept => kept.finish().fill(0xee)],
+    [
+        'nesting in another parent, which lends its table',
+        kept => {
+            const other = new TableBuilder(TableArena.DEFAULT, 1);
+            other.setTable(kept);
+            other.finish().fill(0xee);
+        }
+    ]
+];
+
 describe('tables nested from their builders', () => {
     // The nested table follows a uint8[] of any length up to 7, which
     // starts it at any offset from an alignment of 8
@@ -574,6 +627,30 @@ describe('tables nested from their builders', () => {
                     ])
                 )
             );
+        }
+    );
+
+    // Each call that a builder can still take once a parent keeps it, before
+    // other builders write in the arena and the parent writes its table. The
+    // builder is made after its parent, so it holds the arena's last bytes,
+    // which the next builder would take if it gave them back.
+    it.each(
+        KEPT_NESTINGS.flatMap(nesting =>
+            KEPT_CALLS.map(call => [nesting[0], call[0], nesting, call] as const)
+        )
+    )(
+        'should leave the table of a parent that keeps a builder by %s as it was after %s on the builder',
+        (_nesting, _call, [, nest, field], [, call]) => {
+            const parentTable = tableOf([field, { type: 'string', value: 'parent' }]);
+            const parent = createBuilder(parentTable);
+            const kept = buildTable(KEPT_TABLE);
+            nest(parent, kept);
+
+            call(kept);
+            leaveFilledBuffer();
+            parent.setString('parent');
+
+            expect(parent.bytes()).toStrictEqual(writeTable(parentTable));
         }
     );
 });
