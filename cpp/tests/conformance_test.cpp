@@ -4,12 +4,18 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "common/build.hpp"
 #include "common/cases.hpp"
 #include "common/read.hpp"
+#include "common/read_bits.hpp"
 #include "common/write.hpp"
 
 namespace tafla::test {
@@ -81,6 +87,72 @@ TEST(Conformance, ReadsInvalidTablesUpToTheFieldThatFails) {
 
         EXPECT_THROW(static_cast<void>(read_root_field(bytes, table.layout, field, table.fields[field])), DecodeError)
             << name << "/" << field;
+    }
+}
+
+/// Writes every conversion's value, as a float, with each writer's float16
+/// setters, as a field, as an array's only element and as a struct's scalar,
+/// and compares the bytes with the conversion's
+TEST(Conformance, WritesEveryConversionAsItsBytes) {
+    const auto json = suite();
+    ASSERT_FALSE(json.at("conversions").empty());
+
+    for (const auto& conversion : json.at("conversions")) {
+        const auto name = conversion.at("name").get<std::string>();
+        ASSERT_EQ(conversion.at("type").get<std::string>(), "float16") << name;
+
+        const auto value = static_cast<float>(float_of(conversion.at("value")));
+        const auto bytes = conversion.at("bytes").get<std::vector<std::uint8_t>>();
+        const std::vector<std::uint8_t> field = {4, 0, 0, 0, bytes[0], bytes[1]};
+        const std::vector<std::uint8_t> array = {4, 0, 0, 0, 1, 0, 0, 0, bytes[0], bytes[1]};
+        const std::vector<float> floats = {value};
+        const std::vector<Float16> float16s = {Float16(value)};
+
+        TableBuilder builder(1, TableLayout());
+        builder.set_float16(value);
+        EXPECT_EQ(builder.to_bytes().to_vector(), field) << name;
+
+        TableBuilder floats_builder(1, TableLayout());
+        floats_builder.set_float16_array(std::span(floats));
+        EXPECT_EQ(floats_builder.to_bytes().to_vector(), array) << name;
+
+        TableBuilder float16s_builder(1, TableLayout());
+        float16s_builder.set_float16_array(std::span(float16s));
+        EXPECT_EQ(float16s_builder.to_bytes().to_vector(), array) << name;
+
+        TableSizer sizer(1, TableLayout());
+        sizer.add_float16();
+        auto writer = sizer.writer();
+        writer.set_float16(0, value);
+        EXPECT_EQ(writer.finish().to_vector(), field) << name;
+
+        TableSizer array_sizer(1, TableLayout());
+        array_sizer.add_float16_array(1);
+        auto floats_writer = array_sizer.writer();
+        floats_writer.set_float16_array(0, std::span(floats));
+        EXPECT_EQ(floats_writer.finish().to_vector(), array) << name;
+
+        std::vector<std::uint8_t> scalar(2);
+        store_le(scalar.data(), Float16(value));
+        EXPECT_EQ(scalar, bytes) << name;
+    }
+}
+
+/// Reads every conversion's bytes back as the float16 that they hold, the
+/// value rounded, with the sign of the value
+TEST(Conformance, ReadsEveryConversionsBytesAsTheValueRounded) {
+    const auto json = suite();
+    for (const auto& conversion : json.at("conversions")) {
+        const auto name = conversion.at("name").get<std::string>();
+        const auto bytes = conversion.at("bytes").get<std::vector<std::uint8_t>>();
+        const std::vector<std::uint8_t> field = {4, 0, 0, 0, bytes[0], bytes[1]};
+
+        const TableReader reader(field, TableLayout());
+        const float read = reader.get_float16(reader.root_offset(0));
+
+        const auto bits = static_cast<std::uint16_t>(bytes[0] | bytes[1] << 8);
+        EXPECT_EQ(std::bit_cast<std::uint32_t>(read), widened_float16(bits)) << name;
+        EXPECT_EQ(std::signbit(read), std::signbit(float_of(conversion.at("value")))) << name;
     }
 }
 

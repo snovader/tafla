@@ -11,6 +11,8 @@
 #include <cstring>
 #include <limits>
 
+#include "float16.hpp"
+
 #if defined(__GNUC__) || defined(__clang__)
 #define TAFLA_COLD [[gnu::cold, gnu::noinline]]
 #define TAFLA_ALWAYS_INLINE [[gnu::always_inline]] inline
@@ -31,8 +33,8 @@ static_assert(std::numeric_limits<unsigned char>::digits == 8, "tafla's bytes ar
 namespace tafla {
 
 /// A number type that tables store in arrays: `std::int8_t` … `std::uint64_t`,
-/// `float` or `double`. Elements are stored little-endian and aligned to their
-/// size from the table's start.
+/// `Float16`, `float` or `double`. Elements are stored little-endian and
+/// aligned to their size from the table's start.
 ///
 /// Not `bool`: an array of bools is a `uint8` array, whose bytes other than 0
 /// and 1 are no `bool`, so an `ArrayView` never views them as bools.
@@ -40,8 +42,8 @@ namespace tafla {
 template <class T>
 concept Element = std::same_as<T, std::int8_t> || std::same_as<T, std::uint8_t> || std::same_as<T, std::int16_t> ||
                   std::same_as<T, std::uint16_t> || std::same_as<T, std::int32_t> || std::same_as<T, std::uint32_t> ||
-                  std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> || std::same_as<T, float> ||
-                  std::same_as<T, double>;
+                  std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> || std::same_as<T, Float16> ||
+                  std::same_as<T, float> || std::same_as<T, double>;
 
 namespace detail {
 

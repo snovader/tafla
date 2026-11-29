@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -183,6 +185,33 @@ void check_scalar(Bytes bytes, std::size_t position, Get get) {
         std::array<std::uint8_t, sizeof(T)> read{};
         tafla::detail::store(read.data(), value);
         CHECK(std::ranges::equal(read, *expected));
+    } catch (const DecodeError& error) {
+        check_error(bytes, error, !expected.has_value());
+    }
+}
+
+/// Checks that a float16 reads as the float that it equals, with
+/// `std::ldexp()` rather than `Float16`'s conversion, and a NaN with its sign
+/// and payload at the top of the float's
+template <class Get>
+void check_float16(Bytes bytes, std::size_t position, Get get) {
+    const auto expected = range(bytes, position, 2);
+    try {
+        const float value = get(position);
+        CHECK(expected.has_value());
+
+        const auto bits = static_cast<unsigned>((*expected)[0] | (*expected)[1] << 8);
+        const int exponent = (bits >> 10) & 0x1f;
+        const int fraction = bits & 0x3ff;
+        const std::uint32_t sign = (bits & 0x8000U) << 16;
+
+        std::uint32_t widened = sign | 0x7f80'0000U | static_cast<std::uint32_t>(fraction) << 13;
+        if (exponent != 0x1f) {
+            const float magnitude = exponent == 0 ? std::ldexp(static_cast<float>(fraction), -24)
+                                                  : std::ldexp(static_cast<float>(fraction + 0x400), exponent - 25);
+            widened = sign | std::bit_cast<std::uint32_t>(magnitude);
+        }
+        CHECK(std::bit_cast<std::uint32_t>(value) == widened);
     } catch (const DecodeError& error) {
         check_error(bytes, error, !expected.has_value());
     }
@@ -437,6 +466,7 @@ void check_position(const TableReader<false>& reader, std::size_t position, std:
     check_scalar<std::uint32_t>(bytes, position, [&](std::size_t at) { return reader.get_uint32(at); });
     check_scalar<std::int64_t>(bytes, position, [&](std::size_t at) { return reader.get_int64(at); });
     check_scalar<std::uint64_t>(bytes, position, [&](std::size_t at) { return reader.get_uint64(at); });
+    check_float16(bytes, position, [&](std::size_t at) { return reader.get_float16(at); });
     check_scalar<float>(bytes, position, [&](std::size_t at) { return reader.get_float32(at); });
     check_scalar<double>(bytes, position, [&](std::size_t at) { return reader.get_float64(at); });
 
@@ -448,6 +478,7 @@ void check_position(const TableReader<false>& reader, std::size_t position, std:
     check_array<std::uint32_t>(bytes, offset_type, position, at(&TableReader<false>::get_uint32_array));
     check_array<std::int64_t>(bytes, offset_type, position, at(&TableReader<false>::get_int64_array));
     check_array<std::uint64_t>(bytes, offset_type, position, at(&TableReader<false>::get_uint64_array));
+    check_array<tafla::Float16>(bytes, offset_type, position, at(&TableReader<false>::get_float16_array));
     check_array<float>(bytes, offset_type, position, at(&TableReader<false>::get_float32_array));
     check_array<double>(bytes, offset_type, position, at(&TableReader<false>::get_float64_array));
 

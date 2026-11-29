@@ -12,6 +12,7 @@
 #include "bools.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "string_vector.hpp"
 #include "utf8.hpp"
@@ -133,6 +134,12 @@ public:
         return get<std::uint64_t>(position);
     }
 
+    /// Reads the float16 at `position`, widened exactly to a `float`, and a
+    /// NaN to a NaN with its payload
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float get_float16(std::size_t position) const {
+        return get<Float16>(position).to_float();
+    }
+
     [[nodiscard]] TAFLA_ALWAYS_INLINE float get_float32(std::size_t position) const {
         return get<float>(position);
     }
@@ -176,6 +183,12 @@ public:
 
     [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<std::uint64_t> get_uint64_array(std::size_t position) const {
         return get_array<std::uint64_t>(position);
+    }
+
+    /// Reads the array of float16s at `position` in place, as `Float16`s,
+    /// which widen to `float`s
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<Float16> get_float16_array(std::size_t position) const {
+        return get_array<Float16>(position);
     }
 
     [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<float> get_float32_array(std::size_t position) const {

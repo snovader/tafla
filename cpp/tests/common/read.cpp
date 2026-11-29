@@ -126,6 +126,8 @@ public:
                     return {reader.get_int64(position)};
                 } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                     return {reader.get_uint64(position)};
+                } else if constexpr (std::is_same_v<T, Float16>) {
+                    return {Float16(reader.get_float16(position))};
                 } else if constexpr (std::is_same_v<T, float>) {
                     return {reader.get_float32(position)};
                 } else if constexpr (std::is_same_v<T, double>) {
@@ -149,6 +151,8 @@ public:
                     return {reader.get_int64_array(position).to_vector()};
                 } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                     return {reader.get_uint64_array(position).to_vector()};
+                } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                    return {reader.get_float16_array(position).to_vector()};
                 } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                     return {reader.get_float32_array(position).to_vector()};
                 } else if constexpr (std::is_same_v<T, std::vector<double>>) {
@@ -315,6 +319,8 @@ Field read_scalar(const TableReader<false>& reader, ScalarType type, std::size_t
             return {reader.get_int64(position)};
         case ScalarType::uint64:
             return {reader.get_uint64(position)};
+        case ScalarType::float16:
+            return {Float16(reader.get_float16(position))};
         case ScalarType::float32:
             return {reader.get_float32(position)};
         case ScalarType::float64:

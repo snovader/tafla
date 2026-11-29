@@ -712,6 +712,9 @@ TEST(TableBuilder, LeavesAnRvalueItRejectsWithTheCaller) {
     EXPECT_EQ(values.size(), 300U);  // NOLINT(bugprone-use-after-move): rejected, so not moved
     EXPECT_THROW(builder.set_bool_array(std::move(bools)), BuildError);
     EXPECT_EQ(bools.size(), 300U);  // NOLINT(bugprone-use-after-move): rejected, so not moved
+    std::vector<Float16> float16s(300);
+    EXPECT_THROW(builder.set_float16_array(std::move(float16s)), BuildError);
+    EXPECT_EQ(float16s.size(), 300U);  // NOLINT(bugprone-use-after-move): rejected, so not moved
 
     std::vector<std::string> strings(300);
     EXPECT_THROW(builder.set_string_vector(std::move(strings)), BuildError);
@@ -734,6 +737,46 @@ TEST(TableBuilder, WritesArraysOfBoolsAsBytesOf1And0) {
     builder.set_bool_array(Bools(borrowed));
     builder.set_table(1, [&](TableBuilder::Item& item) { item.set_bool_array(Bools{true, false, true}); });
     EXPECT_EQ(builder.to_bytes(), expected.to_bytes());
+}
+
+/// A float16 is rounded from a float, and an array of them from floats, or
+/// copied from `Float16`s as their bits, borrowed or owned, and in a table
+/// recorded in place
+TEST(TableBuilder, WritesFloat16sRoundedFromFloatsOrAsTheirBits) {
+    const std::vector<std::uint16_t> rounded{0x3c00, 0x3c02, 0x7c00, 0xfe00};
+    const std::vector<std::uint16_t> bits{0x7d01, 0x8000, 0x0001};
+
+    TableBuilder expected(6, TableLayout());
+    expected.set_uint16(0x2e66);
+    expected.set_uint16_array(rounded);
+    expected.set_uint16_array(bits);
+    expected.set_uint16_array(bits);
+    expected.set_uint16_array(std::span<const std::uint16_t>());
+    expected.set_table(1, [&](TableBuilder::Item& item) { item.set_uint16_array(rounded); });
+
+    // Ties to even, 65,520 to infinity and a NaN to the quiet NaN of its sign
+    const std::array floats{1.0F + 0x1p-11F, 1.0F + 0x3p-11F, 65520.0F, -std::numeric_limits<float>::quiet_NaN()};
+    std::vector<Float16> float16s;
+    for (const auto value : bits) {
+        float16s.push_back(Float16::from_bits(value));
+    }
+
+    TableBuilder builder(6, TableLayout());
+    builder.set_float16(0.1F);
+    builder.set_float16_array(std::vector<float>(floats.begin(), floats.end()));
+    builder.set_float16_array(float16s);
+    builder.set_float16_array(std::vector<Float16>(float16s));
+    builder.set_float16_array(std::span<const Float16>());
+    builder.set_table(1, [&](TableBuilder::Item& item) { item.set_float16_array(floats); });
+    EXPECT_EQ(builder.to_bytes(), expected.to_bytes());
+}
+
+/// A field of float16s that the table can't hold is rejected before the
+/// floats are rounded
+TEST(TableBuilder, RejectsFloat16sTooLongForTheTable) {
+    TableBuilder builder(1, TableLayout().with_offset_type(OffsetType::uint8));
+    const auto error = build_error_of([&] { builder.set_float16_array(std::vector<float>(200)); });
+    EXPECT_TRUE(same_error(error, BuildError::Kind::too_long, OffsetType::uint8, 0, 402));
 }
 
 TEST(TableBuilder, WritesAnEmptyArrayOfStructsOfAnySize) {
@@ -777,6 +820,10 @@ concept SetsBoolArray =
     requires(TableBuilder& builder, Value&& value) { builder.set_bool_array(std::forward<Value>(value)); };
 
 template <class Value>
+concept SetsFloat16Array =
+    requires(TableBuilder& builder, Value&& value) { builder.set_float16_array(std::forward<Value>(value)); };
+
+template <class Value>
 concept SetsString = requires(TableBuilder& builder, Value&& value) { builder.set_string(std::forward<Value>(value)); };
 
 template <class Value>
@@ -815,6 +862,20 @@ static_assert(SetsBoolArray<std::span<const bool>>);
 static_assert(!SetsBoolArray<std::array<bool, 3>>);
 static_assert(!SetsBoolArray<const Bools>);
 static_assert(!SetsBoolArray<std::vector<bool>&>);
+
+// Float16s are owned or borrowed as another array's elements are, and floats
+// are rounded into float16s that the builder owns, so they may be temporary
+static_assert(SetsFloat16Array<std::array<Float16, 3>&>);
+static_assert(SetsFloat16Array<std::vector<Float16>&>);
+static_assert(SetsFloat16Array<std::vector<Float16>>);
+static_assert(SetsFloat16Array<std::span<const Float16>>);
+static_assert(!SetsFloat16Array<std::array<Float16, 3>>);
+static_assert(!SetsFloat16Array<const std::vector<Float16>>);
+static_assert(SetsFloat16Array<std::array<float, 3>>);
+static_assert(SetsFloat16Array<std::vector<float>>);
+static_assert(SetsFloat16Array<const std::vector<float>&>);
+static_assert(SetsFloat16Array<std::span<const float>>);
+static_assert(!SetsFloat16Array<std::vector<double>&>);
 
 static_assert(SetsString<std::string&>);
 static_assert(SetsString<std::string>);

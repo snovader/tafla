@@ -74,6 +74,8 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 target.set_int64(value);
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 target.set_uint64(value);
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                target.set_float16(value);
             } else if constexpr (std::is_same_v<T, float>) {
                 target.set_float32(value);
             } else if constexpr (std::is_same_v<T, double>) {
@@ -96,6 +98,8 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 target.set_int64_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 target.set_uint64_array(std::span(value));
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                target.set_float16_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 target.set_float32_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {

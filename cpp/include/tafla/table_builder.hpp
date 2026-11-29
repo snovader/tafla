@@ -25,6 +25,7 @@
 #include "bytes.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "table_length.hpp"
 #include "table_writer.hpp"
@@ -193,6 +194,12 @@ public:
         set_scalar(value);
     }
 
+    /// Sets a float16 field, `value` rounded to the nearest float16, ties to
+    /// even, as `Float16(value)` rounds it
+    void set_float16(float value) {
+        set_scalar(Float16(value));
+    }
+
     void set_float32(float value) {
         set_scalar(value);
     }
@@ -293,6 +300,32 @@ public:
 
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
+
+    /// Sets an array field of float16s, from `Float16`s, written as their
+    /// bits, in a span that the builder borrows or a vector that it owns, or
+    /// from floats, which it rounds as `Float16(value)` rounds each into
+    /// `Float16`s of its own, allocating them as it owns a vector. Floats are
+    /// copied, so they may be a temporary.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_float16_array(std::span<const Float16> values) {
+        set_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        set_owned_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        // Checked before the floats are rounded, so that a field too long for
+        // the table allocates nothing
+        static_cast<void>(check_array(values.size(), sizeof(Float16)));
+        set_owned_array(std::vector<Float16>(values.begin(), values.end()));
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
 
     void set_float32_array(std::span<const float> values) {
         set_array(values);
@@ -1152,6 +1185,10 @@ public:
         builder_->set_uint64(value);
     }
 
+    void set_float16(float value) {
+        builder_->set_float16(value);
+    }
+
     void set_float32(float value) {
         builder_->set_float32(value);
     }
@@ -1247,6 +1284,22 @@ public:
 
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
+
+    void set_float16_array(std::span<const Float16> values) {
+        builder_->set_float16_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        builder_->set_float16_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        builder_->set_float16_array(values);
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
 
     void set_float32_array(std::span<const float> values) {
         builder_->set_float32_array(values);

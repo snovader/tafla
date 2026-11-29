@@ -254,6 +254,7 @@ TEST(DecodeError, ThrownOutsideTheBytes) {
     const TableReader reader{std::span(backing).first(8), TableLayout()};
 
     expect_outside(error_of([&] { return reader.get_float64(4); }), 4, 8);
+    expect_outside(error_of([&] { return reader.get_float16(7); }), 7, 2);
     EXPECT_EQ(std::string(error_of([&] { return reader.get_int64(SIZE_MAX); }).what()),
               "Read exceeds the supplied buffer: 8 bytes at " + std::to_string(SIZE_MAX) + " of 8");
     EXPECT_THROW(static_cast<void>(reader.get_uint32(5)), tafla::DecodeError);
@@ -289,6 +290,7 @@ TEST(DecodeError, ThrownForAnArrayStringStructOrVectorItemOutsideTheBytes) {
     expect_outside(error_of([&] { return reader.get_uint8_array(4); }), 8, 13);
     expect_outside(error_of([&] { return reader.get_bool_array(4); }), 8, 13);
     expect_outside(error_of([&] { return reader.get_string(4); }), 8, 13);
+    expect_outside(error_of([&] { return reader.get_float16_array(4); }), 8, 26);
     expect_outside(error_of([&] { return reader.get_float32_array(4); }), 8, 52);
     expect_outside(error_of([&] { return reader.get_struct_array(4, 2); }), 8, 26);
 

@@ -17,9 +17,10 @@ struct Overloaded : Functions... {
 /// Whether two values are the same, with floats compared by their bits
 template <class T>
 bool same(const T& left, const T& right) {
-    if constexpr (std::is_floating_point_v<T>) {
+    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, Float16>) {
         return std::bit_cast<detail::BitsOf<T>>(left) == std::bit_cast<detail::BitsOf<T>>(right);
-    } else if constexpr (std::is_same_v<T, std::vector<float>> || std::is_same_v<T, std::vector<double>>) {
+    } else if constexpr (std::is_same_v<T, std::vector<Float16>> || std::is_same_v<T, std::vector<float>> ||
+                         std::is_same_v<T, std::vector<double>>) {
         return std::ranges::equal(left, right, [](auto a, auto b) { return same(a, b); });
     } else if constexpr (std::is_same_v<T, Bool>) {
         return left.value == right.value;
@@ -56,6 +57,8 @@ const char* name_of(ScalarType type) {
             return "int64";
         case ScalarType::uint64:
             return "uint64";
+        case ScalarType::float16:
+            return "float16";
         case ScalarType::float32:
             return "float32";
         case ScalarType::float64:
@@ -66,8 +69,9 @@ const char* name_of(ScalarType type) {
 
 template <class T>
 void print_number(std::ostream& stream, T value) {
-    if constexpr (std::is_floating_point_v<T>) {
-        stream << value << "(0x" << std::hex << std::bit_cast<detail::BitsOf<T>>(value) << std::dec << ")";
+    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, Float16>) {
+        stream << static_cast<double>(value) << "(0x" << std::hex << std::bit_cast<detail::BitsOf<T>>(value) << std::dec
+               << ")";
     } else if constexpr (sizeof(T) == 1) {
         stream << static_cast<int>(value);
     } else {
@@ -92,6 +96,7 @@ std::size_t size_of(ScalarType type) {
             return 1;
         case ScalarType::int16:
         case ScalarType::uint16:
+        case ScalarType::float16:
             return 2;
         case ScalarType::int32:
         case ScalarType::uint32:
@@ -136,6 +141,7 @@ std::optional<ScalarType> Field::scalar_type() const {
                           [](std::uint32_t) -> std::optional<ScalarType> { return ScalarType::uint32; },
                           [](std::int64_t) -> std::optional<ScalarType> { return ScalarType::int64; },
                           [](std::uint64_t) -> std::optional<ScalarType> { return ScalarType::uint64; },
+                          [](Float16) -> std::optional<ScalarType> { return ScalarType::float16; },
                           [](float) -> std::optional<ScalarType> { return ScalarType::float32; },
                           [](double) -> std::optional<ScalarType> { return ScalarType::float64; },
                           [](const auto&) -> std::optional<ScalarType> { return std::nullopt; },
@@ -147,7 +153,7 @@ std::vector<std::uint8_t> Field::scalar_bytes() const {
     return std::visit(
         [](const auto& scalar) -> std::vector<std::uint8_t> {
             using T = std::decay_t<decltype(scalar)>;
-            if constexpr (std::is_arithmetic_v<T>) {
+            if constexpr (kScalar<T>) {
                 std::vector<std::uint8_t> bytes(sizeof(T));
                 detail::store(bytes.data(), scalar);
                 return bytes;
@@ -250,7 +256,7 @@ std::ostream& operator<<(std::ostream& stream, const Field& field) {
                    },
                    [&stream](const auto& value) {
                        using T = std::decay_t<decltype(value)>;
-                       if constexpr (std::is_arithmetic_v<T>) {
+                       if constexpr (kScalar<T>) {
                            print_number(stream, value);
                        } else {
                            stream << "[";
