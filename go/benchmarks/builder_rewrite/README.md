@@ -22,6 +22,11 @@ rows of `templates/` into it, so that every builder compiles alike:
 - **buffer, 104-byte builder**: this branch's first builder that kept
   nested builders' tables, at cc464841, with their list and length within
   the builder, which made it 104 bytes rather than 80.
+- **buffer, growing fourfold**: this branch's at 3e4ece0d, before it took
+  the hybrid of Java's growth: new bytes start with room for 256 bytes, or
+  64 a field, and grow fourfold below 64 KiB and twofold above. The growth
+  variants below patch that growth, so they run from a checkout of
+  3e4ece0d.
 - **builders from one slice**: this branch's, on the rows of vectors of
   nested builders, with every builder in one slice of zero builders, which
   `Reset()` starts, rather than allocated by `NewTableBuilder()`, in
