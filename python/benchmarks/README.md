@@ -730,7 +730,7 @@ uv run --python 3.14+gil python -m tafla_benchmarks.report --builders builders.j
 ```
 
 The report gives each row's fastest value, and the pure-Python classes'
-ratio to the native ones'. A quick run of one worker per row, without the
+ratio to the native ones'. The full run takes about 7 minutes. A quick run of one worker per row, without the
 longest rows, checks that every row works in a few seconds, which CI runs
 too:
 
