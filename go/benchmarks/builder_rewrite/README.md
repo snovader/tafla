@@ -19,6 +19,9 @@ rows of `templates/` into it, so that every builder compiles alike:
 - **buffer, copying builders**: this branch's before it kept nested
   builders' tables, at 0800a51b, which copies each into its parent when
   it's set.
+- **buffer, 104-byte builder**: this branch's first builder that kept
+  nested builders' tables, at cc464841, with their list and length within
+  the builder, which made it 104 bytes rather than 80.
 - **builders from one slice**: this branch's, on the rows of vectors of
   nested builders, with every builder in one slice of zero builders, which
   `Reset()` starts, rather than allocated by `NewTableBuilder()`, in
@@ -32,6 +35,9 @@ rows of `templates/` into it, so that every builder compiles alike:
   new bytes start with room for 128 bytes, and a field that doesn't fit
   makes room for the fields left in its table, each as long and padded, up
   to twice what the buffer needs or 64 KiB, growing it by at least half.
+- **grows for fields left, twofold above 64 KiB**: as Java's, but growing
+  the buffer twofold rather than by half once it holds 64 KiB, as this
+  branch's grows.
 - **buffer, bytes.Clone**: this branch's, copying each table out of the
   buffer, as Rust's `to_bytes()` does.
 - **buffer, reused**: this branch's, with one builder that writes every root

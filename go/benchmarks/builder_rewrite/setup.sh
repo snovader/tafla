@@ -7,7 +7,7 @@
 # placement too. Run it from the root of a checkout of the branch, with
 # main's and #216's commits fetched:
 #
-#   sh go/benchmarks/builder_rewrite/setup.sh <output directory> [main] [#216] [copying]
+#   sh go/benchmarks/builder_rewrite/setup.sh <output directory> [main] [#216] [copying] [first keeping]
 #
 # Then run <output directory>/builder-timing under the benchmark lock, in
 # several processes, each with -rotate set to another number.
@@ -16,6 +16,7 @@ out=$1
 main=${2:-630f0016}
 pr216=${3:-89e75d4f}
 copying=${4:-0800a51b}
+first=${5:-cc464841}
 tree=$(pwd)
 templates=$tree/go/benchmarks/builder_rewrite/templates
 
@@ -96,6 +97,12 @@ for template in serialize shapes hooks_room; do
 done
 add_builder copying "buffer, copying builders"
 
+copy_runtime first "$first"
+for template in serialize shapes hooks_room; do
+	add_template first $template NewTableBuilder "$plain"
+done
+add_builder first "buffer, 104-byte builder"
+
 copy_runtime slices branch
 add_template slices slice_rows NewTableBuilder "$plain"
 add_builder slices "builders from one slice"
@@ -120,7 +127,7 @@ done
 add_builder coalloc "co-allocated"
 
 for spec in "grow2:grows twofold" "appendgrow:grows by append" "roomfields:room by fields" \
-	"javagrowth:grows for fields left" "keep0:keeps from 0 B" "keep64:keeps from 64 B" \
+	"javagrowth:grows for fields left" "javagrowth2:grows for fields left, twofold above 64 KiB" "keep0:keeps from 0 B" "keep64:keeps from 64 B" \
 	"keep256:keeps from 256 B" "keep1024:keeps from 1 KiB" "keephalf:keeps half-full buffers"; do
 	name=${spec%%:*} label=${spec#*:}
 	copy_runtime "$name" branch

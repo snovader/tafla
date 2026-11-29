@@ -1,7 +1,7 @@
 """Patches a copy of this branch's runtime into a variant of its buffer's
 growth, for setup.sh:
 
-    python3 variants.py <package directory> grow2|appendgrow|roomfields|javagrowth|keep<bytes>
+    python3 variants.py <package directory> grow2|appendgrow|roomfields|javagrowth|javagrowth2|keephalf|keep<bytes>
 """
 import sys
 
@@ -62,6 +62,22 @@ elif variant == 'javagrowth':
           '\tleft := max(0, int(b.fields)-int(b.set)-1)\n'
           '\troom := min(left*(count+7), max(2*needed, 64<<10))\n'
           '\tcapacity := max(needed+room, cap(b.buffer)+cap(b.buffer)/2)\n')
+elif variant == 'javagrowth2':
+    # Java's growth, but twofold rather than by half above 64 KiB, as this
+    # branch's grows, so that a vector in place of many items doesn't
+    # reallocate more often
+    patch('builder_buffer.go', 'firstCapacity = 256', 'firstCapacity = 128')
+    patch('table_builder.go', 'return max(firstCapacity, int(uint64(header)+room))',
+          'return max(firstCapacity, int(header)+0*int(room))')
+    patch('table_builder.go', '\tcapacity := max(grownCapacity(cap(b.buffer)), length+count)\n',
+          '\tneeded := length + count\n'
+          '\tleft := max(0, int(b.fields)-int(b.set)-1)\n'
+          '\troom := min(left*(count+7), max(2*needed, 64<<10))\n'
+          '\tgrown := cap(b.buffer) + cap(b.buffer)/2\n'
+          '\tif cap(b.buffer) >= 64<<10 {\n'
+          '\t\tgrown = 2 * cap(b.buffer)\n'
+          '\t}\n'
+          '\tcapacity := max(needed+room, grown)\n')
 elif variant == 'keephalf':
     # A parent keeps a nested builder's table only when its buffer has no
     # more room past it than the table's length, so that what the builder
