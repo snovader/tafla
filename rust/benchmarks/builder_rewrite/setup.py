@@ -16,7 +16,8 @@ and in it:
   at least 1 or 4 KiB rather than 256 bytes, and whole variants of it, which
   `FILE_VARIANTS` lists, as `tafla::<variant>_builder`;
 - the `main-builder` feature of the runtime and the benchmarks that builds
-  them, and this directory's binaries and differential test.
+  them, and this directory's binaries and differential test, and the
+  probe of the comparison suite's capacity.
 
 Nothing in the repository's own checkout changes.
 """
@@ -114,7 +115,7 @@ def main():
     benchmarks = rust / "benchmarks"
     bins = "".join(
         f'[[bin]]\nname = "{name}"\nbench = false\nrequired-features = ["main-builder"]\n\n'
-        for name in ["builder_comparison", "builder_allocation"]
+        for name in ["builder_comparison", "builder_allocation", "capacity_probe", "capacity_trace"]
     )
     edit(benchmarks / "Cargo.toml", '[[bench]]\nname = "comparison"', bins + '[[bench]]\nname = "comparison"')
     edit(
@@ -128,7 +129,7 @@ def main():
         '#[cfg(feature = "main-builder")]\npub mod builders;\npub mod codecs;',
     )
     shutil.copy(HERE / "builders.rs", benchmarks / "src" / "builders.rs")
-    for name in ["builder_comparison", "builder_allocation"]:
+    for name in ["builder_comparison", "builder_allocation", "capacity_probe", "capacity_trace"]:
         shutil.copy(HERE / f"{name}.rs", benchmarks / "src" / "bin" / f"{name}.rs")
     shutil.copy(HERE / "differential.rs", rust / "core" / "tests" / "differential.rs")
 

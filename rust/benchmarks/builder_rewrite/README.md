@@ -14,7 +14,8 @@ python3 rust/benchmarks/builder_rewrite/setup.py /tmp/builder-rewrite
 cd /tmp/builder-rewrite/rust
 RUSTFLAGS="-C llvm-args=-align-all-functions=6" \
     cargo build --release -p tafla-benchmarks --features main-builder \
-    --bin builder_comparison --bin builder_allocation
+    --bin builder_comparison --bin builder_allocation \
+    --bin capacity_probe --bin capacity_trace
 ```
 
 `setup.py` takes main's revision and #217's as further arguments, which are
@@ -66,6 +67,11 @@ default.
   written, whose first item
   is long and the others empty, and a vector in place that makes a table
   of `uint16` offsets too long.
+- `capacity_probe` times what the comparison suite's capacity costs the
+  rows that got slower with it, apart: the estimate, malloc() and free() of
+  each size alone, and the writes with a capacity computed, given or none,
+  with copies of some as A/A pairs. `capacity_trace --trace` prints what
+  each of those writes allocates, and the size class of each size.
 - `differential.rs`, in the runtime's tests, builds every conformance case
   and generated tables, in every offset type, with fills that fail, panic or
   return early, with main's builder, #217's, the runtime's and the two
@@ -73,9 +79,11 @@ default.
   the bytes:
   `cargo test -p tafla --features main-builder --test differential`.
 
-The figures of 28 November ran the `builder_comparison` binary in 16
-processes, one after another, under the repository's benchmark lock, built
-with `RUSTFLAGS="-C llvm-args=-align-all-functions=6"`, as #371 recommends,
-and `builder_allocation` once after them. On #217's branch, this directory
+The figures of 28 November, and of 29 November with the builders nested in
+builders, ran the `builder_comparison` binary in 16 processes, one after
+another, under the repository's benchmark lock, built with
+`RUSTFLAGS="-C llvm-args=-align-all-functions=6"`, as #371 recommends, and
+`builder_allocation` once after them. `capacity_probe` ran in 16 processes
+before the run of 29 November, in the same way. On #217's branch, this directory
 compares main's builder with #217's alone; its earlier commits held the
 variants that chose #217's room, growth and segments.
