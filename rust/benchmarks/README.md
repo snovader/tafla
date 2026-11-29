@@ -301,10 +301,17 @@ they were.
   `to_cow()` copies its columns, swapping their bytes, and rkyv's archives
   are little-endian too.
 - Only macOS's allocator was timed, which every codec's allocations depend on.
-- FlatBuffers' builder starts empty and doubles by copying, and rmp-serde's and
-  rkyv's buffers grow by doubling too. A `FlatBufferBuilder` with the
-  message's capacity, or reused with `reset()`, would make writing cheaper,
-  but the TypeScript comparison doesn't reuse its builder either.
+- Each call writes into new bytes, with the shape's capacity where the
+  codec's API takes one. None reuses a builder or a buffer from call to
+  call, as the TypeScript comparison doesn't either.
+- The capacity is one estimate for each shape, as large as the bulkiest of
+  the formats needs, so it isn't what's best for each crate. It costs a
+  few nanoseconds where a crate's own first allocation already held the
+  message, or where the estimate lands in a size that macOS's allocator
+  serves more slowly: tafla's tables of 16 strings of up to 16 characters
+  sum the strings' lengths and write into 384 to 768 bytes rather than its
+  builder's first 1,088, and rkyv's vector of 1,208 bytes is written into
+  4,928 rather than the 2,048 that `to_bytes()` allocates.
 - prost copies the input's columns into its message, which a caller that
   builds its values in prost's messages wouldn't. tafla-gen's codec collects
   the vector's and the array's items into the generated types, which a caller
