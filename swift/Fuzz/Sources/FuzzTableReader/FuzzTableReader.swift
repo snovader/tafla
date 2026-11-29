@@ -105,8 +105,32 @@ func checkScalars(_ reader: TableReader, _ input: Input, at position: Int) {
     checkScalar(input, at: position) { () throws(DecodeError) in try reader.uint32(at: position) }
     checkScalar(input, at: position) { () throws(DecodeError) in try reader.int64(at: position) }
     checkScalar(input, at: position) { () throws(DecodeError) in try reader.uint64(at: position) }
+    checkScalar(input, at: position) { () throws(DecodeError) in try reader.scalar(at: position, as: Float16Bits.self) }
     checkScalar(input, at: position) { () throws(DecodeError) in try reader.float32(at: position) }
     checkScalar(input, at: position) { () throws(DecodeError) in try reader.float64(at: position) }
+    checkFloat16(reader, input, at: position)
+}
+
+/// Checks that a float16 reads as the `Float` that its bytes widen to: one
+/// that rounds back to them, or a NaN of their sign
+func checkFloat16(_ reader: TableReader, _ input: Input, at position: Int) {
+    let expected = input.range(at: position, byteLength: 2).map { UInt16(input.littleEndian($0)) }
+
+    do {
+        let value = try reader.float16(at: position)
+        guard let expected else {
+            fatalError("Read the float16 \(value) outside the input")
+        }
+
+        let isNaN = expected & 0x7fff > 0x7c00
+        let agrees =
+            isNaN
+            ? value.isNaN && (value.sign == .minus) == (expected & 0x8000 != 0)
+            : Float16Bits(value).bitPattern == expected
+        require(agrees, "Read \(value) from the float16 \(expected)")
+    } catch {
+        input.checkError(error, shouldFail: expected == nil)
+    }
 }
 
 /// Checks the read of a scalar, comparing it by its bits, which are the bits
@@ -142,6 +166,9 @@ func checkArrays(_ reader: TableReader, _ input: Input, at position: Int) {
     }
     checkArray(reader, input, at: position) { check throws(DecodeError) in
         try check(reader.uint64Array(at: position))
+    }
+    checkArray(reader, input, at: position) { check throws(DecodeError) in
+        try check(reader.float16Array(at: position))
     }
     checkArray(reader, input, at: position) { check throws(DecodeError) in
         try check(reader.float32Array(at: position))

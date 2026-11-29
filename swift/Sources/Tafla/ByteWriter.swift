@@ -227,10 +227,11 @@ extension NestedTable {
 }
 
 /// The elements of an array field, as the array of their type, which it
-/// shares. Each of the ten element types is a case, rather than an
+/// shares. Each of the eleven element types is a case, rather than an
 /// existential of them, which would make every field that a builder copies
 /// or reads a value of unknown size, copied through its type's metadata, and
-/// so are bools, which are written as bytes of 1 and 0.
+/// so are bools, which are written as bytes of 1 and 0, and floats rounded
+/// to float16s when they're written.
 enum Elements: Sendable {
     case int8([Int8])
     case uint8([UInt8])
@@ -242,9 +243,12 @@ enum Elements: Sendable {
     case uint64([UInt64])
     case float32([Float])
     case float64([Double])
+    case float16Bits([Float16Bits])
     case bool([Bool])
+    /// Floats, which are written rounded to float16s
+    case float16([Float])
 
-    /// The elements of `values`, whose type is one of the ten, as
+    /// The elements of `values`, whose type is one of the eleven, as
     /// `ArrayElement` documents, so that one cast is of the array to its own
     /// type. An array of another type that conforms stops the program.
     init<T: ArrayElement>(_ values: [T]) {
@@ -268,8 +272,10 @@ enum Elements: Sendable {
             self = .float32(unsafeBitCast(values, to: [Float].self))
         } else if T.self == Double.self {
             self = .float64(unsafeBitCast(values, to: [Double].self))
+        } else if T.self == Float16Bits.self {
+            self = .float16Bits(unsafeBitCast(values, to: [Float16Bits].self))
         } else {
-            preconditionFailure("Only the ten element types conform to ArrayElement")
+            preconditionFailure("Only the eleven element types conform to ArrayElement")
         }
     }
 
@@ -285,7 +291,9 @@ enum Elements: Sendable {
         case .uint64(let values): values.count
         case .float32(let values): values.count
         case .float64(let values): values.count
+        case .float16Bits(let values): values.count
         case .bool(let values): values.count
+        case .float16(let values): values.count
         }
     }
 
@@ -293,7 +301,7 @@ enum Elements: Sendable {
     var alignment: Alignment {
         switch self {
         case .int8, .uint8, .bool: .one
-        case .int16, .uint16: .two
+        case .int16, .uint16, .float16Bits, .float16: .two
         case .int32, .uint32, .float32: .four
         case .int64, .uint64, .float64: .eight
         }
@@ -317,7 +325,9 @@ enum Elements: Sendable {
         case .uint64(let values): writer.writeElements(values)
         case .float32(let values): writer.writeElements(values)
         case .float64(let values): writer.writeElements(values)
+        case .float16Bits(let values): writer.writeElements(values)
         case .bool(let values): writer.writeBools(values)
+        case .float16(let values): writer.writeFloat16s(values)
         }
     }
 }
@@ -411,6 +421,17 @@ struct ByteWriter {
         values.withUnsafeBytes { bools in
             UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ bools.count])
                 .copyMemory(from: bools)
+        }
+    }
+
+    /// Writes each float rounded to a float16, little-endian
+    @inlinable
+    mutating func writeFloat16s(_ values: [Float]) {
+        // An array's byte length fits in an Int
+        let start = reserve(values.count &* 2)
+
+        for (index, value) in values.enumerated() {
+            Float16Bits(value).store(to: bytes, at: start &+ index &* 2)
         }
     }
 

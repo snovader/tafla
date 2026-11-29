@@ -155,6 +155,7 @@ const SWIFT: &[&str] = &[
     "Element",
     "Escapable",
     "Float",
+    "Float16Bits",
     "Hashable",
     "Int",
     "Int16",

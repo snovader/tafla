@@ -57,8 +57,9 @@ struct FormatTests {
         }
     }
 
-    // Scalars hold their values' little-endian bytes, structs their scalars',
-    // arrays and strings their counts' and their elements', arrays of bools
+    // Scalars hold their values' little-endian bytes, float16s too, structs
+    // their scalars', arrays and strings their counts' and their elements',
+    // arrays of float16s aligned to 2, arrays of bools
     // a byte of 1 or 0 for each after the count, unpadded, and vectors their
     // counts' and their items' ends', which count from the vector's position,
     // after the ends, as vectors of strings hold them before their strings'
@@ -210,7 +211,7 @@ func defaultAlignment(of nested: Nested) -> Alignment {
 func alignmentFromStart(_ field: Field, nested: Alignment?) -> Alignment? {
     switch field {
     case .int8Array, .uint8Array, .boolArray: .one
-    case .int16Array, .uint16Array: .two
+    case .int16Array, .uint16Array, .float16Array: .two
     case .int32Array, .uint32Array, .float32Array: .four
     case .int64Array, .uint64Array, .float64Array: .eight
     case .structArray(let types, _): structAlignment(types)
@@ -224,7 +225,7 @@ func alignmentFromStart(_ field: Field, nested: Alignment?) -> Alignment? {
 func isArray(_ field: Field) -> Bool {
     switch field {
     case .int8Array, .uint8Array, .int16Array, .uint16Array, .int32Array, .uint32Array, .int64Array,
-        .uint64Array, .float32Array, .float64Array, .boolArray, .structArray:
+        .uint64Array, .float16Array, .float32Array, .float64Array, .boolArray, .structArray:
         true
     default:
         false
@@ -262,6 +263,7 @@ func valueBytes(_ field: Field, width: Int) -> [UInt8] {
     case .uint32Array(let values): return array(values)
     case .int64Array(let values): return array(values)
     case .uint64Array(let values): return array(values)
+    case .float16Array(let bits): return array(bits)
     case .float32Array(let bits): return array(bits)
     case .float64Array(let bits): return array(bits)
     case .boolArray(let values): return littleEndianSlot(values.count, width) + values.map { $0 ? 1 : 0 }
