@@ -31,8 +31,9 @@ import java.util.function.*;
  * </ul>
  *
  * <p>{@link #reset} starts the next table in the same buffer, so a loop that writes many tables
- * with one builder allocates the buffer once. The buffer starts with room for 256 bytes, and more
- * for a table of many fields, or with {@link #withCapacity}'s room for a table known to be large.</p>
+ * with one builder allocates the buffer once. The buffer starts with room for 128 bytes, or with
+ * {@link #withCapacity}'s room for a table known to be large. When a field outgrows it, it makes
+ * room for the table's other fields too, as long as that one.</p>
  *
  * <p>A setter throws, and leaves the builder as it was, when the table already holds all its
  * fields, or when its field would make the table longer than the layout's offset type addresses:
@@ -40,27 +41,21 @@ import java.util.function.*;
  */
 public final class TableBuilder {
     /**
-     * The least room that a builder's buffer starts with, which holds a small table whole: the
-     * benchmarks' record of 60 bytes, with room to encode its string without counting it first,
-     * and the 96 bytes of their document besides its columns
+     * The room that a builder's buffer starts with, which holds a small table whole: the
+     * benchmarks' record of 60 bytes, with room to encode its string without counting it first.
+     * Java zeroes every array it allocates, so room that a table doesn't use costs time: starting
+     * with 256 bytes and 64 more for each field, as Rust's builder does, a table of 16 empty
+     * strings took 1.37 times as long to write as the recording builder took, and 0.34 times
+     * starting with 128.
      */
-    private static final int FIRST_CAPACITY = 256;
+    private static final int FIRST_CAPACITY = 128;
 
     /**
-     * The bytes that a builder's buffer starts with room for, for each field of its table, beyond
-     * its header, up to {@link #MOST_ROOM_FOR_FIELDS}, so that a table of many fields grows its
-     * buffer fewer times
+     * The most room that the buffer makes, when it grows, for the fields left in the table beyond
+     * twice what it needs, so that a long field followed by many short ones doesn't make room for
+     * many more like it
      */
-    private static final int ROOM_FOR_A_FIELD = 64;
-
-    /** The most room that a builder's buffer starts with beyond its header */
     private static final int MOST_ROOM_FOR_FIELDS = 64 * 1024;
-
-    /**
-     * The length below which the buffer grows fourfold rather than twofold, which grows it fewer
-     * times for a table of many short fields, and above which it wastes no more than half
-     */
-    private static final int FOURFOLD_BELOW = 64 * 1024;
 
     /**
      * The most room that a vector in place makes for its other items once its first is written,
@@ -120,7 +115,7 @@ public final class TableBuilder {
         var header = layout.headerLength(fields);
 
         this.layout = layout;
-        this.buffer = new byte[firstCapacity(fields, header)];
+        this.buffer = new byte[Math.max(FIRST_CAPACITY, header)];
         start(fields, header);
     }
 
@@ -177,22 +172,12 @@ public final class TableBuilder {
         }
         var header = layout.headerLength(fields);
 
-        var capacity = firstCapacity(fields, header);
-        if (capacity > buffer.length) {
-            buffer = new byte[capacity];
+        if (header > buffer.length) {
+            buffer = new byte[header];
         }
         this.layout = layout;
         this.written = null;
         start(fields, header);
-    }
-
-    /**
-     * {@return the room that a builder's buffer starts with}, for a table of {@code fields} fields
-     * after a header of {@code header} bytes
-     */
-    private static int firstCapacity(int fields, int header) {
-        var room = Math.min((long) fields * ROOM_FOR_A_FIELD, MOST_ROOM_FOR_FIELDS);
-        return (int) Math.max(FIRST_CAPACITY, header + room);
     }
 
     /** Starts the table of the layout, with {@code fields} fields after a header of {@code header} bytes */
@@ -995,9 +980,17 @@ public final class TableBuilder {
     }
 
     /**
-     * Copies the buffer into one with room for {@code byteLength} more bytes: four times as long
-     * while it's shorter than {@link #FOURFOLD_BELOW}, and twice as long after, or longer if that
-     * doesn't make room
+     * Copies the buffer into one with room for {@code byteLength} more bytes, and for the fields
+     * left in the table being written, each as long and padded, up to twice what it needs or 64 KiB, and at
+     * least half again as long, so that a table whose fields each outgrow it copies it a bounded
+     * number of times.
+     *
+     * <p>A table's fields are often alike, and Java zeroes every array it allocates, so a buffer
+     * that grows once to about the table's length takes the least time. Growing fourfold below
+     * 64 KiB and twofold after, as Rust's builder does, the benchmarks' document of 100 rows,
+     * whose three columns each outgrow the buffer, took 2.6 times as long to write as the
+     * recording builder took, and allocated 7,312 bytes rather than 1,696. Growing so, it took
+     * 1.15 times as long, and allocated 2,856 bytes, the table twice.</p>
      *
      * @throws OutOfMemoryError if it'd be longer than an array can be, which only fields of a
      *     table written in place can ask for, before its parent is found too long
@@ -1008,9 +1001,14 @@ public final class TableBuilder {
             throw new OutOfMemoryError("The table's bytes would be longer than an array can be: " + needed);
         }
 
+        // The table's counters are those of the field being set, which is counted once it's
+        // written. Each field left may need up to 7 bytes of padding to align it, which this one
+        // may not have needed.
+        var left = Math.max(0, fields - fieldsSet - 1);
+        var room = Math.min(left * ((long) byteLength + Long.BYTES - 1), Math.max(2 * needed, MOST_ROOM_FOR_FIELDS));
         var capacity = buffer.length;
-        var grown = Math.min((long) capacity * (capacity < FOURFOLD_BELOW ? 4 : 2), TableLayout.MAX_ARRAY_LENGTH);
-        buffer = Arrays.copyOf(buffer, (int) Math.max(needed, grown));
+        var grown = Math.max(needed + room, capacity + (capacity >> 1));
+        buffer = Arrays.copyOf(buffer, (int) Math.min(grown, TableLayout.MAX_ARRAY_LENGTH));
     }
 
     private void setOffset(int index, int offset) {
