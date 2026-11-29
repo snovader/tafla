@@ -48,6 +48,7 @@ set(TAFLA_TESTS
     conformance_test
     decode_error_test
     exception_safety_test
+    float16_test
     format_test
     layout_test
     macros_test
