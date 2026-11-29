@@ -58,7 +58,9 @@ first commits, for code built from its source before the release.
   Each target writes it from a wider float, rounded to the nearest float16,
   ties to even, and a NaN as the quiet NaN of its sign, as every runtime
   does, and reads it as the language's float, or its own float16 type where
-  it has one, as the README lists.
+  it has one, as the README lists. Arrays read in place where the language
+  can, as the runtime's type of the bits in Rust, Go, C++ and Swift, whose
+  names `F16` and `Float16Bits` declarations can't take.
 - Enums, such as `enum Priority: int8 { low = -1; high = 1; }`, which name
   integers of an integer type, `int8` to `uint64`, and are stored as it, in
   fields, structs and arrays, without changing the format. A field of an
