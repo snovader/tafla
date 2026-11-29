@@ -211,14 +211,18 @@ pub fn scalars(builders: usize, fields: usize, owned: bool) -> Scalars {
 /// with `set_table()`: `depth` builders of a string and the one before,
 /// around a builder of the string alone, as Go's #381 chains them
 pub struct Chain {
-    pub name: String,
+    /// The rows' names, of the builders moved in and borrowed
+    pub owned: String,
+    pub by_reference: String,
     pub depth: usize,
     pub value: String,
 }
 
 pub fn chain(depth: usize) -> Chain {
+    let name = format!("chain of {} builders, 100 B string each", thousands(depth));
     Chain {
-        name: format!("chain of {} builders, 100 B string each", thousands(depth)),
+        owned: format!("{name}, owned"),
+        by_reference: format!("{name}, by reference"),
         depth,
         value: "c".repeat(100),
     }
@@ -245,17 +249,21 @@ pub fn tree(depth: usize, fanout: usize) -> Tree {
 
 /// A vector of `count` builders, each of a `uint32` and a string
 pub struct StringBuilders {
-    pub name: String,
+    /// The rows' names, of the builders moved in and borrowed
+    pub owned: String,
+    pub by_reference: String,
     pub count: usize,
     pub value: String,
 }
 
 pub fn string_builders(count: usize, length: usize) -> StringBuilders {
+    let name = format!(
+        "vector of {} builders, {length} B string each",
+        thousands(count)
+    );
     StringBuilders {
-        name: format!(
-            "vector of {} builders, {length} B string each",
-            thousands(count)
-        ),
+        owned: format!("{name}, owned"),
+        by_reference: format!("{name}, by reference"),
         count,
         value: "e".repeat(length),
     }
@@ -657,6 +665,83 @@ macro_rules! borrowing_serializers {
             }
 
             #[inline(never)]
+            pub fn builders_by_reference(input: &List, out: &mut Out) -> Result<(), Error> {
+                let mut pairs = Vec::with_capacity(input.items.len());
+                for item in &input.items {
+                    let mut pair = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    pair.set_f32(item.first)?;
+                    pair.set_f32(item.second)?;
+                    pairs.push(pair);
+                }
+                let mut items = Vec::with_capacity(input.items.len());
+                for (item, pair) in input.items.iter().zip(&pairs) {
+                    let mut table = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    table.set_f32(item.value)?;
+                    table.set_table(pair)?;
+                    items.push(table);
+                }
+
+                root!(fresh, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items.iter())?;
+                finish!(copy, builder, sink);
+
+                Ok(())
+            }
+
+            /// The chain with each builder borrowed by the next, which
+            /// nests in turn, in a call of its own
+            #[inline(never)]
+            pub fn chain_by_reference(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                let value = input.value.as_str();
+                let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+                inner.set_str(value)?;
+
+                chain_level(input.depth - 1, &inner, value, out)
+            }
+
+            /// Nests `inner` in a builder of `value`, which is the root
+            /// once no levels remain
+            fn chain_level<'a>(
+                remaining: usize,
+                inner: &TableBuilder<'a>,
+                value: &'a str,
+                out: &mut Out,
+            ) -> Result<(), Error> {
+                if remaining == 0 {
+                    root!(fresh, out, builder, sink, 2, TableLayout::DEFAULT);
+                    builder.set_str(value)?;
+                    builder.set_table(inner)?;
+                    finish!(copy, builder, sink);
+                    return Ok(());
+                }
+
+                let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                outer.set_str(value)?;
+                outer.set_table(inner)?;
+                chain_level(remaining - 1, &outer, value, out)
+            }
+
+            #[inline(never)]
+            pub fn string_builders_by_reference(
+                input: &StringBuilders,
+                out: &mut Out,
+            ) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.count);
+                for _ in 0..input.count {
+                    let mut item = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    item.set_u32(1)?;
+                    item.set_str(input.value.as_str())?;
+                    items.push(item);
+                }
+
+                root!(fresh, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items.iter())?;
+                finish!(copy, builder, sink);
+
+                Ok(())
+            }
+
+            #[inline(never)]
             pub fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
                 let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
                 builder.set_vector_with(UNEVEN_ITEMS, 12, |index, item| {
@@ -970,6 +1055,83 @@ macro_rules! copying_serializers {
             }
 
             #[inline(never)]
+            pub fn builders_by_reference(input: &List, out: &mut Out) -> Result<(), Error> {
+                let mut pairs = Vec::with_capacity(input.items.len());
+                for item in &input.items {
+                    let mut pair = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    pair.set_f32(item.first)?;
+                    pair.set_f32(item.second)?;
+                    pairs.push(pair);
+                }
+                let mut items = Vec::with_capacity(input.items.len());
+                for (item, pair) in input.items.iter().zip(&pairs) {
+                    let mut table = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    table.set_f32(item.value)?;
+                    table.set_table(pair)?;
+                    items.push(table);
+                }
+
+                root!($start, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items.iter())?;
+                finish!($finish, builder, sink);
+
+                Ok(())
+            }
+
+            /// The chain with each builder borrowed by the next, which
+            /// nests in turn, in a call of its own
+            #[inline(never)]
+            pub fn chain_by_reference(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                let value = input.value.as_str();
+                let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+                inner.set_str(value)?;
+
+                chain_level(input.depth - 1, &inner, value, out)
+            }
+
+            /// Nests `inner` in a builder of `value`, which is the root
+            /// once no levels remain
+            fn chain_level(
+                remaining: usize,
+                inner: &TableBuilder,
+                value: &str,
+                out: &mut Out,
+            ) -> Result<(), Error> {
+                if remaining == 0 {
+                    root!($start, out, builder, sink, 2, TableLayout::DEFAULT);
+                    builder.set_str(value)?;
+                    builder.set_table(inner)?;
+                    finish!($finish, builder, sink);
+                    return Ok(());
+                }
+
+                let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                outer.set_str(value)?;
+                outer.set_table(inner)?;
+                chain_level(remaining - 1, &outer, value, out)
+            }
+
+            #[inline(never)]
+            pub fn string_builders_by_reference(
+                input: &StringBuilders,
+                out: &mut Out,
+            ) -> Result<(), Error> {
+                let mut items = Vec::with_capacity(input.count);
+                for _ in 0..input.count {
+                    let mut item = TableBuilder::new(2, TableLayout::DEFAULT)?;
+                    item.set_u32(1)?;
+                    item.set_str(input.value.as_str())?;
+                    items.push(item);
+                }
+
+                root!($start, out, builder, sink, 1, TableLayout::DEFAULT);
+                builder.set_vector(items.iter())?;
+                finish!($finish, builder, sink);
+
+                Ok(())
+            }
+
+            #[inline(never)]
             pub fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
                 let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
                 builder.set_vector_with(UNEVEN_ITEMS, 12, |index, item| {
@@ -1008,10 +1170,11 @@ borrowing_serializers!(rewrite_serializers, tafla::rewrite_builder);
 copying_serializers!(owned_serializers, tafla, fresh, owned, plain);
 copying_serializers!(copied_serializers, tafla, fresh, copy, plain);
 copying_serializers!(reused_serializers, tafla, reused, view, plain);
-copying_serializers!(early_serializers, tafla::early_builder, fresh, owned, plain);
-copying_serializers!(declared_serializers, tafla::declared_builder, fresh, owned, declared);
-copying_serializers!(first_1k_serializers, tafla::first_1k, fresh, owned, plain);
-copying_serializers!(first_4k_serializers, tafla::first_4k, fresh, owned, plain);
+copying_serializers!(copying_serializers, tafla::copying_builder, fresh, owned, plain);
+copying_serializers!(keep_all_serializers, tafla::keep_all, fresh, owned, plain);
+copying_serializers!(keep_from_128_serializers, tafla::keep_from_128, fresh, owned, plain);
+copying_serializers!(keep_from_1k_serializers, tafla::keep_from_1k, fresh, owned, plain);
+copying_serializers!(keep_never_serializers, tafla::keep_never, fresh, owned, plain);
 
 fn item_struct(item: &Item) -> [u8; ITEM_SIZE] {
     let mut bytes = [0; ITEM_SIZE];
@@ -1040,6 +1203,9 @@ pub trait Builder: 'static {
     fn chain(input: &Chain, out: &mut Out) -> Result<(), Error>;
     fn tree(input: &Tree, out: &mut Out) -> Result<(), Error>;
     fn string_builders(input: &StringBuilders, out: &mut Out) -> Result<(), Error>;
+    fn builders_by_reference(input: &List, out: &mut Out) -> Result<(), Error>;
+    fn chain_by_reference(input: &Chain, out: &mut Out) -> Result<(), Error>;
+    fn string_builders_by_reference(input: &StringBuilders, out: &mut Out) -> Result<(), Error>;
     fn uneven(name: &str) -> Result<Vec<u8>, BuildError>;
     fn too_long(name: &str) -> Result<Vec<u8>, BuildError>;
 }
@@ -1130,6 +1296,21 @@ macro_rules! builder {
             }
 
             #[inline]
+            fn builders_by_reference(input: &List, out: &mut Out) -> Result<(), Error> {
+                $module::builders_by_reference(input, out)
+            }
+
+            #[inline]
+            fn chain_by_reference(input: &Chain, out: &mut Out) -> Result<(), Error> {
+                $module::chain_by_reference(input, out)
+            }
+
+            #[inline]
+            fn string_builders_by_reference(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+                $module::string_builders_by_reference(input, out)
+            }
+
+            #[inline]
             fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
                 $module::uneven(name)
             }
@@ -1153,10 +1334,11 @@ builder!(Rewrite, rewrite_serializers, roomy: roomless::<Rewrite>);
 builder!(Owned, owned_serializers, roomy: owned_serializers::roomy_document);
 builder!(Copied, copied_serializers, roomy: copied_serializers::roomy_document);
 builder!(Reused, reused_serializers, roomy: reused_serializers::roomy_document);
-builder!(Early, early_serializers, roomy: early_serializers::roomy_document);
-builder!(Declared, declared_serializers, roomy: declared_serializers::roomy_document);
-builder!(First1K, first_1k_serializers, roomy: first_1k_serializers::roomy_document);
-builder!(First4K, first_4k_serializers, roomy: first_4k_serializers::roomy_document);
+builder!(Copying, copying_serializers, roomy: copying_serializers::roomy_document);
+builder!(KeepAll, keep_all_serializers, roomy: keep_all_serializers::roomy_document);
+builder!(KeepFrom128, keep_from_128_serializers, roomy: keep_from_128_serializers::roomy_document);
+builder!(KeepFrom1K, keep_from_1k_serializers, roomy: keep_from_1k_serializers::roomy_document);
+builder!(KeepNever, keep_never_serializers, roomy: keep_never_serializers::roomy_document);
 
 /// Another builder's functions again, as functions of their own, for an
 /// A/A pair
@@ -1244,6 +1426,21 @@ impl<T: Builder> Builder for Again<T> {
     }
 
     #[inline]
+    fn builders_by_reference(input: &List, out: &mut Out) -> Result<(), Error> {
+        T::builders_by_reference(input, out)
+    }
+
+    #[inline]
+    fn chain_by_reference(input: &Chain, out: &mut Out) -> Result<(), Error> {
+        T::chain_by_reference(input, out)
+    }
+
+    #[inline]
+    fn string_builders_by_reference(input: &StringBuilders, out: &mut Out) -> Result<(), Error> {
+        T::string_builders_by_reference(input, out)
+    }
+
+    #[inline]
     fn uneven(name: &str) -> Result<Vec<u8>, BuildError> {
         T::uneven(name)
     }
@@ -1259,28 +1456,26 @@ pub trait Visit {
     fn visit<T: Builder>(&mut self, name: &'static str);
 }
 
-/// Visits main's builder, #217's, and the runtime's three ways: its
+/// Visits main's builder, #217's, the runtime's before it kept owned
+/// nested builders, which copied each, and the runtime's three ways: its
 /// buffer taken as an owned `Vec`, a copy from `to_bytes()`, and a view of
 /// the buffer of one builder reused for every table. Main's and the
-/// runtime's owned buffer run twice, as A/A pairs. Then two variants of the
-/// runtime's, each with its buffer taken as an owned `Vec`, which pad a
-/// table nested in place without moving what it holds: one that moves what
-/// it has written so far as soon as a field raises its alignment, and the
-/// tables in place that hold it, and one that's given the alignment that
-/// its fields need when it's opened. Last, the runtime's with its buffer
-/// starting with room for at least 1 or 4 KiB rather than 256 bytes.
+/// runtime's owned buffer run twice, as A/A pairs. Then variants of the
+/// runtime's that keep an owned nested builder from 0, 128 or 1,024 bytes
+/// rather than 256, or never, each with its buffer taken as an owned `Vec`.
 pub fn for_each_builder(visitor: &mut impl Visit) {
     visitor.visit::<Main>("main");
     visitor.visit::<Again<Main>>("main A/A");
     visitor.visit::<Rewrite>("#217");
+    visitor.visit::<Copying>("copying, before");
     visitor.visit::<Owned>("buffer, into_bytes()");
     visitor.visit::<Again<Owned>>("buffer A/A");
     visitor.visit::<Copied>("buffer, to_bytes()");
     visitor.visit::<Reused>("buffer, reused, view");
-    visitor.visit::<Early>("early moves");
-    visitor.visit::<Declared>("declared alignment");
-    visitor.visit::<First1K>("first 1 KiB");
-    visitor.visit::<First4K>("first 4 KiB");
+    visitor.visit::<KeepAll>("keep all");
+    visitor.visit::<KeepFrom128>("keep from 128 B");
+    visitor.visit::<KeepFrom1K>("keep from 1 KiB");
+    visitor.visit::<KeepNever>("keep never");
 }
 
 /// The inputs of every row
@@ -1389,7 +1584,12 @@ pub fn for_each_row<T: Builder>(inputs: &'static Inputs, rows: &mut impl Rows) {
     );
     rows.row("vector of 100 nested tables", &inputs.list, T::list);
     rows.row("array of 100 structs", &inputs.list, T::structs);
-    rows.row("vector of 100 nested tables from builders", &inputs.list, T::builders);
+    rows.row("vector of 100 nested tables from builders, owned", &inputs.list, T::builders);
+    rows.row(
+        "vector of 100 nested tables from builders, by reference",
+        &inputs.list,
+        T::builders_by_reference,
+    );
     rows.row("table of 32 medium values", &inputs.medium, T::medium);
     rows.row("table of 32 short values", &inputs.short, T::medium);
     for input in &inputs.strings {
@@ -1411,11 +1611,13 @@ pub fn for_each_row<T: Builder>(inputs: &'static Inputs, rows: &mut impl Rows) {
         rows.row(&input.name, input, T::owned);
     }
     for input in &inputs.chains {
-        rows.row(&input.name, input, T::chain);
+        rows.row(&input.owned, input, T::chain);
+        rows.row(&input.by_reference, input, T::chain_by_reference);
     }
     for input in &inputs.trees {
         rows.row(&input.name, input, T::tree);
     }
     let input = &inputs.string_builders;
-    rows.row(&input.name, input, T::string_builders);
+    rows.row(&input.owned, input, T::string_builders);
+    rows.row(&input.by_reference, input, T::string_builders_by_reference);
 }

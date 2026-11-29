@@ -1,7 +1,7 @@
 """Sets up a scratch worktree that builds main's TableBuilder beside the
 rewrite, and the rewrite's variants, for the comparison in README.md.
 
-    python3 rust/benchmarks/builder_rewrite/setup.py <scratch directory> [main revision] [#217 revision]
+    python3 rust/benchmarks/builder_rewrite/setup.py <scratch directory> [main revision] [#217 revision] [copying revision]
 
 It adds a detached worktree of the current commit at the scratch directory,
 and in it:
@@ -11,10 +11,13 @@ and in it:
 - #217's rewrite, `rust/core/src/table_builder.rs` and its submodules, from
   the revision given (53c00ede, #217 brought up to date with that main), as
   `tafla::rewrite_builder`;
+- this branch's builder before it kept owned nested builders, which copied
+  each into its parent, from the revision given (d53f0164), as
+  `tafla::copying_builder`;
 - copies of this branch's builder with a change or two each, as `VARIANTS`
-  lists them: `first_1k` and `first_4k`, whose buffer starts with room for
-  at least 1 or 4 KiB rather than 256 bytes, and whole variants of it, which
-  `FILE_VARIANTS` lists, as `tafla::<variant>_builder`;
+  lists them: `keep_all`, `keep_from_128` and `keep_from_1k`, which keep an
+  owned nested builder from 0, 128 or 1,024 bytes rather than 256, and
+  `keep_never`, which never keeps one;
 - the `main-builder` feature of the runtime and the benchmarks that builds
   them, and this directory's binaries and differential test, and the
   probe of the comparison suite's capacity.
@@ -33,20 +36,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 #: `table_builder.rs`'s text, or (file, old, new) of a file of its
 #: submodules, each of which must be found once
 VARIANTS = {
-    'first_1k': [
-        ('bytes.rs', 'const FIRST_CAPACITY: usize = 256;', 'const FIRST_CAPACITY: usize = 1024;'),
-    ],
-    'first_4k': [
-        ('bytes.rs', 'const FIRST_CAPACITY: usize = 256;', 'const FIRST_CAPACITY: usize = 4096;'),
-    ],
+    variant: [("const KEEP_FROM: usize = 256;", f"const KEEP_FROM: usize = {length};")]
+    for variant, length in [
+        ("keep_all", "0"),
+        ("keep_from_128", "128"),
+        ("keep_from_1k", "1024"),
+        ("keep_never", "usize::MAX"),
+    ]
 }
-
-#: The variants of this branch's builder whose whole `table_builder.rs` lies
-#: in `variants/`: `early`, which pads a table nested in place as soon as a
-#: field raises its alignment, and the tables in place that hold it, moving
-#: what's written of them so far, and `declared`, whose
-#: `set_table_with_alignment()` pads it before its fields are set
-FILE_VARIANTS = ["early", "declared"]
 
 
 def edit(path, old, new):
@@ -63,11 +60,12 @@ def git(*arguments, cwd):
 
 
 def main():
-    if len(sys.argv) not in (2, 3, 4):
+    if len(sys.argv) not in (2, 3, 4, 5):
         sys.exit(__doc__)
     scratch = pathlib.Path(sys.argv[1]).resolve()
     main_revision = sys.argv[2] if len(sys.argv) >= 3 else "630f0016"
-    rewrite_revision = sys.argv[3] if len(sys.argv) == 4 else "53c00ede"
+    rewrite_revision = sys.argv[3] if len(sys.argv) >= 4 else "53c00ede"
+    copying_revision = sys.argv[4] if len(sys.argv) == 5 else "d53f0164"
     repository = pathlib.Path(git("rev-parse", "--show-toplevel", cwd=HERE).strip())
 
     git("worktree", "add", "--detach", str(scratch), "HEAD", cwd=repository)
@@ -77,16 +75,15 @@ def main():
     main_builder = git("show", f"{main_revision}:rust/core/src/table_builder.rs", cwd=repository)
     (source / "main_builder.rs").write_text(main_builder)
 
-    # The variants of this branch's builder whose sources lie in variants/,
-    # with its submodule of bytes
-    for variant in FILE_VARIANTS:
-        shutil.copy(HERE / "variants" / f"{variant}.rs", source / f"{variant}_builder.rs")
-        shutil.copytree(source / "table_builder", source / f"{variant}_builder")
-
     (source / "rewrite_builder").mkdir()
     for path in ["table_builder.rs", "table_builder/bytes.rs", "table_builder/segments.rs"]:
         text = git("show", f"{rewrite_revision}:rust/core/src/{path}", cwd=repository)
         (source / path.replace("table_builder", "rewrite_builder")).write_text(text)
+
+    (source / "copying_builder").mkdir()
+    for path in ["table_builder.rs", "table_builder/bytes.rs"]:
+        text = git("show", f"{copying_revision}:rust/core/src/{path}", cwd=repository)
+        (source / path.replace("table_builder", "copying_builder")).write_text(text)
 
     for variant, edits in VARIANTS.items():
         shutil.copy(source / "table_builder.rs", source / f"{variant}.rs")
@@ -105,7 +102,7 @@ def main():
         for module in [
             "main_builder",
             "rewrite_builder",
-            *(f"{variant}_builder" for variant in FILE_VARIANTS),
+            "copying_builder",
             *VARIANTS,
         ]
     )

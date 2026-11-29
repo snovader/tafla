@@ -1,5 +1,7 @@
-//! The runtime's `TableBuilder`, which writes into one buffer, and #217's
-//! rewrite write the bytes that main's builder writes, and fail as it fails: for every table of the conformance suite, and for
+//! The runtime's `TableBuilder`, which writes into one buffer, its variant
+//! that keeps every owned builder nested in it, the same builder before it
+//! kept any, and #217's rewrite write the bytes that main's builder writes,
+//! and fail as it fails: for every table of the conformance suite, and for
 //! generated tables, built in every offset type so that their fields often
 //! pass its limits, with fields set past the table's count or left unset,
 //! and with tables nested in place whose fills fail, panic or leave fields
@@ -28,8 +30,8 @@ use common::{
 use proptest::{option, prelude::*, sample::select};
 use serde_json::Value;
 use tafla::{
-    BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout, declared_builder,
-    early_builder, main_builder, rewrite_builder,
+    BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout, copying_builder,
+    keep_all, main_builder, rewrite_builder,
 };
 
 const CONFORMANCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance");
@@ -436,35 +438,35 @@ driver!(
 );
 
 driver!(
-    early<'a>,
-    builder: early_builder::TableBuilder,
-    in_place: early_builder::InPlaceTable<'_>,
-    nested: early_builder::NestedTable<'a>,
-    new: early_builder::TableBuilder::new,
+    every_kept<'a>,
+    builder: keep_all::TableBuilder,
+    in_place: keep_all::InPlaceTable<'_>,
+    nested: keep_all::NestedTable<'a>,
+    new: keep_all::TableBuilder::new,
 );
 
 driver!(
-    declared<'a>,
-    builder: declared_builder::TableBuilder,
-    in_place: declared_builder::InPlaceTable<'_>,
-    nested: declared_builder::NestedTable<'a>,
-    new: declared_builder::TableBuilder::new,
+    copying<'a>,
+    builder: copying_builder::TableBuilder,
+    in_place: copying_builder::InPlaceTable<'_>,
+    nested: copying_builder::NestedTable<'a>,
+    new: copying_builder::TableBuilder::new,
 );
 
 /// Builds `table` with main's builder, with #217's and with the runtime's,
-/// which writes into one buffer, and its variants, and checks that they did
-/// the same. The variant of declared alignments declares none here, so it
-/// moves each table in place that needs padding, as the runtime's does.
+/// which writes into one buffer, its variant that keeps every owned builder
+/// nested in it, and the runtime's before it kept any, and checks that they
+/// did the same
 fn check(table: &Table, plan: Plan) -> Result<(), TestCaseError> {
     let (expected, _) = table_builder::build(table, plan);
     let (outcome, _) = direct::build(table, plan);
     prop_assert_eq!(&outcome, &expected, "{:?}", plan);
     let (outcome, _) = rewrite::build(table, plan);
     prop_assert_eq!(&outcome, &expected, "#217: {:?}", plan);
-    let (outcome, _) = early::build(table, plan);
-    prop_assert_eq!(&outcome, &expected, "early moves: {:?}", plan);
-    let (outcome, _) = declared::build(table, plan);
-    prop_assert_eq!(&outcome, &expected, "declared alignment: {:?}", plan);
+    let (outcome, _) = every_kept::build(table, plan);
+    prop_assert_eq!(&outcome, &expected, "every builder kept: {:?}", plan);
+    let (outcome, _) = copying::build(table, plan);
+    prop_assert_eq!(&outcome, &expected, "copying: {:?}", plan);
 
     Ok(())
 }

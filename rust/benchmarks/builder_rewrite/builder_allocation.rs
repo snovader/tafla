@@ -14,7 +14,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tafla::{NestedTable, TableBuilder, main_builder, rewrite_builder};
+use tafla::{NestedTable, TableBuilder, copying_builder, main_builder, rewrite_builder};
 use tafla_benchmarks::builders::{
     Builder, Inputs, Out, Rows, TOO_LONG_ITEMS, UNEVEN_ITEMS, UNEVEN_NAME, Visit,
     for_each_builder, for_each_row,
@@ -200,6 +200,7 @@ fn print_sizes() {
     println!("  main NestedTable          {:>4}", size_of::<main_builder::NestedTable<'_>>());
     println!("  #217 TableBuilder         {:>4}", size_of::<rewrite_builder::TableBuilder<'_>>());
     println!("  #217 NestedTable          {:>4}", size_of::<rewrite_builder::NestedTable<'_>>());
+    println!("  copying TableBuilder      {:>4}", size_of::<copying_builder::TableBuilder>());
     println!("  buffer TableBuilder       {:>4}", size_of::<TableBuilder>());
     println!("  buffer NestedTable        {:>4}", size_of::<NestedTable<'_>>());
 }
