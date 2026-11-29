@@ -28,9 +28,9 @@ rows of `templates/` into it, so that every builder compiles alike:
   `templates/slice_rows.go.tmpl`.
 - **keeps from 0 B**, **64 B**, **256 B** and **1 KiB**: this branch's,
   keeping nested builders' tables from those lengths rather than 128 bytes.
-- **keeps half-full buffers**: this branch's, keeping a nested builder's
+- **keeps half-full buffers**, at 3a4cf775: keeping a nested builder's
   table only when its buffer has no more room past it than the table's
-  length, so that what a kept builder holds is at most twice its table.
+  length, which the branch does from the next commit on.
 - **grows for fields left**: this branch's, with the growth of Java's #383:
   new bytes start with room for 128 bytes, and a field that doesn't fit
   makes room for the fields left in its table, each as long and padded, up

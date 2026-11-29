@@ -128,7 +128,7 @@ add_builder coalloc "co-allocated"
 
 for spec in "grow2:grows twofold" "appendgrow:grows by append" "roomfields:room by fields" \
 	"javagrowth:grows for fields left" "javagrowth2:grows for fields left, twofold above 64 KiB" "keep0:keeps from 0 B" "keep64:keeps from 64 B" \
-	"keep256:keeps from 256 B" "keep1024:keeps from 1 KiB" "keephalf:keeps half-full buffers"; do
+	"keep256:keeps from 256 B" "keep1024:keeps from 1 KiB"; do
 	name=${spec%%:*} label=${spec#*:}
 	copy_runtime "$name" branch
 	python3 "$templates/variants.py" "$packages/$name" "$name"
