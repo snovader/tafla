@@ -1233,8 +1233,14 @@ class TestBlocks(unittest.TestCase):
     ) -> None:
         """A block that sets half its fields and raises, at any depth of
         tables and vectors in blocks, leaves the builder as it was: set again,
-        the field writes what it would have, and so does every call after it"""
-        expected = outcomes(table, extra_fields=extra_fields, in_place=True)
+        the field writes what it would have, and so does every call after it.
+        Blocks that don't raise are the expectation, rather than fills, which
+        write a vector whose items hold different numbers of fields from
+        builders, and so raise a nested builder's error before the parent's,
+        where a vector block raises the parent's first."""
+        expected = outcomes(
+            table, extra_fields=extra_fields, in_place=True, blocks=True
+        )
 
         retried = outcomes(
             table,
