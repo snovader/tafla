@@ -141,15 +141,17 @@ with the code that tafla-gen generates.
 - **Nested bytes are copied in, and nested builders kept.** `SetTable()`
   and `SetVector()` take a `*TableBuilder` or `TableBytes`. Bytes are copied
   in when they're set. A builder's table of 128 bytes or more is kept rather
-  than copied, when the builder started it in new bytes of its own, as
-  `NewTableBuilder()` and `Reset(nil, …)` do, and hasn't returned them from
-  `Bytes()`, so that no one else can write them, and the outermost builder's
-  `Bytes()` writes it into its place, once. So builders nested in builders
-  at any depth are written once. A nested builder can still be reset, which
-  starts its next table in other bytes, and its `Bytes()` returns a copy of
-  a table that a parent keeps. A shorter table, and one that started in
-  bytes that `Reset()` was given or `Bytes()` returned, which their caller
-  can write into, is copied in.
+  than copied when no one but the builder can write its bytes: when the
+  builder started it in new bytes of its own, as `NewTableBuilder()` and
+  `Reset(nil, …)` do, and hasn't returned them from `Bytes()`. The outermost
+  builder's `Bytes()` then writes it into its place, once, so builders
+  nested in builders at any depth are written once. A table is kept only
+  while its buffer's room past it is no more than its length, so that a
+  kept builder holds at most twice its table until then. A nested builder
+  can still be reset, which starts its next table in other bytes, and its
+  `Bytes()` returns a copy of a table that a parent keeps. A shorter table,
+  and one that started in bytes that `Reset()` was given or `Bytes()`
+  returned, which their caller can write into, is copied in.
 - **Nested tables can be written in place.** `SetTableFunc()` and
   `SetVectorFunc()` write a nested table, or each item of a vector,
   straight into the builder's buffer, through the `Item` that their

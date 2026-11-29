@@ -11,6 +11,7 @@ package tafla_test
 import (
 	"bytes"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -569,4 +570,42 @@ func TestABuilderInItsCallersBytesIsCopiedWithTheTablesThatItKeeps(t *testing.T)
 	if written := write(middle(nested())); !bytes.Equal(written, expected) {
 		t.Errorf("wrote % x\nrather than % x", written, expected)
 	}
+}
+
+// A parent holds no more than about twice its table until it writes it, so
+// it copies nested builders whose buffers have more room than table, rather
+// than keeping the buffers: here a vector of 5,000 builders, each of a
+// 300-byte string in a buffer of 1 KiB, which its caller doesn't keep
+func TestNestedBuildersAreHeldInProportionToTheirTable(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	value := strings.Repeat("h", 300)
+	build := func() *tafla.TableBuilder {
+		items := make([]tafla.NestedTable, 5_000)
+		for index := range items {
+			item := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+			check(t, item.SetUint32(1))
+			check(t, item.SetString(value))
+			items[index] = item
+		}
+		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetVector(items...))
+		return builder
+	}
+
+	before := liveHeap()
+	builder := build()
+	held := liveHeap() - before
+	table := must(builder.Bytes())
+	if held > 5*uint64(len(table))/2 {
+		t.Errorf("held %d bytes for a table of %d", held, len(table))
+	}
+}
+
+// liveHeap returns the bytes of the heap that are reachable, after a
+// collection
+func liveHeap() uint64 {
+	runtime.GC()
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return stats.HeapAlloc
 }

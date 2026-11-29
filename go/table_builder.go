@@ -636,7 +636,9 @@ func (TableBytes) nestedTable() {}
 // than 128 bytes is copied in. A longer one is kept, rather than copied, when
 // the builder started it in new bytes of its own, as [NewTableBuilder] does,
 // and Reset does when dst has no room for its header, and hasn't returned
-// them from Bytes, so that no one else can write them: Bytes writes it, once,
+// them from Bytes, so that no one else can write them, and when their room
+// past the table is no more than its length, so that a kept builder holds
+// at most twice its table until it's written: Bytes writes it, once,
 // with the table that keeps it, so builders nested in builders at any depth
 // are written once, as [TableBuilder.SetTableFunc] writes a table nested in
 // place. The builder can still be reset, which starts new bytes, and its
@@ -1103,10 +1105,13 @@ func (b *TableBuilder) keptTable() keptTable {
 
 // keeps reports whether a parent keeps a nested table of length bytes,
 // rather than copying it: a builder's table of keepFrom bytes or more, in
-// bytes that no one but the builder writes
+// bytes that no one but the builder writes, whose room past it is no more
+// than its length, so that what a parent holds until its table is written is
+// at most twice the table
 func keeps(table NestedTable, length int) bool {
 	builder, ok := table.(*TableBuilder)
-	return ok && builder.owner != callers && length >= keepFrom
+	return ok && builder.owner != callers && length >= keepFrom &&
+		cap(builder.buffer)-len(builder.buffer) <= length
 }
 
 // keep keeps a builder's nested table, which goes at at in the buffer, and
