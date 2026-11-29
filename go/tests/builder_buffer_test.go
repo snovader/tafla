@@ -609,3 +609,26 @@ func liveHeap() uint64 {
 	runtime.ReadMemStats(&stats)
 	return stats.HeapAlloc
 }
+
+// A buffer that a field outgrows makes room for the fields left in its table,
+// each as long as that one, but no more than twice what it needs, so a long
+// field followed by many short ones allocates in proportion to its table:
+// here an array of 64 KiB followed by 999 bytes, for which room as long as
+// the array would be 64 MB. It allocates 3 times the table, and 6 under the
+// race detector, which allocates each growth's zeroed bytes apart.
+func TestALongFieldBeforeManyShortOnesAllocatesInProportionToItsTable(t *testing.T) {
+	array := make([]byte, 64<<10)
+
+	var table []byte
+	allocated := allocatedBy(func() {
+		builder := must(tafla.NewTableBuilder(1_000, tafla.TableLayout{}))
+		check(t, builder.SetUint8Array(array))
+		for range 999 {
+			check(t, builder.SetUint8(1))
+		}
+		table = must(builder.Bytes())
+	})
+	if allocated > 8*uint64(len(table)) {
+		t.Errorf("allocated %d bytes for a table of %d", allocated, len(table))
+	}
+}

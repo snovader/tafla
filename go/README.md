@@ -109,8 +109,11 @@ with the code that tafla-gen generates.
   bytes into the builder's buffer, after those set before it, and writes
   its offset, so a slice, a string, or a nested builder or its bytes, can
   change once the setter returns. The buffer starts with room for
-  256 bytes, or 64 a field if that's more, up to 64 KiB, and grows fourfold
-  below 64 KiB and twofold above.
+  128 bytes, or the header if that's more. When a field doesn't fit, it
+  grows with room for the fields left in its table too, each as long as
+  that one, up to twice what it needs or 64 KiB, so that a table of alike
+  fields grows about once, and by at least half below 64 KiB and twofold
+  above.
 - **`Bytes()` returns the buffer.** It holds the table, so `Bytes()` returns
   it without copying it, with its spare capacity. The builder doesn't write
   to it again unless it's given back, so a table to keep without that room
@@ -353,8 +356,9 @@ The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
 package's `testdata/rapid`, which `.gitignore` leaves out.
 
-`TableBuilder` writes into a buffer that starts with room for 256 bytes or
-more, so the tests' small tables rarely grow it. The build tag
+`TableBuilder` writes into a buffer that starts with room for 128 bytes or
+more, and grows with room for a table's fields left, so the tests' tables
+rarely grow it more than once. The build tag
 `tafla_builder_stress` makes it start empty and grow by the bytes that each
 write needs, so that `go test -tags tafla_builder_stress ./...` writes every
 field of the tests' tables into new bytes.

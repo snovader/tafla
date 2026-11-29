@@ -8,10 +8,11 @@ package tafla
 // parent keeps every nested builder's table that it can.
 const (
 	firstCapacity     = 0
-	roomForAField     = 0
 	mostRoomForFields = 0
 	itemRoom          = 0
 	keepFrom          = 0
 )
+
+func roomForFields(int, uint64, uint64) uint64 { return 0 }
 
 func grownCapacity(int) int { return 0 }

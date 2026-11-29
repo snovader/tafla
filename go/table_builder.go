@@ -147,9 +147,11 @@ func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
 // does, after the bytes of dst, and drops the table that the builder held,
 // finished or not. The table is written into dst's capacity while it has
 // room, and into new bytes otherwise, as append writes, which start with
-// room for 256 bytes, or for 64 bytes a field after the header, up to
-// 64 KiB, if that's more. [TableBuilder.Bytes] then returns dst with the
-// table appended.
+// room for 128 bytes, or for the header if that's more. When a field
+// doesn't fit, they grow with room for the fields left in its table too,
+// each as long as that one, up to twice what they need or 64 KiB, and by at
+// least half below 64 KiB and twofold above. [TableBuilder.Bytes] then
+// returns dst with the table appended.
 //
 // So passing the bytes that Bytes returned, from their start, writes the
 // next table into them, and a dst made with a capacity gives a table that
@@ -199,7 +201,7 @@ func (b *TableBuilder) begin(dst []byte, fields int, header uint32, layout Table
 	at := len(dst)
 	b.buffer, b.owner = dst, callers
 	if int(header) > cap(dst)-at {
-		b.grow(firstRoom(header, fields))
+		b.growTo(uint64(at) + uint64(max(firstCapacity, int(header))))
 		b.owner = builders
 	}
 	b.buffer = b.buffer[:at+int(header)]
@@ -213,14 +215,6 @@ func (b *TableBuilder) begin(dst []byte, fields int, header uint32, layout Table
 	b.counters = counters{start: at, slots: at + layout.HeaderSize(), fields: uint32(fields), alignment: Align1}
 	b.limit = uint32(min(layout.maxLength(), uint64(math.MaxInt-at)))
 	b.layout = layout
-}
-
-// firstRoom returns the room that new bytes start with for a table of fields
-// fields after its header of header bytes
-func firstRoom(header uint32, fields int) int {
-	// The header check keeps the header and its fields' room within an int
-	room := min(uint64(fields)*roomForAField, mostRoomForFields)
-	return max(firstCapacity, int(uint64(header)+room))
 }
 
 // Bytes returns the table, after the bytes of the slice that
@@ -446,7 +440,14 @@ func (b *TableBuilder) SetStringVector(values []string) error {
 		return b.tooLong(length)
 	}
 
-	buffer, vector := b.reserve(int(length) - position)
+	// reserve's work, written out, since a call to it doesn't inline
+	vector, count := len(b.buffer), int(length)-position
+	if count > cap(b.buffer)-vector {
+		b.grow(count)
+	}
+	buffer := b.buffer[:vector+count]
+	b.buffer = buffer
+
 	b.putOffset(buffer, uint32(position))
 	putSlot(buffer, vector, width, uint32(len(values)))
 
@@ -474,7 +475,14 @@ func (b *TableBuilder) SetStruct(bytes []byte) error {
 		return b.tooLong(length)
 	}
 
-	buffer, at := b.reserve(len(bytes))
+	// reserve's work, written out, since a call to it doesn't inline
+	at := len(b.buffer)
+	if len(bytes) > cap(b.buffer)-at {
+		b.grow(len(bytes))
+	}
+	buffer := b.buffer[:at+len(bytes)]
+	b.buffer = buffer
+
 	b.putOffset(buffer, uint32(position))
 	copy(buffer[at:], bytes)
 	b.setField(Align1)
@@ -569,7 +577,14 @@ func (b *TableBuilder) setCounted(bytes []byte, count int, alignment Alignment) 
 		return b.tooLong(length)
 	}
 
-	buffer, at := b.reserve(int(length) - position)
+	// reserve's work, written out, since a call to it doesn't inline
+	at, written := len(b.buffer), int(length)-position
+	if written > cap(b.buffer)-at {
+		b.grow(written)
+	}
+	buffer := b.buffer[:at+written]
+	b.buffer = buffer
+
 	at = b.startCounted(buffer, at, position, padding, count)
 	copy(buffer[at:], bytes)
 	b.setField(alignment)
@@ -694,7 +709,14 @@ func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
 	if !keeps {
 		written += nested
 	}
-	buffer, at := b.reserve(written)
+	// reserve's work, written out, since a call to it doesn't inline
+	at := len(b.buffer)
+	if written > cap(b.buffer)-at {
+		b.grow(written)
+	}
+	buffer := b.buffer[:at+written]
+	b.buffer = buffer
+
 	clear(buffer[at : at+int(padding)])
 	at += int(padding)
 	b.putOffset(buffer, uint32(position)+uint32(padding))
@@ -844,7 +866,14 @@ func (b *TableBuilder) startTable(fields int, alignment Alignment) (checkpoint, 
 
 	saved := b.checkpoint()
 	padding := int(alignment.padding(uint64(saved.written - b.start)))
-	buffer, at := b.reserve(padding)
+	// reserve's work, written out, since a call to it doesn't inline
+	at := len(b.buffer)
+	if padding > cap(b.buffer)-at {
+		b.grow(padding)
+	}
+	buffer := b.buffer[:at+padding]
+	b.buffer = buffer
+
 	clear(buffer[at:])
 	b.startInPlace(fields, header)
 
@@ -1248,14 +1277,21 @@ func (b *TableBuilder) reserve(count int) ([]byte, int) {
 	return b.buffer, at
 }
 
-// grow makes room for count more bytes, in new bytes of at least
-// grownCapacity's capacity, with the buffer's bytes copied in
+// grow makes room for count more bytes, and for the fields left in the table
+// being written, as roomForFields counts them
 func (b *TableBuilder) grow(count int) {
+	needed := uint64(len(b.buffer)) + uint64(count)
+	b.growTo(needed + roomForFields(int(b.fields)-int(b.set)-1, uint64(count), needed))
+}
+
+// growTo copies the buffer into new bytes of capacity bytes, or of
+// grownCapacity's if that's more, and at most an int's
+func (b *TableBuilder) growTo(capacity uint64) {
 	length := len(b.buffer)
-	capacity := max(grownCapacity(cap(b.buffer)), length+count)
+	grown := max(grownCapacity(cap(b.buffer)), int(min(capacity, math.MaxInt)))
 
 	// Appended, so that only the bytes past the buffer's are zeroed
-	b.buffer = append(b.buffer, make([]byte, capacity-length)...)[:length]
+	b.buffer = append(b.buffer, make([]byte, grown-length)...)[:length]
 }
 
 // putOffset writes the offset of the next field of the table being set
