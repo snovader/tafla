@@ -111,6 +111,18 @@ first commits, for code built from its source before the release.
   bytes that `Reset()` was given, rather than new bytes of the table's exact
   length. The builder doesn't write to them again unless they're given back
   to `Reset()`, and `bytes.Clone` copies a table to keep it without the room.
+- `SetTable()` and `SetVector()` keep a nested builder's table of 128 bytes
+  or more, rather than copying it, when no one but the builder can write its
+  bytes: when the builder started it in new bytes of its own, as
+  `NewTableBuilder()` and `Reset(nil, …)` do, and hasn't returned them from
+  `Bytes()`, and while its buffer's room past the table is no more than its
+  length. The outermost builder's `Bytes()` writes each kept table into its
+  place, once, so builders nested in builders at any depth are written once:
+  a chain of 2,000 builders, each of a 100-byte string and the builder
+  before it, takes 1.8 times as long as with the builder that recorded
+  fields, rather than 85-113 times copied, and allocates 1.1 MB rather than
+  232 MB for its 224 KB table. A nested builder can still be reset once it's
+  set, and its `Bytes()` returns a copy of a table that a parent keeps.
 - `TableBuilder` takes longer than the builder that recorded fields on some
   shapes, from a new builder:
   - Tables of values that outgrow its first 256 bytes, which it grows into
@@ -121,13 +133,14 @@ first commits, for code built from its source before the release.
     and a table of 16 strings of 1 KiB 1.38 times. Written into bytes with
     room for it, with `Reset()`, the document of 100,000 rows takes 0.98 of
     the time, and with a builder reused, 0.54.
-  - Nested builders, which it copies into their parent when they're set,
-    and which their caller keeps on the heap, with their buffer, in 2
-    allocations rather than 1: a vector of 100 nested builders takes 1.61
-    times as long, trees of builders 1.61-1.71 times, a vector of 5,000
-    builders of a string of 300 bytes 4.8 times, and a chain of builders,
-    each nested in the next, time that grows with the square of its depth:
-    2.4 times as long for 10 builders, 13 for 200 and 90 for 2,000.
+  - Nested builders, which their caller keeps on the heap, with their
+    buffer, in 2 allocations rather than 1: a vector of 100 nested builders
+    takes 1.2-1.5 times as long, trees of builders 1.3-1.6 times, a vector
+    of 5,000 builders of a string of 300 bytes 3.6-3.9 times, and chains of
+    builders, each nested in the next, 1.8-2.0 times at any depth. Builders
+    taken from one slice of zero builders, and started with `Reset(nil, …)`,
+    allocate once each: 100,000 builders of one uint32 take 2.4 times as
+    long rather than 3.1.
   - Tables nested in place, each in another and each padded, which it moves
     by their padding once their fields are set, and again with each table
     that holds them: 2.2 times as long at a depth of 10, and 20 at 1,000,
