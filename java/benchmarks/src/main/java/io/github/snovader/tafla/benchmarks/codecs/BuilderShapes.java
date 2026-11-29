@@ -11,8 +11,9 @@ import java.util.function.*;
  * one version of the builder with another rather than with other libraries: tables of arrays
  * shorter and longer than the builder copies when they're set, and of more arrays than it keeps
  * in its fields, the document and the vector of nested tables nested from builders and from their
- * bytes rather than in place, and chains of nested tables. Each shape also writes its table in
- * another way, with {@link TableWriter} or in place, which the builder's bytes must equal.
+ * bytes rather than in place, chains and trees of nested builders, and vectors of builders of
+ * tables from 32 to 512 bytes long. Each shape also writes its table in another way, with
+ * {@link TableWriter} or in place, which the builder's bytes must equal.
  */
 public final class BuilderShapes {
     /** The depth of the chains of nested tables */
@@ -21,6 +22,14 @@ public final class BuilderShapes {
     private static final int PADDED_CHAIN_DEPTH = 1000;
     /** The builders of the vector of many small builders */
     private static final int MANY_BUILDERS = 100_000;
+    /** The builders of each vector of builders of one length */
+    private static final int SIZED_BUILDERS = 1000;
+    /** The string of each table of the chains of builders that Go's and Rust's harnesses write */
+    private static final String CHAIN_STRING = "c".repeat(100);
+    /** The string of each leaf of the trees of builders */
+    private static final String LEAF_STRING = "d".repeat(20);
+    /** The string of each builder of the vector of builders of a string */
+    private static final String ITEM_STRING = "e".repeat(300);
     /**
      * A name one byte shorter than the documents', so that their columns, nested after it, start
      * a byte short of their alignment, and are padded
@@ -73,6 +82,28 @@ public final class BuilderShapes {
         shapes.put("vector of 100 tables from builders", vectors(false));
         shapes.put("vector of 100 tables from bytes", vectors(true));
         shapes.put("vector of 100000 builders of 4 uint32", new Shape(BuilderShapes::manyBuilders, BuilderShapes::manyInPlace));
+        for (var depth : List.of(10, 100, 1000)) {
+            shapes.put(
+                "chain of " + depth + " builders of a string",
+                new Shape(() -> stringChain(depth), () -> stringChainInPlace(depth))
+            );
+        }
+        for (var tree : List.of(new int[] {4, 10}, new int[] {12, 2})) {
+            int depth = tree[0];
+            int fanout = tree[1];
+            shapes.put(
+                "tree of depth " + depth + " and fanout " + fanout,
+                new Shape(() -> builderTree(depth, fanout), () -> treeInPlace(depth, fanout))
+            );
+        }
+        shapes.put("vector of 5000 builders of a string", new Shape(BuilderShapes::stringBuilders, BuilderShapes::stringsInPlace));
+        for (var length : List.of(32, 64, 128, 256, 512)) {
+            var values = int8Array(length - 2 * Integer.BYTES);
+            shapes.put(
+                "vector of " + SIZED_BUILDERS + " builders of " + length + " bytes",
+                new Shape(() -> sizedBuilders(values), () -> sizedInPlace(values))
+            );
+        }
 
         return shapes;
     }
@@ -380,6 +411,157 @@ public final class BuilderShapes {
                 item.setUint32(i + j);
             }
         });
+
+        return builder.bytes();
+    }
+
+    /**
+     * A chain of {@code depth} builders, as Go's and Rust's harnesses write it: each of a string of
+     * 100 chars and the builder before it, around a builder of the string alone, nested in a table
+     * of the string and the chain
+     */
+    private static byte[] stringChain(int depth) {
+        var inner = new TableBuilder(1);
+        inner.setString(CHAIN_STRING);
+        for (int i = 1; i < depth; i++) {
+            var outer = new TableBuilder(2);
+            outer.setString(CHAIN_STRING);
+            outer.setTable(inner);
+            inner = outer;
+        }
+
+        var builder = new TableBuilder(2);
+        builder.setString(CHAIN_STRING);
+        builder.setTable(inner);
+
+        return builder.bytes();
+    }
+
+    private static byte[] stringChainInPlace(int depth) {
+        var builder = new TableBuilder(2);
+        builder.setString(CHAIN_STRING);
+        builder.setTable(depth == 1 ? 1 : 2, table -> stringChainInPlace(table, depth - 1));
+
+        return builder.bytes();
+    }
+
+    private static void stringChainInPlace(TableBuilder.Item table, int depth) {
+        table.setString(CHAIN_STRING);
+        if (depth > 0) {
+            table.setTable(depth == 1 ? 1 : 2, nested -> stringChainInPlace(nested, depth - 1));
+        }
+    }
+
+    /**
+     * A tree of builders, as Go's and Rust's harnesses write it: a table of a uint32 and a vector
+     * of {@code fanout} builders, each of a uint32 and a vector of as many, {@code depth} levels
+     * deep, around leaves of a uint32, a float64 and a string of 20 chars
+     */
+    private static byte[] builderTree(int depth, int fanout) {
+        var builder = new TableBuilder(2);
+        builder.setUint32(depth);
+        builder.setVector(nodes(depth - 1, fanout));
+
+        return builder.bytes();
+    }
+
+    /** {@return the {@code fanout} nodes of a tree's level {@code depth} levels above its leaves} */
+    private static List<TableBuilder> nodes(int depth, int fanout) {
+        var nodes = new ArrayList<TableBuilder>(fanout);
+        for (int i = 0; i < fanout; i++) {
+            if (depth == 0) {
+                var leaf = new TableBuilder(3);
+                leaf.setUint32(1);
+                leaf.setFloat64(2);
+                leaf.setString(LEAF_STRING);
+                nodes.add(leaf);
+            } else {
+                var node = new TableBuilder(2);
+                node.setUint32(depth);
+                node.setVector(nodes(depth - 1, fanout));
+                nodes.add(node);
+            }
+        }
+
+        return nodes;
+    }
+
+    private static byte[] treeInPlace(int depth, int fanout) {
+        var builder = new TableBuilder(2);
+        builder.setUint32(depth);
+        nodesInPlace(builder::setVector, depth - 1, fanout);
+
+        return builder.bytes();
+    }
+
+    /** Sets a vector in place, with the setter of a builder or of an item */
+    @FunctionalInterface
+    private interface VectorSetter {
+        void setVector(int count, int fields, ObjIntConsumer<TableBuilder.Item> fill);
+    }
+
+    private static void nodesInPlace(VectorSetter vector, int depth, int fanout) {
+        if (depth == 0) {
+            vector.setVector(fanout, 3, (leaf, i) -> {
+                leaf.setUint32(1);
+                leaf.setFloat64(2);
+                leaf.setString(LEAF_STRING);
+            });
+        } else {
+            vector.setVector(fanout, 2, (node, i) -> {
+                node.setUint32(depth);
+                nodesInPlace(node::setVector, depth - 1, fanout);
+            });
+        }
+    }
+
+    /** A vector of 5,000 builders, each of a uint32 and a string of 300 chars */
+    private static byte[] stringBuilders() {
+        var items = new ArrayList<TableBuilder>(5000);
+        for (int i = 0; i < 5000; i++) {
+            var item = new TableBuilder(2);
+            item.setUint32(1);
+            item.setString(ITEM_STRING);
+            items.add(item);
+        }
+
+        var builder = new TableBuilder(1);
+        builder.setVector(items);
+
+        return builder.bytes();
+    }
+
+    private static byte[] stringsInPlace() {
+        var builder = new TableBuilder(1);
+        builder.setVector(5000, 2, (item, i) -> {
+            item.setUint32(1);
+            item.setString(ITEM_STRING);
+        });
+
+        return builder.bytes();
+    }
+
+    /**
+     * A vector of {@link #SIZED_BUILDERS} builders, each of an int8 array of {@code values}, whose
+     * tables are 8 bytes longer, which a builder may copy or keep
+     */
+    private static byte[] sizedBuilders(byte[] values) {
+        var items = new ArrayList<TableBuilder>(SIZED_BUILDERS);
+        for (int i = 0; i < SIZED_BUILDERS; i++) {
+            var item = new TableBuilder(1);
+            item.setInt8Array(values);
+            items.add(item);
+        }
+
+        var builder = new TableBuilder(1);
+        builder.setVector(items);
+
+        return builder.bytes();
+    }
+
+    private static byte[] sizedInPlace(byte[] values) {
+        var builder = new TableBuilder(1);
+        builder.setVector(SIZED_BUILDERS, 1, (item, i) -> item.setInt8Array(values));
 
         return builder.bytes();
     }

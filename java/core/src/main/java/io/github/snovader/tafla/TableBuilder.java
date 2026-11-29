@@ -17,8 +17,11 @@ import java.util.function.*;
  * {@link TableReader#fieldOffset} for a table nested in another.
  *
  * <p>The builder writes the table into one buffer that grows as it needs to. Setting a field copies
- * its value into the buffer and writes its offset, so an array or a nested builder can change, or
- * be reused, as soon as its setter returns. {@link #setTable(int, Consumer)} and
+ * its value into the buffer and writes its offset, so an array can change as soon as its setter
+ * returns. A nested builder's table is copied too if it's short, and otherwise kept as it is, and
+ * written into this table once, when this table is finished, however deeply it's nested. Either
+ * way the nested builder can be reset and reused at once: a builder whose table is kept starts its
+ * next table in a new buffer. {@link #setTable(int, Consumer)} and
  * {@link #setVector(int, int, ObjIntConsumer)} write a nested table, or each item of a vector, in
  * place in the same buffer, without a builder of its own.</p>
  *
@@ -64,6 +67,16 @@ public final class TableBuilder {
      */
     private static final int MAX_ITEM_ROOM = 64 * 1024;
 
+    /**
+     * The shortest table of a nested builder that's kept rather than copied. Copying a table into
+     * each builder around it makes a chain of nested builders take time and memory that grow with
+     * the square of its depth, but keeping one costs an object of its own, and a pass that writes
+     * it in once its parent is finished, which a table shorter than this takes less time to copy:
+     * in a vector of 1,000 builders, keeping tables of 128 bytes took 1.4 times as long as copying
+     * them, of 256 bytes 1.2 times, and of 512 bytes as long.
+     */
+    private static final int SHORTEST_KEPT = 512;
+
     private static final String WRITING_IN_PLACE = "The table can't be written while a fill writes a table in it";
 
     /** The table's bytes, once {@link #bytes()} copied them, which later calls return */
@@ -78,14 +91,33 @@ public final class TableBuilder {
      */
     private int maxLength;
 
-    /** The table so far, from its start, with a sized table's length written when it's finished */
+    /**
+     * The table so far, from its start, but for the tables of nested builders that it keeps, with
+     * a sized table's length written when it's finished
+     */
     private byte[] buffer;
     /** The number of {@link #buffer}'s bytes that hold the table, which is where the next field goes */
     private int length;
 
+    /**
+     * The tables of nested builders that the table keeps rather than copies, in the order that
+     * they go among the buffer's bytes, which are written in once the table is finished
+     */
+    private @Nullable Kept @Nullable [] kept;
+    private int keptCount;
+    /**
+     * Whether a parent keeps the table, which then holds the buffer and the kept tables, so that
+     * {@link #reset} starts the next table in new ones rather than overwriting them
+     */
+    private boolean shared;
+
     // The table whose fields are being set: the builder's own, or one that a fill writes in place
 
-    /** Where the table starts in the buffer, which its offsets count from */
+    /**
+     * Where the table starts in the buffer, less the bytes of the tables that it keeps, which its
+     * offsets count but the buffer doesn't hold, so that a field's offset is {@code length -
+     * tableStart}. A table of the builder's own, with nothing kept, starts at 0.
+     */
     private int tableStart;
     /** The index in the buffer of the table's first offset */
     private int slots;
@@ -162,18 +194,25 @@ public final class TableBuilder {
      * table's fields overwrite what a view that {@link #finish()} returned holds, but not the
      * arrays that {@link #bytes()} returned, which are the caller's.
      *
+     * <p>If a parent keeps this builder's table, the next table starts in a new buffer of the same
+     * length instead, which leaves the parent's table as it was set. A builder that's nested and
+     * reset in a loop then allocates a buffer for each table, which a table nested in place, with
+     * {@link #setTable(int, Consumer)}, doesn't need at all.</p>
+     *
      * @throws IllegalArgumentException if the number of fields is negative, or the header alone is
      *     longer than the layout addresses, which leaves the builder as it was
      * @throws IllegalStateException if a fill is writing a table in place in it
      */
     public void reset(int fields, TableLayout layout) {
-        if (tableStart != 0) {
+        if (writingInPlace()) {
             throw new IllegalStateException("The builder can't be reset while a fill writes a table in it");
         }
         var header = layout.headerLength(fields);
 
-        if (header > buffer.length) {
-            buffer = new byte[header];
+        if (shared || header > buffer.length) {
+            moveTo(new byte[Math.max(buffer.length, header)]);
+        } else {
+            dropKept(0);
         }
         this.layout = layout;
         this.written = null;
@@ -204,6 +243,9 @@ public final class TableBuilder {
      * long as the view is held, as an array of its own would. Later calls return views of the same
      * bytes.
      *
+     * <p>A table that keeps the tables of nested builders is first written whole into a buffer of
+     * its own, once, which the builder then holds instead.</p>
+     *
      * {@snippet :
      * channel.write(builder.finish());
      * }
@@ -212,29 +254,32 @@ public final class TableBuilder {
      *     writing a table in place in it
      */
     public ByteBuffer finish() {
-        checkFinished();
+        finishWhole();
 
         return ByteBuffer.wrap(buffer, 0, length).slice().asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**
      * Writes the table to {@code out} from the builder's buffer, without copying it, as
-     * {@link ByteArrayOutputStream#writeTo} writes its bytes
+     * {@link ByteArrayOutputStream#writeTo} writes its bytes. A table that keeps the tables of
+     * nested builders is first written whole into a buffer of its own, as {@link #finish()} writes
+     * it.
      *
      * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
      *     writing a table in place in it
      * @throws IOException if {@code out} throws one
      */
     public void writeTo(OutputStream out) throws IOException {
-        checkFinished();
+        finishWhole();
 
         out.write(buffer, 0, length);
     }
 
     /**
-     * {@return the table, copied into an array of its exact length}. Later calls return the same
-     * array, until {@link #reset} starts another table. The array is the caller's: the builder
-     * never changes it.
+     * {@return the table, copied into an array of its exact length}, with the tables of nested
+     * builders that it keeps written into it. Later calls return the same array, until
+     * {@link #reset} starts another table. The array is the caller's: the builder never changes
+     * it.
      *
      * @throws IllegalStateException if fewer fields were set than the table holds, or a fill is
      *     writing a table in place in it
@@ -245,11 +290,30 @@ public final class TableBuilder {
             return written;
         }
 
-        checkFinished();
-        written = Arrays.copyOf(buffer, length);
+        written = copyFinished();
         this.written = written;
 
         return written;
+    }
+
+    /**
+     * {@return the table, checked, copied into an array of its exact length}, with the tables
+     * that it keeps
+     *
+     * @throws IllegalStateException as {@link #checkFinished()} throws
+     */
+    private byte[] copyFinished() {
+        checkFinished();
+
+        return keptCount == 0 ? Arrays.copyOf(buffer, length) : copyWithKept();
+    }
+
+    /** {@return the table, copied into an array of its exact length, with the tables that it keeps} */
+    private byte[] copyWithKept() {
+        var table = new byte[length - tableStart];
+        writeTable(asKept(0), table, 0);
+
+        return table;
     }
 
     /**
@@ -259,7 +323,7 @@ public final class TableBuilder {
      *     writing a table in place in it
      */
     private void checkFinished() {
-        if (tableStart != 0) {
+        if (writingInPlace()) {
             throw new IllegalStateException(WRITING_IN_PLACE);
         }
         if (fieldsSet != fields) {
@@ -269,8 +333,110 @@ public final class TableBuilder {
         }
 
         if (layout.sized()) {
-            store(buffer, 0, offsetSize, length);
+            store(buffer, 0, offsetSize, length - tableStart);
         }
+    }
+
+    /**
+     * Checks that the table can be written, writes a sized table's length, and writes the tables
+     * that it keeps into it, so that the buffer holds it whole. Out of {@link #finish()} and
+     * {@link #writeTo}, it keeps them short enough for C2 to inline wherever they're called.
+     *
+     * @throws IllegalStateException as {@link #checkFinished()} throws
+     */
+    private void finishWhole() {
+        checkFinished();
+        if (keptCount != 0) {
+            writeKept();
+        }
+    }
+
+    /**
+     * Writes the tables that the table keeps into it, which then keeps none: into its own buffer
+     * if that has room and no parent keeps it, and otherwise into a buffer of the table's exact
+     * length, which the builder then holds instead
+     */
+    private void writeKept() {
+        var tableLength = length - tableStart;
+        if (shared || tableLength > buffer.length) {
+            var table = new byte[tableLength];
+            writeTable(asKept(0), table, 0);
+            moveTo(table);
+        } else {
+            writeKeptInPlace();
+            dropKept(0);
+        }
+
+        length = tableLength;
+        tableStart = 0;
+    }
+
+    /**
+     * Writes the tables that the table keeps into its buffer, which has room for them, each where
+     * it goes, once the bytes after it are moved past it. It goes from the last, so that the bytes
+     * before each are still where they were.
+     */
+    private void writeKeptInPlace() {
+        var end = length;
+        // The bytes of the tables kept before the one being written
+        var before = -tableStart;
+        for (int i = keptCount - 1; i >= 0; i--) {
+            var table = keptTable(i);
+            before -= table.byteLength;
+
+            var at = table.at;
+            System.arraycopy(buffer, at, buffer, at + before + table.byteLength, end - at);
+            writeTable(table, buffer, at + before);
+            end = at;
+        }
+    }
+
+    /**
+     * Goes on in {@code buffer}, with no tables kept, leaving the buffer and the kept tables to a
+     * parent that keeps this table, if one does
+     */
+    private void moveTo(byte[] buffer) {
+        if (shared) {
+            kept = null;
+            keptCount = 0;
+            shared = false;
+        } else {
+            dropKept(0);
+        }
+        this.buffer = buffer;
+    }
+
+    /** Lets go of the kept tables from the {@code count}th */
+    private void dropKept(int count) {
+        if (keptCount > count) {
+            Arrays.fill(Objects.requireNonNull(kept), count, keptCount, null);
+            keptCount = count;
+        }
+    }
+
+    /**
+     * Lets go of the kept tables that go after the byte at {@code at} in the buffer, which a table
+     * or an item in place from there kept, since they go after its offsets
+     */
+    private void dropKeptAfter(int at) {
+        var count = keptCount;
+        while (count > 0 && keptTable(count - 1).at > at) {
+            count--;
+        }
+        dropKept(count);
+    }
+
+    /** {@return the {@code i}th of the tables that the table keeps} */
+    private Kept keptTable(int i) {
+        return Objects.requireNonNull(Objects.requireNonNull(kept)[i]);
+    }
+
+    /**
+     * Whether a fill is writing a table in place, whose offsets are then past the builder's own
+     * table's header
+     */
+    private boolean writingInPlace() {
+        return slots != layout.headerSize();
     }
 
     public void setInt8(byte value) {
@@ -486,10 +652,11 @@ public final class TableBuilder {
      * {@link TableReader#fieldOffset} from the field's offset, so its layout must be
      * {@link TableLayout#DEFAULT}.
      *
-     * <p>The builder must have all its fields set. Its table is copied into this one, so it can be
-     * reset and reused at once. A builder nested in a builder nested in another is copied once
-     * for each, so a deep tree of tables takes less time written in place, with
-     * {@link #setTable(int, Consumer)}.</p>
+     * <p>The builder must have all its fields set. A table of fewer than 512 bytes is copied into
+     * this one. A longer one is kept as it is, with the tables that it keeps, and written into
+     * this table when this table is finished, so it's written once however deeply it's nested,
+     * and the builder starts its next table, after {@link #reset}, in a new buffer. Either way it
+     * can be reset and reused at once.</p>
      *
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
      * @throws IllegalArgumentException if the builder has fields left to set, or a fill is writing
@@ -499,8 +666,13 @@ public final class TableBuilder {
         var padding = TableLayout.padding(length - tableStart, alignment);
         var tableLength = lengthOf(table);
 
-        var at = startField(padding, tableLength);
-        copyTable(table, at);
+        if (tableLength < SHORTEST_KEPT) {
+            var at = startField(padding, tableLength, tableLength);
+            copyTable(table, at);
+        } else {
+            var at = startField(padding, tableLength, 0);
+            keep(table, at, tableLength);
+        }
         alignTo(alignment);
     }
 
@@ -536,7 +708,8 @@ public final class TableBuilder {
     /**
      * Writes a vector of tables from their builders, after the end of each, which lets readers find
      * any item without reading the others. Builders must have all their fields set, and are copied
-     * into this table as {@link #setTable(TableBuilder)} copies them. Items aren't padded.
+     * into this table or kept, as {@link #setTable(TableBuilder)} copies or keeps them. Items
+     * aren't padded.
      *
      * @throws IllegalArgumentException if a builder has fields left to set, or a fill is writing a
      *     table in it
@@ -544,22 +717,36 @@ public final class TableBuilder {
     public void setVector(List<TableBuilder> tables) {
         var items = tables.toArray(new TableBuilder[0]);
 
+        // The vector's length, and the bytes of it that the buffer holds, without the kept items
         var slotBytes = (items.length + 1L) * offsetSize;
         var byteLength = slotBytes;
+        var copied = slotBytes;
         for (var item : items) {
-            byteLength += lengthOf(item);
+            var itemLength = lengthOf(item);
+            byteLength += itemLength;
+            if (itemLength < SHORTEST_KEPT) {
+                copied += itemLength;
+            }
         }
 
-        var vector = startField(0, byteLength);
+        // The vector fits in the table, which fits in an int, kept items included
+        var vector = startField(0, byteLength, (int) copied);
         store(buffer, vector, offsetSize, items.length);
 
         var at = vector + (int) slotBytes;
+        var end = (int) slotBytes;
         for (int i = 0; i < items.length; i++) {
             var item = items[i];
-            copyTable(item, at);
+            var itemLength = item.length - item.tableStart;
+            if (itemLength < SHORTEST_KEPT) {
+                copyTable(item, at);
+                at += itemLength;
+            } else {
+                keep(item, at, itemLength);
+            }
 
-            at += item.length;
-            store(buffer, vector + (i + 1) * offsetSize, offsetSize, at - vector);
+            end += itemLength;
+            store(buffer, vector + (i + 1) * offsetSize, offsetSize, end);
         }
     }
 
@@ -645,11 +832,14 @@ public final class TableBuilder {
             fill.accept(new Item());
             checkComplete();
 
+            // The bytes of the tables that it keeps, which its parent keeps too
+            var kept = start + declared - tableStart;
             var tableAlignment = this.alignment;
-            endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
-            nestInPlace(index, start, declared, tableAlignment);
+            endInPlace(parentStart - kept, parentSlots, parentFields, index, parentAlignment);
+            nestInPlace(index, start, start - parentStart, declared, tableAlignment, kept);
         } catch (Throwable failure) {
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
+            dropKeptAfter(start);
             length = start;
             throw failure;
         }
@@ -707,18 +897,20 @@ public final class TableBuilder {
         var vector = length;
         try {
             startVector(count, (int) slotBytes);
-            var counted = writeItems(count, fields, fill, header, vector, (long) parentStart + maxLength);
-            endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
-
-            var end = offset + (long) (length - vector) + counted;
+            var vectorLength = writeItems(count, fields, fill, header, vector, maxLength - offset);
+            var end = offset + vectorLength;
             if (end > maxLength) {
                 throw tooLong(index, end);
             }
 
+            // The bytes of the tables that its items keep, which fit in the table
+            var kept = (int) (vectorLength - (length - vector));
+            endInPlace(parentStart - kept, parentSlots, parentFields, index, parentAlignment);
             setOffset(index, offset);
             fieldsSet = index + 1;
         } catch (Throwable failure) {
             endInPlace(parentStart, parentSlots, parentFields, index, parentAlignment);
+            dropKeptAfter(vector);
             length = vector;
             throw failure;
         }
@@ -733,32 +925,36 @@ public final class TableBuilder {
 
     /**
      * Writes the {@code count} items of a vector of tables in place, whose count is at
-     * {@code vector} in the buffer, {@return the bytes of the items that it counted but didn't
-     * keep}. The first item is written before the others, so that room for them is made outside
-     * their loop, which C2 compiles faster without the call. Once the items pass {@code reach},
-     * where the table's offsets end in the buffer, the vector will be rejected, so the rest are
-     * counted rather than kept, which bounds the buffer to what the table addresses.
+     * {@code vector} in the buffer, {@return the vector's length}, with the items that it counted
+     * but didn't keep. The first item is written before the others, so that room for them is made
+     * outside their loop, which C2 compiles faster without the call. Once the items pass
+     * {@code reach}, the most bytes that the vector can take in its table, the vector will be
+     * rejected, so the rest are counted rather than kept, which bounds the buffer to what the
+     * table addresses.
      */
     private long writeItems(int count, int fields, ObjIntConsumer<Item> fill, int header, int vector, long reach) {
         var item = new Item();
+        // The vector's count and its items' ends, which the items follow
+        var end = (long) (length - vector);
         if (count > 0) {
             var itemStart = length;
-            writeItem(item, 0, fill, fields, header, vector);
-            reserveItems(count - 1, length - itemStart, reach);
+            end = writeItem(item, 0, fill, fields, header, vector, end);
+            reserveItems(count - 1, length - itemStart, reach - end);
         }
         for (int i = 1; i < count; i++) {
-            if (length > reach) {
-                return countItems(item, i, count, fill, fields, header, vector);
+            if (end > reach) {
+                return countItems(item, i, count, fill, fields, header, vector, end);
             }
-            writeItem(item, i, fill, fields, header, vector);
+            end = writeItem(item, i, fill, fields, header, vector, end);
         }
 
-        return 0;
+        return end;
     }
 
     /**
      * Writes items {@code from} to {@code count} of a vector of tables in place, each over the one
-     * before, {@return their bytes}, which aren't kept
+     * before, as they're counted rather than kept, after the vector's first {@code end} bytes,
+     * {@return the vector's length}
      */
     private long countItems(
         Item item,
@@ -767,30 +963,35 @@ public final class TableBuilder {
         ObjIntConsumer<Item> fill,
         int fields,
         int header,
-        int vector
+        int vector,
+        long end
     ) {
-        long counted = 0;
         for (int i = from; i < count; i++) {
             var itemStart = length;
-            writeItem(item, i, fill, fields, header, vector);
+            end = writeItem(item, i, fill, fields, header, vector, end);
 
-            counted += length - itemStart;
             length = itemStart;
+            dropKeptAfter(itemStart);
         }
 
-        return counted;
+        return end;
     }
 
     /**
      * Writes item {@code i} of a vector of tables in place, whose count is at {@code vector} in the
-     * buffer, and then its end
+     * buffer, after the vector's first {@code end} bytes, and then its end, which it
+     * {@return returns}
      */
-    private void writeItem(Item item, int i, ObjIntConsumer<Item> fill, int fields, int header, int vector) {
+    private long writeItem(Item item, int i, ObjIntConsumer<Item> fill, int fields, int header, int vector, long end) {
         startInPlace(fields, header, 0, Byte.BYTES);
         fill.accept(item, i);
         checkComplete();
 
-        store(buffer, vector + (i + 1) * offsetSize, offsetSize, length - vector);
+        // The item's length, with the tables that it keeps
+        var itemEnd = end + (length - tableStart);
+        store(buffer, vector + (i + 1) * offsetSize, offsetSize, itemEnd);
+
+        return itemEnd;
     }
 
     /**
@@ -888,13 +1089,114 @@ public final class TableBuilder {
     }
 
     /**
+     * Checks a field of {@code byteLength} bytes after {@code padding} bytes, of which the buffer
+     * holds the first {@code bufferBytes}, and the rest are kept tables, then writes the padding
+     * and the field's offset, makes room for those bytes, and moves past them, so the setter
+     * writes the field's bytes {@return from where the padding ends}, as {@link #startField(int, long)}
+     * does for a field of its own bytes alone
+     *
+     * @throws IllegalStateException if the table holds all its fields
+     * @throws IllegalArgumentException if the field would make the table longer than the layout
+     *     addresses
+     */
+    private int startField(int padding, long byteLength, int bufferBytes) {
+        var index = nextField();
+
+        var offset = length - tableStart + padding;
+        var end = offset + byteLength;
+        if (end > maxLength) {
+            throw tooLong(index, end);
+        }
+
+        var room = padding + bufferBytes;
+        ensure(room);
+
+        var at = length;
+        if (padding != 0) {
+            Arrays.fill(buffer, at, at + padding, (byte) 0);
+        }
+        setOffset(index, offset);
+        fieldsSet = index + 1;
+        length = at + room;
+
+        return at + padding;
+    }
+
+    /**
      * Copies a nested builder's table to {@code at}, which has room for it, with a sized table's
      * length. A builder of any layout is copied so, as its own {@link #bytes()} would write it.
      */
     private void copyTable(TableBuilder table, int at) {
+        // A table shorter than the shortest kept holds no kept tables, which are longer
         System.arraycopy(table.buffer, 0, buffer, at, table.length);
         if (table.layout.sized()) {
             store(buffer, at, table.offsetSize, table.length);
+        }
+    }
+
+    /**
+     * Keeps a nested builder's table of {@code byteLength} bytes, rather than copying it, to go
+     * before the byte at {@code at} in the buffer, which the builder leaves to this one
+     */
+    private void keep(TableBuilder table, int at, int byteLength) {
+        var kept = this.kept;
+        if (kept == null || keptCount == kept.length) {
+            kept = kept == null ? new Kept[4] : Arrays.copyOf(kept, 2 * keptCount);
+            this.kept = kept;
+        }
+
+        table.shared = true;
+        kept[keptCount++] = table.asKept(at);
+        tableStart -= byteLength;
+    }
+
+    /**
+     * {@return the table, complete, as a parent keeps it}, to go before the byte at {@code at} in
+     * the parent's buffer
+     */
+    private Kept asKept(int at) {
+        var lengthSize = layout.sized() ? offsetSize : 0;
+
+        return new Kept(at, buffer, length, kept, keptCount, length - tableStart, lengthSize);
+    }
+
+    /**
+     * Writes a kept table, with the tables that it keeps and that they keep, into {@code target}
+     * from {@code at}, in order, without recursion, so that a chain of nested builders of any depth
+     * fits in the stack
+     */
+    private static void writeTable(Kept table, byte[] target, int at) {
+        // The tables being written, from the outermost, and the next kept table of each
+        var tables = new Kept[8];
+        var next = new int[8];
+        var depth = 0;
+        tables[0] = table;
+
+        while (depth >= 0) {
+            var writing = tables[depth];
+            var i = next[depth];
+
+            // Its bytes up to its next kept table, or its end
+            var from = i == 0 ? 0 : writing.kept(i - 1).at;
+            var to = i < writing.keptCount ? writing.kept(i).at : writing.length;
+            System.arraycopy(writing.buffer, from, target, at, to - from);
+            if (i == 0 && writing.lengthSize != 0) {
+                store(target, at, writing.lengthSize, writing.byteLength);
+            }
+            at += to - from;
+
+            if (i == writing.keptCount) {
+                depth--;
+                continue;
+            }
+            next[depth] = i + 1;
+            depth++;
+            if (depth == tables.length) {
+                tables = Arrays.copyOf(tables, 2 * depth);
+                next = Arrays.copyOf(next, 2 * depth);
+            }
+            tables[depth] = writing.kept(i);
+            next[depth] = 0;
         }
     }
 
@@ -928,18 +1230,19 @@ public final class TableBuilder {
     }
 
     /**
-     * Nests the table written in place after {@code declared} bytes of padding from {@code start},
-     * as field {@code index}, padded as a nested builder is: moved forward by the rest of its
-     * padding, if its alignment needs more. Its offsets count from its own start, so none of them
-     * changes.
+     * Nests the table written in place after {@code declared} bytes of padding from {@code start}
+     * in the buffer, and {@code offset} in its parent, as field {@code index}, padded as a nested
+     * builder is: moved forward by the rest of its padding, if its alignment needs more. Its
+     * offsets count from its own start, so none of them changes. It keeps {@code kept} bytes of
+     * nested builders' tables, which its parent's buffer doesn't hold.
      *
      * @throws IllegalArgumentException if it makes its parent too long
      */
-    private void nestInPlace(int index, int start, int declared, int tableAlignment) {
+    private void nestInPlace(int index, int start, int offset, int declared, int tableAlignment, int kept) {
         var table = start + declared;
-        var padding = TableLayout.padding(start - tableStart, tableAlignment);
-        var offset = start - tableStart + padding;
-        var end = offset + (long) (length - table);
+        var padding = TableLayout.padding(offset, tableAlignment);
+        var tableOffset = offset + padding;
+        var end = tableOffset + (long) (length - table) + kept;
         if (end > maxLength) {
             throw tooLong(index, end);
         }
@@ -948,27 +1251,39 @@ public final class TableBuilder {
             moveBy(padding - declared, table);
         }
 
-        setOffset(index, offset);
+        setOffset(index, tableOffset);
         fieldsSet = index + 1;
         alignTo(tableAlignment);
     }
 
-    /** Moves the bytes from {@code from} forward by {@code distance} bytes, which are then 0 */
+    /**
+     * Moves the bytes from {@code from} forward by {@code distance} bytes, which are then 0, and
+     * the kept tables that go after them
+     */
     private void moveBy(int distance, int from) {
         ensure(distance);
 
         System.arraycopy(buffer, from, buffer, from + distance, length - from);
         Arrays.fill(buffer, from, from + distance, (byte) 0);
         length += distance;
+
+        // A table kept at from goes before the moved bytes, and the padding
+        for (int i = keptCount - 1; i >= 0; i--) {
+            var table = keptTable(i);
+            if (table.at <= from) {
+                break;
+            }
+            table.at += distance;
+        }
     }
 
     /**
      * Makes room for {@code count} more items of a vector of tables in place, each of
-     * {@code itemLength} bytes, as long as its first, up to {@link #MAX_ITEM_ROOM} and what the
-     * table can address
+     * {@code itemLength} bytes, as long as its first, up to {@link #MAX_ITEM_ROOM} and the
+     * {@code reach} bytes that the vector can still take in its table
      */
     private void reserveItems(int count, int itemLength, long reach) {
-        var room = Math.min(Math.min((long) count * itemLength, reach - length), MAX_ITEM_ROOM);
+        var room = Math.min(Math.min((long) count * itemLength, reach), MAX_ITEM_ROOM);
         ensure((int) Math.max(0, room));
     }
 
@@ -1036,14 +1351,14 @@ public final class TableBuilder {
      */
     private static int lengthOf(TableBuilder table) {
         // Its counters are then those of the table that the fill writes
-        if (table.tableStart != 0) {
+        if (table.writingInPlace()) {
             throw new IllegalArgumentException(WRITING_IN_PLACE);
         }
         if (table.fieldsSet != table.fields) {
             throw new IllegalArgumentException(incomplete(table.fieldsSet, table.fields));
         }
 
-        return table.length;
+        return table.length - table.tableStart;
     }
 
     private static String incomplete(int fieldsSet, int fields) {
@@ -1109,6 +1424,48 @@ public final class TableBuilder {
             length,
             layout.offsetType()
         ));
+    }
+
+    /**
+     * The table of a nested builder that a parent keeps rather than copies: its buffer, and the
+     * tables that it keeps in turn, which no longer change, as the builder starts its next table
+     * in new ones
+     */
+    private static final class Kept {
+        /** Where the table goes in its parent's buffer: before the byte at this index */
+        int at;
+        final byte[] buffer;
+        /** The number of the buffer's bytes that hold the table, without the tables that it keeps */
+        final int length;
+        private final @Nullable Kept @Nullable [] kept;
+        final int keptCount;
+        /** The table's length, with the tables that it keeps */
+        final int byteLength;
+        /** The size of a sized table's length, which its parent writes in its header, or 0 */
+        final int lengthSize;
+
+        Kept(
+            int at,
+            byte[] buffer,
+            int length,
+            @Nullable Kept @Nullable [] kept,
+            int keptCount,
+            int byteLength,
+            int lengthSize
+        ) {
+            this.at = at;
+            this.buffer = buffer;
+            this.length = length;
+            this.kept = kept;
+            this.keptCount = keptCount;
+            this.byteLength = byteLength;
+            this.lengthSize = lengthSize;
+        }
+
+        /** {@return the {@code i}th of the tables that it keeps} */
+        Kept kept(int i) {
+            return Objects.requireNonNull(Objects.requireNonNull(kept)[i]);
+        }
     }
 
     /**

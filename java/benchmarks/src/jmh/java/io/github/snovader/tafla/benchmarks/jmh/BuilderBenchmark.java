@@ -38,7 +38,18 @@ public class BuilderBenchmark {
         "padded document of 100000 rows",
         "vector of 100 tables from builders",
         "vector of 100 tables from bytes",
-        "vector of 100000 builders of 4 uint32"
+        "vector of 100000 builders of 4 uint32",
+        "chain of 10 builders of a string",
+        "chain of 100 builders of a string",
+        "chain of 1000 builders of a string",
+        "tree of depth 4 and fanout 10",
+        "tree of depth 12 and fanout 2",
+        "vector of 5000 builders of a string",
+        "vector of 1000 builders of 32 bytes",
+        "vector of 1000 builders of 64 bytes",
+        "vector of 1000 builders of 128 bytes",
+        "vector of 1000 builders of 256 bytes",
+        "vector of 1000 builders of 512 bytes"
     })
     public String shape;
 

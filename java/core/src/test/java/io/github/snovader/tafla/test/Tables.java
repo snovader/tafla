@@ -15,9 +15,17 @@ final class Tables {
 
     /** {@return a builder of the table with all its fields set} */
     static TableBuilder build(TableDescription table) {
+        return build(table, nested -> {});
+    }
+
+    /**
+     * {@return a builder of the table with all its fields set}, which passes each builder that it
+     * nests in it, or in a table nested in it, to {@code nested}, once its parent has set it
+     */
+    static TableBuilder build(TableDescription table, Consumer<TableBuilder> nested) {
         var builder = createBuilder(table);
         for (var field : table.fields()) {
-            setField(builder, field);
+            setField(builder, field, nested);
         }
 
         return builder;
@@ -35,6 +43,10 @@ final class Tables {
 
     /** Sets the field on the builder with the setter of its type, building a nested table first */
     static void setField(TableBuilder builder, FieldDescription field) {
+        setField(builder, field, nested -> {});
+    }
+
+    private static void setField(TableBuilder builder, FieldDescription field, Consumer<TableBuilder> nested) {
         switch (field) {
             case ScalarField scalar -> scalar.type().set(builder, scalar.value());
             case BoolField bool -> builder.setUint8(bool.uint8());
@@ -47,14 +59,14 @@ final class Tables {
                 StructBytes.size(array.fields()),
                 StructBytes.alignment(array.fields())
             );
-            case TableField table -> setTable(builder, table);
-            case VectorField vector -> setVector(builder, vector.items());
+            case TableField table -> setTable(builder, table, nested);
+            case VectorField vector -> setVector(builder, vector.items(), nested);
             case StringVectorField vector -> builder.setStringVector(vector.values());
         }
     }
 
-    private static void setTable(TableBuilder builder, TableField field) {
-        var nested = build(field.table());
+    private static void setTable(TableBuilder builder, TableField field, Consumer<TableBuilder> nestedBuilders) {
+        var nested = build(field.table(), nestedBuilders);
         var alignment = field.alignment();
 
         switch (field.from()) {
@@ -64,6 +76,7 @@ final class Tables {
                 } else {
                     builder.setTable(nested);
                 }
+                nestedBuilders.accept(nested);
             }
             case BYTES -> {
                 if (alignment.isPresent()) {
@@ -80,11 +93,12 @@ final class Tables {
      * vector of builders or one of bytes, so a vector with bytes is set from every item's bytes, which
      * a builder writes as its parent would.
      */
-    private static void setVector(TableBuilder builder, List<NestedTable> items) {
-        var builders = items.stream().map(item -> build(item.table())).toList();
+    private static void setVector(TableBuilder builder, List<NestedTable> items, Consumer<TableBuilder> nested) {
+        var builders = items.stream().map(item -> build(item.table(), nested)).toList();
 
         if (items.stream().allMatch(item -> item.from() == Source.BUILDER)) {
             builder.setVector(builders);
+            builders.forEach(nested);
         } else {
             builder.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
         }

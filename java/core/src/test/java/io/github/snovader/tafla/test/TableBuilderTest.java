@@ -10,6 +10,7 @@ import java.io.*;
 import java.nio.*;
 import java.nio.charset.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -249,8 +250,9 @@ public class TableBuilderTest {
      * throws. The table then holds what a builder whose fills never failed holds only if each
      * failure left the builder as it was: fills that throw, leave a field unset or set one too
      * many, in tables and vectors written in place at any depth, in tables of every offset type,
-     * with runs of 64 bytes or more too, tables declared with a field more or fewer than set, and
-     * tables in place with an alignment declared, or none.
+     * with runs of 64 bytes or more too, tables declared with a field more or fewer than set,
+     * tables in place with an alignment declared, or none, and nested builders, copied or kept,
+     * in tables in place, where the table nested in them has another layout.
      */
     @Property(tries = 1000)
     void a_fill_that_fails_leaves_the_builder_as_it_was(
@@ -258,9 +260,10 @@ public class TableBuilderTest {
         @ForAll @IntRange(min = -1, max = 1) int extraFields,
         @ForAll FillFaults.Kind fault,
         @ForAll @IntRange(max = 3) int faultAt,
-        @ForAll("declaredAlignments") int declaredAlignment
+        @ForAll("declaredAlignments") int declaredAlignment,
+        @ForAll("mostly") boolean everyTableInPlace
     ) {
-        var table = Tables.nestedInPlace(described);
+        var table = everyTableInPlace ? Tables.nestedInPlace(described) : described;
         var fields = table.fields().size() + extraFields;
         Assume.that(fields >= 0);
 
@@ -296,6 +299,12 @@ public class TableBuilderTest {
      * pads it to its alignment, and how many fields threw the first time
      */
     private record Settings(List<String> outcomes, int failures) {}
+
+    @Provide
+    Arbitrary<Boolean> mostly() {
+        // True three times in four, which leaves fills to fail in most tables
+        return Arbitraries.frequency(Tuple.of(3, true), Tuple.of(1, false));
+    }
 
     @Provide
     Arbitrary<Integer> declaredAlignments() {
@@ -593,7 +602,7 @@ public class TableBuilderTest {
         for (var length : List.of(0, 63, 100)) {
             var values = new byte[length];
             Arrays.fill(values, (byte) 7);
-            var table = builderChain(depth, values);
+            var table = builderChain(depth, values, true);
 
             assertArrayEquals(writtenChain(depth, values), table.bytes(), length + " bytes");
         }
@@ -602,16 +611,16 @@ public class TableBuilderTest {
     /**
      * {@return a chain of {@code depth} builders} from its outermost, each of {@code values} and
      * the next, but for the innermost, which holds {@code values} alone, with every third written
-     * after the next nests it
+     * after the next nests it if {@code writeSome}
      */
-    private static TableBuilder builderChain(int depth, byte[] values) {
+    private static TableBuilder builderChain(int depth, byte[] values, boolean writeSome) {
         var table = new TableBuilder(1);
         table.setInt8Array(values);
         for (int i = 0; i < depth; i++) {
             var parent = new TableBuilder(2);
             parent.setInt8Array(values);
             parent.setTable(table);
-            if (i % 3 == 0) {
+            if (writeSome && i % 3 == 0) {
                 table.bytes();
             }
             table = parent;
@@ -698,9 +707,12 @@ public class TableBuilderTest {
 
     @Property
     void a_table_nested_as_a_fresh_builder_a_written_builder_or_its_bytes_writes_the_same_parent(
-        @ForAll("anyTables") TableDescription table,
+        @ForAll("anyTables") TableDescription described,
+        @ForAll @IntRange(min = 1, max = 64) int times,
         @ForAll @IntRange(max = 7) int before
     ) {
+        // Long enough, often, that the parent keeps the builder's table rather than copying it
+        var table = Descriptions.lengthened(described, times);
         var bytes = Tables.build(table).bytes();
         // Of the table's offset type when the parent fits in it, and otherwise of uint32 offsets
         var offsetType = table.layout().offsetType();
@@ -1068,10 +1080,15 @@ public class TableBuilderTest {
 
     /**
      * The table that {@code finish()} views, that {@code writeTo()} writes and that {@code bytes()}
-     * copies is the same, and the view is read-only, little-endian and holds the table alone
+     * copies is the same, in either order, with nested builders' tables kept in it too, and the
+     * view is read-only, little-endian and holds the table alone
      */
     @Property
-    void finish_write_to_and_bytes_give_the_same_table(@ForAll("anyTables") TableDescription table) throws IOException {
+    void finish_write_to_and_bytes_give_the_same_table(
+        @ForAll("anyTables") TableDescription described,
+        @ForAll @IntRange(min = 1, max = 64) int times
+    ) throws IOException {
+        var table = Descriptions.lengthened(described, times);
         var builder = Tables.build(table);
 
         var view = builder.finish();
@@ -1089,6 +1106,252 @@ public class TableBuilderTest {
         view.get(viewed);
         assertArrayEquals(bytes, viewed);
         assertArrayEquals(bytes, bytesOf(builder.finish()));
+
+        var copiedFirst = Tables.build(table);
+        assertArrayEquals(bytes, copiedFirst.bytes());
+        assertArrayEquals(bytes, bytesOf(copiedFirst.finish()));
+    }
+
+    /** What's done with a nested builder once its parent has set it */
+    enum NestedUse {
+        /** Reset, and another table, of an array longer than it keeps, written in it */
+        RESET,
+        FINISH,
+        WRITE_TO,
+        BYTES;
+
+        private static final byte[] OTHER_VALUES = filled(300, (byte) 0x5a);
+
+        void apply(TableBuilder nested) {
+            switch (this) {
+                case RESET -> {
+                    nested.reset(1);
+                    nested.setInt8Array(OTHER_VALUES);
+                }
+                case FINISH -> nested.finish();
+                case WRITE_TO -> {
+                    try {
+                        nested.writeTo(OutputStream.nullOutputStream());
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                }
+                case BYTES -> nested.bytes();
+            }
+        }
+    }
+
+    /**
+     * A parent holds each nested builder's table as it was when the parent set it, whether it
+     * copied the table or kept it, at any depth, whatever is done with the builder after: reset
+     * and another table written in it, its table viewed, written or copied
+     */
+    @Property(tries = 500)
+    void a_parent_holds_each_nested_table_as_it_was_set_whatever_its_builder_does_after(
+        @ForAll("nestingTables") TableDescription described,
+        @ForAll @IntRange(min = 1, max = 64) int times,
+        @ForAll NestedUse use
+    ) {
+        var table = Descriptions.lengthened(described, times);
+        var longest = new int[1];
+        var expected = Tables.build(table, nested -> longest[0] = Math.max(longest[0], nested.bytes().length)).bytes();
+        Statistics.collect(longest[0] >= 512 ? "a nested table kept" : "nested tables copied");
+        Statistics.coverage(coverage -> coverage.check("a nested table kept").percentage(p -> p > 30));
+
+        var nested = new ArrayList<TableBuilder>();
+        var builder = Tables.build(table, nested::add);
+        for (var each : nested) {
+            use.apply(each);
+        }
+
+        assertArrayEquals(expected, builder.bytes());
+    }
+
+    @Provide
+    Arbitrary<TableDescription> nestingTables() {
+        return Descriptions.nestingTables();
+    }
+
+    /**
+     * A builder writes the tables that it keeps into its own buffer when that has room for them,
+     * as a new builder's {@code finish()} does, and again after a reset, in the same buffer
+     */
+    @Property
+    void a_builder_with_room_writes_the_tables_that_it_keeps_into_its_own_buffer(
+        @ForAll("nestingTables") TableDescription described,
+        @ForAll @IntRange(min = 1, max = 64) int times
+    ) {
+        var table = Descriptions.lengthened(described, times);
+        var expected = Tables.build(table).bytes();
+        var fields = table.fields().size();
+        var builder = TableBuilder.withCapacity(fields, table.writtenLayout(), 2 * expected.length);
+
+        for (int i = 0; i < 2; i++) {
+            builder.reset(fields, table.writtenLayout());
+            for (var field : table.fields()) {
+                Tables.setField(builder, field);
+            }
+
+            assertArrayEquals(expected, bytesOf(builder.finish()), "table " + i);
+            assertArrayEquals(expected, bytesOf(builder.finish()), "table " + i + " again");
+        }
+    }
+
+    /**
+     * A builder whose table a parent keeps writes its next table, after a reset, as a new builder
+     * does, and the parent's table stays as it was set
+     */
+    @Example
+    void should_write_the_next_table_of_a_builder_whose_table_is_kept_in_a_buffer_of_its_own() {
+        var nested = new TableBuilder(1);
+        nested.setInt8Array(filled(600, (byte) 1));
+        var parent = new TableBuilder(2);
+        parent.setTable(nested);
+        parent.setVector(List.of(nested, nested));
+
+        nested.reset(1);
+        nested.setInt8Array(filled(600, (byte) 2));
+        var next = new TableBuilder(1);
+        next.setInt8Array(filled(600, (byte) 2));
+
+        assertArrayEquals(next.bytes(), nested.bytes());
+        var table = parentWritten(filled(600, (byte) 1));
+        assertArrayEquals(table, parent.bytes());
+        assertArrayEquals(table, bytesOf(parent.finish()));
+    }
+
+    /** {@return a parent of a table of {@code values} and a vector of it twice}, written by a writer */
+    private static byte[] parentWritten(byte[] values) {
+        var sizer = new TableSizer(2);
+        sizer.addTable(1);
+        addTableOf(sizer, values);
+        sizer.addVector(2);
+        addTableOf(sizer, values);
+        addTableOf(sizer, values);
+
+        var writer = sizer.writer();
+        writer.setTable(0, 1);
+        writeTableOf(writer, values);
+        var vector = writer.setVector(1, 2);
+        for (int i = 0; i < 2; i++) {
+            writeTableOf(writer, values);
+            writer.setItemEnd(vector, i);
+        }
+
+        return writer.bytes();
+    }
+
+    private static void addTableOf(TableSizer sizer, byte[] values) {
+        var table = sizer.startTable(1);
+        sizer.addInt8Array(values.length);
+        sizer.endTable(table);
+    }
+
+    private static void writeTableOf(TableWriter writer, byte[] values) {
+        var table = writer.startTable(1);
+        writer.setInt8Array(0, values);
+        writer.endTable(table);
+    }
+
+    /**
+     * A chain of builders, each kept in the next, deeper than a small thread stack holds if each
+     * were written from within the next, writes what a writer writes, with each table written
+     * into the outermost once
+     */
+    @Example
+    void should_write_a_chain_of_nested_builders_deeper_than_the_stack_allows_as_a_writer_writes_it()
+        throws Exception {
+        var depth = 50_000;
+        var values = filled(20, (byte) 3);
+        var table = builderChain(depth, values, false);
+
+        var bytes = new FutureTask<>(table::bytes);
+        var view = new FutureTask<>(() -> bytesOf(table.finish()));
+        new Thread(null, () -> {
+            bytes.run();
+            view.run();
+        }, "chain", 256 * 1024).start();
+
+        var written = writtenChain(depth, values);
+        assertArrayEquals(written, bytes.get());
+        assertArrayEquals(written, view.get());
+    }
+
+    /**
+     * A table in place that keeps a nested builder's table, and is then moved by its padding,
+     * moves the kept table with it, as a table in place with its alignment declared writes it
+     */
+    @Example
+    void should_move_a_kept_table_with_the_table_in_place_that_holds_it() {
+        var nested = new TableBuilder(1);
+        nested.setInt8Array(filled(600, (byte) 4));
+        var longs = new long[] {1, -2};
+
+        var moved = new TableBuilder(3);
+        var declared = new TableBuilder(3);
+        for (var builder : List.of(moved, declared)) {
+            builder.setUint8((short) 1);
+            builder.setTable(nested);
+        }
+        moved.setTable(3, table -> {
+            table.setUint8((short) 2);
+            table.setTable(nested);
+            table.setInt64Array(longs);
+        });
+        declared.setTable(3, Long.BYTES, table -> {
+            table.setUint8((short) 2);
+            table.setTable(nested);
+            table.setInt64Array(longs);
+        });
+
+        var inner = new TableBuilder(3);
+        inner.setUint8((short) 2);
+        inner.setTable(nested);
+        inner.setInt64Array(longs);
+        var fromBuilder = new TableBuilder(3);
+        fromBuilder.setUint8((short) 1);
+        fromBuilder.setTable(nested);
+        fromBuilder.setTable(inner);
+
+        assertArrayEquals(fromBuilder.bytes(), declared.bytes());
+        assertArrayEquals(fromBuilder.bytes(), moved.bytes());
+    }
+
+    /**
+     * A vector in place whose items keep nested builders' tables, and make it too long, is rejected
+     * with its whole length, and leaves the builder as it was, as items that copied them would
+     */
+    @Example
+    void should_reject_a_vector_in_place_whose_items_keep_tables_too_long_for_it_and_leave_the_builder_as_it_was() {
+        var layout = TableLayout.builder().offsetType(OffsetType.UINT16).build();
+        var nested = new TableBuilder(1, layout);
+        nested.setInt8Array(filled(600, (byte) 5));
+        var nestedBytes = nested.bytes();
+
+        var keeping = new TableBuilder(2, layout);
+        var copying = new TableBuilder(2, layout);
+        var keepingFailure = assertThrows(
+            IllegalArgumentException.class,
+            () -> keeping.setVector(120, 1, (item, i) -> item.setTable(nested))
+        );
+        var copyingFailure = assertThrows(
+            IllegalArgumentException.class,
+            () -> copying.setVector(120, 1, (item, i) -> item.setTable(nestedBytes, 1))
+        );
+        assertEquals(copyingFailure.getMessage(), keepingFailure.getMessage());
+
+        for (var builder : List.of(keeping, copying)) {
+            builder.setVector(2, 1, (item, i) -> item.setTable(nested));
+            builder.setUint8((short) 6);
+        }
+        assertArrayEquals(copying.bytes(), keeping.bytes());
+    }
+
+    private static byte[] filled(int length, byte value) {
+        var bytes = new byte[length];
+        Arrays.fill(bytes, value);
+
+        return bytes;
     }
 
     private static byte[] bytesOf(ByteBuffer view) {

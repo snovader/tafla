@@ -69,7 +69,15 @@ tables with their nested tables written from builders and from those
 builders' bytes rather than in place, documents whose columns, written in
 place, are moved by their padding, a chain of 100 nested builders, chains of
 10, 100 and 1,000 tables in place, each padded, and a vector of 100,000
-builders. It uses only the calls that every version has. Before timing, the
+builders. Builders nested in builders take the shapes that Go's and Rust's
+harnesses time too: chains of 10, 100 and 1,000 builders, each of a string of
+100 chars and the builder before it, trees of builders of depth 4 and fanout
+10 and of depth 12 and fanout 2, each node a `uint32` and a vector of its
+children, around leaves of a `uint32`, a `float64` and a string of 20 chars,
+and a vector of 5,000 builders of a `uint32` and a string of 300 chars. Vectors
+of 1,000 builders of tables of 32 to 512 bytes time where keeping a nested
+builder's table beats copying it. It uses only the calls that every version
+has. Before timing, the
 check that the builder writes each shape as `TableWriter` writes it, or as it
 writes the same tables in place, fails the benchmark if it doesn't.
 
@@ -77,8 +85,10 @@ writes the same tables in place, fails the benchmark if it doesn't.
 shapes of `BufferBuilderShapes`, to compare with the same tables of
 `BuilderBenchmark` or of the workloads: a builder reused with `reset()` whose
 table `finish()` views, a view of a new builder's table rather than a copy, a
-buffer started with `withCapacity()`'s room for the document, and the padded
-chains and documents with their tables' alignment declared. Each shape is
+buffer started with `withCapacity()`'s room for the document, the padded
+chains and documents with their tables' alignment declared, the documents with
+their columns from a builder viewed rather than copied, and a reused builder
+nested in a reused parent, against the same table in place. Each shape is
 checked against the table written with the other calls.
 
 ### What differs from TypeScript
@@ -228,8 +238,8 @@ uptime
 ./gradlew :benchmarks:jmh
 ```
 
-The full run takes about 2 hours and 50 minutes: 33 minutes for the
-workloads, 11 for `BuilderBenchmark`, 7 for `BufferBuilderBenchmark`, 90 for
+The full run takes about 3 hours: 33 minutes for the
+workloads, 16 for `BuilderBenchmark`, 9 for `BufferBuilderBenchmark`, 90 for
 the [strings](#strings), which `--jmhArgs="-e Strings"` leaves out, and 30
 for the [lists of strings](#lists-of-strings), which `-e StringLists` leaves
 out, and `-e String` with the strings.

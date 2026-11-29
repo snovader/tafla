@@ -18,6 +18,7 @@ public final class BufferBuilderShapes {
     private static final TableLayout DOCUMENT_LAYOUT = TableLayout.builder().sized(true).version(1).build();
     private static final long[] INT64_4 = {1, -2, 3, -4};
     private static final byte[] INT8_100 = new byte[100];
+    private static final byte[] INT8_200 = new byte[200];
     private static final double[] FLOAT64_100 = new double[100];
 
     /**
@@ -63,6 +64,10 @@ public final class BufferBuilderShapes {
                 () -> declaredPaddedDocument(input),
                 () -> BuilderShapes.paddedDocumentFromBuilder(input)
             ));
+            shapes.put("document of " + rows + " rows from builders view", new Shape(
+                () -> documentFromBuilders(input).finish(),
+                () -> documents.serialize(input)
+            ));
         }
 
         var list = Workloads.listInput(Workloads.LIST_ITEMS);
@@ -85,6 +90,24 @@ public final class BufferBuilderShapes {
             sizer -> sizer.addFloat64Array(FLOAT64_100.length),
             (writer, i) -> writer.setFloat64Array(i, FLOAT64_100)
         ));
+
+        var reusedParent = new TableBuilder(2);
+        var reusedNested = new TableBuilder(1);
+        shapes.put("reused nested builder", new Shape(() -> {
+            reusedParent.reset(2);
+            reusedNested.reset(1);
+            reusedNested.setInt8Array(INT8_200);
+            reusedParent.setUint8((short) 1);
+            reusedParent.setTable(reusedNested);
+            return reusedParent.finish();
+        }, BufferBuilderShapes::nestedInPlace));
+        var reusedInPlace = new TableBuilder(2);
+        shapes.put("reused table in place", new Shape(() -> {
+            reusedInPlace.reset(2);
+            reusedInPlace.setUint8((short) 1);
+            reusedInPlace.setTable(1, table -> table.setInt8Array(INT8_200));
+            return reusedInPlace.finish();
+        }, BufferBuilderShapes::nestedInPlace));
 
         for (var depth : List.of(10, 100, 1000)) {
             var name = depth == 1000 ? "declared padded chain in place" : "declared padded chain in place of " + depth;
@@ -183,6 +206,32 @@ public final class BufferBuilderShapes {
         });
 
         return document.bytes();
+    }
+
+    /** The document with its columns nested from a builder, as {@code BuilderShapes} writes it */
+    private static TableBuilder documentFromBuilders(DocumentInput input) {
+        var columns = new TableBuilder(4);
+        columns.setInt64(input.base());
+        columns.setUint32Array(input.keys());
+        columns.setFloat32Array(input.a());
+        columns.setFloat32Array(input.b());
+
+        var document = new TableBuilder(4, DOCUMENT_LAYOUT);
+        document.setFloat64(input.x());
+        document.setFloat64(input.y());
+        document.setString(input.name());
+        document.setTable(columns);
+
+        return document;
+    }
+
+    /** A table of a uint8 and a table of an int8 array of 200 bytes, written in place */
+    private static byte[] nestedInPlace() {
+        var builder = new TableBuilder(2);
+        builder.setUint8((short) 1);
+        builder.setTable(1, table -> table.setInt8Array(INT8_200));
+
+        return builder.bytes();
     }
 
     /** Sets the vector of nested tables, as {@link TaflaCodec} sets it */
