@@ -537,3 +537,36 @@ func TestAVectorInPlaceOfKeptTablesTooLongLeavesTheBuilderAsItWas(t *testing.T) 
 		}
 	}
 }
+
+// A builder whose table started in bytes that Reset was given, which a parent
+// copies rather than keeps, is copied with the tables that it keeps: here a
+// table of a byte and a 200-byte string's table, nested in another table and
+// in a vector
+func TestABuilderInItsCallersBytesIsCopiedWithTheTablesThatItKeeps(t *testing.T) {
+	long := strings.Repeat("c", 200)
+	nested := func() *tafla.TableBuilder {
+		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetString(long))
+		return builder
+	}
+	// A table of a string needs no alignment
+	reference := tafla.TableBytes(bytes.Clone(must(nested().Bytes())))
+	middle := func(table tafla.NestedTable) *tafla.TableBuilder {
+		var builder tafla.TableBuilder
+		check(t, builder.Reset(make([]byte, 0, 1024), 2, tafla.TableLayout{}))
+		check(t, builder.SetUint8(1))
+		check(t, builder.SetTableAligned(table, tafla.Align1))
+		return &builder
+	}
+	write := func(table tafla.NestedTable) []byte {
+		builder := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+		check(t, builder.SetTableAligned(table, tafla.Align1))
+		check(t, builder.SetVector(table))
+		return must(builder.Bytes())
+	}
+
+	expected := write(tafla.TableBytes(must(middle(reference).Bytes())))
+	if written := write(middle(nested())); !bytes.Equal(written, expected) {
+		t.Errorf("wrote % x\nrather than % x", written, expected)
+	}
+}
