@@ -234,6 +234,24 @@ public struct TableWriter
     public void SetUInt64(int index, ulong value) =>
         BinaryPrimitives.WriteUInt64LittleEndian(StartField(index, 0, sizeof(ulong)), value);
 
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a <c>float16</c>, as the bits of <paramref name="value"/>,
+    /// a NaN's payload too.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetFloat16(int index, Half value) =>
+        BinaryPrimitives.WriteHalfLittleEndian(StartField(index, 0, sizeof(ushort)), value);
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a <c>float16</c>, of <paramref name="value"/> rounded to
+    /// one as <see cref="TableBuilder.SetFloat16(float)"/> rounds it, with a NaN as the quiet NaN.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16(int index, float value) => SetFloat16(index, Float16.Round(value));
+
     /// <summary>Writes field <paramref name="index"/>, a <c>float32</c>, with all its bits, a NaN's payload too.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetFloat32(int index, float value) =>
@@ -278,6 +296,21 @@ public struct TableWriter
     /// <summary>Writes field <paramref name="index"/>, an array of <c>uint64</c>s.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetUInt64Array(int index, ReadOnlySpan<ulong> values) => SetArray(index, values);
+
+    /// <summary>Writes field <paramref name="index"/>, an array of <c>float16</c>s, of the bits of the <see cref="Half"/>s.</summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetFloat16Array(int index, ReadOnlySpan<Half> values) => SetArray(index, values);
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, an array of <c>float16</c>s, of the floats rounded to
+    /// float16s as <see cref="TableBuilder.SetFloat16(float)"/> rounds a value.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16Array(int index, ReadOnlySpan<float> values) =>
+        Elements.WriteFloat16s(values, StartCounted(index, values.Length, sizeof(ushort), sizeof(ushort)));
 
     /// <summary>Writes field <paramref name="index"/>, an array of <c>float32</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>

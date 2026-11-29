@@ -129,6 +129,7 @@ public class DecodeExceptionTests
                 reader => reader.GetUInt32(position),
                 reader => reader.GetInt64(position),
                 reader => reader.GetUInt64(position),
+                reader => BitConverter.HalfToUInt16Bits(reader.GetFloat16(position)),
                 reader => BitConverter.SingleToUInt32Bits(reader.GetFloat32(position)),
                 reader => BitConverter.DoubleToUInt64Bits(reader.GetFloat64(position)),
                 reader => Text(reader.GetInt8Array(position)),
@@ -139,6 +140,7 @@ public class DecodeExceptionTests
                 reader => Text(reader.GetUInt32Array(position)),
                 reader => Text(reader.GetInt64Array(position)),
                 reader => Text(reader.GetUInt64Array(position)),
+                reader => Text(reader.GetFloat16Array(position)),
                 reader => Text(reader.GetFloat32Array(position)),
                 reader => Text(reader.GetFloat64Array(position)),
                 reader => Text(reader.GetBoolArray(position)),
@@ -249,6 +251,7 @@ public class DecodeExceptionTests
 
         var error = Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat64Array(0));
         Assert.Equal((4L, 0xffff_ffffL * 8, 8), (error.Position, error.ByteLength, error.Available));
+        Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat16Array(0));
         Assert.Throws<DecodeException>(() => new TableReader(bytes).GetBoolArray(0));
         Assert.Throws<DecodeException>(() => new TableReader(bytes).GetStructArray(0, int.MaxValue));
         Assert.Throws<DecodeException>(() => new TableReader(bytes).GetString(0));
@@ -409,6 +412,7 @@ public class DecodeExceptionTests
         Assert.Equal((DecodeErrorKind.OutOfRange, 0L, 4L, 0), (error.Kind, error.Position, error.ByteLength, error.Available));
         Assert.Throws<DecodeException>(() => default(TableReader).FieldOffset(0, 0));
         Assert.Throws<DecodeException>(() => default(TableReader).GetUInt8(0));
+        Assert.Throws<DecodeException>(() => default(TableReader).GetFloat16(0));
         Assert.Throws<DecodeException>(() => default(TableReader).GetFloat64(0));
         Assert.Throws<DecodeException>(() => default(TableReader).GetInt32Array(0));
         Assert.Throws<DecodeException>(() => default(TableReader).GetString(0));

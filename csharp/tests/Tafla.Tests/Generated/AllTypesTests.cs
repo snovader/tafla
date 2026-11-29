@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using CsCheck;
 using Tafla.Tests.Tables;
 using static Tafla.Tests.Generated.GeneratedDescriptions;
@@ -24,7 +26,7 @@ public class AllTypesTests
 
     private static readonly Gen<AllTypes.ScalarsFields> ScalarsFields = Gen.Select(
         Gen.Select(Int8s, UInt8s, Int16s, UInt16s, Int32s, UInt32s),
-        Gen.Select(Int64s, UInt64s, Float32s, Float64s, Gen.Bool),
+        Gen.Select(Int64s, UInt64s, Float32s, Float64s, Gen.Bool, Float16s),
         (small, large) => new AllTypes.ScalarsFields
         {
             Int8 = small.Item1,
@@ -38,6 +40,7 @@ public class AllTypesTests
             Float32 = large.Item3,
             Float64 = large.Item4,
             Bool = large.Item5,
+            Float16 = large.Item6,
         }
     );
 
@@ -45,7 +48,8 @@ public class AllTypesTests
         Gen.Select(ArraysOf(Int8s), ArraysOf(UInt8s), ArraysOf(Int16s), ArraysOf(UInt16s), ArraysOf(Int32s)),
         Gen.Select(ArraysOf(UInt32s), ArraysOf(Int64s), ArraysOf(UInt64s), ArraysOf(Float32s), ArraysOf(Float64s)),
         ArraysOf(Gen.Bool),
-        (small, large, bools) => new AllTypes.ArraysFields
+        ArraysOf(Float16s),
+        (small, large, bools, float16s) => new AllTypes.ArraysFields
         {
             Int8 = small.Item1,
             Uint8 = small.Item2,
@@ -58,6 +62,7 @@ public class AllTypesTests
             Float32 = large.Item4,
             Float64 = large.Item5,
             Bool = bools,
+            Float16 = float16s,
         }
     );
 
@@ -110,7 +115,7 @@ public class AllTypesTests
 
     public static readonly Gen<AllTypes.Packed> Packeds = Gen.Select(
         Gen.Select(Int8s, UInt8s, Int16s, UInt16s, Int32s, UInt32s),
-        Gen.Select(Int64s, UInt64s, Float32s, Float64s, Gen.Bool),
+        Gen.Select(Int64s, UInt64s, Float32s, Float64s, Gen.Bool, Float16s),
         (small, large) => new AllTypes.Packed
         {
             Int8 = small.Item1,
@@ -124,6 +129,7 @@ public class AllTypesTests
             Float32 = large.Item3,
             Float64 = large.Item4,
             Bool = large.Item5,
+            Float16 = large.Item6,
         }
     );
 
@@ -196,7 +202,10 @@ public class AllTypesTests
 
     // Bools
 
-    /// <summary>The bool is the last of the message's fields, and of the struct's 43 bytes</summary>
+    /// <summary>
+    /// The bool comes before the float16 that ends the message's fields and the struct's 45 bytes,
+    /// in the third byte from their end
+    /// </summary>
     [Fact]
     public void ABoolReadsAnyByteBut0AsTrue() =>
         Gen.Select(ScalarsFields, Packeds, Gen.Byte).Check(sample =>
@@ -204,11 +213,11 @@ public class AllTypesTests
             var (scalars, packed, value) = sample;
 
             var message = scalars.Serialize();
-            message[^1] = value;
+            message[^3] = value;
             Assert.Equal(value != 0, new AllTypes.Scalars(message).Bool);
 
             var bytes = packed.Serialize();
-            bytes[^1] = value;
+            bytes[^3] = value;
             Assert.Equal(value != 0, new AllTypes.Packed(bytes).Bool);
         });
 
@@ -218,13 +227,12 @@ public class AllTypesTests
         {
             var (scalars, packed) = sample;
 
-            Assert.Equal(scalars.Bool ? 1 : 0, scalars.Serialize()[^1]);
-            Assert.Equal(packed.Bool ? 1 : 0, packed.Serialize()[^1]);
+            Assert.Equal(scalars.Bool ? 1 : 0, scalars.Serialize()[^3]);
+            Assert.Equal(packed.Bool ? 1 : 0, packed.Serialize()[^3]);
         });
 
     /// <summary>
-    /// The array of bools is the last of the message's fields, whose bytes, 1 and 0, the getter
-    /// reads in place, whatever they are
+    /// The array of bools, whose bytes, 1 and 0, the getter reads in place, whatever they are
     /// </summary>
     [Fact]
     public void AnArrayOfBoolsIsWrittenAs1And0AndReadInPlaceAsItsBytes() =>
@@ -237,20 +245,60 @@ public class AllTypesTests
 
             if (fields.Bool.Length > 0)
             {
-                bytes[^1] = value;
+                // The last bool, after the array's uint32 count
+                var reader = new TableReader(bytes);
+                bytes[reader.RootOffset(10) + sizeof(uint) + fields.Bool.Length - 1] = value;
                 Assert.Equal(value, new AllTypes.Arrays(bytes).Bool[^1]);
             }
+        });
+
+    // Float16s
+
+    /// <summary>
+    /// A float16 is written as its Half's bits, a NaN's payload too, last in the message and at the
+    /// struct's odd offset 43, and read back as them
+    /// </summary>
+    [Fact]
+    public void AFloat16IsWrittenAsItsHalfsBits() =>
+        Gen.Select(ScalarsFields, Packeds).Check(sample =>
+        {
+            var (scalars, packed) = sample;
+            var message = scalars.Serialize();
+            var bytes = packed.Serialize();
+
+            Assert.Equal(BitConverter.HalfToUInt16Bits(scalars.Float16), BinaryPrimitives.ReadUInt16LittleEndian(message.AsSpan(message.Length - 2)));
+            Assert.Equal(BitConverter.HalfToUInt16Bits(packed.Float16), BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(43)));
+            Assert.Equal(BitConverter.HalfToUInt16Bits(scalars.Float16), BitConverter.HalfToUInt16Bits(new AllTypes.Scalars(message).Float16));
+            Assert.Equal(BitConverter.HalfToUInt16Bits(packed.Float16), BitConverter.HalfToUInt16Bits(new AllTypes.Packed(bytes).Float16));
+        });
+
+    /// <summary>
+    /// The array of float16s is aligned to 2 from the message's start, after the bools that may leave
+    /// it at an odd position, and its getter reads the Halfs' bits back
+    /// </summary>
+    [Fact]
+    public void AnArrayOfFloat16sIsAlignedTo2AndReadAsItsHalfsBits() =>
+        ArraysFields.Check(fields =>
+        {
+            var bytes = fields.Serialize();
+            var reader = new TableReader(bytes);
+
+            Assert.Equal(0, (reader.RootOffset(11) + sizeof(uint)) % 2);
+            Assert.Equal(
+                MemoryMarshal.Cast<Half, ushort>(fields.Float16.Span).ToArray(),
+                MemoryMarshal.Cast<Half, ushort>(new AllTypes.Arrays(bytes).Float16).ToArray()
+            );
         });
 
     // Structs
 
     [Fact]
-    public void APackedIsWrittenInIts43BytesLittleEndianAtFixedOffsets() =>
+    public void APackedIsWrittenInIts45BytesLittleEndianAtFixedOffsets() =>
         Packeds.Check(packed =>
         {
             var bytes = packed.Serialize();
 
-            Assert.Equal(43, AllTypes.Packed.Size);
+            Assert.Equal(45, AllTypes.Packed.Size);
             Assert.Equal(8, AllTypes.Packed.Alignment);
             Assert.Equal(Tafla.Tests.Tables.Scalars.StructBytes(DescribeScalars(packed).Scalars), bytes);
             Assert.Equal(DescribeScalars(packed), DescribeScalars(new AllTypes.Packed(bytes)));
@@ -409,7 +457,8 @@ public class AllTypesTests
             Of(fields.Uint64),
             Of(fields.Float32),
             Of(fields.Float64),
-            Of(fields.Bool)
+            Of(fields.Bool),
+            Of(fields.Float16)
         );
 
     public static Table Describe(AllTypes.Scalars scalars) =>
@@ -425,7 +474,8 @@ public class AllTypesTests
             Of(scalars.Uint64),
             Of(scalars.Float32),
             Of(scalars.Float64),
-            Of(scalars.Bool)
+            Of(scalars.Bool),
+            Of(scalars.Float16)
         );
 
     public static Table Describe(AllTypes.ArraysFields fields) =>
@@ -441,7 +491,8 @@ public class AllTypesTests
             Of(fields.Uint64.Span),
             Of(fields.Float32.Span),
             Of(fields.Float64.Span),
-            Of(fields.Bool.Span)
+            Of(fields.Bool.Span),
+            Of(fields.Float16.Span)
         );
 
     public static Table Describe(AllTypes.Arrays arrays) =>
@@ -457,7 +508,8 @@ public class AllTypesTests
             Of(arrays.Uint64),
             Of(arrays.Float32),
             Of(arrays.Float64),
-            BoolsOf(arrays.Bool)
+            BoolsOf(arrays.Bool),
+            Of(arrays.Float16)
         );
 
     public static Table Describe(AllTypes.NestedFields fields) =>
@@ -528,7 +580,10 @@ public class AllTypesTests
 
     private static readonly ScalarType[] SegmentTypes = [.. PointTypes, .. PointTypes];
 
-    /// <summary>A packed's scalars, and its bool after them, which a struct of the tests' model has no type of</summary>
+    /// <summary>
+    /// A packed's scalars, with its bool, which a struct of the tests' model has no type of, as a
+    /// uint8 among them
+    /// </summary>
     private static StructField DescribeScalars(AllTypes.Packed packed) =>
         Struct(
             Of(packed.Int8),
@@ -541,7 +596,8 @@ public class AllTypesTests
             Of(packed.Uint64),
             Of(packed.Float32),
             Of(packed.Float64),
-            Of(packed.Bool ? (byte)1 : (byte)0)
+            Of(packed.Bool ? (byte)1 : (byte)0),
+            Of(packed.Float16)
         );
 
     private static StructField Describe(AllTypes.Documented documented) =>

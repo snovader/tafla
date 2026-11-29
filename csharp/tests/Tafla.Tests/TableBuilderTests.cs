@@ -100,6 +100,8 @@ public class TableBuilderTests
         {
             () => builder.SetUInt8Array(new byte[length]),
             () => builder.SetFloat64Array(new double[length / 8]),
+            () => builder.SetFloat16Array(new Half[length / 2]),
+            () => builder.SetFloat16Array(new float[length / 2]),
             () => builder.SetBoolArray(new bool[length]),
             () => builder.SetString(new string('é', length / 2)),
             () => builder.SetStruct(new byte[length]),

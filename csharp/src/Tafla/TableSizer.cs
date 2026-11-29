@@ -179,6 +179,9 @@ public struct TableSizer
     /// <summary>Adds a <c>uint64</c> field.</summary>
     public void AddUInt64() => _position += sizeof(ulong);
 
+    /// <summary>Adds a <c>float16</c> field.</summary>
+    public void AddFloat16() => _position += sizeof(ushort);
+
     /// <summary>Adds a <c>float32</c> field.</summary>
     public void AddFloat32() => _position += sizeof(float);
 
@@ -218,6 +221,10 @@ public struct TableSizer
     /// <summary>Adds an array of <paramref name="count"/> <c>uint64</c>s.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddUInt64Array(int count) => AddArray(count, sizeof(ulong), sizeof(ulong));
+
+    /// <summary>Adds an array of <paramref name="count"/> <c>float16</c>s.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    public void AddFloat16Array(int count) => AddArray(count, sizeof(ushort), sizeof(ushort));
 
     /// <summary>Adds an array of <paramref name="count"/> <c>float32</c>s.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>

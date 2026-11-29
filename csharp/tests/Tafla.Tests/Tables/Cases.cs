@@ -18,16 +18,26 @@ public sealed record ChangedCase(string Name, byte[] Bytes, string Case, int Fie
     public override string ToString() => Name;
 }
 
+/// <summary>
+/// A value that a writer converts to <see cref="Type"/>, which doesn't hold it, and the bytes,
+/// little-endian, that it writes. <see cref="Value"/> is exact as a float32 too.
+/// </summary>
+public sealed record Conversion(string Name, ScalarType Type, double Value, byte[] Bytes)
+{
+    public override string ToString() => Name;
+}
+
 /// <summary>The conformance suite's cases.json, with the bytes of each case.</summary>
 public sealed class Suite
 {
     private static readonly Lazy<Suite> Loaded = new(Load);
 
-    private Suite(List<ValidCase> valid, List<ChangedCase> equivalent, List<ChangedCase> invalid)
+    private Suite(List<ValidCase> valid, List<ChangedCase> equivalent, List<ChangedCase> invalid, List<Conversion> conversions)
     {
         Valid = valid;
         Equivalent = equivalent;
         Invalid = invalid;
+        Conversions = conversions;
     }
 
     /// <summary>The suite, which is loaded once.</summary>
@@ -38,6 +48,8 @@ public sealed class Suite
     public IReadOnlyList<ChangedCase> Equivalent { get; }
 
     public IReadOnlyList<ChangedCase> Invalid { get; }
+
+    public IReadOnlyList<Conversion> Conversions { get; }
 
     /// <summary>Returns the description of the valid case that an equivalent or invalid case names.</summary>
     public Table TableOf(string name) => Valid.Single(valid => valid.Name == name).Table;
@@ -76,7 +88,31 @@ public sealed class Suite
             valid.Add(new ValidCase(name, ReadFile(directory, description), ParseTable(description.GetProperty("table"))));
         }
 
-        return new Suite(valid, ChangedCases(directory, root.GetProperty("equivalent")), ChangedCases(directory, root.GetProperty("invalid")));
+        return new Suite(
+            valid,
+            ChangedCases(directory, root.GetProperty("equivalent")),
+            ChangedCases(directory, root.GetProperty("invalid")),
+            LoadConversions(root.GetProperty("conversions"))
+        );
+    }
+
+    private static List<Conversion> LoadConversions(JsonElement conversions)
+    {
+        var loaded = new List<Conversion>();
+        foreach (var description in conversions.EnumerateArray())
+        {
+            var type = description.GetProperty("type").GetString()!;
+            loaded.Add(
+                new Conversion(
+                    description.GetProperty("name").GetString()!,
+                    Scalars.Named(type) ?? throw new InvalidDataException($"{type} isn't a scalar type"),
+                    ParseFloat64(description.GetProperty("value")),
+                    [.. description.GetProperty("bytes").EnumerateArray().Select(value => value.GetByte())]
+                )
+            );
+        }
+
+        return loaded;
     }
 
     private static List<ChangedCase> ChangedCases(string directory, JsonElement cases)
@@ -195,12 +231,30 @@ public sealed class Suite
             ScalarType.UInt8 or ScalarType.UInt16 or ScalarType.UInt32 => value.GetUInt64(),
             ScalarType.Int64 => (ulong)long.Parse(value.GetString()!, CultureInfo.InvariantCulture),
             ScalarType.UInt64 => ulong.Parse(value.GetString()!, CultureInfo.InvariantCulture),
+            ScalarType.Float16 => BitConverter.HalfToUInt16Bits(ParseFloat16(value)),
             ScalarType.Float32 => BitConverter.SingleToUInt32Bits(ParseFloat32(value)),
             _ => BitConverter.DoubleToUInt64Bits(ParseFloat64(value)),
         };
 
         return new Scalar(type, Scalars.Truncate(type, bits));
     }
+
+    /// <summary>
+    /// Parses a float16, which is written as the float64 that equals it, so that it narrows exactly,
+    /// and NaN as the quiet NaN that JavaScript writes, 0x7e00. .NET's own Half.NaN has the sign bit
+    /// set.
+    /// </summary>
+    private static Half ParseFloat16(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String
+            ? value.GetString() switch
+            {
+                "NaN" => BitConverter.UInt16BitsToHalf(0x7e00),
+                "Infinity" => Half.PositiveInfinity,
+                "-Infinity" => Half.NegativeInfinity,
+                "-0" => Half.NegativeZero,
+                var other => throw new InvalidDataException($"{other} isn't a float"),
+            }
+            : (Half)value.GetDouble();
 
     /// <summary>
     /// Parses a float32, which is written as the float64 that equals it, so that it narrows exactly,

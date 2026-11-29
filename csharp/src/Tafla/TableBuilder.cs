@@ -37,7 +37,10 @@ namespace Tafla;
 /// </para>
 /// <para>
 /// Each setter takes its field's own C# type, such as <see cref="sbyte"/> for an <c>int8</c> and
-/// <see cref="float"/> for a <c>float32</c>, so the caller converts a value to it, as C# converts.
+/// <see cref="float"/> for a <c>float32</c>, so the caller converts a value to it, as C# converts. A
+/// <c>float16</c>'s setters take a <see cref="Half"/>, which they write as its bits, or a
+/// <see cref="float"/>, which they round to a float16 as the format fixes it for every
+/// implementation, with a NaN as the quiet NaN of its sign.
 /// </para>
 /// </remarks>
 public sealed partial class TableBuilder
@@ -146,6 +149,27 @@ public sealed partial class TableBuilder
     public void SetUInt64(ulong value) =>
         BinaryPrimitives.WriteUInt64LittleEndian(AddField(0, sizeof(ulong), 1), value);
 
+    /// <summary>
+    /// Sets a <c>float16</c> field of the bits of <paramref name="value"/>, a NaN's payload too, since
+    /// a <see cref="Half"/> is a float16 already.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    public void SetFloat16(Half value) =>
+        BinaryPrimitives.WriteHalfLittleEndian(AddField(0, sizeof(ushort), 1), value);
+
+    /// <summary>
+    /// Sets a <c>float16</c> field of <paramref name="value"/> rounded to the nearest float16, as
+    /// tafla's format fixes it for every implementation: ties to even, magnitudes from 65,520 to the
+    /// infinity of their sign, those below 2^-14 to subnormals and those of at most 2^-25 to the
+    /// zero of their sign. A NaN is written as the quiet NaN <c>0x7e00</c>, or <c>0xfe00</c> when its
+    /// sign bit is set, without its payload, which <c>(Half)value</c> would keep the top bits of.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16(float value) => SetFloat16(Float16.Round(value));
+
     /// <summary>Sets a <c>float32</c> field, with all its bits, a NaN's payload too.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetFloat32(float value) =>
@@ -190,6 +214,21 @@ public sealed partial class TableBuilder
     /// <summary>Sets an array field of <c>uint64</c>s.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => SetArray(values);
+
+    /// <summary>Sets an array field of <c>float16</c>s, of the bits of the <see cref="Half"/>s, aligned to 2.</summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => SetArray(values);
+
+    /// <summary>
+    /// Sets an array field of <c>float16</c>s, aligned to 2, of the floats rounded to float16s as
+    /// <see cref="SetFloat16(float)"/> rounds a value.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16Array(ReadOnlySpan<float> values) =>
+        Elements.WriteFloat16s(values, AddCounted(values.Length, sizeof(ushort), sizeof(ushort)));
 
     /// <summary>Sets an array field of <c>float32</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
