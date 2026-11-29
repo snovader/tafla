@@ -32,7 +32,12 @@ impl Bytes {
     const MIN_CAPACITY: usize = 64;
 
     pub fn zeroed(len: usize) -> PyResult<Self> {
-        let capacity = len.max(Self::MIN_CAPACITY);
+        Self::zeroed_with_capacity(len, 0)
+    }
+
+    /// `len` zeros, with room for at least `capacity` bytes
+    pub fn zeroed_with_capacity(len: usize, capacity: usize) -> PyResult<Self> {
+        let capacity = len.max(capacity).max(Self::MIN_CAPACITY);
         let pointer = allocate(ptr::null_mut(), capacity)?;
         unsafe { ptr::write_bytes(pointer.as_ptr(), 0, len) };
 

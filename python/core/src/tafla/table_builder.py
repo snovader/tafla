@@ -1,9 +1,10 @@
+import builtins
 from array import array
 from collections.abc import Buffer, Callable, Collection, Iterable, Sequence
 from itertools import accumulate
 from operator import index as _index
 from struct import Struct, error as StructError, pack
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from . import elements
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
@@ -75,6 +76,20 @@ _RAISED = 6
 _IN_PLACE = 7
 _PADDING = 8
 _PREVIOUS = 9
+# A vector's checkpoint holds its count, the items written so far, and where
+# the item being written started, too
+_COUNT = 10
+_ITEMS = 11
+_ITEM_START = 12
+_VECTOR_CHECKPOINT = 13
+
+# What vector() keeps as the alignment of what the builder's __enter__()
+# starts, which marks it as a vector
+_VECTOR = 0
+
+# The in_place of a builder between the items of a vector that a vector()
+# block writes, whose table() blocks write items rather than nested tables
+_BETWEEN_ITEMS = -2
 
 # Comparisons rather than max() for alignments, and counted indices rather
 # than enumerate(), whose iteration Python 3.14 doesn't specialize: each made
@@ -92,12 +107,19 @@ class TableBuilder:
     table nested in another.
 
     Setting a field writes it, and its offset, at the end of the table's
-    bytes, so ``finalize()`` only writes the table's length into a sized
-    header. Values are copied when they're set: a buffer changed after its
-    setter returns doesn't change the table. A table nested from its builder
-    is copied as its bytes. ``set_table_in_place()`` and
-    ``set_vector_in_place()`` write a nested table, or each item of a vector,
-    among this builder's own fields instead, without a builder of its own.
+    bytes, so finishing the table only writes its length into a sized header.
+    Values are copied when they're set: a buffer changed after its setter
+    returns doesn't change the table. A table nested from its builder is
+    copied as its bytes. ``table()`` and ``vector()`` blocks, and
+    ``set_table_in_place()`` and ``set_vector_in_place()``, write a nested
+    table, or each item of a vector, among this builder's own fields instead,
+    without a builder of its own.
+
+    The finished table comes out three ways: ``bytes()`` returns a view of
+    the builder's bytes, ``to_bytes()`` a copy of them, and ``finalize()`` a
+    ``TableReader`` of them. ``reset()`` then starts the next table in the
+    same builder, and raises ``BufferError`` while a view of the last one's
+    bytes is held, as a ``bytearray`` raises for a change of its length.
 
     A setter checks its field before it writes anything, so one that raises
     leaves the builder as it was: ``ValueError`` when its field would make the
@@ -121,6 +143,8 @@ class TableBuilder:
         "__length",
         "__max_length",
         "__padding",
+        "__pending",
+        "__pending_alignment",
         "__size",
         "__sized",
         "__slots",
@@ -145,11 +169,17 @@ class TableBuilder:
     # alignment so far
     __in_place: int
     __padding: int
-    # The checkpoint of the innermost table being written in place, or None
+    # The checkpoint of the innermost table or vector being written in place,
+    # or None
     __checkpoint: list[Any] | None
-    # The table once written: its bytes, and then the reader of them that
+    # What table() or vector() returned the builder to start, until its
+    # __enter__() starts it: a table's number of fields and its alignment, or
+    # a vector's count and _VECTOR
+    __pending: Any
+    __pending_alignment: ElementSize | int | None
+    # Once the table is finished: its bytes, or the reader of them that
     # finalize() returns
-    __written: memoryview[int] | TableReader | None
+    __written: bytearray | TableReader | None
 
     def __init__(self, fields: int, layout: TableLayout = TableLayout.DEFAULT) -> None:
         """``fields`` is the number of fields that the table will hold, and
@@ -160,8 +190,15 @@ class TableBuilder:
         Raises ``ValueError`` if the header alone is longer than the layout
         addresses.
         """
-        length = header_length(fields, layout)
-        data = bytearray(length)
+        try:
+            length = header_length(fields, layout)
+            data = bytearray(length)
+        except TypeError:
+            # Any integer, as the native builder takes it, through its
+            # __index__(), which raises for anything else
+            fields = _index(fields)
+            length = header_length(fields, layout)
+            data = bytearray(length)
         # A negative number of fields that a header's slots outnumber, as
         # bytearray() rejects a negative length
         if fields < 0:
@@ -191,6 +228,98 @@ class TableBuilder:
         if version is not None:
             self.__length.pack_into(data, size if sized else 0, version)
 
+    @classmethod
+    def with_capacity(
+        cls, capacity: int, fields: int, layout: TableLayout = TableLayout.DEFAULT
+    ) -> Self:
+        """Returns a builder as the constructor does, of a table expected to
+        take ``capacity`` bytes, which the native builder allocates at once,
+        rather than growing its bytes as fields are set. That kept the native
+        100,000-row document of the benchmarks at 20 µs in every process,
+        where some took 25 to 40 µs as its bytes grew. The pure-Python
+        builder's ``bytearray`` grows as CPython grows it, whatever the
+        capacity, which is checked alone.
+
+        Raises ``ValueError`` if ``capacity`` is negative, and as the
+        constructor does.
+        """
+        if _index(capacity) < 0:
+            raise ValueError("negative capacity")
+        return cls(fields, layout)
+
+    def reset(self, fields: int, layout: TableLayout = TableLayout.DEFAULT) -> None:
+        """Starts the next table, of ``fields`` fields in ``layout``, in this
+        builder's bytes, as a builder created with them starts it, whether
+        the last table was finished or not. The native builder keeps the
+        capacity of its bytes, so that a loop that resets one builder for
+        each table allocates once. A ``bytearray`` gives its capacity back
+        when it shrinks, so the pure-Python builder saves only creating
+        itself.
+
+        Raises ``BufferError`` while a view of the last table's bytes is held,
+        such as one that ``bytes()`` or the reader of ``finalize()`` returned,
+        since the next table would overwrite them, as a ``bytearray`` raises
+        for a change of its length while it's exported. ``bytes(view)`` or
+        ``to_bytes()`` copies the table instead, and ``with builder.bytes()
+        as view:`` releases the view once its block ends. A ``finalize()``
+        after a reset that raised returns another reader of the same table.
+
+        Raises ``ValueError`` while ``fill`` sets the fields of a table nested
+        in place, and as the constructor does, each leaving the builder as it
+        was.
+        """
+        try:
+            length = header_length(fields, layout)
+            header = _zeros(length)
+        except TypeError:
+            fields = _index(fields)
+            length = header_length(fields, layout)
+            header = _zeros(length)
+        if fields < 0:
+            raise ValueError("negative count")
+        if self.__slots != self.__header_size:
+            raise _written_in_place_error()
+
+        # The reader of finalize() holds a view of the bytes, which is
+        # released here unless it's held elsewhere too
+        finished = self.__written is not None
+        self.__written = None
+        data = self.__data
+        if data:
+            try:
+                # Raises BufferError, having changed nothing, if a view of
+                # the bytes is held
+                del data[:]
+            except BufferError:
+                # Finished, as it was, but for another reader
+                self.__written = data if finished else None
+                raise
+        else:
+            # The bytes of a table of none, which a view may hold, with no
+            # bytes that the next table could change, but which couldn't
+            # grow while it's held
+            data = self.__data = bytearray()
+        data += header
+
+        size = layout.offset_size()
+        sized = layout.sized()
+        header_size = layout.header_size()
+
+        self.__size = size
+        self.__length = OFFSET_STRUCTS[size]
+        self.__max_length = MAX_LENGTHS[size]
+        self.__layout = layout
+        self.__sized = sized
+        self.__header_size = header_size
+        self.__slots = header_size
+        self.__fields = fields
+        self.__index = 0
+        self.__alignment = _UNALIGNED
+
+        version = layout.version()
+        if version is not None:
+            self.__length.pack_into(data, size if sized else 0, version)
+
     def finalize(self) -> TableReader:
         """Finishes the table, once, and returns a ``TableReader`` that reads
         it; later calls return the same reader.
@@ -201,7 +330,7 @@ class TableBuilder:
         """
         written = self.__written
         if written is None:
-            written = self.__write()
+            written = self.__finish()
         elif isinstance(written, TableReader):
             return written
 
@@ -211,18 +340,28 @@ class TableBuilder:
         return reader
 
     def bytes(self) -> memoryview[int]:
-        """Finishes the table, once, as ``finalize()`` does, and returns its
-        bytes, without the reader that ``finalize()`` creates. Raises as
+        """Finishes the table, once, as ``finalize()`` does, and returns a
+        view of its bytes, without the reader that ``finalize()`` creates.
+        The view holds the builder's bytes: a ``reset()`` raises while it's
+        held, and the bytes stay as they are until then. Raises as
         ``finalize()`` does."""
-        written = self.__written
-        if written is None:
-            return self.__write()
+        if self.__written is None:
+            return memoryview(self.__finish())
 
-        return written.bytes() if isinstance(written, TableReader) else written
+        return memoryview(self.__data)
 
-    def __write(self) -> memoryview[int]:
-        """Writes the table's length into a sized header, and returns a view of
-        its bytes"""
+    def to_bytes(self) -> builtins.bytes:
+        """Finishes the table, once, as ``finalize()`` does, and returns a
+        copy of its bytes, which a ``reset()`` doesn't change. Raises as
+        ``finalize()`` does."""
+        if self.__written is None:
+            return builtins.bytes(self.__finish())
+
+        return builtins.bytes(self.__data)
+
+    def __finish(self) -> bytearray:
+        """Writes the table's length into a sized header, and returns its
+        bytes"""
         # Only a table being written in place has its slots elsewhere than
         # after the root's header
         if self.__slots != self.__header_size:
@@ -233,11 +372,9 @@ class TableBuilder:
         data = self.__data
         if self.__sized:
             self.__length.pack_into(data, 0, len(data))
+        self.__written = data
 
-        written = memoryview(data)
-        self.__written = written
-
-        return written
+        return data
 
     # The scalar setters are written out, from a closure over each one's
     # Struct, since a helper's call would add to every field. Each packs its
@@ -620,6 +757,7 @@ class TableBuilder:
         fill: Callable[[TableBuilder, *Args], object],
         *args: *Args,
         fields: int,
+        alignment: ElementSize | None = None,
     ) -> None:
         """Writes a table of ``fields`` fields nested in this one, as
         ``set_table()`` writes a builder of it, but without a builder of its
@@ -633,16 +771,26 @@ class TableBuilder:
         rather than its own, so ``fill`` mustn't finalize it or nest it in
         another table, which raises ``ValueError``.
 
+        ``alignment`` pads the table to it before ``fill`` runs. Otherwise the
+        table is padded as its fields raise its alignment, which moves what
+        it and the tables in place around it hold so far, such as an array
+        narrower than one that follows it. A field that needs more alignment
+        still raises it, so the table writes what ``set_table()`` writes for
+        its builder at the larger of the two.
+
         Raises ``ValueError`` if the table's slots alone are longer than the
-        layout addresses, before ``fill`` runs, if ``fill`` leaves fields of
-        the table unset, or as the setters do, and passes on what ``fill``
-        raises, leaving the builder as it was either way.
+        layout addresses, or ``alignment`` isn't 1, 2, 4 or 8, before
+        ``fill`` runs, if ``fill`` leaves fields of the table unset, or as the
+        setters do, and passes on what ``fill`` raises, leaving the builder as
+        it was either way.
         """
         index = self.__index
         if index == self.__fields:
             raise self.__full()
         if type(fields) is not int:
             fields = _index(fields)
+        if alignment is not None:
+            padding_to(0, alignment)
 
         data = self.__data
         size = self.__size
@@ -651,15 +799,15 @@ class TableBuilder:
         offset = start - base
         slot_bytes = self.__slot_bytes(index, offset, fields)
 
-        alignment = self.__alignment
+        parent_alignment = self.__alignment
         checkpoint: list[Any] = [
             start,
             base,
             self.__slots,
             self.__fields,
             index,
-            alignment,
-            alignment,
+            parent_alignment,
+            parent_alignment,
             self.__in_place,
             self.__padding,
             self.__checkpoint,
@@ -673,6 +821,8 @@ class TableBuilder:
         self.__in_place = offset
         self.__padding = 0
         try:
+            if alignment is not None and alignment > _UNALIGNED:
+                self.__align_to(alignment)
             data += (
                 _ZEROS[slot_bytes] if slot_bytes < len(_ZEROS) else bytes(slot_bytes)
             )
@@ -821,6 +971,337 @@ class TableBuilder:
         self.__roll_back_counters(*parent)
         packing.pack_into(data, self.__slots + index * size, offset)
         self.__index = index + 1
+
+    # table() and vector() are the in-place setters as context managers,
+    # whose with blocks set the fields, rather than a fill. Each returns the
+    # builder, which keeps what it's to start until its __enter__() starts
+    # it, as the in-place setters start a table or vector, and its
+    # __exit__() ends the table, item or vector that's innermost, or rolls it
+    # back if the block raised. Blocks nest as the tables do, so that's the
+    # block's own. A vector's items are the tables that the block nests in it
+    # with table(), between which the builder holds the vector's state, in
+    # which any field raises. The vector's checkpoint is among those of the
+    # tables, with its count, the items written so far and where the item
+    # being written started.
+    #
+    # The builder itself rather than an object for each block, and each
+    # table's start and end inline: with an object and calls of the
+    # builder's methods for them, a vector of 100 tables nested in place took
+    # 1.65 times as long as from fills.
+
+    def table(self, fields: int, alignment: ElementSize | None = None) -> Self:
+        """Returns the builder as a context manager that writes a table of
+        ``fields`` fields nested in this one, as ``set_table_in_place()``
+        writes it, from the fields that its ``with`` block sets:
+
+        >>> builder = TableBuilder(2)
+        >>> builder.set_uint8(1)
+        >>> with builder.table(2) as pair:
+        ...     pair.set_float32(0.5)
+        ...     pair.set_float32(1.5)
+
+        Within a ``vector()`` block, the table is the vector's next item, as
+        ``set_vector_in_place()`` writes it, whatever its number of fields,
+        and isn't padded, so ``alignment`` must be ``None``.
+
+        The table starts when the block is entered, raising as
+        ``set_table_in_place()`` raises before ``fill`` runs. When the block
+        exits, it ends, raising ``ValueError`` if fields of the table are
+        unset or it makes this one too long, or it's rolled back if the block
+        raises, which passes on, leaving the builder as it was either way.
+        Its target is the builder itself, whose setters set the table's
+        fields until the block exits.
+        """
+        if alignment is not None:
+            padding_to(0, alignment)
+        self.__pending = fields
+        self.__pending_alignment = alignment
+        return self
+
+    def vector(self, count: int) -> Self:
+        """Returns the builder as a context manager that writes a vector of
+        ``count`` tables nested in this one, as ``set_vector_in_place()``
+        writes it: each ``table()`` block within its ``with`` block writes
+        an item.
+
+        >>> builder = TableBuilder(1)
+        >>> with builder.vector(2) as items:
+        ...     for value in (0.5, 1.5):
+        ...         with items.table(1) as item:
+        ...             item.set_float64(value)
+
+        The vector starts when the block is entered, raising ``ValueError``
+        if its count or ends make the table too long. When the block exits,
+        it ends, raising ``ValueError`` if it holds fewer items than
+        ``count``, or it's rolled back if the block raises, which passes on,
+        leaving the builder as it was either way. A ``table()`` block past
+        ``count`` raises ``ValueError`` when it's entered, and so does a
+        field set between items.
+        """
+        self.__pending = count
+        self.__pending_alignment = _VECTOR
+        return self
+
+    def __enter__(self) -> Self:
+        """Starts the table, item or vector of the ``table()`` or ``vector()``
+        that returned the builder"""
+        # Unset until table() or vector() sets it, rather than set by the
+        # constructor, which every table would pay for
+        try:
+            fields = self.__pending
+        except AttributeError:
+            raise TypeError(
+                "Only table() and vector() return a context manager"
+            ) from None
+        del self.__pending
+        alignment = self.__pending_alignment
+        if alignment == _VECTOR:
+            self.__start_vector(fields)
+            return self
+        if type(fields) is not int:
+            fields = _index(fields)
+
+        data = self.__data
+        start = len(data)
+        if self.__in_place == _BETWEEN_ITEMS:
+            vector: Any = self.__checkpoint
+            count = vector[_COUNT]
+            if vector[_ITEMS] == count:
+                raise ValueError(f"Can't add item {count + 1} to a vector of {count}")
+            if alignment is not None:
+                raise ValueError("A vector's items aren't padded, so take no alignment")
+            slot_bytes = self.__slot_bytes(
+                vector[_INDEX], start - vector[_BASE], fields
+            )
+
+            data += (
+                _ZEROS[slot_bytes] if slot_bytes < len(_ZEROS) else bytes(slot_bytes)
+            )
+            vector[_ITEM_START] = start
+            self.__base = start
+            self.__slots = start
+            self.__fields = fields
+            self.__in_place = -1
+            return self
+
+        index = self.__index
+        if index == self.__fields:
+            raise self.__full()
+        base = self.__base
+        offset = start - base
+        slot_bytes = self.__slot_bytes(index, offset, fields)
+
+        parent_alignment = self.__alignment
+        checkpoint: list[Any] = [
+            start,
+            base,
+            self.__slots,
+            self.__fields,
+            index,
+            parent_alignment,
+            parent_alignment,
+            self.__in_place,
+            self.__padding,
+            self.__checkpoint,
+        ]
+        self.__checkpoint = checkpoint
+        self.__base = start
+        self.__slots = start
+        self.__fields = fields
+        self.__index = 0
+        self.__alignment = _UNALIGNED
+        self.__in_place = offset
+        self.__padding = 0
+        try:
+            if alignment is not None and alignment > _UNALIGNED:
+                # Not _VECTOR, so one that table() checked
+                self.__align_to(cast(ElementSize, alignment))
+            data += (
+                _ZEROS[slot_bytes] if slot_bytes < len(_ZEROS) else bytes(slot_bytes)
+            )
+        except BaseException:
+            self.__roll_back_table(checkpoint)
+            raise
+        return self
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: object,
+    ) -> None:
+        """Ends the table, item or vector that's innermost, which the block
+        that exits started, or rolls it back if the block raised"""
+        checkpoint: Any = self.__checkpoint
+        if checkpoint is None:
+            raise ValueError("No table or vector in place is left to end")
+
+        if len(checkpoint) == _VECTOR_CHECKPOINT:
+            if self.__in_place == _BETWEEN_ITEMS:
+                if kind is None:
+                    self.__end_vector(checkpoint)
+                else:
+                    self.__roll_back_vector(checkpoint)
+                return
+
+            # An item, which counts its fields from its own start
+            item = checkpoint[_ITEMS]
+            if kind is None and self.__index != self.__fields:
+                unset = _unset_fields_error(
+                    self.__index, self.__fields, f"item {item}'s"
+                )
+                self.__roll_back_item(checkpoint)
+                raise unset
+            if kind is not None:
+                self.__roll_back_item(checkpoint)
+                return
+
+            start = checkpoint[_START]
+            item += 1
+            # An end that its slot can't hold makes the table too long, which
+            # is raised once the vector ends
+            end = len(self.__data) - start
+            if end <= self.__max_length:
+                self.__length.pack_into(self.__data, start + item * self.__size, end)
+            checkpoint[_ITEMS] = item
+            self.__base = start
+            self.__slots = start
+            self.__fields = 0
+            self.__index = 0
+            self.__alignment = _UNALIGNED
+            self.__in_place = _BETWEEN_ITEMS
+            return
+
+        if kind is not None:
+            self.__roll_back_table(checkpoint)
+            return
+        fields = self.__fields
+        if self.__index != fields:
+            unset = _unset_fields_error(self.__index, fields, "the nested table's")
+            self.__roll_back_table(checkpoint)
+            raise unset
+
+        # Padded from its parent's start, as set_table_in_place() pads it
+        data = self.__data
+        padding = self.__padding
+        offset = self.__in_place
+        (
+            _,
+            base,
+            slots,
+            parent_fields,
+            index,
+            _,
+            alignment,
+            in_place,
+            parent_padding,
+            previous,
+        ) = checkpoint
+        length = len(data) - base
+        if length > self.__max_length:
+            self.__roll_back_table(checkpoint)
+            raise self.__too_long(index, length)
+
+        self.__base = base
+        self.__slots = slots
+        self.__fields = parent_fields
+        self.__alignment = alignment
+        self.__in_place = in_place
+        self.__padding = parent_padding
+        self.__checkpoint = previous
+        self.__length.pack_into(data, slots + index * self.__size, offset + padding)
+        self.__index = index + 1
+
+    def __start_vector(self, count: int) -> list[Any]:
+        """Starts a vector of ``count`` tables nested in place, writing its
+        count and zeros for its ends, and returns its checkpoint"""
+        index = self.__index
+        if index == self.__fields:
+            raise self.__full()
+        if type(count) is not int:
+            count = _index(count)
+
+        data = self.__data
+        size = self.__size
+        base = self.__base
+        start = len(data)
+        length = start - base + size * (1 + count)
+        if length > self.__max_length:
+            raise self.__too_long(index, length)
+        if count < 0:
+            raise ValueError("negative count")
+
+        alignment = self.__alignment
+        checkpoint: list[Any] = [
+            start,
+            base,
+            self.__slots,
+            self.__fields,
+            index,
+            alignment,
+            alignment,
+            self.__in_place,
+            self.__padding,
+            self.__checkpoint,
+            count,
+            0,
+            start,
+        ]
+        data += self.__length.pack(count)
+        data += _zeros(count * size)
+        self.__checkpoint = checkpoint
+        self.__enter_vector(start)
+
+        return checkpoint
+
+    def __enter_vector(self, start: int) -> None:
+        """Puts the builder in the state of the vector that starts at
+        ``start``, between its items"""
+        self.__base = start
+        self.__slots = start
+        self.__fields = 0
+        self.__index = 0
+        self.__alignment = _UNALIGNED
+        self.__in_place = _BETWEEN_ITEMS
+        self.__padding = 0
+
+    def __roll_back_item(self, vector: list[Any]) -> None:
+        """Truncates the item of ``vector`` being written away"""
+        del self.__data[vector[_ITEM_START] :]
+        self.__checkpoint = vector
+        self.__enter_vector(vector[_START])
+
+    def __end_vector(self, vector: list[Any]) -> None:
+        """Ends ``vector`` once its block exits, writing its offset"""
+        count = vector[_COUNT]
+        items = vector[_ITEMS]
+        if items != count:
+            self.__roll_back_vector(vector)
+            raise ValueError(f"Only {items} of the vector's {count} items were written")
+
+        start, base, slots, fields, index, alignment, _, in_place, padding = vector[
+            :_PREVIOUS
+        ]
+        length = len(self.__data) - base
+        if length > self.__max_length:
+            self.__roll_back_vector(vector)
+            raise self.__too_long(index, length)
+
+        self.__base = base
+        self.__slots = slots
+        self.__fields = fields
+        self.__alignment = alignment
+        self.__in_place = in_place
+        self.__padding = padding
+        self.__checkpoint = vector[_PREVIOUS]
+        self.__length.pack_into(self.__data, slots + index * self.__size, start - base)
+        self.__index = index + 1
+
+    def __roll_back_vector(self, vector: list[Any]) -> None:
+        """Truncates ``vector`` away, with any item or table being written in
+        it, and restores its parent's counters"""
+        self.__checkpoint = vector[_PREVIOUS]
+        self.__roll_back(*vector[:_RAISED], *vector[_IN_PLACE:_PREVIOUS])
 
     def __slot_bytes(self, index: int, length: int, fields: int) -> int:
         """The bytes of the slots of a table of ``fields`` fields nested in
@@ -1053,9 +1534,8 @@ class TableBuilder:
         """The bytes of a builder to nest, with its length in a sized header,
         which it has once all its fields are set. Raises ``ValueError`` if it
         has fields left to set, or is writing a table in place."""
-        written = table.__written
-        if written is not None:
-            return written.bytes() if isinstance(written, TableReader) else written
+        if table.__written is not None:
+            return table.__data
 
         if table.__slots != table.__header_size:
             raise _written_in_place_error()
@@ -1086,6 +1566,11 @@ class TableBuilder:
         return ValueError(f"Can't write {value!r} at {len(self.__data)}: {error}")
 
 
+def _zeros(count: int) -> builtins.bytes:
+    """``count`` zeros, from those kept for short runs"""
+    return _ZEROS[count] if count < len(_ZEROS) else builtins.bytes(count)
+
+
 def _finalized_error() -> TypeError:
     return TypeError("The table was already finalized")
 
@@ -1104,3 +1589,7 @@ def _count_error(count: int) -> ValueError:
 
 def _written_in_place_error() -> ValueError:
     return ValueError("The builder was written while it recorded a nested table")
+
+
+def _unfinished_error() -> ValueError:
+    return ValueError("A table nested in this one was left unfinished")

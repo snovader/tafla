@@ -147,14 +147,16 @@ def struct_alignment(types: Iterable[str]) -> Alignment:
 def create_builder(table: Description) -> TableBuilder:
     """Returns the builder of a table's description, with none of its fields
     set"""
+    return TableBuilder(len(table["fields"]), table_layout(table))
+
+
+def table_layout(table: Description) -> TableLayout:
+    """The layout that a table's builder writes it in, with its version"""
     layout = table["layout"]
-    sized, offset_type = layout["sized"], layout["offsetType"]
-    fields = len(table["fields"])
-
     if layout["versioned"]:
-        return TableBuilder(fields, layout_of(layout, table["version"]))
+        return layout_of(layout, table["version"])
 
-    return TableBuilder(fields, TableLayout(sized=sized, offset_type=offset_type))
+    return TableLayout(sized=layout["sized"], offset_type=layout["offsetType"])
 
 
 def build_table(table: Description) -> TableBuilder:
@@ -208,23 +210,29 @@ def _build_nested(nested: Description) -> TableBuilder | memoryview[int]:
     return builder if nested["from"] == "builder" else builder.bytes()
 
 
-def build_table_in_place(table: Description) -> TableBuilder:
+def build_table_in_place(
+    table: Description, *, alignment: Alignment | None = None
+) -> TableBuilder:
     """Builds a table as ``build_table()`` does, but records each table nested
     from a builder that the builder writes in place with
     ``set_table_in_place()``, and each vector of them whose items hold as
     many fields with ``set_vector_in_place()``, rather than from their
     builders. A table nested at an alignment of its own is nested from its
-    builder still."""
+    builder still. Each table written in place declares ``alignment``, if
+    given, which ``declaring()`` describes."""
     builder = create_builder(table)
     offset_type = table["layout"]["offsetType"]
     for field in table["fields"]:
-        set_field_in_place(builder, field, offset_type)
+        set_field_in_place(builder, field, offset_type, alignment)
 
     return builder
 
 
 def set_field_in_place(
-    builder: TableBuilder, field: Description, offset_type: OffsetType
+    builder: TableBuilder,
+    field: Description,
+    offset_type: OffsetType,
+    alignment: Alignment | None = None,
 ) -> None:
     """Sets a field as ``set_field()`` does, recording the tables nested in it
     in place as ``build_table_in_place()`` does, in a builder of
@@ -237,9 +245,19 @@ def set_field_in_place(
         and records_in_place(field, offset_type)
     ):
         fields = field["table"]["fields"]
-        builder.set_table_in_place(
-            _set_fields_in_place, fields, offset_type, fields=len(fields)
-        )
+        if alignment is None:
+            builder.set_table_in_place(
+                _set_fields_in_place, fields, offset_type, fields=len(fields)
+            )
+        else:
+            builder.set_table_in_place(
+                _set_fields_in_place,
+                fields,
+                offset_type,
+                alignment,
+                fields=len(fields),
+                alignment=alignment,
+            )
     elif kind == "vector" and all(
         records_in_place(item, offset_type) for item in field["items"]
     ):
@@ -250,7 +268,7 @@ def set_field_in_place(
             return
 
         def set_item(item: TableBuilder, fields: list[Description]) -> None:
-            _set_fields_in_place(item, fields, offset_type)
+            _set_fields_in_place(item, fields, offset_type, alignment)
 
         builder.set_vector_in_place(
             tables, set_item, fields=counts.pop() if counts else 0
@@ -272,10 +290,107 @@ def records_in_place(nested: Description, offset_type: OffsetType) -> bool:
 
 
 def _set_fields_in_place(
-    builder: TableBuilder, fields: list[Description], offset_type: OffsetType
+    builder: TableBuilder,
+    fields: list[Description],
+    offset_type: OffsetType,
+    alignment: Alignment | None = None,
 ) -> None:
     for field in fields:
-        set_field_in_place(builder, field, offset_type)
+        set_field_in_place(builder, field, offset_type, alignment)
+
+
+def build_table_with_blocks(
+    table: Description, *, alignment: Alignment | None = None
+) -> TableBuilder:
+    """Builds a table as ``build_table_in_place()`` does, but with blocks of
+    ``table()`` and ``vector()`` rather than fills, so that a vector's items
+    may hold different numbers of fields. Each table written in place, other
+    than a vector's item, declares ``alignment``, if given."""
+    builder = create_builder(table)
+    offset_type = table["layout"]["offsetType"]
+    for field in table["fields"]:
+        set_field_with_blocks(builder, field, offset_type, alignment)
+
+    return builder
+
+
+def set_field_with_blocks(
+    builder: TableBuilder,
+    field: Description,
+    offset_type: OffsetType,
+    alignment: Alignment | None = None,
+) -> None:
+    """Sets a field as ``set_field()`` does, writing the tables nested in it
+    in place as ``build_table_with_blocks()`` does"""
+    kind = field["type"]
+
+    if (
+        kind == "table"
+        and "alignment" not in field
+        and records_in_place(field, offset_type)
+    ):
+        fields = field["table"]["fields"]
+        with builder.table(len(fields), alignment=alignment) as table:
+            _set_fields_with_blocks(table, fields, offset_type, alignment)
+    elif kind == "vector" and all(
+        records_in_place(item, offset_type) for item in field["items"]
+    ):
+        with builder.vector(len(field["items"])) as vector:
+            for item in field["items"]:
+                fields = item["table"]["fields"]
+                with vector.table(len(fields)) as table:
+                    _set_fields_with_blocks(table, fields, offset_type, alignment)
+    else:
+        set_field(builder, field)
+
+
+def _set_fields_with_blocks(
+    builder: TableBuilder,
+    fields: list[Description],
+    offset_type: OffsetType,
+    alignment: Alignment | None = None,
+) -> None:
+    for field in fields:
+        set_field_with_blocks(builder, field, offset_type, alignment)
+
+
+def declaring(
+    table: Description, alignment: Alignment, *, blocks: bool = False
+) -> Description:
+    """Returns the description of what ``build_table_in_place()`` writes for
+    a table when each table written in place declares ``alignment``, or
+    ``build_table_with_blocks()`` with ``blocks``: each such table, other
+    than a vector's item, nested from its builder at the larger of
+    ``alignment`` and its own, which is what the builder writes for it.
+    Fills write a vector in place only if its items hold as many fields."""
+    offset_type = table["layout"]["offsetType"]
+
+    def field(description: Description) -> Description:
+        kind = description["type"]
+        if (
+            kind == "table"
+            and "alignment" not in description
+            and records_in_place(description, offset_type)
+        ):
+            declared = {**description, "table": in_place(description["table"])}
+            declared["alignment"] = max(alignment, alignment_of(declared))
+            return declared
+        if kind == "vector" and all(
+            records_in_place(item, offset_type) for item in description["items"]
+        ):
+            counts = {len(item["table"]["fields"]) for item in description["items"]}
+            if blocks or len(counts) <= 1:
+                items = [
+                    {**item, "table": in_place(item["table"])}
+                    for item in description["items"]
+                ]
+                return {**description, "items": items}
+        return description
+
+    def in_place(nested: Description) -> Description:
+        return {**nested, "fields": [field(each) for each in nested["fields"]]}
+
+    return in_place(table)
 
 
 def _struct_values(scalars: list[Description]) -> list[Any]:

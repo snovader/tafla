@@ -18,11 +18,22 @@
 //!   vector whose `fill` raises, or that's incomplete or too long, is undone
 //!   by truncating the bytes to where it started.
 //!
+//! - `table()` and `vector()` return the builder itself, whose `__enter__()`
+//!   starts what they were given, as the in-place setters start a table or
+//!   vector, and whose `__exit__()` ends the innermost, or rolls it back. A
+//!   vector's checkpoint stays among those of the tables in place, which the
+//!   padding of its items' fields never reaches.
+//! - A declared alignment pads a table in place, and those it's nested in,
+//!   before its slots, as a field that raised its alignment would.
+//!
 //! `bytes()` moves the bytes into a `_Table`, which exports them, so that the
 //! builder holds no buffer of itself, which a `TableReader` that `finalize()`
-//! keeps would hold in a cycle with it.
+//! keeps would hold in a cycle with it. `reset()` takes them back, keeping
+//! their capacity, once nothing else holds the `_Table`, and so no view of
+//! them, and raises `BufferError` otherwise, as the pure-Python builder's
+//! `bytearray` does. `to_bytes()` copies them, wherever they are.
 
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_int;
 use std::mem::{self, MaybeUninit};
 use std::ptr;
@@ -30,9 +41,9 @@ use std::ptr;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyBytes, PyString, PyTuple, PyType};
 
-use crate::bytes::{Bytes, memory_error};
+use crate::bytes::{Bytes, frozen, memory_error};
 use crate::elements::{self, struct_count};
 use crate::layout::{Layout, Shape, shape_of};
 use crate::little_endian_host;
@@ -40,11 +51,56 @@ use crate::python::{Int, buffer_bytes, contiguous_error, objects, utf8, with_byt
 use crate::values::{self, Kind};
 use crate::writer::{STR_VECTOR_MESSAGE, alignment, header_length};
 
-/// The bytes of a written table, which ``TableBuilder.bytes()`` returns a
-/// view of
+/// The bytes of a finished table, which ``TableBuilder.bytes()`` returns a
+/// view of. The builder takes them back to write its next table once
+/// nothing else holds this object, and so no view of it.
 #[pyclass(frozen, module = "tafla._native", name = "_Table")]
 pub struct Table {
-    data: Bytes,
+    data: UnsafeCell<Bytes>,
+}
+
+// SAFETY: the bytes change only while the builder that created the table
+// holds the only reference to it, which `take()` checks, and the builder is
+// borrowed mutably for that, so no other thread reads them meanwhile.
+unsafe impl Sync for Table {}
+
+impl Table {
+    fn new(py: Python<'_>, data: Bytes) -> PyResult<Py<Self>> {
+        Py::new(
+            py,
+            Self {
+                data: UnsafeCell::new(data),
+            },
+        )
+    }
+
+    #[inline]
+    const fn bytes(&self) -> &Bytes {
+        // SAFETY: as for Sync
+        unsafe { &*self.data.get() }
+    }
+
+    /// Takes the bytes back, leaving none, if `table` is referenced only by
+    /// the builder, which then holds no other view of them either
+    fn take(table: &Bound<'_, Self>) -> Option<Bytes> {
+        // SAFETY: the table is a live object
+        if unsafe { ffi::Py_REFCNT(table.as_ptr()) } != 1 {
+            return None;
+        }
+        // SAFETY: only the builder, which is borrowed mutably, reaches the
+        // table, and nothing views its bytes
+        Some(std::mem::replace(
+            unsafe { &mut *table.get().data.get() },
+            Bytes::empty(),
+        ))
+    }
+
+    /// Puts `data` in a table that `take()` emptied
+    fn put(table: &Bound<'_, Self>, data: Bytes) {
+        debug_assert_eq!(unsafe { ffi::Py_REFCNT(table.as_ptr()) }, 1);
+        // SAFETY: as for take()
+        unsafe { *table.get().data.get() = data };
+    }
 }
 
 #[pymethods]
@@ -56,7 +112,7 @@ impl Table {
         view: *mut ffi::Py_buffer,
         flags: c_int,
     ) -> PyResult<()> {
-        let data = &slf.get().data;
+        let data = slf.get().bytes();
         if unsafe {
             ffi::PyBuffer_FillInfo(
                 view,
@@ -91,6 +147,16 @@ struct Checkpoint {
     raised: usize,
     in_place: Option<usize>,
     padding: usize,
+    /// For a vector that a `vector()` block writes: its count, the items
+    /// written so far, and where the item being written started
+    vector: Option<VectorItems>,
+}
+
+#[derive(Clone, Copy)]
+struct VectorItems {
+    count: usize,
+    items: usize,
+    item_start: usize,
 }
 
 /// The most checkpoints whose storage a builder leaves to the next
@@ -104,11 +170,16 @@ thread_local! {
     static SPARE: Cell<Vec<Checkpoint>> = const { Cell::new(Vec::new()) };
 }
 
-/// The table once written: its bytes, and the ``TableReader`` of them that
-/// ``finalize()`` creates
-struct Written {
-    table: Py<Table>,
-    reader: Option<Py<PyAny>>,
+/// What `table()` or `vector()` returned the builder to start, which its
+/// `__enter__()` starts
+enum Pending {
+    Table {
+        fields: Py<PyAny>,
+        alignment: Option<usize>,
+    },
+    Vector {
+        count: Py<PyAny>,
+    },
 }
 
 /// A vector's item as `set_vector()` takes it from the iterator: a builder,
@@ -185,7 +256,19 @@ pub struct TableBuilder {
     open: Vec<Checkpoint>,
     shape: Shape,
     layout: Option<Py<PyAny>>,
-    written: Option<Written>,
+    /// Whether the table is finished, with its length in a sized header, so
+    /// that no field can be set until `reset()`
+    finished: bool,
+    /// Once `bytes()` or `finalize()` has exported the finished table: the
+    /// `_Table` that holds its bytes, while `data` holds none. Kept, emptied,
+    /// once `reset()` takes them back, for the next table to export.
+    table: Option<Py<Table>>,
+    /// The ``TableReader`` that ``finalize()`` returned
+    reader: Option<Py<PyAny>>,
+    /// Whether the builder is between the items of a vector that a
+    /// `vector()` block writes, so that a `table()` block writes an item
+    between_items: bool,
+    pending: Option<Pending>,
 }
 
 impl Drop for TableBuilder {
@@ -544,8 +627,8 @@ impl TableBuilder {
     /// set. Raises `ValueError` if it has fields left to set, or is writing
     /// a table in place.
     fn nested_bytes(&self) -> PyResult<&[u8]> {
-        if let Some(written) = &self.written {
-            return Ok(written.table.get().data.as_slice());
+        if self.finished {
+            return Ok(self.finished_bytes());
         }
         if self.slots != self.shape.header_size() {
             return Err(written_in_place_error());
@@ -562,7 +645,7 @@ impl TableBuilder {
         let bytes = nested.nested_bytes()?;
         let start = self.data.len;
         self.data.push_within(bytes);
-        if nested.written.is_none() && nested.shape.sized {
+        if !nested.finished && nested.shape.sized {
             let size = nested.size();
             #[allow(clippy::cast_possible_truncation)]
             let length = (bytes.len() as u32).to_le_bytes();
@@ -599,6 +682,7 @@ impl TableBuilder {
             raised: self.alignment,
             in_place: self.in_place,
             padding: self.padding,
+            vector: None,
         }
     }
 
@@ -619,16 +703,201 @@ impl TableBuilder {
 
     /// Starts a table nested in place as field `index`, and keeps this
     /// table's checkpoint until it ends
-    fn start_table(&mut self, index: usize, fields: usize, slot_bytes: usize) -> PyResult<()> {
-        self.room(slot_bytes)?;
+    ///
+    /// A declared `alignment` pads the table, and the tables in place that
+    /// it's nested in, to it before its slots, as a field that raises its
+    /// alignment would, but before anything of it is written.
+    fn start_table(
+        &mut self,
+        index: usize,
+        fields: usize,
+        slot_bytes: usize,
+        alignment: usize,
+    ) -> PyResult<()> {
+        if alignment == 1 {
+            self.room(slot_bytes)?;
+        }
         let offset = self.offset();
         if self.open.capacity() == 0 {
             // None while the thread exits
             self.open = SPARE.try_with(Cell::take).unwrap_or_default();
         }
         self.open.push(self.checkpoint(index));
-        self.begin(fields, slot_bytes, Some(offset));
+        if alignment == 1 {
+            self.begin(fields, slot_bytes, Some(offset));
+            return Ok(());
+        }
+
+        self.begin(fields, 0, Some(offset));
+        let raise = self.padding_to_raise(alignment);
+        if let Err(error) = self.room(raise + slot_bytes) {
+            let checkpoint = self.open.pop().expect("the table's checkpoint");
+            self.roll_back(&checkpoint);
+            return Err(error);
+        }
+        self.raise_alignment(alignment, raise);
+        self.data.zeros_within(slot_bytes);
         Ok(())
+    }
+
+    /// Starts the table of a `table()` block that isn't an item
+    fn start_table_block(&mut self, fields: &Int<'_>, alignment: Option<usize>) -> PyResult<()> {
+        let index = self.next_index()?;
+        let offset = self.offset();
+        let (fields, slot_bytes) = self.slots_of(index, offset, fields)?;
+        self.start_table(index, fields, slot_bytes, alignment.unwrap_or(1))
+    }
+
+    /// Starts the vector of a `vector()` block: writes its count and zeros
+    /// for its ends, and keeps its checkpoint, with its count, among those of
+    /// the tables in place, which no padding reaches, since its items don't
+    /// pad the tables they're nested in
+    fn start_vector_block(&mut self, count: &Bound<'_, PyAny>) -> PyResult<()> {
+        let index = self.next_index()?;
+        let count = Int::new(count)?;
+        let size = self.size();
+        let offset = self.offset();
+        let length = count.add(1)?.mul(size)?.add(offset)?;
+        if Int::from(self.shape.max_length()).lt(length.clone())? {
+            return Err(self.too_long(index, length.describe()?));
+        }
+        let Some(count) = count.index() else {
+            return Err(PyValueError::new_err("negative count"));
+        };
+
+        let ends = count * size;
+        self.room(size + ends)?;
+        let mut checkpoint = self.checkpoint(index);
+        checkpoint.vector = Some(VectorItems {
+            count,
+            items: 0,
+            item_start: checkpoint.start,
+        });
+        let start = checkpoint.start;
+        self.push_count(count);
+        self.data.zeros_within(ends);
+        if self.open.capacity() == 0 {
+            self.open = SPARE.try_with(Cell::take).unwrap_or_default();
+        }
+        self.open.push(checkpoint);
+        self.enter_vector(start);
+        Ok(())
+    }
+
+    /// Puts the builder in the state of the vector of a `vector()` block
+    /// that starts at `start`, between its items, in which any field raises
+    const fn enter_vector(&mut self, start: usize) {
+        self.base = start;
+        self.slots = start;
+        self.fields = 0;
+        self.index = 0;
+        self.alignment = 1;
+        self.in_place = None;
+        self.padding = 0;
+        self.between_items = true;
+    }
+
+    /// Starts the next item of the vector of the innermost `vector()` block
+    fn start_item_block(&mut self, fields: &Int<'_>, alignment: Option<usize>) -> PyResult<()> {
+        let start = self.data.len;
+        let vector = self.open.last().expect("the vector's checkpoint");
+        let items = vector.vector.expect("a vector's items");
+        if items.items == items.count {
+            return Err(PyValueError::new_err(format!(
+                "Can't add item {} to a vector of {}",
+                items.count + 1,
+                items.count
+            )));
+        }
+        if alignment.is_some() {
+            return Err(PyValueError::new_err(
+                "A vector's items aren't padded, so take no alignment",
+            ));
+        }
+        let (fields, slot_bytes) = self.slots_of(vector.index, start - vector.base, fields)?;
+
+        self.room(slot_bytes)?;
+        if let Some(items) = &mut self
+            .open
+            .last_mut()
+            .expect("the vector's checkpoint")
+            .vector
+        {
+            items.item_start = start;
+        }
+        self.between_items = false;
+        self.begin(fields, slot_bytes, None);
+        Ok(())
+    }
+
+    /// Ends the table, item or vector that's innermost, which the block that
+    /// exits started, or rolls it back if the block raised
+    fn exit_block(&mut self, failed: bool) -> PyResult<()> {
+        let Some(checkpoint) = self.open.last() else {
+            return Err(PyValueError::new_err(
+                "No table or vector in place is left to end",
+            ));
+        };
+
+        let Some(items) = checkpoint.vector else {
+            let checkpoint = self.open.pop().expect("the table's checkpoint");
+            if failed {
+                self.roll_back_table(&checkpoint);
+                return Ok(());
+            }
+            return self.end_table(&checkpoint, self.fields);
+        };
+
+        if self.between_items {
+            let checkpoint = self.open.pop().expect("the vector's checkpoint");
+            if failed {
+                self.roll_back(&checkpoint);
+                self.between_items = false;
+                return Ok(());
+            }
+            return self.end_vector_block(&checkpoint, items);
+        }
+
+        // An item, which counts its fields from its own start
+        let start = checkpoint.start;
+        if failed || self.index != self.fields {
+            let error = (!failed).then(|| {
+                unset_fields_error(self.index, self.fields, &format!("item {}'s", items.items))
+            });
+            self.data.truncate(items.item_start);
+            self.enter_vector(start);
+            return error.map_or(Ok(()), Err);
+        }
+
+        let item = items.items + 1;
+        // An end that its slot can't hold makes the table too long, which is
+        // raised once the vector ends
+        let end = self.data.len - start;
+        if end <= self.shape.max_length() {
+            self.write_slot(start + item * self.size(), end);
+        }
+        if let Some(items) = &mut self
+            .open
+            .last_mut()
+            .expect("the vector's checkpoint")
+            .vector
+        {
+            items.items = item;
+        }
+        self.enter_vector(start);
+        Ok(())
+    }
+
+    fn end_vector_block(&mut self, checkpoint: &Checkpoint, items: VectorItems) -> PyResult<()> {
+        self.between_items = false;
+        if items.items != items.count {
+            self.roll_back(checkpoint);
+            return Err(PyValueError::new_err(format!(
+                "Only {} of the vector's {} items were written",
+                items.items, items.count
+            )));
+        }
+        self.end_vector(checkpoint)
     }
 
     /// Starts a vector's item, which isn't padded, and counts its offsets
@@ -810,11 +1079,54 @@ impl TableBuilder {
         self.index = index + 1;
     }
 
-    /// Writes the table's length into a sized header, and moves its bytes
-    /// into a `_Table`, once
-    fn write(&mut self, py: Python<'_>) -> PyResult<Py<Table>> {
-        if let Some(written) = &self.written {
-            return Ok(written.table.clone_ref(py));
+    /// A builder whose bytes have room for `capacity` bytes, as the
+    /// constructor and `with_capacity()` create it
+    fn create(
+        fields: &Bound<'_, PyAny>,
+        layout: Option<&Bound<'_, PyAny>>,
+        capacity: usize,
+    ) -> PyResult<Self> {
+        let fields = Int::new(fields)?;
+        let parsed = layout.map(PyAnyMethods::extract::<Layout>).transpose()?;
+        let shape = shape_of(parsed.as_ref());
+        let length = header_length(shape, &fields)?;
+        // A negative number of fields that a header's slots outnumber, as
+        // bytearray() rejects a negative length
+        let Some(field_count) = fields.index() else {
+            return Err(PyValueError::new_err("negative count"));
+        };
+
+        // A capacity past what the offset type addresses is of no use, and
+        // one that can't be allocated is a hint that isn't taken
+        let reserved = capacity.min(shape.max_length());
+        let mut data =
+            Bytes::zeroed_with_capacity(length, reserved).or_else(|_| Bytes::zeroed(length))?;
+        write_version(&mut data, shape);
+
+        Ok(Self {
+            data,
+            base: 0,
+            slots: shape.header_size(),
+            fields: field_count,
+            index: 0,
+            alignment: 1,
+            in_place: None,
+            padding: 0,
+            open: Vec::new(),
+            shape,
+            layout: layout.map(|layout| layout.clone().unbind()),
+            finished: false,
+            table: None,
+            reader: None,
+            between_items: false,
+            pending: None,
+        })
+    }
+
+    /// Writes the table's length into a sized header, once
+    fn finish(&mut self) -> PyResult<()> {
+        if self.finished {
+            return Ok(());
         }
         // Only a table being written in place has its slots elsewhere than
         // after the root's header
@@ -828,20 +1140,44 @@ impl TableBuilder {
         if self.shape.sized {
             self.write_slot(0, self.data.len);
         }
+        self.finished = true;
+        Ok(())
+    }
+
+    /// Finishes the table, and moves its bytes into a `_Table`, once, which
+    /// exports them: the one that `reset()` emptied, if it kept one
+    fn export<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, Table>> {
+        self.finish()?;
+        if let Some(table) = &self.table {
+            let table = table.bind(py);
+            if table.get().bytes().capacity != 0 {
+                return Ok(table.clone());
+            }
+            // Emptied by reset(), and so referenced by the builder alone
+            Table::put(table, std::mem::replace(&mut self.data, Bytes::empty()));
+            return Ok(table.clone());
+        }
+
         let data = std::mem::replace(&mut self.data, Bytes::empty());
-        let table = Py::new(py, Table { data })?;
-        self.written = Some(Written {
-            table: table.clone_ref(py),
-            reader: None,
-        });
-        Ok(table)
+        let table = Table::new(py, data)?;
+        self.table = Some(table.clone_ref(py));
+        Ok(table.into_bound(py))
+    }
+
+    /// The bytes of the finished table: the builder's, or those of the
+    /// `_Table` that `export()` moved them into
+    fn finished_bytes(&self) -> &[u8] {
+        match &self.table {
+            Some(table) if table.get().bytes().capacity != 0 => table.get().bytes().as_slice(),
+            _ => self.data.as_slice(),
+        }
     }
 
     /// The error of a field that the table has no room for: it's finalized,
     /// or holds all its fields
     #[cold]
     fn full(&self) -> PyErr {
-        if self.written.is_some() {
+        if self.finished {
             return PyTypeError::new_err("The table was already finalized");
         }
         PyValueError::new_err(format!(
@@ -1040,37 +1376,80 @@ impl TableBuilder {
     #[new]
     #[pyo3(signature = (fields, layout = None))]
     fn new(fields: &Bound<'_, PyAny>, layout: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        Self::create(fields, layout, 0)
+    }
+
+    /// Returns a builder as the constructor does, of a table expected to take
+    /// ``capacity`` bytes, which it allocates at once
+    #[classmethod]
+    #[pyo3(signature = (capacity, fields, layout = None))]
+    fn with_capacity(
+        _cls: &Bound<'_, PyType>,
+        capacity: &Bound<'_, PyAny>,
+        fields: &Bound<'_, PyAny>,
+        layout: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let capacity = capacity_of(capacity)?;
+        Self::create(fields, layout, capacity)
+    }
+    /// Starts the next table, of ``fields`` fields in ``layout``, in this
+    /// builder's bytes, keeping their capacity, as a builder created with
+    /// them starts it. Raises ``BufferError`` while a view of the last
+    /// table's bytes is held, as the pure-Python builder's ``bytearray``
+    /// does.
+    #[pyo3(signature = (fields, layout = None))]
+    fn reset(
+        &mut self,
+        py: Python<'_>,
+        fields: &Bound<'_, PyAny>,
+        layout: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
         let fields = Int::new(fields)?;
         let parsed = layout.map(PyAnyMethods::extract::<Layout>).transpose()?;
         let shape = shape_of(parsed.as_ref());
         let length = header_length(shape, &fields)?;
-        // A negative number of fields that a header's slots outnumber, as
-        // bytearray() rejects a negative length
         let Some(field_count) = fields.index() else {
             return Err(PyValueError::new_err("negative count"));
         };
-
-        let mut data = Bytes::zeroed(length)?;
-        if let Some(version) = shape.version {
-            let slot = if shape.sized { shape.size() } else { 0 };
-            let bytes = version.to_le_bytes();
-            data.as_mut_slice()[slot..slot + shape.size()].copy_from_slice(&bytes[..shape.size()]);
+        if self.slots != self.shape.header_size() {
+            return Err(written_in_place_error());
         }
 
-        Ok(Self {
-            data,
-            base: 0,
-            slots: shape.header_size(),
-            fields: field_count,
-            index: 0,
-            alignment: 1,
-            in_place: None,
-            padding: 0,
-            open: Vec::new(),
-            shape,
-            layout: layout.map(|layout| layout.clone().unbind()),
-            written: None,
-        })
+        // The reader of finalize() holds a view of the bytes, which is
+        // released here unless it's held elsewhere too. Then the bytes come
+        // back from the _Table that exported them, which is kept for the
+        // next table, unless something else holds it, such as a view.
+        self.reader = None;
+        if let Some(table) = &self.table
+            && table.get().bytes().capacity != 0
+        {
+            match Table::take(table.bind(py)) {
+                Some(data) => self.data = data,
+                // The bytes of a table of none, which a view holds, with no
+                // bytes that the next table could change, which takes bytes
+                // of its own, as the pure-Python builder does
+                None if table.get().bytes().len == 0 => {
+                    self.table = None;
+                    self.data = Bytes::zeroed(0)?;
+                }
+                None => return Err(frozen()),
+            }
+        }
+
+        self.data.truncate(0);
+        self.data.resize(length)?;
+        write_version(&mut self.data, shape);
+        self.base = 0;
+        self.slots = shape.header_size();
+        self.fields = field_count;
+        self.index = 0;
+        self.alignment = 1;
+        self.in_place = None;
+        self.padding = 0;
+        self.shape = shape;
+        self.layout = layout.map(|layout| layout.clone().unbind());
+        self.finished = false;
+        Ok(())
     }
 
     /// Finishes the table, once, and returns a ``TableReader`` that reads it;
@@ -1078,33 +1457,99 @@ impl TableBuilder {
     fn finalize<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
         let mut builder = slf.try_borrow_mut()?;
-        if let Some(Written {
-            reader: Some(reader),
-            ..
-        }) = &builder.written
-        {
+        if let Some(reader) = &builder.reader {
             return Ok(reader.bind(py).clone());
         }
 
-        let table = builder.write(py)?;
-        let view = memoryview(table.bind(py))?;
+        let view = memoryview(&builder.export(py)?)?;
         let table_reader = py.get_type::<crate::reader::TableReader>();
         let reader = match &builder.layout {
             Some(layout) => table_reader.call1((view, layout.bind(py)))?,
             None => table_reader.call1((view,))?,
         };
-        if let Some(written) = &mut builder.written {
-            written.reader = Some(reader.clone().unbind());
-        }
+        builder.reader = Some(reader.clone().unbind());
         Ok(reader)
     }
 
-    /// Finishes the table, once, as ``finalize()`` does, and returns its
-    /// bytes, without the reader that ``finalize()`` creates
+    /// Finishes the table, once, as ``finalize()`` does, and returns a view
+    /// of its bytes, without the reader that ``finalize()`` creates
     fn bytes<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
-        let table = slf.try_borrow_mut()?.write(py)?;
-        memoryview(table.bind(py))
+        let table = slf.try_borrow_mut()?.export(py)?;
+        memoryview(&table)
+    }
+
+    /// Finishes the table, once, as ``finalize()`` does, and returns a copy
+    /// of its bytes. It takes the builder mutably, to finish it, so it's
+    /// named for Python alone.
+    #[pyo3(name = "to_bytes")]
+    fn copy_bytes<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        self.finish()?;
+        Ok(PyBytes::new(py, self.finished_bytes()))
+    }
+
+    /// Returns the builder as a context manager that writes a table of
+    /// ``fields`` fields nested in this one, or the next item of the vector
+    /// of a ``vector()`` block, from the fields that its block sets
+    #[pyo3(signature = (fields, alignment = None))]
+    fn table<'py>(
+        slf: &Bound<'py, Self>,
+        fields: &Bound<'py, PyAny>,
+        alignment: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let alignment = alignment.map(self::alignment).transpose()?;
+        slf.try_borrow_mut()?.pending = Some(Pending::Table {
+            fields: fields.clone().unbind(),
+            alignment,
+        });
+        Ok(slf.clone())
+    }
+
+    /// Returns the builder as a context manager that writes a vector of
+    /// ``count`` tables nested in this one, whose items its block's
+    /// ``table()`` blocks write
+    fn vector<'py>(
+        slf: &Bound<'py, Self>,
+        count: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        slf.try_borrow_mut()?.pending = Some(Pending::Vector {
+            count: count.clone().unbind(),
+        });
+        Ok(slf.clone())
+    }
+
+    fn __enter__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let mut builder = slf.try_borrow_mut()?;
+        let Some(pending) = builder.pending.take() else {
+            return Err(PyTypeError::new_err(
+                "Only table() and vector() return a context manager",
+            ));
+        };
+        match pending {
+            Pending::Vector { count } => builder.start_vector_block(count.bind(py))?,
+            Pending::Table { fields, alignment } => {
+                let fields = Int::new(fields.bind(py))?;
+                if builder.between_items {
+                    builder.start_item_block(&fields, alignment)?;
+                } else {
+                    builder.start_table_block(&fields, alignment)?;
+                }
+            }
+        }
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature = (kind, _error, _traceback))]
+    fn __exit__(
+        slf: &Bound<'_, Self>,
+        kind: &Bound<'_, PyAny>,
+        _error: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let failed = !kind.is_none();
+        let mut builder = borrow_to_finish(slf)?;
+        builder.exit_block(failed)
     }
 
     fn set_string(&mut self, string: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -1334,19 +1779,22 @@ impl TableBuilder {
         Ok(())
     }
 
-    #[pyo3(signature = (fill, *args, fields))]
+    #[pyo3(signature = (fill, *args, fields, alignment = None))]
     fn set_table_in_place(
         slf: &Bound<'_, Self>,
         fill: &Bound<'_, PyAny>,
         args: &Bound<'_, PyTuple>,
         fields: &Bound<'_, PyAny>,
+        alignment: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
         let (depth, fields) = {
             let mut builder = slf.try_borrow_mut()?;
             let index = builder.next_index()?;
             let offset = builder.offset();
-            let (fields, slot_bytes) = builder.slots_of(index, offset, &Int::new(fields)?)?;
-            builder.start_table(index, fields, slot_bytes)?;
+            let fields = Int::new(fields)?;
+            let alignment = alignment.map(self::alignment).transpose()?.unwrap_or(1);
+            let (fields, slot_bytes) = builder.slots_of(index, offset, &fields)?;
+            builder.start_table(index, fields, slot_bytes, alignment)?;
             (builder.open.len(), fields)
         };
 
@@ -1422,4 +1870,22 @@ fn memoryview<'py>(table: &Bound<'py, Table>) -> PyResult<Bound<'py, PyAny>> {
     unsafe {
         Bound::from_owned_ptr_or_err(table.py(), ffi::PyMemoryView_FromObject(table.as_ptr()))
     }
+}
+
+/// Writes the layout's version, if it has one, into the header of `data`
+fn write_version(data: &mut Bytes, shape: Shape) {
+    if let Some(version) = shape.version {
+        let slot = if shape.sized { shape.size() } else { 0 };
+        let bytes = version.to_le_bytes();
+        data.as_mut_slice()[slot..slot + shape.size()].copy_from_slice(&bytes[..shape.size()]);
+    }
+}
+
+/// A builder's capacity, as the pure-Python builder checks it
+fn capacity_of(capacity: &Bound<'_, PyAny>) -> PyResult<usize> {
+    let capacity = Int::new(capacity)?;
+    if capacity.is_negative()? {
+        return Err(PyValueError::new_err("negative capacity"));
+    }
+    Ok(capacity.index().unwrap_or(usize::MAX))
 }

@@ -222,6 +222,50 @@ class TestThreads(unittest.TestCase):
         tafla.IMPLEMENTATION == "python",
         "a pure-Python builder used by threads at once writes undefined bytes",
     )
+    def test_ends_a_block_once_another_threads_call_lets_go_of_the_builder(
+        self,
+    ) -> None:
+        """A table() block that exits while another thread's call holds the
+        builder waits for that call to end, as an in-place setter does once
+        its fill returns"""
+        builder = TableBuilder(2)
+        inside = threading.Event()
+
+        class Slow(list[float]):
+            @override
+            def __getitem__(self, index: Any) -> Any:
+                inside.set()
+                time.sleep(0.2)
+                return super().__getitem__(index)
+
+        raised: list[BaseException] = []
+
+        def set_array() -> None:
+            try:
+                builder.set_float64_array(Slow([1.5]))
+            except BaseException as error:  # noqa: BLE001
+                raised.append(error)
+
+        other = threading.Thread(target=set_array)
+        with builder.table(2) as table:
+            table.set_float32(0.5)
+            other.start()
+            inside.wait()
+        other.join()
+        builder.set_uint8(7)
+
+        reader = builder.finalize()
+        nested = reader.root_offset(0)
+        self.assertEqual(raised, [])
+        self.assertEqual(reader.get_float32(reader.field_offset(nested, 0)), 0.5)
+        array_field = reader.field_offset(nested, 1)
+        self.assertEqual(reader.get_float64_array(array_field).tolist(), [1.5])
+        self.assertEqual(reader.get_uint8(reader.root_offset(1)), 7)
+
+    @unittest.skipIf(
+        tafla.IMPLEMENTATION == "python",
+        "a pure-Python builder used by threads at once writes undefined bytes",
+    )
     def test_an_interrupt_while_a_fill_waits_for_another_thread_raises(
         self,
     ) -> None:

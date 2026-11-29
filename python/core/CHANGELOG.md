@@ -47,6 +47,22 @@ repository's first commits, for code built from its source before the release.
   the benchmarks' vector of 100 nested tables took 28% to 30% less time so
   with the native classes, and 23% less with the pure-Python ones, holding
   half the memory at its peak.
+- `TableBuilder.table()` and `TableBuilder.vector()`, context managers whose
+  `with` blocks write a nested table, or a vector of them, in place, as
+  `set_table_in_place()` and `set_vector_in_place()` write them from fills.
+  A vector's items are the `table()` blocks within its block, and may each
+  hold any number of fields. A block that raises, or leaves fields or items
+  unset, is rolled back.
+- `TableBuilder.reset()`, which starts the next table in the same builder,
+  and `TableBuilder.to_bytes()`, which returns a copy of the table's bytes.
+  The native builder keeps its bytes' capacity from one table to the next.
+  `reset()` raises `BufferError` while a view of the last table's bytes is
+  held, such as one that `bytes()` returned, or the reader of `finalize()`.
+- `TableBuilder.with_capacity()`, which creates a builder whose native bytes
+  have room for a table expected to take that many, allocated at once.
+- `alignment` for a table written in place, by `set_table_in_place()` or
+  `table()`, which pads it before its fields are set, rather than as they
+  raise its alignment, which moves what's written of it so far.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.set_bool_array()` and `TableWriter.set_bool_array()` write
   each value's truth, as `bool()` takes it, and `TableReader.get_bool_array()`

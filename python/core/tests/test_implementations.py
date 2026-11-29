@@ -30,6 +30,7 @@ from hypothesis.strategies import (
     characters,
     composite,
     data,
+    deferred,
     floats,
     integers,
     just,
@@ -973,13 +974,24 @@ class TestImplementations(unittest.TestCase):
         layout_arguments(),
         one_of(integers(0, 6), COUNTS),
         one_of(none(), integers(-1, 300), INTEGERS),
+        one_of(none(), integers(-1, 300), INTEGERS, deferred(lambda: NOT_INTS)),
     )
     def test_construct_builders_the_same_whatever_the_arguments(
-        self, arguments: dict[str, Any], fields: int, version: int | None
+        self,
+        arguments: dict[str, Any],
+        fields: int,
+        version: int | None,
+        capacity: Any,
     ) -> None:
         def create(implementation: Implementation) -> object:
             table_layout = layout_from(implementation, arguments, version)
-            return implementation.TableBuilder(fields, table_layout).bytes()
+            if capacity is None:
+                builder = implementation.TableBuilder(fields, table_layout)
+            else:
+                builder = implementation.TableBuilder.with_capacity(
+                    capacity, fields, table_layout
+                )
+            return builder.bytes()
 
         # The layout's or the constructor's error, or the bytes of a table of
         # no fields
@@ -1011,18 +1023,23 @@ class TestImplementations(unittest.TestCase):
             builder = implementation.TableBuilder(fields, table_layout)
             builders.append((implementation, builder))
 
-        for method, args in calls:
-            results = []
-            for implementation, builder in builders:
-                made: list[object] = []
-                result = outcome(
-                    partial(build, builder, implementation, method, args, made)
-                )
-                results.append((result, made))
-            self.assertEqual(results[1], results[0], describe_call(method, args))
+        try:
+            for method, args in calls:
+                results = []
+                for implementation, builder in builders:
+                    made: list[object] = []
+                    result = outcome(
+                        partial(build, builder, implementation, method, args, made)
+                    )
+                    results.append((result, made))
+                self.assertEqual(results[1], results[0], describe_call(method, args))
 
-        written = [outcome(builder.bytes) for _, builder in builders]
-        self.assertEqual(written[1], written[0])
+            written = [outcome(builder.bytes) for _, builder in builders]
+            self.assertEqual(written[1], written[0])
+        finally:
+            for _, builder in builders:
+                for view in HELD_VIEWS.pop(id(builder), []):
+                    view.release()
 
 
 def view_strings(
@@ -1547,7 +1564,17 @@ SETTERS: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
     # A vector's items, from an iterator that finalizes each builder that it
     # gave already, or not
     tuples(just("set_vector"), tuples(lists(NESTED, max_size=3), booleans())),
-    tuples(sampled_from(["bytes", "finalize"]), just(())),
+    tuples(sampled_from(["bytes", "finalize", "to_bytes"]), just(())),
+    # The next table, of any layout or the default, which a view of the bytes
+    # that the builder holds makes raise until it's released
+    tuples(
+        just("reset"),
+        tuples(
+            one_of(integers(0, 4), integers(-1, -1), NOT_INTS),
+            one_of(none(), layout_arguments()),
+        ),
+    ),
+    tuples(sampled_from(["hold_view", "release_views"]), just(())),
 )
 
 
@@ -1560,7 +1587,28 @@ def _in_place(
     return one_of(
         tuples(
             just("set_table_in_place"),
-            tuples(IN_PLACE_FIELDS, integers(0, 9), calls, booleans()),
+            tuples(
+                IN_PLACE_FIELDS,
+                integers(0, 9),
+                calls,
+                booleans(),
+                one_of(none(), ALIGNMENTS),
+            ),
+        ),
+        # A table's block, and a vector's, whose items each hold any number
+        # of fields, as many as its count or one more or fewer
+        tuples(
+            just("table"),
+            tuples(IN_PLACE_FIELDS, one_of(none(), ALIGNMENTS), calls, booleans()),
+        ),
+        tuples(
+            just("vector"),
+            tuples(
+                one_of(integers(0, 3), integers(-1, -1), NOT_INTS),
+                lists(one_of(integers(0, 3), IN_PLACE_FIELDS), max_size=4),
+                calls,
+                booleans(),
+            ),
         ),
         # The values' iterator may use the builder too
         tuples(
@@ -1597,6 +1645,32 @@ def build(
     of each call that it makes to ``made``."""
     if method == "finalize":
         return ("buffer", bytes(builder.finalize().bytes()))
+    if method == "hold_view":
+        view = builder.bytes()
+        HELD_VIEWS.setdefault(id(builder), []).append(view)
+        return ("view", bytes(view))
+    if method == "release_views":
+        for view in HELD_VIEWS.pop(id(builder), []):
+            view.release()
+        return None
+    if method == "reset":
+        fields, arguments = args
+        if arguments is None:
+            return builder.reset(fields)
+        return builder.reset(fields, layout_from(implementation, arguments))
+    if method == "table":
+        fields, alignment, calls, raises = args
+        with builder.table(fields, alignment=alignment) as table:
+            fill(table, implementation, calls, raises, made)
+        return None
+    if method == "vector":
+        count, items, calls, raises = args
+        with builder.vector(count) as vector:
+            for index, item_fields in enumerate(items):
+                with vector.table(item_fields) as item:
+                    last = index == len(items) - 1
+                    fill(item, implementation, calls, raises and last, made)
+        return None
     if method == "set_table":
         nested, alignment = args
         table = nested_table(builder, implementation, nested)
@@ -1610,13 +1684,19 @@ def build(
             finalizing_taken(tables, made) if finalizing else tables
         )
     if method == "set_table_in_place":
-        fields, arguments, calls, raises = args
+        fields, arguments, calls, raises, alignment = args
 
         def fill_table(item: Any, *values: object) -> None:
             made.append(values)
             fill(item, implementation, calls, raises, made)
 
-        return builder.set_table_in_place(fill_table, *range(arguments), fields=fields)
+        if alignment is None:
+            return builder.set_table_in_place(
+                fill_table, *range(arguments), fields=fields
+            )
+        return builder.set_table_in_place(
+            fill_table, *range(arguments), fields=fields, alignment=alignment
+        )
     if method == "set_vector_in_place":
         fields, count, misreported, calls, raises, using = args
         items = [(value,) for value in range(count)]

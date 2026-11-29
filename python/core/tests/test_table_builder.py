@@ -3,6 +3,7 @@ import unittest
 from array import array
 from collections.abc import Buffer, Callable, Generator, Iterator
 from contextlib import contextmanager
+from functools import partial
 from struct import pack
 from typing import Any, cast, override
 from unittest.mock import patch
@@ -19,16 +20,21 @@ from tests import tables as described
 from tests.descriptions import KINDS_OF_FIELDS, UNSIZED_UINT8, any_tables, tables
 from tests.tables import (
     FORMATS,
+    Alignment,
     Description,
     OffsetType,
     alignment_of,
     build_table,
     build_table_in_place,
+    build_table_with_blocks,
     create_builder,
+    declaring,
     nested_in_place,
     offset_size_of,
     set_field,
     set_field_in_place,
+    set_field_with_blocks,
+    table_layout,
     write_table,
 )
 
@@ -558,22 +564,26 @@ class FillError(Exception):
 
 
 @contextmanager
-def fills_raising_at(call: int | None) -> Generator[None]:
-    """Makes the ``call``th fill of a table written in place set half its
-    fields and raise ``FillError``, and every other fill set all its fields"""
-    fill = described._set_fields_in_place
+def fills_raising_at(call: int | None, *, blocks: bool = False) -> Generator[None]:
+    """Makes the ``call``th fill of a table written in place, or block with
+    ``blocks``, set half its fields and raise ``FillError``, and every other
+    set all its fields"""
+    name = "_set_fields_with_blocks" if blocks else "_set_fields_in_place"
+    fill = getattr(described, name)
     calls = 0
 
-    def raising(builder: Any, fields: list[Description], offset_type: Any) -> None:
+    def raising(
+        builder: Any, fields: list[Description], offset_type: Any, *args: Any
+    ) -> None:
         nonlocal calls
         calls += 1
         if calls == call:
-            fill(builder, fields[: len(fields) // 2], offset_type)
+            fill(builder, fields[: len(fields) // 2], offset_type, *args)
             raise FillError
 
-        fill(builder, fields, offset_type)
+        fill(builder, fields, offset_type, *args)
 
-    with patch.object(described, "_set_fields_in_place", raising):
+    with patch.object(described, name, raising):
         yield
 
 
@@ -590,31 +600,42 @@ def outcomes(
     *,
     extra_fields: int = 0,
     in_place: bool,
+    blocks: bool = False,
     raise_at: int | None = None,
     retry: bool = False,
+    builder: TableBuilder | None = None,
 ) -> list[object]:
     """Sets each field of ``table`` on a builder whose header has
     ``extra_fields`` more fields than the table, carrying on past a field
-    that raises, and then writes it. With ``retry``, a field whose fill
-    raised is set again. Returns what each call returned or raised."""
+    that raises, and then writes it, writing tables in place with fills, or
+    with ``blocks``. With ``retry``, a field whose fill raised is set again.
+    Returns what each call returned or raised. A ``builder`` that's given is
+    reset to start the table rather than created."""
     fields = max(len(table["fields"]) + extra_fields, 0)
-    builder = create_builder({**table, "fields": [None] * fields})
+    header = {**table, "fields": [None] * fields}
+    if builder is None:
+        builder = create_builder(header)
+    else:
+        builder.reset(fields, table_layout(table))
     offset_type = table["layout"]["offsetType"]
+    written = builder
 
     def set_one(field: Description) -> None:
-        if in_place:
-            set_field_in_place(builder, field, offset_type)
+        if in_place and blocks:
+            set_field_with_blocks(written, field, offset_type)
+        elif in_place:
+            set_field_in_place(written, field, offset_type)
         else:
-            set_field(builder, field)
+            set_field(written, field)
 
     results: list[object] = []
-    with fills_raising_at(raise_at):
+    with fills_raising_at(raise_at, blocks=blocks):
         for field in table["fields"]:
             result = attempt(lambda field=field: set_one(field))
             if retry and result == (FillError.__name__, ""):
                 result = attempt(lambda field=field: set_one(field))
             results.append(result)
-    results.append(attempt(lambda: bytes(builder.bytes())))
+    results.append(attempt(lambda: bytes(written.bytes())))
 
     return results
 
@@ -1164,6 +1185,459 @@ class TestTablesInPlace(unittest.TestCase):
             builder.set_vector_in_place([1], fill, fields=0)
 
         self.assertEqual(filled, [])
+
+
+def build_vector_of_items(*counts: int) -> bytes:
+    """A table of a vector, written in a block, whose items hold ``counts``
+    uint8 fields each"""
+    builder = TableBuilder(1)
+    with builder.vector(len(counts)) as vector:
+        for count in counts:
+            with vector.table(count) as item:
+                for value in range(count):
+                    item.set_uint8(value)
+    return bytes(builder.bytes())
+
+
+def vector_of_builders(*counts: int) -> bytes:
+    """The table that ``build_vector_of_items()`` writes, from builders"""
+    items = []
+    for count in counts:
+        item = TableBuilder(count)
+        for value in range(count):
+            item.set_uint8(value)
+        items.append(item)
+    builder = TableBuilder(1)
+    builder.set_vector(items)
+    return bytes(builder.bytes())
+
+
+class TestBlocks(unittest.TestCase):
+    """``table()`` and ``vector()`` write tables in place from ``with``
+    blocks, as the in-place setters write them from fills"""
+
+    @settings(max_examples=300)
+    @given(any_tables())
+    def test_blocks_write_what_builders_write(self, table: Description) -> None:
+        """Tables and vectors written in blocks write the bytes that their
+        builders write, and raise as they raise, whatever the numbers of
+        fields of a vector's items"""
+        self.assertEqual(
+            built_by(build_table_with_blocks, table), built_by(build_table, table)
+        )
+
+    @settings(max_examples=300)
+    @given(any_tables(), sampled_from([-1, 0, 1]), integers(1, 6))
+    def test_a_block_that_raises_leaves_the_builder_as_it_was(
+        self, table: Description, extra_fields: int, raise_at: int
+    ) -> None:
+        """A block that sets half its fields and raises, at any depth of
+        tables and vectors in blocks, leaves the builder as it was: set again,
+        the field writes what it would have, and so does every call after it"""
+        expected = outcomes(table, extra_fields=extra_fields, in_place=True)
+
+        retried = outcomes(
+            table,
+            extra_fields=extra_fields,
+            in_place=True,
+            blocks=True,
+            raise_at=raise_at,
+            retry=True,
+        )
+
+        self.assertEqual(retried, expected)
+
+    def test_a_vectors_items_hold_any_number_of_fields(self) -> None:
+        for counts in [(), (0,), (1, 2), (3, 0, 1)]:
+            with self.subTest(counts=counts):
+                self.assertEqual(
+                    build_vector_of_items(*counts), vector_of_builders(*counts)
+                )
+
+    def test_blocks_and_fills_nest_in_one_another(self) -> None:
+        def fill(table: TableBuilder, value: float) -> None:
+            table.set_float32(value)
+            with table.table(1) as nested:
+                nested.set_float64(value)
+
+        builder = TableBuilder(2)
+        with builder.table(1) as table:
+            table.set_table_in_place(fill, 0.5, fields=2)
+        builder.set_vector_in_place([1.5], fill, fields=2)
+
+        pair = TableBuilder(2)
+        pair.set_float32(0.5)
+        single = TableBuilder(1)
+        single.set_float64(0.5)
+        pair.set_table(single)
+        outer = TableBuilder(1)
+        outer.set_table(pair)
+        item = TableBuilder(2)
+        item.set_float32(1.5)
+        last = TableBuilder(1)
+        last.set_float64(1.5)
+        item.set_table(last)
+        expected = TableBuilder(2)
+        expected.set_table(outer)
+        expected.set_vector([item])
+        self.assertEqual(bytes(builder.bytes()), bytes(expected.bytes()))
+
+    def assert_raises_and_stays(
+        self,
+        builder: TableBuilder,
+        message: str,
+        block: Callable[[], object],
+        written: bytes = bytes.fromhex("04000000 07"),
+    ) -> None:
+        """Checks that ``block`` raises ``ValueError`` with ``message``, and
+        leaves the builder of one field as it was, so that it then writes
+        ``written``, a table of a uint8"""
+        with self.assertRaises(ValueError) as raised:
+            block()
+        self.assertEqual(str(raised.exception), message)
+        builder.set_uint8(7)
+        self.assertEqual(bytes(builder.bytes()), written)
+
+    def test_a_block_that_leaves_fields_unset_raises_and_rolls_back(self) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.table(2) as table:
+                table.set_uint8(1)
+
+        self.assert_raises_and_stays(
+            builder, "Only 1 of the nested table's 2 fields were set", block
+        )
+
+    def test_an_item_that_leaves_fields_unset_raises_and_rolls_back(self) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.vector(2) as vector:
+                with vector.table(1) as item:
+                    item.set_uint8(1)
+                with vector.table(2) as item:
+                    item.set_uint8(1)
+
+        self.assert_raises_and_stays(
+            builder, "Only 1 of item 1's 2 fields were set", block
+        )
+
+    def test_a_vector_with_fewer_items_than_its_count_raises_and_rolls_back(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.vector(2) as vector, vector.table(1) as item:
+                item.set_uint8(1)
+
+        self.assert_raises_and_stays(
+            builder, "Only 1 of the vector's 2 items were written", block
+        )
+
+    def test_an_item_past_the_count_raises_and_leaves_the_vector_as_it_was(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+        with builder.vector(1) as vector:
+            with vector.table(1) as item:
+                item.set_uint8(0)
+            with self.assertRaises(ValueError) as raised, vector.table(1):
+                pass
+            self.assertEqual(str(raised.exception), "Can't add item 2 to a vector of 1")
+
+        self.assertEqual(bytes(builder.bytes()), vector_of_builders(1))
+
+    def test_a_field_between_items_raises_and_leaves_the_vector_as_it_was(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+        with builder.vector(1) as vector:
+            with self.assertRaisesRegex(ValueError, "Can't add field 1"):
+                vector.set_uint8(1)
+            with self.assertRaisesRegex(ValueError, "Can't add field 1"):
+                vector.set_table_in_place(lambda _: None, fields=0)
+            with vector.table(1) as item:
+                item.set_uint8(0)
+
+        self.assertEqual(bytes(builder.bytes()), vector_of_builders(1))
+
+    def test_an_item_takes_no_alignment(self) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.vector(1) as vector, vector.table(1, alignment=4):
+                pass
+
+        self.assert_raises_and_stays(
+            builder, "A vector's items aren't padded, so take no alignment", block
+        )
+
+    def test_rejects_a_vector_too_long_for_its_table_before_any_item(self) -> None:
+        builder = TableBuilder(1, TableLayout(offset_type="uint8"))
+
+        def block() -> None:
+            with builder.vector(254):
+                pass
+
+        self.assert_raises_and_stays(
+            builder,
+            "Field 1 makes the table 256 bytes, too long for uint8 offsets",
+            block,
+            bytes.fromhex("01 07"),
+        )
+
+    def test_rejects_a_negative_count(self) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.vector(-1):
+                pass
+
+        self.assert_raises_and_stays(builder, "negative count", block)
+
+    def test_rejects_a_block_beyond_the_number_of_fields(self) -> None:
+        builder = TableBuilder(0)
+        for start in (builder.table, builder.vector):
+            with (
+                self.subTest(start=start.__name__),
+                self.assertRaisesRegex(ValueError, "Can't add field 1 to a table of 0"),
+                start(0),
+            ):
+                pass
+
+    def test_writing_the_builder_within_a_block_raises(self) -> None:
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.table(0) as table:
+                table.bytes()
+
+        self.assert_raises_and_stays(
+            builder, "The builder was written while it recorded a nested table", block
+        )
+
+    def test_rejects_entering_the_builder_itself_or_exiting_with_no_block(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+        with self.assertRaises(TypeError), builder:
+            pass
+        with self.assertRaisesRegex(ValueError, "No table or vector in place"):
+            builder.__exit__(None, None, None)
+
+        builder.set_uint8(7)
+        self.assertEqual(bytes(builder.bytes()), bytes.fromhex("04000000 07"))
+
+
+class TestDeclaredAlignment(unittest.TestCase):
+    @settings(max_examples=300)
+    @given(any_tables(), sampled_from([1, 2, 4, 8]))
+    def test_a_declared_alignment_writes_what_a_builder_writes_at_it(
+        self, table: Description, alignment: Alignment
+    ) -> None:
+        """A table written in place that declares an alignment, from a fill or
+        a block, is padded as ``set_table()`` pads its builder at the larger
+        of that and its own"""
+        for blocks in (False, True):
+            build = build_table_with_blocks if blocks else build_table_in_place
+            with self.subTest(blocks=blocks):
+                self.assertEqual(
+                    built_by(partial(build, alignment=alignment), table),
+                    built_by(build_table, declaring(table, alignment, blocks=blocks)),
+                )
+
+    def test_rejects_an_alignment_other_than_1_2_4_or_8(self) -> None:
+        filled: list[object] = []
+        for alignment in (0, 3, 16, 4.0, None):
+            builder = TableBuilder(1)
+            if alignment is None:
+                continue
+            with self.subTest(alignment=alignment):
+                with self.assertRaisesRegex(ValueError, "isn't 1, 2, 4 or 8"):
+                    builder.set_table_in_place(
+                        filled.append, fields=0, alignment=cast(Any, alignment)
+                    )
+                with self.assertRaisesRegex(ValueError, "isn't 1, 2, 4 or 8"):
+                    builder.table(0, alignment=cast(Any, alignment))
+                builder.set_uint8(7)
+                self.assertEqual(bytes(builder.bytes()), bytes.fromhex("04000000 07"))
+        self.assertEqual(filled, [])
+
+
+class TestReset(unittest.TestCase):
+    @settings(max_examples=200)
+    @given(
+        any_tables(), any_tables(), sampled_from(["finished", "unfinished", "failed"])
+    )
+    def test_writes_any_table_after_any_other_as_a_new_builder_does(
+        self, first: Description, second: Description, state: str
+    ) -> None:
+        """A builder reset after a table that was finished, left unfinished,
+        or whose fill raised, writes the next table, of any layout, from
+        builders, fills or blocks, as a new builder does"""
+        for in_place, blocks in ((False, False), (True, False), (True, True)):
+            builder = create_builder(first)
+            raise_at = 1 if state == "failed" else None
+            outcomes(first, in_place=True, raise_at=raise_at, builder=builder)
+            if state == "unfinished":
+                builder.reset(len(first["fields"]), table_layout(first))
+                for field in first["fields"][: len(first["fields"]) // 2]:
+                    attempt(partial(set_field, builder, field))
+
+            with self.subTest(in_place=in_place, blocks=blocks):
+                self.assertEqual(
+                    outcomes(second, in_place=in_place, blocks=blocks, builder=builder),
+                    outcomes(second, in_place=in_place, blocks=blocks),
+                )
+
+    @settings(max_examples=100)
+    @given(any_tables())
+    def test_to_bytes_copies_what_bytes_views(self, table: Description) -> None:
+        for build in (build_table, build_table_in_place, build_table_with_blocks):
+            try:
+                builder = build(table)
+            except TypeError, ValueError:
+                continue
+            copied = builder.to_bytes()
+            self.assertIs(type(copied), bytes)
+            self.assertEqual(copied, bytes(builder.bytes()))
+            self.assertEqual(builder.to_bytes(), copied)
+
+    def test_raises_while_a_view_of_the_table_is_held_and_leaves_it_as_it_was(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+        builder.set_uint8(7)
+        written = bytes.fromhex("04000000 07")
+        views: list[Callable[[], object]] = [
+            builder.bytes,
+            lambda: builder.bytes()[1:3],
+            builder.finalize,
+            lambda: builder.finalize().bytes(),
+            lambda: builder.finalize().get_struct(4, 1),
+        ]
+        for view in views:
+            held = view()
+            with self.subTest(view=held), self.assertRaises(BufferError):
+                builder.reset(2)
+            self.assertEqual(builder.to_bytes(), written)
+            self.assertEqual(bytes(builder.bytes()), written)
+            self.assertEqual(bytes(builder.finalize().bytes()), written)
+            with self.assertRaises(TypeError):
+                builder.set_uint8(1)
+            del held
+
+        builder.reset(2)
+        builder.set_uint8(1)
+        builder.set_uint8(2)
+        self.assertEqual(
+            bytes(builder.bytes()), bytes.fromhex("08000000 09000000 0102")
+        )
+
+    def test_resets_once_a_view_in_a_with_block_is_released(self) -> None:
+        builder = TableBuilder(1)
+        for value in range(3):
+            builder.reset(1)
+            builder.set_uint8(value)
+            with builder.bytes() as view:
+                self.assertEqual(bytes(view), bytes([4, 0, 0, 0, value]))
+
+    def test_resets_a_table_of_no_bytes_whose_view_is_held(self) -> None:
+        """A view of no bytes holds none that the next table could change"""
+        builder = TableBuilder(0)
+        held = builder.bytes()
+        builder.reset(0)
+        self.assertEqual(bytes(builder.bytes()), b"")
+        builder.reset(1)
+        builder.set_uint8(7)
+        self.assertEqual(bytes(builder.bytes()), bytes.fromhex("04000000 07"))
+        self.assertEqual(bytes(held), b"")
+
+    def test_a_copy_stays_as_it_was_when_the_builder_is_reset(self) -> None:
+        builder = TableBuilder(1)
+        builder.set_uint8(7)
+        copied = builder.to_bytes()
+        builder.reset(1)
+        builder.set_uint8(8)
+        self.assertEqual(copied, bytes.fromhex("04000000 07"))
+        self.assertEqual(builder.to_bytes(), bytes.fromhex("04000000 08"))
+
+    def test_finalize_after_a_reset_reads_the_next_table(self) -> None:
+        layout = TableLayout(sized=True, version=3)
+        builder = TableBuilder(1)
+        builder.set_uint8(7)
+        builder.finalize()
+        builder.reset(1, layout)
+        builder.set_uint16(513)
+        reader = builder.finalize()
+        self.assertEqual(reader.get_version(), 3)
+        self.assertEqual(reader.get_uint16(reader.root_offset(0)), 513)
+        self.assertIs(builder.finalize(), reader)
+
+    def test_rejects_a_reset_within_a_fill_or_a_block(self) -> None:
+        message = "The builder was written while it recorded a nested table"
+        builder = TableBuilder(1)
+
+        def block() -> None:
+            with builder.table(0) as table:
+                table.reset(1)
+
+        def fill() -> None:
+            builder.set_table_in_place(lambda table: table.reset(1), fields=0)
+
+        def vector() -> None:
+            builder.set_vector_in_place([0], lambda item, _: item.reset(1), fields=0)
+
+        for call in (block, fill, vector):
+            with self.subTest(call=call.__name__):
+                with self.assertRaises(ValueError) as raised:
+                    call()
+                self.assertEqual(str(raised.exception), message)
+        builder.set_uint8(7)
+        self.assertEqual(bytes(builder.bytes()), bytes.fromhex("04000000 07"))
+
+    def test_rejects_arguments_as_the_constructor_does_and_stays_as_it_was(
+        self,
+    ) -> None:
+        builder = TableBuilder(1)
+        builder.set_uint8(7)
+        cases: list[tuple[type[Exception], tuple[Any, ...]]] = [
+            (ValueError, (-1,)),
+            (ValueError, (256, TableLayout(offset_type="uint8"))),
+            (TypeError, (1.5,)),
+        ]
+        for error, arguments in cases:
+            with self.subTest(arguments=arguments), self.assertRaises(error):
+                builder.reset(*arguments)
+            self.assertEqual(builder.to_bytes(), bytes.fromhex("04000000 07"))
+
+
+class TestCapacity(unittest.TestCase):
+    @settings(max_examples=100)
+    @given(any_tables(), sampled_from([None, 0, 1, 300, 70_000, 2**40, 2**80]))
+    def test_writes_the_same_whatever_the_capacity(
+        self, table: Description, capacity: int | None
+    ) -> None:
+        def with_capacity(table: Description) -> TableBuilder:
+            if capacity is None:
+                builder = create_builder(table)
+            else:
+                builder = TableBuilder.with_capacity(
+                    capacity, len(table["fields"]), table_layout(table)
+                )
+            for field in table["fields"]:
+                set_field(builder, field)
+            return builder
+
+        self.assertEqual(built_by(with_capacity, table), built_by(build_table, table))
+
+    def test_rejects_a_negative_capacity_or_one_that_isnt_an_integer(self) -> None:
+        with self.assertRaisesRegex(ValueError, "negative capacity"):
+            TableBuilder.with_capacity(-1, 1)
+        with self.assertRaises(TypeError):
+            TableBuilder.with_capacity(cast(Any, 1.5), 1)
 
 
 if __name__ == "__main__":

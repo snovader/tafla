@@ -51,18 +51,40 @@ little-endian, without padding:
 [(1, 2.5), (2, -0.5)]
 
 A nested table, or each item of a vector, can be written in place, among its
-parent's fields, by a function that sets its fields on the parent's builder,
-rather than from a builder of its own:
+parent's fields, rather than from a builder of its own: in the ``with`` block
+of ``table()``, or of ``vector()`` and a ``table()`` for each item, which set
+its fields on the parent's builder,
 
->>> def set_reading(item, reading):
-...     item.set_uint32(reading[0])
-...     item.set_float32(reading[1])
 >>> log = TableBuilder(1)
->>> log.set_vector_in_place([(0, 21.75), (86400, 18.5)], set_reading, fields=2)
+>>> with log.vector(2) as readings:
+...     for time, value in [(0, 21.75), (86400, 18.5)]:
+...         with readings.table(2) as reading:
+...             reading.set_uint32(time)
+...             reading.set_float32(value)
 >>> reader = log.finalize()
 >>> items = reader.get_vector_offsets(reader.root_offset(0))
 >>> [reader.get_float32(reader.field_offset(item, 1)) for item in items]
 [21.75, 18.5]
+
+or by a function that sets them, which ``set_table_in_place()`` and
+``set_vector_in_place()`` call. ``reset()`` starts the next table in the same
+builder, once nothing holds a view of the last one's bytes, such as the
+reader, and ``to_bytes()`` returns a copy of them, which a reset doesn't
+change:
+
+>>> written = log.to_bytes()
+>>> log.reset(1)
+Traceback (most recent call last):
+  ...
+BufferError: Existing exports of data: object cannot be re-sized
+>>> del reader
+>>> def set_reading(item, reading):
+...     item.set_uint32(reading[0])
+...     item.set_float32(reading[1])
+>>> log.reset(1)
+>>> log.set_vector_in_place([(0, 21.75), (86400, 18.5)], set_reading, fields=2)
+>>> log.to_bytes() == written
+True
 
 A vector of strings holds each string's UTF-8 after the end of each, so a
 ``StringVector`` reads any string without reading the others, or every string
@@ -161,6 +183,11 @@ and their messages included. They differ only in these ways:
   C-contiguous, may be worded differently.
 - The native classes can't be subclassed: Python raises ``TypeError`` for a
   class derived from one.
+- The capacity of ``TableBuilder.with_capacity()``, and the capacity of a
+  builder's bytes across a ``reset()``, are kept by the native builder
+  alone. The pure-Python one
+  writes into a ``bytearray``, which grows as CPython grows it, and gives its
+  capacity back when the next table truncates it.
 
 The classes are public as ``tafla`` exports them. The submodules that hold
 the pure-Python ones, such as ``tafla.layout`` and ``tafla.table_reader``,
@@ -206,7 +233,20 @@ and the pure-Python classes:
 - **Small tables cost their calls.** Each field is a call to set, which
   writes it: one call into native code with the native classes, and several
   Python calls with the pure-Python ones, which take far more than
-  allocating and copying a small table's bytes.
+  allocating and copying a small table's bytes. A ``with`` block of
+  ``table()`` is three calls, where ``set_table_in_place()`` and its fill are
+  two, which shows for many small tables in pure Python.
+- **Reuse a builder for many tables.** ``reset()`` starts the next table in
+  the same builder, rather than creating one, and the native builder keeps
+  its bytes' capacity, so a loop that resets a builder for each table
+  allocates once. Copy each table with ``to_bytes()``, or release its view,
+  such as in a ``with builder.bytes() as view:`` block, before the next
+  ``reset()``. ``with_capacity()`` gives the native builder the room for a
+  large table at once, rather than as its fields grow it.
+- **Declare the alignment of a table in place whose wide arrays follow narrow
+  ones.** ``alignment=8`` pads the table for its 64-bit arrays before its
+  fields are set, rather than when the first of them is, which moves what's
+  written of it so far.
 
 Conversions
 -----------
@@ -275,7 +315,9 @@ Using the API wrongly raises other errors, whatever the bytes:
   offset type, and ``TypeError`` for one that isn't an integer.
 - ``TableBuilder`` raises ``ValueError`` for more or fewer fields than it was
   created with, or a table written in place whose slots alone are too long
-  for its ``offset_type``. A field that would make the table too long for its
+  for its ``offset_type``, and for a vector of ``vector()`` that holds more or
+  fewer items than its count. ``reset()`` raises ``BufferError`` while a view
+  of the last table's bytes is held, as a ``bytearray`` does. A field that would make the table too long for its
   ``offset_type`` raises ``ValueError`` from its setter and isn't added. A
   value that its field's type can't hold raises as Conversions lists, and
   isn't added either. A field set after ``finalize()`` raises ``TypeError``.

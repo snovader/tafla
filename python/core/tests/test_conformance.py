@@ -12,6 +12,7 @@ from tests.tables import (
     DescriptionReader,
     build_table,
     build_table_in_place,
+    build_table_with_blocks,
     comparable_field,
     comparable_table,
     read_table,
@@ -40,9 +41,9 @@ class TestConformance(unittest.TestCase):
 
     def test_rebuilds_every_valid_table_byte_for_byte(self) -> None:
         """From nested builders, and with the tables that a builder can write
-        in place written so"""
+        in place written so, from fills and from blocks"""
         for case in SUITE["valid"]:
-            for build in (build_table, build_table_in_place):
+            for build in (build_table, build_table_in_place, build_table_with_blocks):
                 with self.subTest(case["name"], build=build.__name__):
                     built = bytes(build(case["table"]).bytes())
                     self.assertEqual(built, read_bytes(case["file"]))
