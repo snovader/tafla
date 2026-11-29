@@ -21,7 +21,7 @@ int8, uint8 = structs.int8, structs.uint8
 int16, uint16 = structs.int16, structs.uint16
 int32, uint32 = structs.int32, structs.uint32
 int64, uint64 = structs.int64, structs.uint64
-float32, float64 = structs.float32, structs.float64
+float16, float32, float64 = structs.float16, structs.float32, structs.float64
 
 # One 64-bit item position, which get_vector_offsets() repeats for every item
 # and then fills in. Repeating it, rather than array("Q", bytes(8 * count)),
@@ -203,6 +203,16 @@ class TableReader:
             pass
         raise DecodeError.out_of_range(position, SIZEOF_64, self.__length)
 
+    def get_float16(self, position: int) -> float:
+        """Reads the float16 at ``position``, widened exactly to a float, as
+        ``struct`` widens it."""
+        try:
+            if position >= 0:
+                return float16.unpack_from(self.__view, position)[0]
+        except StructError, OverflowError:
+            pass
+        raise DecodeError.out_of_range(position, SIZEOF_16, self.__length)
+
     def get_float32(self, position: int) -> float:
         try:
             if position >= 0:
@@ -259,6 +269,12 @@ class TableReader:
         """Reads the array at ``position``: a view of the buffer on a
         little-endian host, and a copy on a big-endian host."""
         return self.__get_array("Q", SIZEOF_64, position)
+
+    def get_float16_array(self, position: int) -> memoryview[float]:
+        """Reads the array at ``position``: a view of the buffer on a
+        little-endian host, and a copy on a big-endian host, of the format
+        ``e``, whose elements read as floats, widened exactly."""
+        return self.__get_array("e", SIZEOF_16, position)
 
     def get_float32_array(self, position: int) -> memoryview[float]:
         """Reads the array at ``position``: a view of the buffer on a

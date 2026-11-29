@@ -2,8 +2,8 @@
 suite's ``cases.json``, which ``tests/tables.py`` builds and reads.
 
 They cover every layout, element type and kind of field: integers at their
-limits, 64-bit ones included; floats of both widths with -0.0, NaN and the
-infinities, and float32s that are exact; strings with characters outside the
+limits, 64-bit ones included; floats of every width with -0.0, NaN and the
+infinities, and float16s and float32s that are exact; strings with characters outside the
 Basic Multilingual Plane and U+FEFF, but no lone surrogates, which
 ``set_string()`` rejects, alone and in vectors of strings, empty too; arrays
 of bools, empty too; structs of one to four scalars of any type, alone and
@@ -68,6 +68,13 @@ _MAX_TABLE_PADDING = 7
 
 _FLOAT32_MAX: float = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
 
+# The largest and smallest finite magnitudes of each float width
+_FLOAT_LIMITS: dict[int, tuple[float, float]] = {
+    16: (65504.0, 2.0**-24),
+    32: (_FLOAT32_MAX, 2.0**-149),
+    64: (sys.float_info.max, 2.0**-1074),
+}
+
 
 def _integers(bits: int, *, signed: bool) -> SearchStrategy[int]:
     """Integers of ``bits``, half of them at its limits, which Hypothesis
@@ -78,13 +85,12 @@ def _integers(bits: int, *, signed: bool) -> SearchStrategy[int]:
     return one_of(integers(low, high), sampled_from([low, high]))
 
 
-def _floats(width: Literal[32, 64]) -> SearchStrategy[float | str]:
+def _floats(width: Literal[16, 32, 64]) -> SearchStrategy[float | str]:
     """Floats exact at ``width``, as JSON holds them, half of them the edge
     cases that Hypothesis otherwise draws less often: the zeros, the
     infinities, NaN, and the largest and smallest finite magnitudes. Any NaN is
     named, and written as the quiet NaN."""
-    largest = _FLOAT32_MAX if width == 32 else sys.float_info.max
-    smallest = 2.0**-149 if width == 32 else 2.0**-1074
+    largest, smallest = _FLOAT_LIMITS[width]
     edges = [0.0, -0.0, inf, -inf, nan, largest, -largest, smallest, -smallest]
 
     return one_of(floats(width=width), sampled_from(edges)).map(to_json_number)
@@ -100,6 +106,7 @@ SCALAR_VALUES: dict[str, SearchStrategy[Any]] = {
     "uint32": _integers(32, signed=False),
     "int64": _integers(64, signed=True).map(str),
     "uint64": _integers(64, signed=False).map(str),
+    "float16": _floats(16),
     "float32": _floats(32),
     "float64": _floats(64),
 }

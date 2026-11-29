@@ -158,12 +158,21 @@ impl TableReader {
             return view.call_method1(intern!(py, "cast"), (code,));
         }
 
-        let swapped = objects(py)?.array.bind(py).call1((code,))?;
+        // Float16s, which the array module has only from Python 3.15, are
+        // swapped as uint16s, and then viewed as float16s
+        let float16 = code.to_cow()? == "e";
+        let array_code = if float16 { intern!(py, "H") } else { code };
+        let swapped = objects(py)?.array.bind(py).call1((array_code,))?;
         swapped.call_method1(intern!(py, "frombytes"), (view,))?;
         swapped.call_method0(intern!(py, "byteswap"))?;
-        Ok(unsafe {
+        let elements = unsafe {
             Bound::from_owned_ptr_or_err(py, ffi::PyMemoryView_FromObject(swapped.as_ptr()))?
-        })
+        };
+        if float16 {
+            let bytes = elements.call_method1(intern!(py, "cast"), ("B",))?;
+            return bytes.call_method1(intern!(py, "cast"), (code,));
+        }
+        Ok(elements)
     }
 
     fn array<'py>(
@@ -432,6 +441,7 @@ array_getters!(
     get_uint32_array: "I", 4,
     get_int64_array: "q", 8,
     get_uint64_array: "Q", 8,
+    get_float16_array: "e", 2,
     get_float32_array: "f", 4,
     get_float64_array: "d", 8,
 );
@@ -569,6 +579,17 @@ impl TableReader {
         let slot = Int::new(index)?.mul(self.size())?.add(table.clone())?;
         let offset = self.read_size(py, &slot)?;
         table.add(offset)?.to_object(py)
+    }
+
+    /// Reads the float16 at ``position``, widened exactly to a float, as
+    /// ``struct`` widens it.
+    fn get_float16(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let at = self.position(position, 2)?;
+        let bits = self
+            .core()
+            .get_u16(at)
+            .map_err(|error| core_error(py, &error))?;
+        values::read_f16(py, bits.to_le_bytes())
     }
 
     fn get_float32(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<f64> {

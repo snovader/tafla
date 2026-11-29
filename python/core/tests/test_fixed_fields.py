@@ -63,7 +63,8 @@ def invalid_values(kind: str) -> list[Any]:
     floats, so they're only numbers out of range"""
     if kind == "float32":
         return [1e39, -1e39]
-    if kind == "float64":
+    # A float16 rounds every float, and a float64 holds every one
+    if kind in ("float16", "float64"):
         return []
 
     bits = struct_of([kind]).size * 8

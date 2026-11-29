@@ -1,4 +1,5 @@
 import ctypes
+import struct
 import unittest
 from array import array
 from collections.abc import Buffer, Callable, Iterable
@@ -8,7 +9,7 @@ from hypothesis import given
 from hypothesis.strategies import floats, integers, lists, one_of
 
 from tafla import TableBuilder
-from tests.tables import FLOAT_TYPES, FORMATS
+from tests.tables import FLOAT_TYPES, FORMATS, float16_view, round_to_float16
 
 INT_TYPES = [kind for kind in FORMATS if kind not in FLOAT_TYPES]
 
@@ -31,6 +32,16 @@ def inputs(values: list[int]) -> list[tuple[str, Any]]:
     ]
 
 
+def converted(element: str, values: list[Any]) -> list[Any]:
+    """``values`` converted to ``element`` as ``array()`` converts them, and to
+    float16s, which the array module has only from Python 3.15, rounded as
+    ``SPEC.md`` rounds them"""
+    if element == "float16":
+        return [round_to_float16(float(value)) for value in values]
+
+    return array(FORMATS[element], values).tolist()
+
+
 def round_trip(element: str, values: Buffer | Iterable[Any]) -> list[Any]:
     """Writes values with the array setter of ``element`` and reads them back"""
     builder = TableBuilder(1)
@@ -49,8 +60,8 @@ class TestConversion(unittest.TestCase):
 
     @given(small_ints)
     def test_converts_every_kind_of_input_like_array(self, values: list[int]) -> None:
-        for element, type_code in FORMATS.items():
-            expected = array(type_code, values).tolist()
+        for element in FORMATS:
+            expected = converted(element, values)
 
             for name, input in inputs(values):
                 self.assertEqual(
@@ -60,7 +71,7 @@ class TestConversion(unittest.TestCase):
     @given(numbers)
     def test_converts_floats_like_array(self, values: list[float]) -> None:
         for element in FLOAT_TYPES:
-            expected = array(FORMATS[element], values).tolist()
+            expected = converted(element, values)
 
             for input in [values, array("d", values)]:
                 self.assertEqual(round_trip(element, input), expected, element)
@@ -98,8 +109,9 @@ class TestConversion(unittest.TestCase):
         # numpy's int64 and uint64 arrays have the formats of a C long, which
         # has 8 bytes on most 64-bit platforms, and ctypes arrays have formats
         # with a byte order
-        views: list[tuple[str, memoryview]] = [
+        views: list[tuple[str, memoryview[Any]]] = [
             ("float32", memoryview((ctypes.c_float * 2)(1, 2))),
+            ("float16", float16_view(struct.pack("<2e", 1, 2))),
             ("int64", memoryview((ctypes.c_int64 * 2)(1, 2))),
             ("uint32", memoryview((ctypes.c_uint32 * 2)(1, 2))),
         ]
