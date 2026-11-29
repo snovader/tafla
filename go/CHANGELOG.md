@@ -119,8 +119,8 @@ first commits, for code built from its source before the release.
   length. The outermost builder's `Bytes()` writes each kept table into its
   place, once, so builders nested in builders at any depth are written once:
   a chain of 2,000 builders, each of a 100-byte string and the builder
-  before it, takes 1.8 times as long as with the builder that recorded
-  fields, rather than 85-113 times copied, and allocates 1.1 MB rather than
+  before it, takes 1.7 times as long as with the builder that recorded
+  fields, rather than 83-112 times copied, and allocates 1.1 MB rather than
   232 MB for its 224 KB table. A nested builder can still be reset once it's
   set, and its `Bytes()` returns a copy of a table that a parent keeps.
 - `TableBuilder` takes longer than the builder that recorded fields on some
@@ -135,12 +135,12 @@ first commits, for code built from its source before the release.
     the time, and with a builder reused, 0.54.
   - Nested builders, which their caller keeps on the heap, with their
     buffer, in 2 allocations rather than 1: a vector of 100 nested builders
-    takes 1.2-1.5 times as long, trees of builders 1.3-1.6 times, a vector
-    of 5,000 builders of a string of 300 bytes 3.6-3.9 times, and chains of
-    builders, each nested in the next, 1.8-2.0 times at any depth. Builders
+    takes 1.1-1.2 times as long, trees of builders 1.3-1.4 times, a vector
+    of 5,000 builders of a string of 300 bytes 3.6 times, and chains of
+    builders, each nested in the next, 1.7-1.9 times at any depth. Builders
     taken from one slice of zero builders, and started with `Reset(nil, …)`,
-    allocate once each: 100,000 builders of one uint32 take 2.4 times as
-    long rather than 3.1.
+    allocate once each: 100,000 builders of one uint32 take 2.1 times as
+    long rather than 2.8.
   - Tables nested in place, each in another and each padded, which it moves
     by their padding once their fields are set, and again with each table
     that holds them: 2.2 times as long at a depth of 10, and 20 at 1,000,
