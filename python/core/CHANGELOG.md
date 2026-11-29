@@ -116,10 +116,9 @@ repository's first commits, for code built from its source before the release.
   written from lists 85% to 88% less, since their lists are converted
   natively too. With the pure-Python classes, the vector took 35% less and
   the 100-row document 43% less. No row of the comparison took longer, but a
-  table that nests a large builder does, and so does one written in place
-  whose wider arrays follow narrower ones, as below. Its API and the bytes it
-  writes are unchanged, and so are its errors, but for when some of them are
-  raised:
+  table written in place whose wider arrays follow narrower ones does, as
+  below. Its API and the bytes it writes are unchanged, and so are its
+  errors, but for when some of them are raised:
   - A scalar that its type can't hold raises `ValueError` from its setter,
     rather than from `finalize()` or `bytes()`, and isn't added.
   - Arrays, structs and tables given as buffers are copied when they're set,
@@ -129,14 +128,15 @@ repository's first commits, for code built from its source before the release.
     from its fields: when it's set, or, once it's 4 KiB or more natively and
     64 KiB in pure Python, or keeps builders itself, kept and copied once,
     when the outermost table is finished, so that a builder isn't copied
-    again at each builder that it's nested in. A large nested table is held
-    twice at its peak, by its builder and its parent, rather than once. A
-    chain of builders, each nested in the next, is written however deep it
-    is, where `finalize()` raised `RecursionError` for a chain of 2,000.
-    Written in place with `set_table_in_place()`, a large table takes as
-    long as before, however deep the tables in place around it, and is held
-    once. A builder whose layout has a header is no longer finalized by
-    nesting it.
+    again at each builder that it's nested in. Nesting a builder of
+    1,000,000 float64s takes as long as before, once or in 7 more builders,
+    one in each, but peaks at 16 MB rather than 8, since the builder and
+    its parent each hold it. A chain of 2,000 builders, each of a 100-byte
+    string and the builder before it, took 0.50 ms natively and 2.8 ms in
+    pure Python, where `finalize()` raised `RecursionError`. Written in
+    place with `set_table_in_place()`, a large table takes as long as
+    before, however deep the tables in place around it, and is held once. A
+    builder whose layout has a header is no longer finalized by nesting it.
   - A field that raises the alignment of a table written in place pads it,
     and the tables in place that it's nested in, before the field is
     written, which moves what they hold so far: 1,000,000 uint32s and then
