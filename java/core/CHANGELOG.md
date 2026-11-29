@@ -55,6 +55,17 @@ repository's first commits, for code built from its source before the release.
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`, which reads
   a `boolean[]`, true where a byte isn't 0. `getUint8Array()` and
   `getUint8ArrayView()` read the same bytes.
+- `float16`, the format's IEEE 754 binary16, in fields, arrays aligned to 2
+  and structs: `TableBuilder.setFloat16()` and `setFloat16Array()`,
+  `TableSizer.addFloat16()` and `addFloat16Array()`, and
+  `TableWriter.setFloat16()` and `setFloat16Array()` take `float`s, which
+  they round to the nearest float16 with `Float.floatToFloat16()`, ties to
+  even, writing a NaN as the quiet NaN `0x7e00` of its sign, without its
+  payload. `TableReader.getFloat16()` and `getFloat16Array()` widen them
+  exactly to `float`s with `Float.float16ToFloat()`, and
+  `getFloat16ArrayView()` views their bits as a `ShortBuffer`.
+  `TableWriter.float16Bits()` rounds a `float` to those bits, for the
+  generated code's structs.
 - Vectors of strings, which the format now has: a count, the end of each
   string and the strings' UTF-8, one after another.
   `TableReader.getStringVector()` reads every string into a `String[]`, and

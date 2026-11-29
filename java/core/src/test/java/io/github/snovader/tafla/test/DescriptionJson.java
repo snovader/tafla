@@ -12,7 +12,10 @@ import java.util.*;
  * integers as decimal strings, and the floats that it has no number for by name.
  */
 final class DescriptionJson {
-    /** The bits of the quiet NaN, which {@code "NaN"} names, as a float32 and a float64 */
+    /**
+     * The bits of the quiet NaN, which {@code "NaN"} names, as a float16, a float32 and a float64
+     */
+    private static final long QUIET_NAN_16 = 0x7e00;
     private static final int QUIET_NAN_32 = 0x7fc0_0000;
     private static final long QUIET_NAN_64 = 0x7ff8_0000_0000_0000L;
 
@@ -152,6 +155,8 @@ final class DescriptionJson {
             case UINT32 -> integer(value, 0, 0xffff_ffffL);
             case INT64 -> Long.parseLong(((JsonString) value).getString());
             case UINT64 -> Long.parseUnsignedLong(((JsonString) value).getString());
+            // Exact as a float16, so that it narrows to one exactly
+            case FLOAT16 -> ScalarType.float16Bits((float) float64(value));
             case FLOAT32 -> Float.floatToRawIntBits((float) float64(value));
             case FLOAT64 -> Double.doubleToRawLongBits(float64(value));
         };
@@ -166,7 +171,8 @@ final class DescriptionJson {
         return integer;
     }
 
-    private static double float64(JsonValue value) {
+    /** {@return a float of {@code cases.json}: a number, or {@code "NaN"} or another name} */
+    static double float64(JsonValue value) {
         // JsonNumber converts from a BigDecimal, which is exact
         if (value instanceof JsonNumber number) {
             return number.doubleValue();
@@ -321,6 +327,9 @@ final class DescriptionJson {
         return switch (type) {
             case INT64 -> Json.createValue(Long.toString(value));
             case UINT64 -> Json.createValue(Long.toUnsignedString(value));
+            case FLOAT16 -> Float.isNaN(Float.float16ToFloat((short) value)) && value != QUIET_NAN_16
+                ? otherNaN(value)
+                : writeFloat(Float.float16ToFloat((short) value));
             case FLOAT32 -> Float.isNaN(Float.intBitsToFloat((int) value)) && (int) value != QUIET_NAN_32
                 ? otherNaN(value & 0xffff_ffffL)
                 : writeFloat(Float.intBitsToFloat((int) value));
@@ -339,7 +348,7 @@ final class DescriptionJson {
         return Json.createValue(String.format("NaN 0x%x", bits));
     }
 
-    /** Writes a float32 as the float64 that equals it, as {@code cases.json} does */
+    /** Writes a float16 or float32 as the float64 that equals it, as {@code cases.json} does */
     private static JsonValue writeFloat(double value) {
         if (Double.isNaN(value)) {
             return Json.createValue("NaN");

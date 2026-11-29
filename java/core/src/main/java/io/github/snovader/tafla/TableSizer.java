@@ -195,6 +195,10 @@ public final class TableSizer {
         position += Long.BYTES;
     }
 
+    public void addFloat16() {
+        position += Short.BYTES;
+    }
+
     public void addFloat32() {
         position += Float.BYTES;
     }
@@ -236,6 +240,10 @@ public final class TableSizer {
 
     public void addUint64Array(int count) {
         addArray(count, Long.BYTES, Long.BYTES);
+    }
+
+    public void addFloat16Array(int count) {
+        addArray(count, Short.BYTES, Short.BYTES);
     }
 
     public void addFloat32Array(int count) {

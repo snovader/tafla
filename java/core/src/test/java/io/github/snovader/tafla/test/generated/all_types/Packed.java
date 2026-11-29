@@ -2,6 +2,7 @@
 package io.github.snovader.tafla.test.generated.all_types;
 
 import io.github.snovader.tafla.DecodeException;
+import io.github.snovader.tafla.TableWriter;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -10,7 +11,7 @@ import java.nio.ByteOrder;
 
 /**
  * A struct of every scalar type and a bool, at fixed offsets without
- * padding
+ * padding, whose float16 lies at an odd one
  */
 public record Packed(
     byte int8,
@@ -23,10 +24,11 @@ public record Packed(
     long uint64,
     float float32,
     double float64,
-    boolean bool
+    boolean bool,
+    float float16
 ) {
     /** The byte length of a {@code Packed} */
-    public static final int SIZE = 43;
+    public static final int SIZE = 45;
 
     /** The alignment of an array of a {@code Packed}: its largest scalar's size */
     public static final int ALIGNMENT = 8;
@@ -71,7 +73,8 @@ public record Packed(
             (long) INT64.get(bytes, offset + 22),
             (float) FLOAT32.get(bytes, offset + 30),
             (double) FLOAT64.get(bytes, offset + 34),
-            bytes[offset + 42] != 0
+            bytes[offset + 42] != 0,
+            Float.float16ToFloat((short) INT16.get(bytes, offset + 43))
         );
     }
 
@@ -112,7 +115,8 @@ public record Packed(
             view.getLong(offset + 22),
             view.getFloat(offset + 30),
             view.getDouble(offset + 34),
-            view.get(offset + 42) != 0
+            view.get(offset + 42) != 0,
+            Float.float16ToFloat(view.getShort(offset + 43))
         );
     }
 
@@ -150,7 +154,8 @@ public record Packed(
         long uint64,
         float float32,
         double float64,
-        boolean bool
+        boolean bool,
+        float float16
     ) {
         bytes[offset] = int8;
         bytes[offset + 1] = (byte) uint8;
@@ -163,6 +168,7 @@ public record Packed(
         FLOAT32.set(bytes, offset + 30, float32);
         FLOAT64.set(bytes, offset + 34, float64);
         bytes[offset + 42] = (byte) (bool ? 1 : 0);
+        INT16.set(bytes, offset + 43, TableWriter.float16Bits(float16));
     }
 
     /** Writes the {@code Packed} at {@code offset} in {@code bytes}, which must hold it */
@@ -180,7 +186,8 @@ public record Packed(
             uint64,
             float32,
             float64,
-            bool
+            bool,
+            float16
         );
     }
 }

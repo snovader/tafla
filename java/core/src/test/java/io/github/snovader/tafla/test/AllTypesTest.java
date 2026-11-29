@@ -65,7 +65,7 @@ public class AllTypesTest {
     @Example
     void unsigned_integers_read_back_widened_and_a_uint64_as_the_bits_of_a_long() {
         // The largest value of each unsigned type
-        var fields = new Scalars.Fields((byte) 0, (short) 0xff, (short) 0, 0xffff, 0, 0xffff_ffffL, 0, -1L, 0, 0, false);
+        var fields = new Scalars.Fields((byte) 0, (short) 0xff, (short) 0, 0xffff, 0, 0xffff_ffffL, 0, -1L, 0, 0, false, 0);
 
         var scalars = new Scalars(Scalars.serialize(fields));
         var packed = Packed.read(packedOf(fields).serialize(), 0);
@@ -79,6 +79,51 @@ public class AllTypesTest {
         assertEquals(65_535, packed.uint16());
         assertEquals(4_294_967_295L, packed.uint32());
         assertEquals("18446744073709551615", Long.toUnsignedString(packed.uint64()));
+    }
+
+    @Example
+    void a_float16_is_written_rounded_to_the_nearest_and_a_NaN_as_the_quiet_NaN_of_its_sign() {
+        // 0.1 rounds to 0x2e66, and 65,520 to infinity
+        var nan = Float.intBitsToFloat(0x7f80_2001);
+        var negativeNaN = Float.intBitsToFloat(0xffff_ffff);
+        float[] values = {0.1f, 65_520, nan, negativeNaN};
+        short[] expected = {0x2e66, 0x7c00, 0x7e00, (short) 0xfe00};
+
+        for (int i = 0; i < values.length; i++) {
+            var fields = new Scalars.Fields((byte) 0, (short) 0, (short) 0, 0, 0, 0, 0, 0, 0, 0, false, values[i]);
+            var bytes = Scalars.serialize(fields);
+            var reader = new TableReader(bytes);
+            var packed = packedOf(fields).serialize();
+
+            assertEquals(expected[i], reader.getInt16(reader.rootOffset(11)), "Scalars " + i);
+            assertEquals(Float.float16ToFloat(expected[i]), new Scalars(bytes).float16(), "Scalars " + i);
+            assertEquals(expected[i], new TableReader(packed).getInt16(43), "Packed " + i);
+            assertEquals(Float.float16ToFloat(expected[i]), Packed.read(packed, 0).float16(), "Packed " + i);
+        }
+
+        var arrays = new Arrays(Arrays.serialize(arraysOfFloat16s(values)));
+        assertEquals(java.nio.ShortBuffer.wrap(expected), arrays.float16View());
+        for (int i = 0; i < values.length; i++) {
+            assertEquals(Float.float16ToFloat(expected[i]), arrays.float16()[i], "Arrays " + i);
+        }
+    }
+
+    /** {@return the fields of an {@code Arrays} of these float16s, and of no other elements} */
+    private static Arrays.Fields arraysOfFloat16s(float[] float16s) {
+        return new Arrays.Fields(
+            new byte[0],
+            new short[0],
+            new short[0],
+            new int[0],
+            new int[0],
+            new long[0],
+            new long[0],
+            new long[0],
+            new float[0],
+            new double[0],
+            new boolean[0],
+            float16s
+        );
     }
 
     @Property
@@ -343,7 +388,7 @@ public class AllTypesTest {
         var structs = new Structs(
             Structs.serialize(
                 new Structs.Fields(
-                    new Packed((byte) 0, (short) 0, (short) 0, 0, 0, 0, 0, 0, 0, 0, false),
+                    new Packed((byte) 0, (short) 0, (short) 0, 0, 0, 0, 0, 0, 0, 0, false, 0),
                     new Documented[0],
                     new Segment(point, point),
                     new Segment[0],
@@ -367,10 +412,10 @@ public class AllTypesTest {
     // Structs
 
     @Property
-    void a_packed_is_written_in_its_43_bytes_little_endian_at_fixed_offsets(@ForAll("packeds") Packed packed) {
+    void a_packed_is_written_in_its_45_bytes_little_endian_at_fixed_offsets(@ForAll("packeds") Packed packed) {
         var bytes = packed.serialize();
 
-        assertEquals(43, Packed.SIZE);
+        assertEquals(45, Packed.SIZE);
         assertArrayEquals(structBytes(describePacked(packed)), bytes);
     }
 
@@ -521,7 +566,8 @@ public class AllTypesTest {
             packed.uint64(),
             packed.float32(),
             packed.float64(),
-            packed.bool()
+            packed.bool(),
+            packed.float16()
         ));
         assertWritten(Documented.SIZE, offset, fill, documented::write, (bytes, at) -> Documented.write(
             bytes,
@@ -599,7 +645,8 @@ public class AllTypesTest {
             fields.uint64(),
             fields.float32(),
             fields.float64(),
-            bool
+            bool,
+            fields.float16()
         );
     }
 

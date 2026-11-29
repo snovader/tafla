@@ -502,6 +502,24 @@ public class TableWriterTest {
         assertConverted(TableSizer::addFloat32, writer -> writer.setFloat32(0, (float) 1e300),
             builder -> builder.setFloat32((float) 1e300), 0, 0, 0x80, 0x7f);
 
+        // A float is rounded to the nearest float16, and one too large for it is infinity
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, 0.1f),
+            builder -> builder.setFloat16(0.1f), 0x66, 0x2e);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, 65_520),
+            builder -> builder.setFloat16(65_520), 0, 0x7c);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, (float) -1e300),
+            builder -> builder.setFloat16((float) -1e300), 0, 0xfc);
+
+        // A NaN is the quiet NaN of its sign, without its payload, as an array's element too
+        var nan = Float.intBitsToFloat(0x7f80_2001);
+        var negativeNaN = Float.intBitsToFloat(0xffff_ffff);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, nan),
+            builder -> builder.setFloat16(nan), 0, 0x7e);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, negativeNaN),
+            builder -> builder.setFloat16(negativeNaN), 0, 0xfe);
+        assertConverted(sizer -> sizer.addFloat16Array(3), writer -> writer.setFloat16Array(0, new float[] {nan, negativeNaN, 0.1f}),
+            builder -> builder.setFloat16Array(new float[] {nan, negativeNaN, 0.1f}), 3, 0, 0, 0, 0, 0x7e, 0, 0xfe, 0x66, 0x2e);
+
         // A bool of an array of bools is written as 1 or 0
         assertConverted(sizer -> sizer.addBoolArray(3), writer -> writer.setBoolArray(0, new boolean[] {true, false, true}),
             builder -> builder.setBoolArray(new boolean[] {true, false, true}), 3, 0, 0, 0, 1, 0, 1);
@@ -536,6 +554,34 @@ public class TableWriterTest {
             value[i] = (byte) expected[i];
         }
         assertArrayEquals(value, Arrays.copyOfRange(bytes, Integer.BYTES, bytes.length));
+    }
+
+    @Property
+    void float16Bits_rounds_as_the_JDK_rounds_and_makes_every_NaN_the_quiet_NaN_of_its_sign(
+        @ForAll("floatBits") int floatBits
+    ) {
+        var value = Float.intBitsToFloat(floatBits);
+        var bits = TableWriter.float16Bits(value);
+
+        if (Float.isNaN(value)) {
+            assertEquals((short) (floatBits < 0 ? 0xfe00 : 0x7e00), bits);
+        } else {
+            assertEquals(Float.floatToFloat16(value), bits);
+            // Every float16 widens to a float that rounds back to it
+            assertEquals(bits, TableWriter.float16Bits(Float.float16ToFloat(bits)));
+        }
+    }
+
+    /** {@return the bits of any float, and often those of a NaN of any payload and sign} */
+    @Provide
+    Arbitrary<Integer> floatBits() {
+        var nans = Arbitraries.integers().between(1, 0x7f_ffff).map(payload -> 0x7f80_0000 | payload);
+        var signs = Arbitraries.of(0, Integer.MIN_VALUE);
+
+        return Arbitraries.frequencyOf(
+            Tuple.of(3, Arbitraries.integers()),
+            Tuple.of(1, Combinators.combine(nans, signs).as((nan, sign) -> nan | sign))
+        );
     }
 
     @Property
