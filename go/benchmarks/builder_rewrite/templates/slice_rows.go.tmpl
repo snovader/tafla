@@ -1,0 +1,104 @@
+// The rows of nested builders, with each builder in one slice of zero
+// builders, which Reset starts, rather than allocated by NewTableBuilder.
+package template
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	tafla "github.com/snovader/tafla/go"
+	"github.com/snovader/tafla/go/benchmarks/workloads"
+)
+
+type Row struct {
+	Name string
+	Call func() ([]byte, error)
+}
+
+func Rows() []Row {
+	var rows []Row
+	add := func(name string, call func() ([]byte, error)) {
+		rows = append(rows, Row{name, call})
+	}
+
+	list := workloads.NewList(workloads.ListItems)
+	add("vector of 100 nested builders", func() ([]byte, error) { return listOfBuilders(list) })
+	for _, fields := range []int{1, 4, 32} {
+		add(fmt.Sprintf("vector of 100,000 builders of %d uint32", fields), func() ([]byte, error) {
+			return vectorOfScalarBuilders(100_000, fields)
+		})
+	}
+	s300 := strings.Repeat("e", 300)
+	add("vector of 5,000 builders, 300 B string each", func() ([]byte, error) { return vectorOfBuilders(5000, s300) })
+
+	return rows
+}
+
+func listOfBuilders(list workloads.List) ([]byte, error) {
+	builders := make([]tafla.TableBuilder, 2*len(list.Items))
+	items := make([]tafla.NestedTable, len(list.Items))
+	for index, item := range list.Items {
+		pair, table := &builders[2*index], &builders[2*index+1]
+		err := errors.Join(
+			pair.Reset(nil, 2, tafla.TableLayout{}),
+			pair.SetFloat32(item.First),
+			pair.SetFloat32(item.Second),
+			table.Reset(nil, 2, tafla.TableLayout{}),
+			table.SetFloat32(item.Value),
+			table.SetTable(pair),
+		)
+		if err != nil {
+			return nil, err
+		}
+		items[index] = table
+	}
+
+	return vectorOf(items)
+}
+
+func vectorOfScalarBuilders(count, fields int) ([]byte, error) {
+	builders := make([]tafla.TableBuilder, count)
+	items := make([]tafla.NestedTable, count)
+	for index := range items {
+		item := &builders[index]
+		if err := item.Reset(nil, fields, tafla.TableLayout{}); err != nil {
+			return nil, err
+		}
+		for field := range fields {
+			if err := item.SetUint32(uint32(index + field)); err != nil {
+				return nil, err
+			}
+		}
+		items[index] = item
+	}
+
+	return vectorOf(items)
+}
+
+func vectorOfBuilders(count int, value string) ([]byte, error) {
+	builders := make([]tafla.TableBuilder, count)
+	items := make([]tafla.NestedTable, count)
+	for index := range items {
+		item := &builders[index]
+		err := errors.Join(item.Reset(nil, 2, tafla.TableLayout{}), item.SetUint32(1), item.SetString(value))
+		if err != nil {
+			return nil, err
+		}
+		items[index] = item
+	}
+
+	return vectorOf(items)
+}
+
+func vectorOf(items []tafla.NestedTable) ([]byte, error) {
+	builder, err := tafla.NewTableBuilder(1, tafla.TableLayout{})
+	if err != nil {
+		return nil, err
+	}
+	if err := builder.SetVector(items...); err != nil {
+		return nil, err
+	}
+
+	return builder.Bytes()
+}

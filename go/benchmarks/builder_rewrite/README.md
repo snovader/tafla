@@ -16,6 +16,22 @@ rows of `templates/` into it, so that every builder compiles alike:
 - **buffer** and **buffer A/A**: this branch's, in two packages. The A/A
   twins are copies of their own, so that their difference shows code
   placement as well as noise.
+- **buffer, copying builders**: this branch's before it kept nested
+  builders' tables, at 0800a51b, which copies each into its parent when
+  it's set.
+- **builders from one slice**: this branch's, on the rows of vectors of
+  nested builders, with every builder in one slice of zero builders, which
+  `Reset()` starts, rather than allocated by `NewTableBuilder()`, in
+  `templates/slice_rows.go.tmpl`.
+- **keeps from 0 B**, **64 B**, **256 B** and **1 KiB**: this branch's,
+  keeping nested builders' tables from those lengths rather than 128 bytes.
+- **keeps half-full buffers**: this branch's, keeping a nested builder's
+  table only when its buffer has no more room past it than the table's
+  length, so that what a kept builder holds is at most twice its table.
+- **grows for fields left**: this branch's, with the growth of Java's #383:
+  new bytes start with room for 128 bytes, and a field that doesn't fit
+  makes room for the fields left in its table, each as long and padded, up
+  to twice what the buffer needs or 64 KiB, growing it by at least half.
 - **buffer, bytes.Clone**: this branch's, copying each table out of the
   buffer, as Rust's `to_bytes()` does.
 - **buffer, reused**: this branch's, with one builder that writes every root

@@ -1,7 +1,7 @@
 """Patches a copy of this branch's runtime into a variant of its buffer's
 growth, for setup.sh:
 
-    python3 variants.py <package directory> grow2|appendgrow|roomfields
+    python3 variants.py <package directory> grow2|appendgrow|roomfields|javagrowth|keep<bytes>
 """
 import sys
 
@@ -49,5 +49,28 @@ elif variant == 'appendgrow':
 
 	return nil
 }''')
+elif variant == 'javagrowth':
+    # Java's #383: new bytes start with room for 128 bytes, and when a field
+    # doesn't fit, the buffer makes room for the fields left in the table being
+    # written, each as long and padded, up to twice what it needs or 64 KiB,
+    # and grows by at least half
+    patch('builder_buffer.go', 'firstCapacity = 256', 'firstCapacity = 128')
+    patch('table_builder.go', 'return max(firstCapacity, int(uint64(header)+room))',
+          'return max(firstCapacity, int(header)+0*int(room))')
+    patch('table_builder.go', '\tcapacity := max(grownCapacity(cap(b.buffer)), length+count)\n',
+          '\tneeded := length + count\n'
+          '\tleft := max(0, int(b.fields)-int(b.set)-1)\n'
+          '\troom := min(left*(count+7), max(2*needed, 64<<10))\n'
+          '\tcapacity := max(needed+room, cap(b.buffer)+cap(b.buffer)/2)\n')
+elif variant == 'keephalf':
+    # A parent keeps a nested builder's table only when its buffer has no
+    # more room past it than the table's length, so that what the builder
+    # holds until the parent's table is written is at most twice the table
+    patch('table_builder.go', 'return ok && builder.owner != callers && length >= keepFrom',
+          'return ok && builder.owner != callers && length >= keepFrom &&\n'
+          '\t\tcap(builder.buffer)-len(builder.buffer) <= length')
+elif variant.startswith('keep'):
+    # A parent keeps nested builders' tables from another length
+    patch('builder_buffer.go', 'keepFrom = 128', f'keepFrom = {int(variant[4:])}')
 else:
     sys.exit(f'unknown variant {variant}')
