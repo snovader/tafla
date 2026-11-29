@@ -3,6 +3,7 @@ package tafla
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 	"strconv"
 	"unsafe"
 )
@@ -62,10 +63,15 @@ type TableBuilder struct {
 	// table or copies it
 	owner owner
 	// The tables of nested builders that the table keeps rather than copies,
-	// in order, and their bytes, which the buffer leaves out until Bytes
-	// writes them
-	kept    []keptTable
-	skipped int
+	// which the buffer leaves out until Bytes writes them, or nil if it hasn't
+	// kept one
+	kept *keptTables
+}
+
+// keptTables are the tables that a builder keeps, in order, apart from the
+// builder, so that a builder that keeps none is no larger for them
+type keptTables struct {
+	tables []keptTable
 }
 
 // owner is whose a builder's buffer is
@@ -115,12 +121,11 @@ type counters struct {
 }
 
 // checkpoint is what a table nested in place that fails cuts the builder
-// back to: its counters, the buffer's length, and its kept tables
+// back to: its counters, the buffer's length, and the number of its kept
+// tables
 type checkpoint struct {
 	counters
-	written int
-	kept    int
-	skipped int
+	written, kept int
 }
 
 // NewTableBuilder starts a table of fields fields in layout, which its
@@ -182,10 +187,9 @@ func (b *TableBuilder) begin(dst []byte, fields int, header uint32, layout Table
 	// A parent that keeps the table keeps its kept tables too
 	if b.owner == parents {
 		b.kept = nil
-	} else if len(b.kept) != 0 {
+	} else if b.keptCount() != 0 {
 		b.dropKept(0)
 	}
-	b.skipped = 0
 
 	at := len(dst)
 	b.buffer, b.owner = dst, callers
@@ -226,7 +230,7 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 		return nil, err
 	}
 
-	if len(b.kept) != 0 || b.owner == parents {
+	if b.keptCount() != 0 || b.owner == parents {
 		b.writeKept()
 	}
 	if b.layout.sized {
@@ -245,8 +249,9 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 // in its place, or into new bytes if a parent keeps the buffer, which then
 // holds the table whole
 func (b *TableBuilder) writeKept() {
-	from := b.start + b.skipped
-	end := len(b.buffer) + b.skipped
+	skipped := b.keptLength(0)
+	from := b.start + skipped
+	end := len(b.buffer) + skipped
 
 	if b.owner == parents {
 		buffer := make([]byte, end)
@@ -255,15 +260,16 @@ func (b *TableBuilder) writeKept() {
 		table.write(buffer[from:])
 		b.buffer, b.kept = buffer, nil
 	} else {
-		if b.skipped > cap(b.buffer)-len(b.buffer) {
-			b.grow(b.skipped)
+		if skipped > cap(b.buffer)-len(b.buffer) {
+			b.grow(skipped)
 		}
 		// From the last kept table back, the bytes after each move forward to
 		// their place, and the table is written before them, into bytes that
 		// those before it don't hold
 		buffer, to, written := b.buffer[:end], end, len(b.buffer)
-		for index := len(b.kept) - 1; index >= 0; index-- {
-			kept := &b.kept[index]
+		tables := b.kept.tables
+		for index := len(tables) - 1; index >= 0; index-- {
+			kept := &tables[index]
 			to -= written - kept.at
 			copy(buffer[to:], buffer[kept.at:written])
 			to -= kept.length
@@ -273,14 +279,37 @@ func (b *TableBuilder) writeKept() {
 		b.buffer = buffer
 		b.dropKept(0)
 	}
-	b.start, b.skipped = from, 0
+	b.start = from
+}
+
+// keptCount returns the number of tables that the builder keeps
+func (b *TableBuilder) keptCount() int {
+	if b.kept == nil {
+		return 0
+	}
+
+	return len(b.kept.tables)
+}
+
+// keptLength returns the bytes of the tables that the builder keeps from
+// index on, which the buffer leaves out
+func (b *TableBuilder) keptLength(index int) int {
+	if b.kept == nil {
+		return 0
+	}
+	length := 0
+	for _, table := range b.kept.tables[index:] {
+		length += table.length
+	}
+
+	return length
 }
 
 // dropKept drops the kept tables from index on, which the builder no longer
 // writes
 func (b *TableBuilder) dropKept(index int) {
-	clear(b.kept[index:])
-	b.kept = b.kept[:index]
+	clear(b.kept.tables[index:])
+	b.kept.tables = b.kept.tables[:index]
 }
 
 // SetInt8 sets an int8 field. It fails with TooManyFields if the table
@@ -691,11 +720,13 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 	position := len(b.buffer) - b.start
 	length := uint64(position) + uint64(width)
 	// The bytes written into the buffer, of the items that aren't kept
-	written := (len(items) + 1) * width
+	written, kept := (len(items)+1)*width, 0
 	for _, item := range items {
 		itemLength := nestedLength(item)
 		length += uint64(width) + uint64(itemLength)
-		if !keeps(item, itemLength) {
+		if keeps(item, itemLength) {
+			kept++
+		} else {
 			written += itemLength
 		}
 	}
@@ -703,6 +734,9 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 		return b.tooLong(length)
 	}
 
+	if kept != 0 {
+		b.roomToKeep(kept)
+	}
 	buffer, vector := b.reserve(written)
 	b.putOffset(buffer, uint32(position))
 	putSlot(buffer, vector, width, uint32(len(items)))
@@ -828,11 +862,14 @@ func (b *TableBuilder) endTable(saved checkpoint, declared Alignment, err error)
 
 	// The padding that its declared alignment gave it is at most this, and
 	// the tables that it keeps move with it
-	kept := b.skipped - saved.skipped
+	kept := b.keptLength(saved.kept)
 	if moved := padding - (table.start + kept - saved.written); moved > 0 {
 		b.moveForward(table.start+kept, moved)
-		for index := saved.kept; index < len(b.kept); index++ {
-			b.kept[index].at += moved
+		if b.keptCount() > saved.kept {
+			tables := b.kept.tables[saved.kept:]
+			for index := range tables {
+				tables[index].at += moved
+			}
 		}
 	}
 	b.start -= kept
@@ -875,9 +912,9 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 type vectorInPlace struct {
 	// What the builder was before the vector
 	saved checkpoint
-	// The tables that the builder kept, and their bytes, before the item
-	// being written
-	kept, skipped int
+	// The number of tables that the builder kept before the item being
+	// written
+	kept int
 	// Where the vector's count is in the buffer
 	at int
 	// The end of the items written so far, from the vector's count
@@ -921,7 +958,7 @@ func (b *TableBuilder) startVector(count, fields int) (vectorInPlace, error) {
 	putSlot(buffer, at, int(width), uint32(count))
 
 	return vectorInPlace{
-		saved: saved, kept: saved.kept, skipped: saved.skipped,
+		saved: saved, kept: saved.kept,
 		at: at, end: ends, count: count, header: header,
 	}, nil
 }
@@ -940,12 +977,13 @@ func (b *TableBuilder) endItem(vector *vectorInPlace, index int, err error) erro
 	// Once the items make the table too long, which fails once they're all
 	// written, unless one fails first, they aren't kept, so that the buffer
 	// holds no more than a table that fits
-	item, kept := len(b.buffer)-b.start, b.skipped-vector.skipped
+	item, kept := len(b.buffer)-b.start, b.keptLength(vector.kept)
 	vector.end += uint64(item)
 	if uint64(vector.saved.written-vector.saved.start)+vector.end > uint64(b.limit) {
 		b.buffer = b.buffer[:b.start+kept]
-		b.dropKept(vector.kept)
-		b.skipped = vector.skipped
+		if b.keptCount() != vector.kept {
+			b.dropKept(vector.kept)
+		}
 		return nil
 	}
 
@@ -954,7 +992,7 @@ func (b *TableBuilder) endItem(vector *vectorInPlace, index int, err error) erro
 	if index == 0 {
 		b.reserveItems(vector.count-1, item-kept)
 	}
-	vector.kept, vector.skipped = len(b.kept), b.skipped
+	vector.kept = b.keptCount()
 
 	return nil
 }
@@ -971,7 +1009,7 @@ func (b *TableBuilder) endVector(vector *vectorInPlace) error {
 	}
 
 	// The table's length counts the tables that its items keep
-	b.start -= b.skipped - vector.saved.skipped
+	b.start -= b.keptLength(vector.saved.kept)
 	b.putOffset(b.buffer, uint32(position))
 	b.setField(Align1)
 
@@ -1017,8 +1055,11 @@ func nestedTableOf(table NestedTable) keptTable {
 // parent writes or keeps it
 func (b *TableBuilder) keptTable() keptTable {
 	// A table that has all its fields set has its own counters
-	from := b.start + b.skipped
-	table := keptTable{bytes: b.buffer[from:], kept: b.kept, from: from, length: len(b.buffer) - b.start}
+	from := b.start + b.keptLength(0)
+	table := keptTable{bytes: b.buffer[from:], from: from, length: len(b.buffer) - b.start}
+	if b.kept != nil {
+		table.kept = b.kept.tables
+	}
 	if b.layout.sized {
 		table.sized = uint8(b.layout.offsetType.Size())
 	}
@@ -1038,11 +1079,21 @@ func keeps(table NestedTable, length int) bool {
 // leaves it out of the buffer until Bytes writes it, so that no one but the
 // builder writes the builder's bytes from then on
 func (b *TableBuilder) keep(table NestedTable, nested keptTable, at int) {
+	if b.kept == nil {
+		b.kept = new(keptTables)
+	}
 	nested.at = at
-	b.kept = append(b.kept, nested)
+	b.kept.tables = append(b.kept.tables, nested)
 	b.start -= nested.length
-	b.skipped += nested.length
 	table.(*TableBuilder).owner = parents
+}
+
+// roomToKeep makes room in the kept list for count more tables
+func (b *TableBuilder) roomToKeep(count int) {
+	if b.kept == nil {
+		b.kept = new(keptTables)
+	}
+	b.kept.tables = slices.Grow(b.kept.tables, count)
 }
 
 // write writes the table into bytes of its length: its builder's bytes, with
@@ -1111,7 +1162,7 @@ func (b *TableBuilder) reserveItems(count, bytes int) {
 }
 
 func (b *TableBuilder) checkpoint() checkpoint {
-	return checkpoint{counters: b.counters, written: len(b.buffer), kept: len(b.kept), skipped: b.skipped}
+	return checkpoint{counters: b.counters, written: len(b.buffer), kept: b.keptCount()}
 }
 
 // rollBack cuts the buffer and its kept tables back to saved, and counts the
@@ -1121,10 +1172,9 @@ func (b *TableBuilder) checkpoint() checkpoint {
 func (b *TableBuilder) rollBack(saved checkpoint) {
 	b.buffer = b.buffer[:saved.written]
 	b.counters = saved.counters
-	if len(b.kept) != saved.kept {
+	if b.keptCount() != saved.kept {
 		b.dropKept(saved.kept)
 	}
-	b.skipped = saved.skipped
 }
 
 func (b *TableBuilder) checkComplete() error {
