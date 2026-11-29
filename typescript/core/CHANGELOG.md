@@ -219,18 +219,18 @@ repository's first commits, for code built from its source before the release.
   the buffer when it's set, and the table out of it, where it was recorded
   and written once. In Node 24, 26 and 27:
   - Documents of typed-array columns: of 10,000 rows took 1.6–3.4 times as
-    long, and of 100,000 rows (1.2 MB) 3.1–3.4 times, or 1.5–1.8 times in an
-    arena with room for them. With `finish()` they took 0.37–0.50,
-    1.5–1.6 and 0.50–0.60 times as long.
-  - Tables of 100 typed arrays of 1,000 elements took 1.2–1.4 times as long,
-    and 0.49–0.65 times with `finish()`.
+    long, and of 100,000 rows (1.2 MB) 3.0–3.3 times, or 1.5–1.8 times in an
+    arena with room for them. With `finish()` they took 0.36–0.49,
+    1.5–1.6 and 0.50–0.59 times as long.
+  - Tables of 100 typed arrays of 1,000 elements took 1.1–1.4 times as long,
+    and 0.49–0.66 times with `finish()`.
   - An array of 100 structs of 12 bytes took 1.2 times as long, and
     0.40–0.47 times with `finish()`.
   - Builders nested in builders: 32, each of a `uint32` and the one before
-    it, took 1.1–1.3 times as long, 256 and 2,048 of them 1.4 times, and 32
+    it, took 1.1–1.3 times as long, 256 and 2,048 of them 1.3–1.4 times, and 32
     and 256 with an array of 2 KiB each 1.7–1.9 times.
   - A vector of 200 builders, each of a `uint32` and a `Float32Array` of
-    128, took 1.8–1.9 times as long, since each array is copied into the
+    128, took 1.8 times as long, since each array is copied into the
     buffer and then into the table.
 - The package is one module, `dist/index.js`, which rolldown bundles, with
   the value of each constant, such as `SIZEOF_64`, written where it's used.

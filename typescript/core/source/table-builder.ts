@@ -39,7 +39,7 @@ const FIELD_ROOM = 16;
  * builder doesn't change once its fields are set, so its bytes can be read
  * later, as a value of the caller's can't. Copied into each table that nests
  * it in turn, builders nested in builders are copied once for each level:
- * 256 builders, each of an array of 2 KiB and the one before it, took 79–89
+ * 256 builders, each of an array of 2 KiB and the one before it, took 70–84
  * times as long, and 2,048 builders of a uint32 11 times. From 128 bytes,
  * rather than 256, 32 builders of a uint32, each nested in the next, took
  * 0.92 of the time, and from 64 the same.
