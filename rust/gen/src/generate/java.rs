@@ -1317,6 +1317,7 @@ const fn nio_buffer(scalar: Scalar) -> &'static str {
         Scalar::Int16 | Scalar::Uint16 => "ShortBuffer",
         Scalar::Int32 | Scalar::Uint32 => "IntBuffer",
         Scalar::Int64 | Scalar::Uint64 => "LongBuffer",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => "FloatBuffer",
         Scalar::Float64 => "DoubleBuffer",
     }
@@ -1397,6 +1398,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint8 | Scalar::Int16 => "short",
         Scalar::Uint16 | Scalar::Int32 => "int",
         Scalar::Uint32 | Scalar::Int64 | Scalar::Uint64 => "long",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => "float",
         Scalar::Float64 => "double",
     }
@@ -1433,6 +1435,7 @@ const fn var_handle(scalar: Scalar) -> Option<(&'static str, &'static str)> {
         Scalar::Int16 | Scalar::Uint16 => Some(("INT16", "short[]")),
         Scalar::Int32 | Scalar::Uint32 => Some(("INT32", "int[]")),
         Scalar::Int64 | Scalar::Uint64 => Some(("INT64", "long[]")),
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => Some(("FLOAT32", "float[]")),
         Scalar::Float64 => Some(("FLOAT64", "double[]")),
     }
@@ -1476,6 +1479,7 @@ fn struct_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("(int) INT32.get(bytes, {at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong((int) INT32.get(bytes, {at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("(long) INT64.get(bytes, {at})"),
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => format!("(float) FLOAT32.get(bytes, {at})"),
         Scalar::Float64 => format!("(double) FLOAT64.get(bytes, {at})"),
     }
@@ -1493,6 +1497,7 @@ fn view_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("view.getInt({at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong(view.getInt({at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("view.getLong({at})"),
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => format!("view.getFloat({at})"),
         Scalar::Float64 => format!("view.getDouble({at})"),
     }
@@ -1508,6 +1513,7 @@ fn struct_write(scalar: Scalar, at: &str, field: &str) -> String {
         Scalar::Int32 => format!("INT32.set(bytes, {at}, {field})"),
         Scalar::Uint32 => format!("INT32.set(bytes, {at}, (int) {field})"),
         Scalar::Int64 | Scalar::Uint64 => format!("INT64.set(bytes, {at}, {field})"),
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => format!("FLOAT32.set(bytes, {at}, {field})"),
         Scalar::Float64 => format!("FLOAT64.set(bytes, {at}, {field})"),
     }

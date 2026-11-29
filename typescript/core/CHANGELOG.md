@@ -31,6 +31,13 @@ repository's first commits, for code built from its source before the release.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.setBoolArray()`, `TableSizer.addBoolArray()`,
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`.
+- `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16()`
+  and `setFloat16Array()`, `TableSizer.addFloat16()` and `addFloat16Array()`,
+  `TableWriter.setFloat16()` and `setFloat16Array()`,
+  `TableReader.getFloat16()` and `getFloat16Array()`, which reads a
+  `Float16Array`, `StructWriter.setFloat16()`, `readFloat16()` and
+  `writeFloat16()`. A number is rounded to the nearest float16, ties to even,
+  and a NaN written as the quiet NaN of its sign, as in every runtime.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.setStringVector()`, `TableSizer.addStringVector()` and
   `TableWriter.setStringVector()` write one from an array of strings,

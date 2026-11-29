@@ -57,9 +57,9 @@ Each field is `name: type;`, of one of these types:
 | Type                                                                     | Field                     |
 | ------------------------------------------------------------------------ | ------------------------- |
 | `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64` | An integer                |
-| `float32`, `float64`                                                     | A float                   |
+| `float16`, `float32`, `float64`                                          | A float                   |
 | `bool`                                                                   | A bool, in one byte       |
-| `[int8]` … `[float64]`                                                   | An array of a scalar type |
+| `[int8]` … `[float64]`, `[float16]`                                      | An array of a scalar type |
 | `[bool]`                                                                 | An array of bools         |
 | `string`                                                                 | A UTF-8 string            |
 | `[string]`                                                               | A vector of strings       |

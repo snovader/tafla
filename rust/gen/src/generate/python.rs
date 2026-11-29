@@ -3255,6 +3255,7 @@ const fn struct_code(scalar: Scalar) -> char {
         Scalar::Uint32 => 'I',
         Scalar::Int64 => 'q',
         Scalar::Uint64 => 'Q',
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Python target"),
         Scalar::Float32 => 'f',
         Scalar::Float64 => 'd',
     }

@@ -2014,6 +2014,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "u32",
         Scalar::Int64 => "i64",
         Scalar::Uint64 => "u64",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Rust target"),
         Scalar::Float32 => "f32",
         Scalar::Float64 => "f64",
     }

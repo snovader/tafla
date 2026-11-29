@@ -865,6 +865,59 @@ describe("conversions, as the README's table states them", () => {
         ).toStrictEqual([1, 0, 0, 0, ...negativeInfinity]);
     });
 
+    it('should write a number too large for a float16 as infinity', () => {
+        // 65,520 is halfway from the largest float16 to 2^16, and rounds to
+        // infinity, as 1e300 does
+        for (const value of [65_520, 1e300]) {
+            expect(
+                written(
+                    sizer => sizer.addFloat16(),
+                    writer => writer.setFloat16(0, value),
+                    builder => builder.setFloat16(value)
+                )
+            ).toStrictEqual([0x00, 0x7c]);
+            expect(
+                written(
+                    sizer => sizer.addFloat16Array(1),
+                    writer => writer.setFloat16Array(0, [-value]),
+                    builder => builder.setFloat16Array([-value])
+                )
+            ).toStrictEqual([1, 0, 0, 0, 0x00, 0xfc]);
+        }
+    });
+
+    it('should write a NaN as the quiet NaN of its sign, without its payload', () => {
+        // A float64 NaN with a payload, and one with its sign bit set
+        const nans = new Float64Array(2);
+        new BigUint64Array(nans.buffer).set([0x7ff4_0000_0000_0001n, 0xfff8_0000_0000_0000n]);
+
+        for (const [value, bytes] of [
+            [nans[0], [0x00, 0x7e]],
+            [nans[1], [0x00, 0xfe]]
+        ] as const) {
+            expect(
+                written(
+                    sizer => sizer.addFloat16(),
+                    writer => writer.setFloat16(0, value),
+                    builder => builder.setFloat16(value)
+                )
+            ).toStrictEqual(bytes);
+        }
+    });
+
+    it('should copy a Float16Array as its bytes, payloads of NaNs too', () => {
+        const values = new Float16Array(2);
+        new Uint16Array(values.buffer).set([0x7d01, 0xffff]);
+
+        expect(
+            written(
+                sizer => sizer.addFloat16Array(2),
+                writer => writer.setFloat16Array(0, values),
+                builder => builder.setFloat16Array(values)
+            )
+        ).toStrictEqual([2, 0, 0, 0, 0x01, 0x7d, 0xff, 0xff]);
+    });
+
     it('should write a lone surrogate as U+FFFD', () => {
         expect(
             written(

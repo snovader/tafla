@@ -53,6 +53,12 @@ first commits, for code built from its source before the release.
   each language's boolean, and arrays of bools, `[bool]`, which are `uint8`
   arrays of 0 and 1, whose getter returns the bytes and whose fields hold
   the language's bools.
+- A `float16` scalar, an IEEE 754 binary16, which `SPEC.md` adds to the
+  format, in tables, structs and arrays, `[float16]`, which are aligned to 2.
+  Each target writes it from a wider float, rounded to the nearest float16,
+  ties to even, and a NaN as the quiet NaN of its sign, as every runtime
+  does, and reads it as the language's float, or its own float16 type where
+  it has one, as the README lists.
 - Enums, such as `enum Priority: int8 { low = -1; high = 1; }`, which name
   integers of an integer type, `int8` to `uint64`, and are stored as it, in
   fields, structs and arrays, without changing the format. A field of an

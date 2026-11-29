@@ -1212,6 +1212,7 @@ const fn swift_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Swift target"),
         Scalar::Float32 => "Float",
         Scalar::Float64 => "Double",
     }
@@ -1229,6 +1230,7 @@ const fn method(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Swift target"),
         Scalar::Float32 => "Float32",
         Scalar::Float64 => "Float64",
     }

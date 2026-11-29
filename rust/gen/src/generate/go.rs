@@ -1892,6 +1892,7 @@ fn read_scalar(scalar: Scalar, enumeration: Option<&Enum>, offset: usize) -> Str
             format!("{}({})", scalar_type(scalar), bits(scalar.size()))
         }
         Scalar::Uint16 | Scalar::Uint32 | Scalar::Uint64 => bits(scalar.size()),
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Go target"),
         Scalar::Float32 => format!("math.Float32frombits({})", bits(4)),
         Scalar::Float64 => format!("math.Float64frombits({})", bits(8)),
     }
@@ -1935,6 +1936,7 @@ fn put_scalar(
             let size = scalar.size();
             writer.line(put(size, format!("uint{}({member})", 8 * size)));
         }
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Go target"),
         Scalar::Float32 => writer.line(put(4, format!("math.Float32bits({member})"))),
         Scalar::Float64 => writer.line(put(8, format!("math.Float64bits({member})"))),
     }

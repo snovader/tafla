@@ -71,7 +71,8 @@ type Point = typescript.Point | javascript.Point;
 
 /**
  * The scalar types in the order of the fields of `Arrays`, `Scalars` and
- * `Packed`, which end with a bool or an array of bools
+ * `Packed`, which then hold a bool or an array of bools, and end with a
+ * float16 or an array of them
  */
 const SCALAR_TYPES = [
     'int8',
@@ -102,7 +103,8 @@ export function readScalars(scalars: Scalars | Packed): ScalarsFields {
         uint64: scalars.uint64(),
         float32: scalars.float32(),
         float64: scalars.float64(),
-        bool: scalars.bool()
+        bool: scalars.bool(),
+        float16: scalars.float16()
     };
 }
 
@@ -119,7 +121,8 @@ export function readArrays(arrays: Arrays): ArraysFields {
         float32: Array.from(arrays.float32()),
         float64: Array.from(arrays.float64()),
         // The bytes in place, true where they aren't 0
-        bool: Array.from(arrays.bool(), byte => byte !== 0)
+        bool: Array.from(arrays.bool(), byte => byte !== 0),
+        float16: Array.from(arrays.float16())
     };
 }
 
@@ -263,14 +266,16 @@ function readPoint(point: Point): PointFields {
 export function describeScalars(fields: ScalarsFields): TableDescription {
     return message(DEFAULT_LAYOUT, [
         ...SCALAR_TYPES.map(type => scalar(type, fields[type])),
-        bool(fields.bool)
+        bool(fields.bool),
+        scalar('float16', fields.float16)
     ]);
 }
 
 export function describeArrays(fields: ArraysFields): TableDescription {
     return message(DEFAULT_LAYOUT, [
         ...SCALAR_TYPES.map(type => array(type, fields[type])),
-        boolArray(fields.bool)
+        boolArray(fields.bool),
+        array('float16', fields.float16)
     ]);
 }
 
@@ -329,7 +334,8 @@ export function describeStructs({
         // A struct's bool is the uint8 that stores it
         struct([
             ...SCALAR_TYPES.map(type => [type, packed[type]] as const),
-            ['uint8', packed.bool ? 1 : 0]
+            ['uint8', packed.bool ? 1 : 0],
+            ['float16', packed.float16]
         ]),
         structArray(
             ['uint8', 'uint16', 'uint32'],
@@ -368,7 +374,7 @@ function segmentValues({ start, end }: SegmentFields): number[] {
  * DataView rather than tafla
  */
 export function packedBytes(fields: PackedFields): Uint8Array {
-    const bytes = new Uint8Array(43);
+    const bytes = new Uint8Array(45);
     const view = new DataView(bytes.buffer);
     view.setInt8(0, fields.int8);
     view.setUint8(1, fields.uint8);
@@ -381,6 +387,7 @@ export function packedBytes(fields: PackedFields): Uint8Array {
     view.setFloat32(30, fields.float32, true);
     view.setFloat64(34, fields.float64, true);
     view.setUint8(42, fields.bool ? 1 : 0);
+    view.setFloat16(43, fields.float16, true);
 
     return bytes;
 }
@@ -434,7 +441,8 @@ export const ARRAYS_FIELDS: fc.Arbitrary<ArraysFields> = fc.record({
     uint64: arrays(SCALAR_VALUES.uint64),
     float32: arrays(SCALAR_VALUES.float32),
     float64: arrays(SCALAR_VALUES.float64),
-    bool: arrays(fc.boolean())
+    bool: arrays(fc.boolean()),
+    float16: arrays(SCALAR_VALUES.float16)
 });
 
 /** Trees of vectors of trees, which are empty at the deepest level */

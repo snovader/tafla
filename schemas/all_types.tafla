@@ -5,7 +5,8 @@
 // vector, with doc comments on each kind of declaration and field names that
 // are keywords in some target language.
 
-/// A field of every scalar type, and a bool
+/// A field of every scalar type, and a bool, and then a float16, which
+/// writers round to
 message Scalars {
     int8: int8;
     uint8: uint8;
@@ -18,9 +19,11 @@ message Scalars {
     float32: float32;
     float64: float64;
     bool: bool;
+    float16: float16;
 }
 
-/// An array of every scalar type, and of bools, which are bytes of 0 and 1
+/// An array of every scalar type, and of bools, which are bytes of 0 and 1,
+/// and of float16s, which are aligned to 2
 message Arrays {
     int8: [int8];
     uint8: [uint8];
@@ -33,6 +36,7 @@ message Arrays {
     float32: [float32];
     float64: [float64];
     bool: [bool];
+    float16: [float16];
 }
 
 /// Tables nested in tables, by field and in vectors
@@ -136,7 +140,7 @@ struct Point {
 }
 
 /// A struct of every scalar type and a bool, at fixed offsets without
-/// padding
+/// padding, whose float16 lies at an odd one
 struct Packed {
     int8: int8;
     uint8: uint8;
@@ -149,6 +153,7 @@ struct Packed {
     float32: float32;
     float64: float64;
     bool: bool;
+    float16: float16;
 }
 
 // A comment, which the generated code leaves out

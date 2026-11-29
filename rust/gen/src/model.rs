@@ -166,12 +166,14 @@ pub enum Scalar {
     Uint32,
     Int64,
     Uint64,
+    /// An IEEE 754 binary16, which writers round to from wider floats
+    Float16,
     Float32,
     Float64,
 }
 
 impl Scalar {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Bool,
         Self::Int8,
         Self::Uint8,
@@ -181,6 +183,7 @@ impl Scalar {
         Self::Uint32,
         Self::Int64,
         Self::Uint64,
+        Self::Float16,
         Self::Float32,
         Self::Float64,
     ];
@@ -199,6 +202,7 @@ impl Scalar {
             Self::Uint32 => "uint32",
             Self::Int64 => "int64",
             Self::Uint64 => "uint64",
+            Self::Float16 => "float16",
             Self::Float32 => "float32",
             Self::Float64 => "float64",
         }
@@ -207,7 +211,7 @@ impl Scalar {
     pub const fn size(self) -> u8 {
         match self {
             Self::Bool | Self::Int8 | Self::Uint8 => 1,
-            Self::Int16 | Self::Uint16 => 2,
+            Self::Int16 | Self::Uint16 | Self::Float16 => 2,
             Self::Int32 | Self::Uint32 | Self::Float32 => 4,
             Self::Int64 | Self::Uint64 | Self::Float64 => 8,
         }
@@ -241,7 +245,7 @@ impl Scalar {
             Self::Uint32 => Some((0, u32::MAX as i128)),
             Self::Int64 => Some((i64::MIN as i128, i64::MAX as i128)),
             Self::Uint64 => Some((0, u64::MAX as i128)),
-            Self::Bool | Self::Float32 | Self::Float64 => None,
+            Self::Bool | Self::Float16 | Self::Float32 | Self::Float64 => None,
         }
     }
 }

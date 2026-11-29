@@ -5,6 +5,7 @@ import { sliceOf, SLICES } from './conformance/arbitraries.ts';
 import { setAttempts, writeAttempts, SCALAR_WRITES } from './scalars.ts';
 
 type NumberArrayType =
+    | 'Float16'
     | 'Float32'
     | 'Float64'
     | 'Int8'
@@ -15,6 +16,7 @@ type NumberArrayType =
     | 'Uint32';
 
 const numberTypes = [
+    ['Float16', Float16Array],
     ['Float32', Float32Array],
     ['Float64', Float64Array],
     ['Int8', Int8Array],
@@ -42,6 +44,7 @@ function numberInputs(values: number[]): Array<[string, ArrayLike<number>]> {
         ['array-like object', { ...values, length: values.length }],
         ['Float64Array', Float64Array.from(values)],
         ['Float32Array', Float32Array.from(values)],
+        ['Float16Array', Float16Array.from(values)],
         ['Int32Array', Int32Array.from(values)],
         ['Uint8Array', Uint8Array.from(values)]
     ];

@@ -122,6 +122,12 @@ and then the fields in the order they were set:
   without reading the items before it. `getVectorItemOffset()` finds it from
   the count that `getVectorLength()` returned, so that reading many items
   reads and checks the count once, as the generated views do.
+- A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to
+  it, `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any
+  other array-like, and `getFloat16()` and `getFloat16Array()` read a number
+  and a `Float16Array`, aligned to 2 like any typed array of 2-byte elements.
+  `readFloat16()` and `writeFloat16()` read and write one at an offset, as
+  `StructWriter.setFloat16()` writes one in a struct.
 - An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()`
   writes from bools and `getBoolArray()` reads into bools, true where a byte
   isn't 0. `getUint8Array()` reads its bytes in place.
@@ -227,6 +233,8 @@ setters and typed arrays convert it:
 | An integer outside its field's range                                    | Wrapped, as `DataView`'s setters wrap it: 300 as a `uint8` is 44, and -1 is 255. A `bigint` outside its 64-bit type wraps the same. |
 | A fraction or `NaN` for an integer field                                | Truncated: 1.5 is 1, and `NaN` is 0.                                                                                                |
 | A number too large for a `float32`                                      | Infinity of its sign. Other numbers round to the nearest `float32`.                                                                 |
+| A number for a `float16`                                                | Rounded to the nearest `float16`, ties to even, as `Math.f16round()` rounds it: from 65,520 to infinity of its sign, and below 2^-14 to subnormals and zeros of its sign. |
+| `NaN` for a `float16`                                                   | The quiet NaN `0x7e00`, or `0xfe00` for a NaN whose sign bit is set, whatever its payload. A `Float16Array` is copied as its bytes. |
 | A lone surrogate in a string                                            | U+FFFD.                                                                                                                             |
 | A `number` for an `int64` or `uint64`, or a `bigint` for any other type | Throws a `TypeError`, from a writer's setter or a builder's `finalize()`.                                                           |
 

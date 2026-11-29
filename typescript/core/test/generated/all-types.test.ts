@@ -63,7 +63,8 @@ const EMPTY_PACKED = {
     uint64: 0n,
     float32: 0,
     float64: 0,
-    bool: false
+    bool: false,
+    float16: 0
 };
 
 /** A byte of a bool other than the 0 and 1 that writers write */
@@ -509,11 +510,11 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
 
     describe('structs', () => {
         it.prop([SCALARS_FIELDS, SLICES])(
-            'should write Packed in its 43 bytes, little-endian at fixed offsets, and read it back wherever they lie',
+            'should write Packed in its 45 bytes, little-endian at fixed offsets, and read it back wherever they lie',
             (fields, slice) => {
                 const bytes = allTypes.Packed.serialize(fields);
 
-                expect(allTypes.Packed.SIZE).toBe(43);
+                expect(allTypes.Packed.SIZE).toBe(45);
                 expect(bytes).toStrictEqual(packedBytes(fields));
                 expect(readScalars(new allTypes.Packed(sliceOf(bytes, slice)))).toEqual(fields);
             }
@@ -554,7 +555,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
         it.prop([SCALARS_FIELDS, DOCUMENTED_FIELDS, fc.nat({ max: 16 }), fc.nat({ max: 0xff })])(
             'should read the fields of Packed and Documented at any offset, without creating them',
             (packedFields, documentedFields, offset, fill) => {
-                const packed = new Uint8Array(offset + 43).fill(fill);
+                const packed = new Uint8Array(offset + 45).fill(fill);
                 packed.set(packedBytes(packedFields), offset);
                 const documented = new Uint8Array(offset + 7).fill(fill);
                 documented.set(documentedBytes(documentedFields), offset);
@@ -574,15 +575,15 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
             }
         );
 
-        it.prop([fc.uint8Array({ maxLength: 42 })])(
-            'should throw DecodeError reading the fields of Packed from fewer than 43 bytes',
+        it.prop([fc.uint8Array({ maxLength: 44 })])(
+            'should throw DecodeError reading the fields of Packed from fewer than 45 bytes',
             bytes => {
                 expect(() => allTypes.Packed.read(bytes)).toThrow(DecodeError);
             }
         );
 
-        it.prop([fc.uint8Array({ maxLength: 42 })])(
-            'should throw DecodeError reading Packed from fewer than 43 bytes',
+        it.prop([fc.uint8Array({ maxLength: 44 })])(
+            'should throw DecodeError reading Packed from fewer than 45 bytes',
             bytes => {
                 expect(() => new allTypes.Packed(bytes)).toThrow(DecodeError);
             }

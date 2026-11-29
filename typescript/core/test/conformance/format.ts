@@ -92,6 +92,9 @@ export function readScalar(
         case 'uint64':
             return String(view.getBigUint64(position, littleEndian));
 
+        case 'float16':
+            return toJsonNumber(view.getFloat16(position, littleEndian));
+
         case 'float32':
             return toJsonNumber(view.getFloat32(position, littleEndian));
 

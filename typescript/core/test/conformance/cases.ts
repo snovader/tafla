@@ -2,6 +2,7 @@ import { TableReader } from 'tafla';
 import {
     toJsonNumber,
     type Alignment,
+    type Conversion,
     type Corruption,
     type EquivalentCase,
     type FieldDescription,
@@ -82,6 +83,23 @@ const FLOAT64S = [
     Number.MIN_VALUE
 ];
 
+// The same values as a float16's: 0.1 rounds to 0x2e66, the largest finite
+// value is 65,504, the smallest subnormal 2^-24, and NaN is the quiet NaN
+// 0x7e00 that every writer writes. 2^-14 is the smallest normal value.
+const FLOAT16S = [
+    1.5,
+    0.1,
+    -0,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NaN,
+    65_504,
+    2 ** -24,
+    2 ** -14
+];
+
+// The element types of empty-arrays and of the arrays that every case before
+// float16 held, which float16 doesn't join so that their bytes stay the same
 const ELEMENT_TYPES: readonly ScalarType[] = [
     ...INTEGERS.map(({ type }) => type),
     'float32',
@@ -205,6 +223,44 @@ const VALID_CASES: ValidCase[] = [
         table([
             array('float32', [0, ...FLOAT32S]),
             array('float64', [0, ...FLOAT64S])
+        ])
+    ),
+    validCase(
+        'float16-scalars',
+        "float16s, unpadded like every scalar: a value that's exact, one that rounds, -0, both infinities, NaN, the largest finite value, the smallest subnormal one and the smallest normal one, after a uint8 so that they start at an odd position",
+        table([
+            scalar('uint8', 7),
+            ...FLOAT16S.map(value => scalar('float16', value))
+        ])
+    ),
+    validCase(
+        'float16-arrays',
+        'Arrays of float16s, aligned to 2: of the values of float16-scalars and 0, empty, and after a uint8, padded by a byte, of -1.5 and 2^-24',
+        table([
+            array('float16', [0, ...FLOAT16S]),
+            array('float16', []),
+            scalar('uint8', 7),
+            array('float16', [-1.5, 2 ** -24])
+        ])
+    ),
+    validCase(
+        'float16-structs',
+        'A struct of a float16, a uint8 and a float16, whose second float16 lies at an odd offset in it, and an array of structs of a uint8 and a float16, of 3 bytes aligned to 2, after a uint8',
+        table([
+            struct([
+                ['float16', -0],
+                ['uint8', 0xfe],
+                ['float16', Number.NaN]
+            ]),
+            scalar('uint8', 1),
+            structArray(
+                ['uint8', 'float16'],
+                [
+                    [1, 65_504],
+                    [2, Number.NEGATIVE_INFINITY],
+                    [3, 2 ** -24]
+                ]
+            )
         ])
     ),
     validCase(
@@ -474,7 +530,8 @@ const VALID_CASES: ValidCase[] = [
 export const SUITE: Suite = {
     valid: VALID_CASES,
     equivalent: equivalentCases(),
-    invalid: invalidCases()
+    invalid: invalidCases(),
+    conversions: float16Conversions()
 };
 
 function equivalentCases(): EquivalentCase[] {
@@ -506,6 +563,9 @@ function invalidCases(): InvalidCase[] {
     const integerArrays = inspect('integer-arrays');
     const floatArrays = inspect('float-arrays');
     const boolArrays = inspect('bool-arrays');
+    const float16Scalars = inspect('float16-scalars');
+    const float16Arrays = inspect('float16-arrays');
+    const float16Structs = inspect('float16-structs');
     const strings = inspect('strings');
     const full = inspect('offset-type-uint8-full');
     const uint16Offsets = inspect('offset-type-uint16');
@@ -579,6 +639,37 @@ function invalidCases(): InvalidCase[] {
             boolArrays,
             lengthenByOne(boolArrays, boolArrays.reader.rootOffset(3)),
             3
+        ),
+        invalidCase(
+            'truncated-float16',
+            'Cut inside the last float16 of float16-scalars, the smallest normal value',
+            float16Scalars,
+            truncate(float16Scalars.bytes.length - 1),
+            9
+        ),
+        invalidCase(
+            'float16-array-length-past-end',
+            'The count of the last array of float16s counts one float16 more than the table holds',
+            float16Arrays,
+            lengthenByOne(float16Arrays, float16Arrays.reader.rootOffset(3)),
+            3
+        ),
+        invalidCase(
+            'float16-array-length-max',
+            'The count of the first array of float16s is 2^32 - 1, which a reader must not allocate for',
+            float16Arrays,
+            overwrite(
+                float16Arrays.reader.rootOffset(0),
+                littleEndian(0xffff_ffff, 4)
+            ),
+            0
+        ),
+        invalidCase(
+            'float16-struct-array-count-past-end',
+            'The count of the array of structs of a uint8 and a float16 counts one struct more than the table holds',
+            float16Structs,
+            lengthenByOne(float16Structs, float16Structs.reader.rootOffset(2)),
+            2
         ),
         invalidCase(
             'array-length-max',
@@ -773,6 +864,131 @@ function invalidCases(): InvalidCase[] {
             0
         )
     ];
+}
+
+/**
+ * Values that writers convert to float16s, with the bytes that they write, as
+ * `Conversion` describes them. TypeScript writes them: each is exact as a
+ * float32 as well as a float64, so implementations whose setters take a
+ * float32 round the same value.
+ */
+function float16Conversions(): Conversion[] {
+    const conversions: Array<[string, string, number]> = [
+        ['exact', 'A value that a float16 holds exactly', 1.5],
+        ['negative', 'A negative value that a float16 holds exactly', -1.5],
+        [
+            'inexact',
+            '0.1 as a float32, 0.100000001490116119384765625, which rounds to the nearest float16, 0x2e66',
+            Math.fround(0.1)
+        ],
+        [
+            'below-half',
+            "1 + 2^-12, less than half of 1's ulp above it, which rounds down to 1",
+            1 + 2 ** -12
+        ],
+        [
+            'above-half',
+            "1 + 2^-11 + 2^-20, more than half of 1's ulp above it, which rounds up",
+            1 + 2 ** -11 + 2 ** -20
+        ],
+        [
+            'tie-down',
+            '1 + 2^-11, halfway between 1 and the next float16, which rounds to 1, whose last bit is even',
+            1 + 2 ** -11
+        ],
+        [
+            'tie-up',
+            '1 + 3 × 2^-11, halfway between two float16s, which rounds up to the even one, 1 + 2^-9',
+            1 + 3 * 2 ** -11
+        ],
+        [
+            'integer-tie-down',
+            '2,049, halfway between 2,048 and 2,050, which rounds to 2,048',
+            2049
+        ],
+        [
+            'integer-tie-up',
+            '2,051, halfway between 2,050 and 2,052, which rounds to 2,052',
+            2051
+        ],
+        ['zero', 'Zero', 0],
+        ['negative-zero', '-0, which keeps its sign', -0],
+        ['infinity', 'Infinity', Number.POSITIVE_INFINITY],
+        ['negative-infinity', '-Infinity', Number.NEGATIVE_INFINITY],
+        ['nan', 'NaN, which is written as the quiet NaN 0x7e00', Number.NaN],
+        ['max', 'The largest finite float16, 65,504', 65_504],
+        [
+            'below-overflow',
+            '65,520 - 2^-8, less than halfway from 65,504 to 65,536, which rounds down to 65,504',
+            65_520 - 2 ** -8
+        ],
+        [
+            'overflow',
+            '65,520, halfway from 65,504 to 65,536, which rounds to infinity',
+            65_520
+        ],
+        ['negative-overflow', '-65,520, which rounds to -Infinity', -65_520],
+        [
+            'large',
+            '10^10, far past the largest float16, which rounds to infinity',
+            1e10
+        ],
+        ['min-normal', 'The smallest normal float16, 2^-14', 2 ** -14],
+        [
+            'max-subnormal',
+            'The largest subnormal float16, 1,023 × 2^-24',
+            1023 * 2 ** -24
+        ],
+        [
+            'subnormal-to-normal',
+            '2^-14 - 2^-25, halfway between the largest subnormal and the smallest normal float16, which rounds to the normal one, whose last bit is even',
+            2 ** -14 - 2 ** -25
+        ],
+        ['min-subnormal', 'The smallest subnormal float16, 2^-24', 2 ** -24],
+        [
+            'subnormal-tie-up',
+            '3 × 2^-25, halfway between 2^-24 and 2^-23, which rounds to 2^-23',
+            3 * 2 ** -25
+        ],
+        [
+            'subnormal-tie-down',
+            '5 × 2^-25, halfway between 2^-23 and 3 × 2^-24, which rounds to 2^-23',
+            5 * 2 ** -25
+        ],
+        [
+            'underflow-tie',
+            '2^-25, half the smallest subnormal, which rounds to 0',
+            2 ** -25
+        ],
+        [
+            'above-underflow-tie',
+            '2^-25 + 2^-40, just more than half the smallest subnormal, which rounds up to it',
+            2 ** -25 + 2 ** -40
+        ],
+        ['negative-underflow', '-2^-25, which rounds to -0', -(2 ** -25)],
+        [
+            'underflow',
+            '2^-30, far below the smallest subnormal, which rounds to 0',
+            2 ** -30
+        ]
+    ];
+
+    return conversions.map(([name, description, value]) => {
+        if (Math.fround(value) !== value && !Number.isNaN(value)) {
+            throw new Error(`${name} isn't exact as a float32`);
+        }
+
+        const view = new DataView(new ArrayBuffer(2));
+        view.setFloat16(0, value, true);
+
+        return {
+            name: `float16-${name}`,
+            description,
+            type: 'float16',
+            value: toJsonNumber(value),
+            bytes: [view.getUint8(0), view.getUint8(1)]
+        };
+    });
 }
 
 /** A valid case's bytes, to find where to corrupt them */
@@ -1005,12 +1221,17 @@ function array(
     };
 }
 
-/** Returns a value as JSON holds it, with a float32 as it reads back */
+/**
+ * Returns a value as JSON holds it, with a float16 or float32 as it reads back
+ */
 function toJson(type: ScalarType, value: number | bigint): JsonNumber {
     switch (type) {
         case 'int64':
         case 'uint64':
             return String(value);
+
+        case 'float16':
+            return toJsonNumber(Math.f16round(Number(value)));
 
         case 'float32':
             return toJsonNumber(Math.fround(Number(value)));

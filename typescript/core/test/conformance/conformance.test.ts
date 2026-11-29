@@ -1,8 +1,15 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
-import { DecodeError, TableReader } from 'tafla';
+import {
+    writeFloat16,
+    DecodeError,
+    StructWriter,
+    TableBuilder,
+    TableReader,
+    TableSizer
+} from 'tafla';
 import { SUITE } from './cases.ts';
-import type { Suite, ValidCase } from './description.ts';
+import { fromJsonNumber, type Suite, type ValidCase } from './description.ts';
 import { writeSuite, SUITE_DIRECTORY } from './files.ts';
 import { buildTable, readTable, DescriptionReader } from './tables.ts';
 
@@ -91,6 +98,47 @@ describe('invalid cases', () => {
             }
 
             expect(() => reader.readRootField(field, table.fields[field])).toThrow(DecodeError);
+        }
+    );
+});
+
+describe('conversions to float16', () => {
+    it.each(suite.conversions)('should write $name as its bytes', ({ value, bytes }) => {
+        const number = fromJsonNumber(value);
+        const field = new Uint8Array([4, 0, 0, 0, ...bytes]);
+
+        const sizer = new TableSizer(1);
+        sizer.addFloat16();
+        const writer = sizer.writer();
+        writer.setFloat16(0, number);
+        expect(writer.bytes()).toStrictEqual(field);
+
+        const builder = new TableBuilder(1);
+        builder.setFloat16(number);
+        expect(builder.bytes()).toStrictEqual(field);
+
+        const array = new TableBuilder(1);
+        array.setFloat16Array([number]);
+        expect(array.bytes()).toStrictEqual(new Uint8Array([4, 0, 0, 0, 1, 0, 0, 0, ...bytes]));
+
+        const struct = new StructWriter(new Uint8Array(2));
+        struct.setFloat16(number);
+        expect(struct.bytes()).toStrictEqual(new Uint8Array(bytes));
+
+        const written = new Uint8Array(2);
+        writeFloat16(written, 0, number);
+        expect(written).toStrictEqual(new Uint8Array(bytes));
+    });
+
+    it.each(suite.conversions)(
+        'should read the bytes of $name as the float16 that it rounds to',
+        ({ value, bytes }) => {
+            const reader = new TableReader(new Uint8Array([4, 0, 0, 0, ...bytes]));
+
+            // toBe() compares with Object.is, so NaN equals NaN and -0 isn't 0
+            expect(reader.getFloat16(reader.rootOffset(0))).toBe(
+                Math.f16round(fromJsonNumber(value))
+            );
         }
     );
 });

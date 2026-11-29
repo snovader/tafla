@@ -51,7 +51,8 @@ every implementation has to follow.
 
 ## Descriptions
 
-`cases.json` holds `{ "valid": [...], "equivalent": [...], "invalid": [...] }`,
+`cases.json` holds
+`{ "valid": [...], "equivalent": [...], "invalid": [...], "conversions": [...] }`,
 and is ASCII: every
 other character in a string is a `\u` escape, with characters outside the
 Basic Multilingual Plane as surrogate pairs, which JSON parsers combine.
@@ -99,10 +100,10 @@ Each field has a `type`:
 | ----------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------ |
 | `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32` | `value`: a number                                                      | `setInt8()`, `setUint8()`, ... |
 | `int64`, `uint64`                                     | `value`: a decimal string                                              | `setInt64()`, `setUint64()`    |
-| `float32`, `float64`                                  | `value`: a number, or `"NaN"`, `"Infinity"`, `"-Infinity"` or `"-0"`   | `setFloat32()`, `setFloat64()` |
+| `float16`, `float32`, `float64`                       | `value`: a number, or `"NaN"`, `"Infinity"`, `"-Infinity"` or `"-0"`   | `setFloat16()`, ...            |
 | `bool`                                                | `value`: `true` or `false`                                             | `setUint8()`, with 1 or 0      |
 | `bool[]`                                              | `value`: an array of `true` and `false`                                | `setBoolArray()`               |
-| `int8[]`, `uint8[]`, ..., `float64[]`                 | `value`: an array of values as the scalar type holds them              | `setInt8Array()`, ...          |
+| `int8[]`, `uint8[]`, ..., `float16[]`, ..., `float64[]` | `value`: an array of values as the scalar type holds them              | `setInt8Array()`, ...          |
 | `string`                                              | `value`: a string                                                      | `setString()`                  |
 | `string[]`                                            | `value`: an array of strings                                           | `setStringVector()`            |
 | `struct`                                              | `fields`: `{ "type", "value" }` for each scalar, as a scalar field     | `setStruct()`                  |
@@ -124,10 +125,12 @@ Each field has a `type`:
 - 64-bit integers are strings, since JSON numbers lose precision past 2^53 in
   JavaScript and in other parsers.
 - Floats that JSON has no number for are named. Their bytes are what
-  JavaScript writes: NaN is the quiet NaN, `0x7fc00000` as a float32 and
-  `0x7ff8000000000000` as a float64.
-- A float32 is written as the float64 that equals it, such as
-  `0.10000000149011612`, so that it parses and narrows to a float32 exactly.
+  JavaScript writes: NaN is the quiet NaN, `0x7e00` as a float16,
+  `0x7fc00000` as a float32 and `0x7ff8000000000000` as a float64.
+- A float16 or float32 is written as the float64 that equals it, such as
+  `0.0999755859375` or `0.10000000149011612`, so that it parses and narrows
+  to a float16 or float32 exactly. Every float16 is exact as a float32, so
+  a runtime whose float16 setters take a float32 writes the same bytes.
 - A struct's scalars lie one after another, in the order of `fields`, so a
   struct within a struct is described by its scalars. `setStruct()` takes the
   struct's bytes, and `setStructArray()` the bytes of every struct, the size
@@ -172,7 +175,27 @@ description reads the bytes as a valid table's, its header included, and
 `corruption` records how they differ, as an invalid case's does. They aren't
 rebuilt, since a writer writes the valid case's bytes.
 
-### Invalid cases
+### Conversions
+
+```json
+{
+    "name": "float16-tie-up",
+    "description": "1 + 3 × 2^-11, halfway between two float16s, which rounds up to the even one, 1 + 2^-9",
+    "type": "float16",
+    "value": 1.00146484375,
+    "bytes": [2, 60]
+}
+```
+
+Values that a writer converts to a `type` that doesn't hold them, and the
+bytes, little-endian, that it writes, as `SPEC.md`'s
+[float16](../SPEC.md#float16) describes the conversion: rounded to the
+nearest float16, ties to even, to infinity from 65,520, to subnormals and
+zeros of their sign, and NaN to `0x7e00`. A description holds the value that
+a table reads back, so the valid cases can't show how a writer rounds. Each
+`value` is exact as a float32 and as a float64, so that a runtime converts the
+same value from either.
+
 
 ```json
 {
@@ -210,6 +233,9 @@ An implementation's test loads `cases.json` and:
    what it reads with the description.
 4. Reads every invalid table up to `field`, and checks that `field` fails with
    a decode error.
+5. Writes every conversion's `value` with its setters of `type`, as a field
+   and as an array's element, compares the bytes written with `bytes`, and
+   reads `bytes` back as the value rounded.
 
 ## Coverage
 
@@ -219,6 +245,8 @@ An implementation's test loads `cases.json` and:
 | Bools, and bytes other than 0 and 1 that read as true      | `bools`, `bool-nonzero`                                                                             |
 | Arrays of bools, empty and unpadded, and bytes other than 0 and 1 | `bool-arrays`, `bool-array-nonzero`                                                          |
 | Every element type as an array, and empty                  | `integer-arrays`, `float-arrays`, `empty-arrays`                                                    |
+| float16s: as scalars at odd positions, in arrays aligned to 2, empty too, and in structs and arrays of structs | `float16-scalars`, `float16-arrays`, `float16-structs`  |
+| The rounding of values to float16: ties to even, overflow to infinity, subnormals, signed zero and NaN | `float16-*` in `conversions`                   |
 | Offset types, without and with each header slot            | `offset-type-{uint8,uint16,uint32}`, with `-sized`, `-versioned` and `-sized-versioned`             |
 | Values of 128 and more in `uint8` offsets and lengths      | `offset-type-uint8-full`                                                                            |
 | The padding that aligns arrays                             | `padding`, `empty-arrays`, `integer-arrays` and the offset type cases                               |
@@ -232,7 +260,7 @@ An implementation's test loads `cases.json` and:
 | Vectors of strings with ends of 128 and more in `uint8` offsets, and `uint16` ends after both header slots | `string-vector-offset-type-uint8-full`, `string-vector-offset-type-uint16` |
 | Tables of no fields                                        | `empty-table`, `empty-table-sized-versioned`                                                        |
 | Truncated tables                                           | `truncated-*`, `struct-past-end`                                                                    |
-| Offsets, lengths, counts and item ends past the end        | `offset-past-end`, `array-length-*`, `bool-array-length-past-end`, `string-length-past-end`, `struct-array-count-*`, `vector-*`, `string-vector-count-*`, `string-vector-end-*`, `nested-offset-past-end` |
+| Offsets, lengths, counts and item ends past the end        | `offset-past-end`, `array-length-*`, `bool-array-length-past-end`, `float16-array-length-*`, `float16-struct-array-count-past-end`, `string-length-past-end`, `struct-array-count-*`, `vector-*`, `string-vector-count-*`, `string-vector-end-*`, `nested-offset-past-end` |
 | A vector item or a string that ends before it starts       | `vector-item-ends-before-start`, `string-vector-item-ends-before-start`                             |
 | Invalid UTF-8, and an end that splits a character          | `invalid-utf8-*`, `string-vector-invalid-utf8-*`, `string-vector-end-splits-character`              |
 
@@ -243,7 +271,8 @@ It doesn't cover:
   and 2 GiB.
 - Strings with lone surrogates, which TypeScript and Java write as U+FFFD,
   Python rejects and Rust strings can't hold, and NaNs other than the quiet
-  NaN.
+  NaN, which JSON has no name for: a float16 writer writes any NaN as
+  `0x7e00` or `0xfe00`, which each runtime's own tests check.
 - `StructWriter` and the write functions, which write records without a
   table.
 - Bools in structs, which are their uint8 to the runtimes. The tests of the

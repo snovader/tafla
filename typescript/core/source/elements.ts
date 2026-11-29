@@ -171,6 +171,30 @@ export function setUint64Elements(
     }
 }
 
+// A `number[]` is rounded to float16s as `TableWriter.setFloat16()` rounds
+// each value: a typed array's `set()` and constructor, which are builtins,
+// write a NaN as the quiet NaN of its sign. A Float16Array is copied as its
+// bytes, NaNs' payloads too.
+export function setFloat16Elements(
+    bytes: Uint8Array,
+    position: number,
+    values: ArrayLike<number> | Float16Array,
+    count: number
+): void {
+    const byteOffset = bytes.byteOffset + position;
+
+    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
+        new Float16Array(bytes.buffer, byteOffset, count).set(values);
+    } else {
+        copyElements(
+            bytes,
+            position,
+            count,
+            values instanceof Float16Array ? values : new Float16Array(values)
+        );
+    }
+}
+
 export function setFloat32Elements(
     bytes: Uint8Array,
     position: number,

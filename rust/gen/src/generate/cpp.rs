@@ -2348,6 +2348,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "std::uint32_t",
         Scalar::Int64 => "std::int64_t",
         Scalar::Uint64 => "std::uint64_t",
+        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's C++ target"),
         Scalar::Float32 => "float",
         Scalar::Float64 => "double",
     }

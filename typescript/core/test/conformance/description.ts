@@ -11,6 +11,7 @@ export type ScalarType =
     | 'uint32'
     | 'int64'
     | 'uint64'
+    | 'float16'
     | 'float32'
     | 'float64';
 
@@ -183,10 +184,26 @@ export interface EquivalentCase {
     corruption: Corruption;
 }
 
+/**
+ * A value that a writer converts to a float16, and the two bytes, little-endian,
+ * that it writes: rounded to the nearest float16, ties to even, to infinity
+ * past the largest finite value, to subnormals and to zeros of its sign, and a
+ * NaN to the quiet NaN 0x7e00. Each value is exact as a float32 and as a
+ * float64, so that it converts alike from either.
+ */
+export interface Conversion {
+    name: string;
+    description: string;
+    type: 'float16';
+    value: JsonNumber;
+    bytes: number[];
+}
+
 export interface Suite {
     valid: ValidCase[];
     equivalent: EquivalentCase[];
     invalid: InvalidCase[];
+    conversions: Conversion[];
 }
 
 /**
