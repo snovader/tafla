@@ -127,7 +127,7 @@ repository's first commits, for code built from its source before the release.
     and one whose length changed no longer raises from `finalize()`.
   - A nested builder is copied into its parent's bytes rather than written
     from its fields: when it's set, or, once it's 4 KiB or more natively and
-    16 KiB in pure Python, or keeps builders itself, kept and copied once,
+    64 KiB in pure Python, or keeps builders itself, kept and copied once,
     when the outermost table is finished, so that a builder isn't copied
     again at each builder that it's nested in. A large nested table is held
     twice at its peak, by its builder and its parent, rather than once. A

@@ -214,7 +214,7 @@ and the pure-Python classes:
 - **Write nested tables in place, especially large ones.** A table nested
   from its builder is copied into its parent's bytes, when it's set if it's
   small, and once the outermost table is finished if it's large, 4 KiB or
-  more natively and 16 KiB in pure Python, so that a builder nested in a
+  more natively and 64 KiB in pure Python, so that a builder nested in a
   chain of builders isn't copied again at every level. Either way, a large
   nested table is held twice at its peak, by its builder and its parent.
   ``set_table_in_place()`` and ``set_vector_in_place()`` write nested tables
@@ -319,10 +319,11 @@ Using the API wrongly raises other errors, whatever the bytes:
 - ``TableBuilder`` raises ``ValueError`` for more or fewer fields than it was
   created with, or a table written in place whose slots alone are too long
   for its ``offset_type``, and for a vector of ``vector()`` that holds more or
-  fewer items than its count. A field that would make the table too long for its
-  ``offset_type`` raises ``ValueError`` from its setter and isn't added. A
-  value that its field's type can't hold raises as Conversions lists, and
-  isn't added either. A field set after ``finalize()`` raises ``TypeError``.
+  fewer items than its count. A field that would make the table too long
+  for its ``offset_type`` raises ``ValueError`` from its setter and isn't
+  added. A value that its field's type can't hold raises as Conversions
+  lists, and isn't added either. A field set after ``finalize()`` raises
+  ``TypeError``.
 - ``TableWriter`` raises the errors of ``TableBuilder`` for the same values,
   and ``ValueError`` for a table too long for its ``offset_type`` from the
   setter whose offset or count doesn't fit, or from ``bytes()``. It doesn't check the order of its calls, as the

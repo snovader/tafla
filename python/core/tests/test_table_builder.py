@@ -76,8 +76,8 @@ def _field_as_bytes(field: Description) -> Description:
 
 # A string that makes a table long enough for its builder to be kept by the
 # table it's nested in, rather than copied, by either implementation: 4 KiB
-# or more natively, and 16 KiB or more in pure Python
-KEPT_STRING = "k" * 16384
+# or more natively, and 64 KiB or more in pure Python
+KEPT_STRING = "k" * 65536
 
 
 def with_long_strings(table: Description) -> Description:
@@ -659,7 +659,7 @@ class TestNestedBuilders(unittest.TestCase):
         for name, nested in (
             ("copied", lambda: string_builder("copied")),
             ("kept", lambda: string_builder(KEPT_STRING)),
-            ("keeping", lambda: chain_of_builders(200)),
+            ("keeping", lambda: chain_of_builders(700)),
         ):
             with self.subTest(nested=name):
                 expected = TableBuilder(3)
@@ -687,38 +687,35 @@ class TestNestedBuilders(unittest.TestCase):
         addresses raises, as one copied does, leaving the table as it was"""
         kept = string_builder(KEPT_STRING)
         copy = kept.to_bytes()
-        for sized in (False, True):
-            with self.subTest(sized=sized):
-                layout = TableLayout(sized=sized, offset_type="uint16")
-                builder = TableBuilder(3, layout)
-                builder.set_table(kept)
-                builder.set_vector([kept, kept])
-                expected = TableBuilder(3, layout)
-                expected.set_table(copy, 1)
-                expected.set_vector([copy, copy])
 
-                # More than the 65,535 bytes that uint16 offsets address: the
-                # header, the table, and a vector of 2 and one of 13
-                header = (2 if sized else 0) + 3 * 2
-                length = header + len(copy) + 2 + 15 * (2 + len(copy)) + 2
-                with self.assertRaises(ValueError) as raised:
-                    builder.set_vector([kept] * 13)
-                self.assertEqual(
-                    str(raised.exception),
-                    f"Field 3 makes the table {length} bytes, too long for uint16 "
-                    "offsets",
-                )
-                builder.set_vector([])
-                expected.set_vector([])
+        layout = TableLayout(sized=True)
+        builder = TableBuilder(2, layout)
+        builder.set_table(kept)
+        builder.set_vector([kept, kept])
+        expected = TableBuilder(2, layout)
+        expected.set_table(copy, 1)
+        expected.set_vector([copy, copy])
 
-                written = builder.to_bytes()
-                self.assertEqual(written, expected.to_bytes())
-                reader = TableReader(written, layout)
-                self.assertEqual(root_vector(reader, 1), [copy, copy])
-                if sized:
-                    self.assertEqual(
-                        int.from_bytes(written[:2], "little"), len(written)
-                    )
+        written = builder.to_bytes()
+        self.assertEqual(written, expected.to_bytes())
+        self.assertEqual(int.from_bytes(written[:4], "little"), len(written))
+        reader = TableReader(written, layout)
+        self.assertEqual(root_vector(reader, 1), [copy, copy])
+
+        # More than the 65,535 bytes that uint16 offsets address: two slots,
+        # a uint8 and the table
+        uint16 = TableLayout(offset_type="uint16")
+        too_long = TableBuilder(2, uint16)
+        too_long.set_uint8(7)
+        with self.assertRaises(ValueError) as raised:
+            too_long.set_table(kept)
+        self.assertEqual(
+            str(raised.exception),
+            f"Field 2 makes the table {2 * 2 + 1 + len(copy)} bytes, too long "
+            "for uint16 offsets",
+        )
+        too_long.set_vector([])
+        self.assertEqual(too_long.to_bytes(), bytes.fromhex("0400 0500 07 0000"))
 
     def test_copies_a_kept_builder_into_a_table_in_place_with_what_it_keeps(
         self,
@@ -726,8 +723,8 @@ class TestNestedBuilders(unittest.TestCase):
         """A table nested in place, by a fill or a block, or a vector's item
         that a block or a fill writes, copies a builder, with the builders
         that it keeps, rather than keeping it"""
-        nested = chain_of_builders(200)
-        copy = chain_of_builders(200).to_bytes()
+        nested = chain_of_builders(700)
+        copy = chain_of_builders(700).to_bytes()
 
         def fill(table: TableBuilder) -> None:
             table.set_table(nested)

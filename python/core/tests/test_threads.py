@@ -170,7 +170,7 @@ class TestThreads(unittest.TestCase):
         table to keep it, is written whole in each, without a RuntimeError
         for the threads that take it at once"""
         shared = TableBuilder(1)
-        shared.set_float64_array(array("d", range(4000)))
+        shared.set_float64_array(array("d", range(9000)))
         written: list[bytes] = []
 
         def nest() -> None:

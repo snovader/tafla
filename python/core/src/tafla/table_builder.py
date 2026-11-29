@@ -102,9 +102,11 @@ type _Kept = tuple[int, bytearray, list[_Kept] | None]
 # it keeps, is kept by the table it's nested in rather than copied into it,
 # and written once, when the outermost table is finished, so that a chain of
 # builders, each nested in the next, isn't copied again at every level. The
-# native builder keeps them from 4 KiB: keeping one takes Python calls here,
-# which cost as much as copying about 16 KiB.
-_KEEP = 16384
+# native builder keeps them from 4 KiB. Keeping one takes Python calls here:
+# nesting a builder of 16 KiB once took 1.4 times as long kept as copied,
+# and of 64 KiB 1.3 times, while a chain of 2,000 builders took 0.36 of the
+# time.
+_KEEP = 65536
 
 # Comparisons rather than max() for alignments, and counted indices rather
 # than enumerate(), whose iteration Python 3.14 doesn't specialize: each made
@@ -126,12 +128,13 @@ class TableBuilder:
     Values are copied when they're set: a buffer changed after its setter
     returns doesn't change the table. A table nested from its builder is
     written as it was when it was set: copied as its bytes, or, once it's
-    large, 4 KiB or more natively and 16 KiB or more in pure Python, kept as
+    large, 4 KiB or more natively and 64 KiB or more in pure Python, kept as
     they are and written once the table is finished, so that a chain of
-    builders, each nested in the next, isn't copied again at every level. ``table()`` and ``vector()`` blocks, and
-    ``set_table_in_place()`` and ``set_vector_in_place()``, write a nested
-    table, or each item of a vector, among this builder's own fields instead,
-    without a builder of its own.
+    builders, each nested in the next, isn't copied again at every level.
+    ``table()`` and ``vector()`` blocks, and ``set_table_in_place()`` and
+    ``set_vector_in_place()``, write a nested table, or each item of a
+    vector, among this builder's own fields instead, without a builder of
+    its own.
 
     The finished table comes out three ways: ``bytes()`` returns a view of
     the builder's bytes, ``to_bytes()`` a copy of them, and ``finalize()`` a
@@ -663,7 +666,7 @@ class TableBuilder:
 
         A builder must have all its fields set, and is written as it is when
         it's set: copied as the bytes that it writes, or, if it's large, 4
-        KiB or more natively and 16 KiB or more in pure Python, or keeps
+        KiB or more natively and 64 KiB or more in pure Python, or keeps
         builders itself, kept as they are, and written once, when this table
         is finished, rather than copied again at every level of a chain of
         builders. Either way, it can still be finalized, nested elsewhere, or

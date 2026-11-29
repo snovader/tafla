@@ -1810,7 +1810,7 @@ def nested_table(builder: Any, implementation: Implementation, nested: Any) -> A
     table = implementation.TableBuilder(2, table_layout)
     table.set_uint8(1)
     if nested == "kept":
-        table.set_float64_array([1.5] * 2048)
+        table.set_float64_array([1.5] * 8192)
     elif nested.startswith("keeping"):
         table.set_table(nested_table(builder, implementation, "kept"))
     elif nested != "incomplete":
