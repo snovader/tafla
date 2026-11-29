@@ -144,6 +144,16 @@ public struct TableReader: ~Escapable {
         try scalar(at: position)
     }
 
+    /// Reads the float16 at `position`, widened exactly to a `Float`. A NaN
+    /// reads as a NaN of its sign.
+    ///
+    /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
+    /// the value doesn't lie within the bytes.
+    @inlinable
+    public func float16(at position: Int) throws(DecodeError) -> Float {
+        Float(try scalar(at: position, as: Float16Bits.self))
+    }
+
     @inlinable
     public func float32(at position: Int) throws(DecodeError) -> Float {
         try scalar(at: position)
@@ -210,6 +220,17 @@ public struct TableReader: ~Escapable {
     @inlinable
     @_lifetime(copy self)
     public func uint64Array(at position: Int) throws(DecodeError) -> ArrayView<UInt64> {
+        try array(at: position)
+    }
+
+    /// Reads the array of float16s at `position` in place, each of which
+    /// `Float(_:)` widens.
+    ///
+    /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
+    /// the array doesn't lie within the bytes.
+    @inlinable
+    @_lifetime(copy self)
+    public func float16Array(at position: Int) throws(DecodeError) -> ArrayView<Float16Bits> {
         try array(at: position)
     }
 

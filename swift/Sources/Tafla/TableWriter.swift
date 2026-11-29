@@ -143,6 +143,11 @@ public struct TableWriter: ~Copyable {
     @inlinable
     public mutating func setUInt64(_ index: Int, _ value: UInt64) { setScalar(index, value) }
 
+    /// Writes `float16` field `index`, of the value rounded to the nearest
+    /// float16, as `Float16Bits.init(_:)` rounds it.
+    @inlinable
+    public mutating func setFloat16(_ index: Int, _ value: Float) { setScalar(index, Float16Bits(value)) }
+
     /// Writes `float32` field `index`, of the value's bits.
     @inlinable
     public mutating func setFloat32(_ index: Int, _ value: Float) { setScalar(index, value) }
@@ -190,6 +195,15 @@ public struct TableWriter: ~Copyable {
     /// Writes array field `index` of `uint64`s.
     @inlinable
     public mutating func setUInt64Array(_ index: Int, _ values: [UInt64]) { setArray(index, values) }
+
+    /// Writes array field `index` of `float16`s, of the values rounded to
+    /// the nearest float16s, as `Float16Bits.init(_:)` rounds them.
+    /// ``setArray(_:_:)`` writes `Float16Bits` as their bits.
+    @inlinable
+    public mutating func setFloat16Array(_ index: Int, _ values: [Float]) {
+        startArray(index, count: values.count, alignment: .two)
+        output.writeFloat16s(values)
+    }
 
     /// Writes array field `index` of `float32`s.
     @inlinable

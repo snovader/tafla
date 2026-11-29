@@ -4,7 +4,8 @@ import Testing
 
 // The code generated from schemas/all_types.tafla, of every type of field:
 // how the tests draw and read its messages and structs, arrays of bools,
-// whose getters return their bytes, fields named after keywords, trees of
+// whose getters return their bytes, float16s, which are written rounded and
+// whose arrays' getters return their bits, fields named after keywords, trees of
 // tables that hold vectors of themselves, enums, whose fields hold any
 // integer of their types, named or not, and vectors of strings, a string of
 // which fails to read on its own.
@@ -65,7 +66,7 @@ let allTypesMessages = [
 let allTypesStructs = [
     StructCase("all_types.Segment", Segment.self, size: 16) { $0.segment() },
     StructCase("all_types.Point", Point.self, size: 8) { $0.point() },
-    StructCase("all_types.Packed", Packed.self, size: 43) { $0.packed() },
+    StructCase("all_types.Packed", Packed.self, size: 45) { $0.packed() },
     StructCase("all_types.Documented", Documented.self, size: 7) { $0.documented() },
     StructCase("all_types.Mark", Mark.self, size: 24) { $0.mark() },
     StructCase("all_types.Turn", Turn.self, size: 9) { $0.turn() },
@@ -146,7 +147,8 @@ extension Draw {
             uint64: integer(),
             float32: float(),
             float64: double(),
-            bool: bool()
+            bool: bool(),
+            float16: float16Value()
         )
     }
 
@@ -162,7 +164,8 @@ extension Draw {
             uint64: integers(most: 6),
             float32: floats(most: 6),
             float64: doubles(most: 6),
-            bool: array(most: 6) { $0.bool() }
+            bool: array(most: 6) { $0.bool() },
+            float16: float16Values(most: 6)
         )
     }
 
@@ -220,7 +223,8 @@ extension Draw {
             uint64: integer(),
             float32: float(),
             float64: double(),
-            bool: bool()
+            bool: bool(),
+            float16: float16Value()
         )
     }
 
@@ -298,7 +302,8 @@ extension ScalarsFields {
             uint64: scalars.uint64,
             float32: scalars.float32,
             float64: scalars.float64,
-            bool: scalars.bool
+            bool: scalars.bool,
+            float16: scalars.float16
         )
     }
 }
@@ -317,7 +322,9 @@ extension ArraysFields {
             float32: Array(arrays.float32),
             float64: Array(arrays.float64),
             // The bytes in place, true where they aren't 0
-            bool: Array(arrays.bool).map { $0 != 0 }
+            bool: Array(arrays.bool).map { $0 != 0 },
+            // The bits in place, widened
+            float16: Array(arrays.float16).map(Float.init)
         )
     }
 }
@@ -519,7 +526,7 @@ struct AllTypesTests {
     @Test func writesBoolsAsBytesOf1And0AndReadsAnyOtherByteAsTrue() throws {
         let fields = ArraysFields(
             int8: [], uint8: [], int16: [], uint16: [], int32: [], uint32: [], int64: [], uint64: [], float32: [],
-            float64: [], bool: [true, false, true]
+            float64: [], bool: [true, false, true], float16: []
         )
         var bytes = try fields.serialize()
         let position = try withSpan(of: bytes) { bytes throws in try TableReader(bytes).rootOffset(10) }
@@ -536,6 +543,36 @@ struct AllTypesTests {
             let reader = TableReader(bytes, layout: Arrays.layout)
             #expect(try reader.boolArray(at: reader.rootOffset(10)) == [true, false, true])
         }
+    }
+
+    // A float16 is written rounded to the nearest float16, as a field, an
+    // array's element and a struct's scalar, which lies at an odd offset, and
+    // reads back as the float16, and an array's getter returns its bits in
+    // place
+    @Test func writesFloat16sRoundedAndReadsArraysOfThemInPlace() throws {
+        let scalars = ScalarsFields(
+            int8: 0, uint8: 0, int16: 0, uint16: 0, int32: 0, uint32: 0, int64: 0, uint64: 0, float32: 0, float64: 0,
+            bool: false, float16: 0.1
+        )
+        try withSpan(of: scalars.serialize()) { bytes throws in
+            #expect(try Scalars(bytes).float16 == 0.0999755859375)
+        }
+
+        let arrays = ArraysFields(
+            int8: [], uint8: [], int16: [], uint16: [], int32: [], uint32: [], int64: [], uint64: [], float32: [],
+            float64: [], bool: [], float16: [1.5, -.nan, 70_000]
+        )
+        try withSpan(of: arrays.serialize()) { bytes throws in
+            let values = try Arrays(bytes).float16
+            #expect(Array(values).map(\.bitPattern) == [0x3e00, 0xfe00, 0x7c00])
+            #expect(Float(values[0]) == 1.5)
+        }
+
+        var packed = StructsFields.example.packed
+        packed.float16 = 65_519
+        let bytes = packed.serialize()
+        #expect(bytes[43...] == [0xff, 0x7b])
+        #expect(try withSpan(of: bytes) { bytes throws in try Packed(bytes).float16 } == 65_504)
     }
 
     // Fields named after keywords are escaped, and `self`, which would hide
@@ -700,7 +737,8 @@ extension StructsFields {
             uint64: 4,
             float32: 0.5,
             float64: -0.0,
-            bool: true
+            bool: true,
+            float16: -2.5
         ),
         documented: [Documented(one: 1, two: 2, undocumented: 3)],
         segment: Segment(start: Point(x: 1, y: 2), end: Point(x: 3, y: 4)),

@@ -68,6 +68,19 @@ The first release.
   `TableWriter.setBoolArray(_:_:)` and `TableReader.boolArray(at:)`, which
   reads a new `[Bool]`, true where a byte isn't 0, without reading any byte
   as a `Bool`. `uint8Array(at:)` reads the same bytes in place.
+- `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16(_:)`
+  and `setFloat16Array(_:)`, `TableBuilder.Item`'s, `TableSizer.addFloat16()`
+  and `addFloat16Array(count:)`, `TableWriter.setFloat16(_:_:)` and
+  `setFloat16Array(_:_:)`, which take `Float`s, and `TableReader.float16(at:)`,
+  which returns a `Float`, and `float16Array(at:)`, which returns an
+  `ArrayView<Float16Bits>` in place. `Float16Bits`, an `ArrayElement`, holds a
+  float16's bits: `Float(_:)` widens one exactly, and `Float16Bits(_:)` rounds
+  a `Float` to the nearest float16, ties to even, and a NaN to the quiet NaN
+  of its sign, as in every runtime. It uses Swift's `Float16` where it's
+  available, and converts the bits itself on macOS on x86_64 and with
+  `TAFLA_PORTABLE`. The code that tafla-gen generates reads and writes a
+  `float16` as a `Float`, and an array of them as an `ArrayView<Float16Bits>`
+  and a `[Float]`.
 - Vectors of strings, which tafla-gen's schemas declare as `[string]`: a
   count, the end of each string and the strings' UTF-8, one after another.
   `TableBuilder.setStringVector(_:)`, `TableSizer.addStringVector(_:)` and

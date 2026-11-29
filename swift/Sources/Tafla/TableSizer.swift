@@ -188,6 +188,10 @@ public struct TableSizer: Sendable {
     @inlinable
     public mutating func addUInt64() { add(8) }
 
+    /// Adds a `float16` field.
+    @inlinable
+    public mutating func addFloat16() { add(2) }
+
     /// Adds a `float32` field.
     @inlinable
     public mutating func addFloat32() { add(4) }
@@ -227,6 +231,10 @@ public struct TableSizer: Sendable {
     /// Adds an array field of `count` `uint64`s, which mustn't be negative.
     @inlinable
     public mutating func addUInt64Array(count: Int) { addArray(count: count, of: UInt64.self) }
+
+    /// Adds an array field of `count` `float16`s, which mustn't be negative.
+    @inlinable
+    public mutating func addFloat16Array(count: Int) { addArray(count: count, of: Float16Bits.self) }
 
     /// Adds an array field of `count` `float32`s, which mustn't be negative.
     @inlinable

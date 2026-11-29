@@ -85,6 +85,9 @@ then the fields in the order they were set:
   when given its builder, and to 4 bytes by default when given bytes.
 - An array of bools is a `uint8` array, which `setBoolArray()` writes as 1
   for true and 0 for false, and whose bytes are true where they aren't 0.
+- A `float16` is an IEEE 754 binary16, 2 bytes, and an array of them is
+  aligned to 2. `setFloat16()` and `setFloat16Array()` take `Float`s, which
+  they round to float16s, and `float16(at:)` widens one to a `Float`.
 - A vector starts with its item count, then the end of each item, counted from
   the vector's start, and then the items, so `Vector.item(at:)` finds any item
   from two ends without reading the others. An item without a header and with
@@ -124,6 +127,10 @@ returns depend on the same bytes, so they can't outlive them either:
   `stringVector(at:)` returns a `StringVector`, a view of a vector of
   strings, whose subscript copies one string, and `Array(_:)` every string
   into an array of their own.
+- **float16s are their bits.** `float16Array(at:)` returns an
+  `ArrayView<Float16Bits>` in place, whose elements `Float(_:)` widens, since
+  Swift's `Float16` isn't available on macOS on x86_64. Where it is, a
+  `Float16Bits` and a `Float16` convert by their `bitPattern`.
 - **Bools are copied.** `boolArray(at:)` reads an array of bools into a
   `[Bool]` of its own, true where a byte isn't 0, since a byte other than 0
   and 1 isn't a `Bool`. `uint8Array(at:)` reads its bytes in place, as the
@@ -327,7 +334,8 @@ that declare the same names generate code for a module each.
 
 Each setter takes its field's own Swift type, such as `UInt8` for a `uint8`,
 `Float` for a `float32` and `Double` for a `float64`, so the caller converts a
-value to it, as Swift converts:
+value to it, as Swift converts. A `float16`'s setters take a `Float`, which
+they round as every runtime does:
 
 | Value                                  | Converted                                                                                                |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -335,6 +343,8 @@ value to it, as Swift converts:
 | A fraction or NaN for an integer field | `Int32(1.5)` truncates toward zero, and stops the program for NaN and values out of range, which `Int32(exactly:)` returns as `nil` |
 | A `Double` too large for a `Float`     | `Float(_:)` makes it infinity of its sign, and rounds other values to the nearest `Float`                |
 | Floats                                 | Written as their bits, so NaNs keep their payloads and signs, and -0 its sign                            |
+| A `Float` for a `float16`              | Rounded to the nearest float16, ties to even: from 65,520 to infinity of its sign, and below 2^-14 to subnormals and zeros of its sign. `Float16Bits(_:)` rounds the same. |
+| NaN for a `float16`                    | The quiet NaN `0x7e00`, or `0xfe00` for a NaN whose sign bit is set, whatever its payload. `Float16Bits`, which `setArray(_:)` and `setScalar(_:)` take, are written as their bits. |
 | A string                               | Written as its UTF-8, which a `String` always holds valid                                                |
 
 ## Byte orders and word sizes
@@ -343,6 +353,7 @@ On a little-endian host, arrays are read in place and copied in bulk. On a
 big-endian one, every array is read and written element by element, byte
 swapped, and `ArrayView.span` is `nil` for elements of more than one byte. The
 compilation condition `TAFLA_PORTABLE` takes the big-endian path on any host,
+and converts float16s without Swift's `Float16`, as on macOS on x86_64,
 which `swift test -Xswiftc -DTAFLA_PORTABLE` tests. No big-endian host runs
 Swift in CI. On a 32-bit host, offsets and lengths that an `Int` can't hold
 throw `outOfRange`, as above; no 32-bit host runs the tests either.

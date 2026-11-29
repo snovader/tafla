@@ -72,6 +72,32 @@ struct ConformanceTests {
         }
     }
 
+    // Writes every conversion's value with each float16 setter, as a field,
+    // as an array's element and as a struct's scalar, which write the bytes
+    // of the float16 that it rounds to, and reads the bytes back as that
+    // float16, at an odd position
+    @Test func convertsValuesToTheBytesOfTheFloat16sThatTheyRoundTo() throws {
+        #expect(suite.conversions.count > 0)
+
+        for conversion in suite.conversions {
+            #expect(conversion.type == "float16", "\(conversion.name)")
+
+            // Exact as a float32, which the setters take
+            let value = Float(conversion.value)
+            #expect(value.isNaN || Double(value) == conversion.value, "\(conversion.name)")
+
+            for written in try float16Writes(of: value) {
+                #expect(written == conversion.bytes, "\(conversion.name)")
+            }
+
+            let bits = UInt16(conversion.bytes[0]) | UInt16(conversion.bytes[1]) << 8
+            let read = try withSpan(of: [7] + conversion.bytes) { bytes throws in
+                try TableReader(bytes).float16(at: 1)
+            }
+            #expect(sameFloat(read, float16Value(of: bits)), "\(conversion.name)")
+        }
+    }
+
     // What a vector of strings adds to the format is how its items are read,
     // so a vector's items are its strings' UTF-8
     @Test func aVectorOfStringsHoldsAVectorOfItemsThatAreEachStringsUTF8() throws {
