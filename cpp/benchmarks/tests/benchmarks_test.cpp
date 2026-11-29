@@ -1,8 +1,9 @@
 // Checks that every codec reads back exactly what it wrote on every workload,
-// every shape of strings and every list of strings, that the item access
-// ways sum the items alike, and that the generators make the TypeScript
-// suites' values, which these were printed from, so that the languages'
-// benchmarks time the same work
+// every shape of strings and every list of strings, that the variants of
+// each shape of nested builders write the same bytes, which read back as the
+// shape, that the item access ways sum the items alike, and that the
+// generators make the TypeScript suites' values, which these were printed
+// from, so that the languages' benchmarks time the same work
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "lists.hpp"
+#include "nested_builders.hpp"
 #include "suite.hpp"
 
 namespace tafla::benchmarks {
@@ -284,6 +286,45 @@ TEST(Lists, GeneratesTheTypeScriptListsOfStrings) {
         EXPECT_EQ(shape.strings.front().substr(0, first.size()), first) << shape.name;
         EXPECT_EQ(hash_utf8(shape.strings), expected[index].hash) << shape.name;
     }
+}
+
+/// Builds every benchmark of the suite of nested builders, the long shapes
+/// too, which checks that each shape's variants write the same bytes, which
+/// read back as the shape, and runs each variant once. Each has the builders
+/// moved into their parents and the tables in place, and the builders nested
+/// by reference where the shape has them.
+TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
+    const auto shapes = nested_builder_shapes(true);
+    const auto all = nested_builder_benchmarks(shapes);
+    ASSERT_EQ(all.size(), 11U);
+
+    for (const auto& benchmark : all) {
+        const auto by_reference = benchmark.name.starts_with("chain") || benchmark.name.starts_with("vector");
+        EXPECT_EQ(benchmark.variants.size(), by_reference ? 3U : 2U) << benchmark.name;
+        for (const auto& variant : benchmark.variants) {
+            variant.loop(1);
+        }
+    }
+}
+
+/// A run without `--long` leaves out the chain of 2,000 tables, the vector of
+/// 100,000 tables and the padded nesting of depth 1,000
+TEST(NestedBuilders, LeavesOutTheLongShapesUnlessAsked) {
+    std::vector<std::string> names;
+    for (const auto& benchmark : nested_builder_benchmarks(nested_builder_shapes(false))) {
+        names.push_back(benchmark.name);
+    }
+
+    EXPECT_EQ(names, (std::vector<std::string>{
+                         "chain of 10 tables",
+                         "chain of 200 tables",
+                         "deep tree (depth 12, fanout 2)",
+                         "wide tree (depth 4, fanout 10)",
+                         "vector of 5,000 tables of a string",
+                         "padded nesting of depth 1",
+                         "padded nesting of depth 10",
+                         "padded nesting of depth 100",
+                     }));
 }
 
 }  // namespace
