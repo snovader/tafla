@@ -215,18 +215,23 @@ repository's first commits, for code built from its source before the release.
   A long string is written into room for 3 bytes for each character, which
   is then cut to the string's length.
 
-  Some shapes take longer, since a table is written into the buffer and then
-  copied or kept, where it was recorded and written once:
+  Some shapes take longer with `bytes()`, since every value is copied into
+  the buffer when it's set, and the table out of it, where it was recorded
+  and written once. In Node 24, 26 and 27:
+  - Documents of typed-array columns: of 10,000 rows took 1.6–3.4 times as
+    long, and of 100,000 rows (1.2 MB) 3.1–3.4 times, or 1.5–1.8 times in an
+    arena with room for them. With `finish()` they took 0.37–0.50,
+    1.5–1.6 and 0.50–0.60 times as long.
+  - Tables of 100 typed arrays of 1,000 elements took 1.2–1.4 times as long,
+    and 0.49–0.65 times with `finish()`.
+  - An array of 100 structs of 12 bytes took 1.2 times as long, and
+    0.40–0.47 times with `finish()`.
   - Builders nested in builders: 32, each of a `uint32` and the one before
-    it, took 1.35 times as long, 256 and 2,048 of them 1.40–1.45 times, and
-    32 and 256 with an array of 2 KiB each 1.12–1.18 times.
+    it, took 1.1–1.3 times as long, 256 and 2,048 of them 1.4 times, and 32
+    and 256 with an array of 2 KiB each 1.7–1.9 times.
   - A vector of 200 builders, each of a `uint32` and a `Float32Array` of
-    128, took 1.6 to 1.7 times as long, since each array is copied into the
+    128, took 1.8–1.9 times as long, since each array is copied into the
     buffer and then into the table.
-  - A table of 100 `Int16Array`s or `Int32Array`s of 1,000 elements, each
-    kept until the table is written, took 1.10–1.16 times as long; one of
-    100 `Float64Array`s of 1,000 took as long as before.
-  - An array of 100 structs of 12 bytes took 1.05–1.10 times as long.
 - The package is one module, `dist/index.js`, which rolldown bundles, with
   the value of each constant, such as `SIZEOF_64`, written where it's used.
   V8 loads an imported binding from its module at every use, even in
