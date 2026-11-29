@@ -52,13 +52,13 @@ concept Temporary = std::ranges::contiguous_range<Range> && !std::ranges::borrow
 /// are, and a vector's item ends once its items are. A `std::vector`, which
 /// initializes every byte up to its size, zeroed the room it grew into, and
 /// made the tables that outgrow their first bytes take 1.2 to 1.9 times as
-/// long to write: 1.46 times for the comparison's document of 100 rows, and
-/// 1.6 for one of 5 float64 columns, against 1.07 and 1.16 times main's
-/// builder's from this. Growing with `std::realloc()`, as Rust's `Vec` does,
-/// took 1.31 and 1.43 times: it moved the document of 100,000 rows in place
-/// in some processes, taking 0.93 to 2.2 times main's time against 2.3 from
-/// this, but copied 25 MB of arrays more slowly, in 1.82 times main's time
-/// against 1.39.
+/// long to write: 1.50 times main's builder's time for the comparison's
+/// document of 100 rows, and 1.61 for one of 5 float64 columns, against 1.05
+/// and 1.15 from this. Growing with `std::realloc()`, as Rust's `Vec` does,
+/// took 1.31 and 1.42 times: it extended the document of 100,000 rows in
+/// place in 3 processes of 10, at main's time, against 2.44 times from this,
+/// but copied 25 MB of arrays more slowly, in 1.80 times main's time against
+/// 1.39.
 class TableBuffer {
 public:
     /// The least room that a builder's first bytes are allocated with,
@@ -281,8 +281,8 @@ public:
 
     /// Starts a table as the constructor does, in a buffer with room for at
     /// least `capacity` bytes, so that a table that fits in them allocates
-    /// once, as the comparison's document of 100,000 rows, which took 2.3
-    /// times main's builder's time from a new builder's buffer, took 0.99
+    /// once, as the comparison's document of 100,000 rows, which took 2.44
+    /// times main's builder's time from a new builder's buffer, took 1.00
     /// times from one of its length.
     ///
     /// Throws as the constructor does.
