@@ -18,31 +18,36 @@ sh cpp/benchmarks/builder_rewrite/build.sh /tmp/builder-rewrite
 `setup.py`, which `build.sh` runs, copies main's headers (630f0016, with
 #376) and #212's (59d1c2d7, #212 merged with main) into namespaces of their
 own, `tafla_main` and `tafla_212`, beside this branch's, which the harness
-includes as `tafla`. It takes other revisions as further arguments. It also
-writes `tafla_raw`, this branch's builder with its buffer allocated by
-`std::make_unique_for_overwrite()` rather than held in a `std::vector`, which
-doesn't zero the room that it grows into, and handed over as `Bytes`.
-`build.sh` compiles with `-O3 -falign-functions=64`, so that a function's
-placement doesn't depend on the code before it, and links with
-`-no_deduplicate`, so that ld64 doesn't fold the identical code of an A/A
-pair into one function. It's for macOS.
+includes as `tafla`. It also writes two variants of this branch's builder:
+`tafla_vec`, the headers of 59b79f77, whose buffer was a `std::vector` kept
+as long as its capacity, which zeroes the room it grows into, and which
+`with_buffer()` and `into_buffer()` took and gave back; and `tafla_rea`, this
+branch's builder growing its buffer with `std::realloc()`, as Rust's `Vec`
+does, handed over as `Bytes` that free it with `std::free()`. It takes other
+revisions of the first three as further arguments. `build.sh` compiles with
+`-O3 -falign-functions=64`, so that a function's placement doesn't depend on
+the code before it, and links with `-no_deduplicate`, so that ld64 doesn't
+fold the identical code of an A/A pair into one function. It's for macOS.
 
 - `timing` times every builder's variant of each row: main's and #212's,
   each table taken with `to_bytes()`, and this branch's, taken with
-  `into_buffer()`, with `to_bytes()`, and as a view from `finish()` of one
+  `into_bytes()`, with `to_bytes()`, and as a view from `finish()` of one
   builder that the loop keeps and `reset()`s for every table, then with each
-  table in place given its alignment, and the raw variant. Main's builder
-  and this branch's with `into_buffer()` run twice, as A/A pairs whose code
-  is compiled again, and so placed elsewhere. Each variant's row is a
-  function of its own, called in a loop of its own, after a check that it
-  writes main's builder's bytes twice through the same state. Rounds start
-  from the next variant every other round and reverse the order every other
-  round, after warm-up rounds. It prints, for each variant, its fastest
-  round's and its median round's time per call, in nanoseconds. Options:
-  `--rounds` (20), `--warm-up` (5) and `--sample-ms` (5); other arguments
-  select rows by a part of their name.
+  table in place given its alignment, and the vector and realloc variants,
+  taken with `into_buffer()` and `into_bytes()`. Main's builder and this
+  branch's with `into_bytes()` run twice, as A/A pairs whose code is
+  compiled again, and so placed elsewhere. Each variant's row is a function
+  of its own, called in a loop of its own, after a check that it writes
+  main's builder's bytes twice through the same state. Rounds start from the
+  next variant every other round and reverse the order every other round,
+  after warm-up rounds. It prints, for each variant, its fastest round's and
+  its median round's time per call, in nanoseconds. Options: `--rounds`
+  (20), `--warm-up` (5) and `--sample-ms` (5); other arguments select rows
+  by a part of their name.
 - `allocation` prints the builders' sizes, and the bytes and allocations of
-  each variant's call, and the most bytes held at once during it.
+  each variant's call, and the most bytes held at once during it. It
+  replaces `operator new` and the C allocator, which the realloc variant
+  grows with.
 
 The rows are the comparison's rows that build tables; Rust's harness's rows
 in #378: the documents with their columns padded by a name of 17 bytes, the

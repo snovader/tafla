@@ -11,6 +11,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -43,14 +44,21 @@ template <class Range>
 concept Temporary = std::ranges::contiguous_range<Range> && !std::ranges::borrowed_range<Range>;
 
 /// The bytes that a `TableBuilder` writes its tables into, as their fields
-/// are set: a `std::vector` of its own or the caller's, which grows, or bytes
-/// of the caller's, which don't.
+/// are set: an allocation of the builder's own, which grows, or bytes of the
+/// caller's, which don't.
 ///
-/// A vector is kept as long as its capacity, so that every byte up to it can
-/// be written where the builder writes it, whether or not the bytes before it
-/// are: a field's offset is written once its bytes are, and a vector's item
-/// ends once its items are. It's cut to the table's length when it's handed
-/// back.
+/// Its bytes aren't initialized: a builder writes each byte that it adds,
+/// though not in order, since a field's offset is written once its bytes
+/// are, and a vector's item ends once its items are. A `std::vector`, which
+/// initializes every byte up to its size, zeroed the room it grew into, and
+/// made the tables that outgrow their first bytes take 1.2 to 1.9 times as
+/// long to write: 1.46 times for the comparison's document of 100 rows, and
+/// 1.6 for one of 5 float64 columns, against 1.07 and 1.16 times main's
+/// builder's from this. Growing with `std::realloc()`, as Rust's `Vec` does,
+/// took 1.31 and 1.43 times: it moved the document of 100,000 rows in place
+/// in some processes, taking 0.93 to 2.2 times main's time against 2.3 from
+/// this, but copied 25 MB of arrays more slowly, in 1.82 times main's time
+/// against 1.39.
 class TableBuffer {
 public:
     /// The least room that a builder's first bytes are allocated with,
@@ -69,22 +77,13 @@ public:
     /// No bytes, which the first table allocates
     TableBuffer() noexcept = default;
 
-    /// The caller's vector, whose bytes the builder writes over, as far as
-    /// its capacity
-    explicit TableBuffer(std::vector<std::uint8_t>&& vector) : vector_(std::move(vector)) {
-        // Within its capacity, so it allocates nothing
-        vector_.resize(vector_.capacity());
-        data_ = vector_.data();
-        capacity_ = vector_.size();
-    }
-
     /// The caller's bytes, which are never grown
     explicit TableBuffer(std::span<std::uint8_t> bytes) noexcept
         : data_(bytes.data()), capacity_(bytes.size()), fixed_(true) {}
 
     /// Moves `other`'s bytes, and leaves it without any
     TableBuffer(TableBuffer&& other) noexcept
-        : vector_(std::move(other.vector_)),
+        : owned_(std::move(other.owned_)),
           data_(std::exchange(other.data_, nullptr)),
           size_(std::exchange(other.size_, 0)),
           capacity_(std::exchange(other.capacity_, 0)),
@@ -92,7 +91,7 @@ public:
 
     TableBuffer& operator=(TableBuffer&& other) noexcept {
         if (this != &other) {
-            vector_ = std::move(other.vector_);
+            owned_ = std::move(other.owned_);
             data_ = std::exchange(other.data_, nullptr);
             size_ = std::exchange(other.size_, 0);
             capacity_ = std::exchange(other.capacity_, 0);
@@ -176,18 +175,17 @@ public:
         size_ = size;
     }
 
-    /// Returns the first `size()` bytes as a vector, the builder's own or the
-    /// caller's, without copying them, or a copy of the caller's bytes, and
+    /// Returns the first `size()` bytes as `Bytes`, which take the
+    /// allocation, with its spare room, or a copy of the caller's bytes, and
     /// leaves the buffer without any
-    [[nodiscard]] std::vector<std::uint8_t> release() {
-        std::vector<std::uint8_t> released;
+    [[nodiscard]] Bytes release() {
         if (fixed_) {
-            released.assign(data_, data_ + size_);
-        } else {
-            // Shorter, so it allocates nothing
-            vector_.resize(size_);
-            released = std::move(vector_);
+            auto copy = Bytes::copy_of({data_, size_});
+            *this = TableBuffer();
+            return copy;
         }
+
+        Bytes released(std::move(owned_), size_);
         *this = TableBuffer();
         return released;
     }
@@ -203,7 +201,7 @@ private:
 
         const std::size_t factor = capacity_ < kFourfoldBelow ? 4 : 2;
         const auto grown = capacity_ > SIZE_MAX / factor ? SIZE_MAX : factor * capacity_;
-        const auto most = vector_.max_size();
+        constexpr std::size_t most = PTRDIFF_MAX;
         if (needed > most) {
             throw std::bad_alloc();
         }
@@ -213,26 +211,19 @@ private:
     /// Replaces the bytes with `capacity` new ones, holding the first `keep`
     /// of the old, and leaves them as they were if that fails
     void replace(std::size_t capacity, std::size_t keep) {
-        std::vector<std::uint8_t> grown;
-        if (capacity > grown.max_size()) {
-            throw std::bad_alloc();
-        }
-        grown.reserve(capacity);
-        grown.assign(data_, data_ + keep);
-        grown.resize(capacity);
-
-        vector_ = std::move(grown);
-        data_ = vector_.data();
+        auto grown = std::make_unique_for_overwrite<std::uint8_t[]>(capacity);
+        copy(grown.get(), data_, keep);
+        owned_ = std::move(grown);
+        data_ = owned_.get();
         capacity_ = capacity;
     }
 
-    /// The bytes of the builder's own or the caller's vector, unless they're
-    /// the caller's bytes
-    std::vector<std::uint8_t> vector_;
+    /// The builder's own allocation, unless the bytes are the caller's
+    std::unique_ptr<std::uint8_t[]> owned_;
     std::uint8_t* data_ = nullptr;
     /// The bytes written
     std::size_t size_ = 0;
-    /// The bytes that can be written: the vector's size, or the caller's
+    /// The bytes that can be written
     std::size_t capacity_ = 0;
     /// Whether the bytes are the caller's, which aren't grown
     bool fixed_ = false;
@@ -257,16 +248,16 @@ private:
 /// comes out three ways:
 ///
 /// - `finish()` lends it, as a view of the buffer;
-/// - `std::move(builder).into_buffer()` hands over the buffer, a
-///   `std::vector` as long as the table, with its spare room;
+/// - `std::move(builder).into_bytes()` hands over the buffer, as `Bytes` as
+///   long as the table, which hold its spare room;
 /// - `to_bytes()` copies it into `Bytes` of its exact length.
 ///
-/// The buffer is a vector of the builder's own, which starts with room for
-/// 64 bytes a field, at least 256 and up to 64 KiB, and grows fourfold, or
-/// twofold past 64 KiB. `with_buffer()` takes the caller's vector instead,
-/// whose capacity it keeps, and `with_bytes()` the caller's bytes, which it
-/// never grows. `reset()` starts the next table in the same buffer, so that a
-/// loop allocates only while its tables outgrow it.
+/// The buffer is an allocation of the builder's own, which isn't zeroed, and
+/// starts with room for 64 bytes a field, at least 256 and up to 64 KiB, or
+/// for as many as `with_capacity()` is given, and grows fourfold, or twofold
+/// past 64 KiB. `with_bytes()` writes into the caller's bytes instead, which
+/// it never grows. `reset()` starts the next table in the same buffer, so
+/// that a loop allocates only while its tables outgrow it.
 ///
 /// A setter throws a `BuildError`, and leaves the builder as it was, when the
 /// table already holds all its fields or the field would make it too long
@@ -286,20 +277,19 @@ public:
     /// `std::bad_alloc` if the buffer can't be allocated.
     template <bool Versioned>
     TableBuilder(std::size_t fields, TableLayout<Versioned> layout)
-        : TableBuilder(detail::TableBuffer(), fields, layout) {}
+        : TableBuilder(detail::TableBuffer(), 0, fields, layout) {}
 
-    /// Starts a table as the constructor does, in `buffer`, the caller's
-    /// vector, whose bytes it writes over and whose capacity it keeps, adding
-    /// to it if it has less room than the builder starts with. A vector that
-    /// the caller reserved room in, or that held another table, holds a table
-    /// that fits without allocating again. `std::move(builder).into_buffer()`
-    /// gives it back.
+    /// Starts a table as the constructor does, in a buffer with room for at
+    /// least `capacity` bytes, so that a table that fits in them allocates
+    /// once, as the comparison's document of 100,000 rows, which took 2.3
+    /// times main's builder's time from a new builder's buffer, took 0.99
+    /// times from one of its length.
     ///
-    /// Throws as the constructor does, and drops `buffer` then.
+    /// Throws as the constructor does.
     template <bool Versioned>
-    [[nodiscard]] static TableBuilder with_buffer(std::vector<std::uint8_t> buffer, std::size_t fields,
-                                                  TableLayout<Versioned> layout) {
-        return TableBuilder(detail::TableBuffer(std::move(buffer)), fields, layout);
+    [[nodiscard]] static TableBuilder with_capacity(std::size_t capacity, std::size_t fields,
+                                                    TableLayout<Versioned> layout) {
+        return TableBuilder(detail::TableBuffer(), capacity, fields, layout);
     }
 
     /// Starts a table as the constructor does, in `bytes`, the caller's,
@@ -315,7 +305,7 @@ public:
     template <bool Versioned>
     [[nodiscard]] static TableBuilder with_bytes(std::span<std::uint8_t> bytes, std::size_t fields,
                                                  TableLayout<Versioned> layout) {
-        return TableBuilder(detail::TableBuffer(bytes), fields, layout);
+        return TableBuilder(detail::TableBuffer(bytes), 0, fields, layout);
     }
 
     /// Moves `other`'s buffer, and leaves it as a builder that was just
@@ -337,9 +327,7 @@ public:
     /// Throws as the constructor does, leaving the builder as it was.
     template <bool Versioned>
     void reset(std::size_t fields, TableLayout<Versioned> layout) {
-        const auto header = detail::checked_header(fields, layout);
-        bytes_.start(header, detail::TableBuffer::first_capacity(header, fields));
-        start(fields, header, detail::header_version(layout), layout.is_sized(), layout.offset_type());
+        reset(fields, layout, 0);
     }
 
     /// Writes a sized table's length into its header, and lends the table:
@@ -360,18 +348,18 @@ public:
         return {bytes_.data(), bytes_.size()};
     }
 
-    /// Writes the table as `finish()` does, and hands over the buffer: a
-    /// `std::vector` as long as the table, with the buffer's capacity, which
-    /// is the vector that `with_buffer()` took, if it did. The bytes of
-    /// `with_bytes()` are copied into a new vector. The builder is left as a
-    /// moved-from builder is.
+    /// Writes the table as `finish()` does, and hands over the buffer, as
+    /// `Bytes` as long as the table, which hold the buffer's room past it
+    /// until they're destroyed. The caller's bytes of `with_bytes()` are
+    /// copied into new `Bytes` instead. The builder is left as a moved-from
+    /// builder is.
     ///
     /// Throws as `finish()` does, leaving the builder as it was.
-    [[nodiscard]] std::vector<std::uint8_t> into_buffer() && {
+    [[nodiscard]] Bytes into_bytes() && {
         static_cast<void>(finish());
-        auto buffer = bytes_.release();
+        auto bytes = bytes_.release();
         restart();
-        return buffer;
+        return bytes;
     }
 
     /// Copies the table into `Bytes` of its exact length, as `finish()` would
@@ -664,9 +652,18 @@ private:
     };
 
     template <bool Versioned>
-    TableBuilder(detail::TableBuffer&& buffer, std::size_t fields, TableLayout<Versioned> layout)
+    TableBuilder(detail::TableBuffer&& buffer, std::size_t capacity, std::size_t fields, TableLayout<Versioned> layout)
         : bytes_(std::move(buffer)) {
-        reset(fields, layout);
+        reset(fields, layout, capacity);
+    }
+
+    /// Starts a table in a buffer with room for at least `capacity` bytes,
+    /// and for the first capacity of its fields
+    template <bool Versioned>
+    void reset(std::size_t fields, TableLayout<Versioned> layout, std::size_t capacity) {
+        const auto header = detail::checked_header(fields, layout);
+        bytes_.start(header, (std::max)(capacity, detail::TableBuffer::first_capacity(header, fields)));
+        start(fields, header, detail::header_version(layout), layout.is_sized(), layout.offset_type());
     }
 
     /// Starts a table in the buffer, which has room for its header of

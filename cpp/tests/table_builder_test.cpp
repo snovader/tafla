@@ -1071,8 +1071,8 @@ Bytes finished(const Table& table, Start start) {
     return Bytes::copy_of(builder.finish());
 }
 
-/// A table is written alike by `to_bytes()`, `finish()` and `into_buffer()`,
-/// from a new builder, from one that took a vector of other bytes, after a
+/// A table is written alike by `to_bytes()`, `finish()` and `into_bytes()`,
+/// from a new builder, from one with room for any capacity, after a
 /// reset following another table, finished or not, and into the caller's
 /// bytes, of the table's length, also with its tables nested in place, which
 /// fail one byte shorter. They fail alike too.
@@ -1084,19 +1084,20 @@ RC_GTEST_PROP(TableBuilder, EveryWayOfTakingATableWritesTheSameTable, ()) {
         [&] { return finished(table, [](std::size_t fields, auto layout) { return TableBuilder(fields, layout); }); });
     RC_ASSERT(same_built(finish, expected));
 
-    const auto into_buffer = built_by([&] {
+    const auto into_bytes = built_by([&] {
         auto builder = builder_of(table);
         set_fields(table, builder);
-        return Bytes::copy_of(std::move(builder).into_buffer());
+        return std::move(builder).into_bytes();
     });
-    RC_ASSERT(same_built(into_buffer, expected));
+    RC_ASSERT(same_built(into_bytes, expected));
 
-    const auto filled = *rc::gen::container<std::vector<std::uint8_t>>(rc::gen::arbitrary<std::uint8_t>());
-    const auto given = built_by([&] {
-        return finished(
-            table, [&](std::size_t fields, auto layout) { return TableBuilder::with_buffer(filled, fields, layout); });
+    const auto capacity = *rc::gen::inRange<std::size_t>(0, 4096);
+    const auto roomy = built_by([&] {
+        return finished(table, [capacity](std::size_t fields, auto layout) {
+            return TableBuilder::with_capacity(capacity, fields, layout);
+        });
     });
-    RC_ASSERT(same_built(given, expected));
+    RC_ASSERT(same_built(roomy, expected));
 
     const auto other = *strategy::table();
     const auto set = *rc::gen::inRange<std::size_t>(0, other.fields.size() + 1);
@@ -1169,7 +1170,7 @@ TEST(TableBuilder, WritesTheReadmesExample) {
 }
 
 /// `finish()` writes a sized table's length and lends the table where the
-/// builder wrote it, and rejects an incomplete table, as `into_buffer()` does,
+/// builder wrote it, and rejects an incomplete table, as `into_bytes()` does,
 /// which leaves the builder as it was
 TEST(TableBuilder, FinishesOnlyACompleteTable) {
     const auto layout = TableLayout().sized().with_version(3);
@@ -1180,35 +1181,30 @@ TEST(TableBuilder, FinishesOnlyACompleteTable) {
         EXPECT_TRUE(same_error(error, BuildError::Kind::incomplete, OffsetType::uint32, 1, 2));
     };
     expect_incomplete(build_error_of([&] { static_cast<void>(builder.finish()); }));
-    expect_incomplete(build_error_of([&] { static_cast<void>(std::move(builder).into_buffer()); }));
+    expect_incomplete(build_error_of([&] { static_cast<void>(std::move(builder).into_bytes()); }));
 
     builder.set_string("two");  // NOLINT(bugprone-use-after-move): rejected, so not moved
     const auto expected = builder.to_bytes();
     const auto table = builder.finish();
     EXPECT_TRUE(std::ranges::equal(table, expected));
     EXPECT_EQ(TableReader(table, layout).get_uint8(TableReader(table, layout).root_offset(0)), 1);
-    EXPECT_EQ(std::move(builder).into_buffer(), expected.to_vector());
+    EXPECT_EQ(std::move(builder).into_bytes(), expected);
 }
 
-/// A builder writes into the caller's vector, and hands it back as long as
-/// the table, with its capacity, leaving the builder as a moved-from one
-TEST(TableBuilder, HandsBackTheCallersVector) {
+/// A builder hands over its buffer as `Bytes`, without copying the table,
+/// and is left as a moved-from one
+TEST(TableBuilder, HandsOverItsBufferAsBytes) {
     TableBuilder expected(2, TableLayout().sized());
     expected.set_uint32(7);
     expected.set_string("seven");
 
-    std::vector<std::uint8_t> buffer;
-    buffer.reserve(4096);
-    const auto* const data = buffer.data();
-    const auto capacity = buffer.capacity();
-
-    auto builder = TableBuilder::with_buffer(std::move(buffer), 2, TableLayout().sized());
+    auto builder = TableBuilder::with_capacity(4096, 2, TableLayout().sized());
     builder.set_uint32(7);
     builder.set_string("seven");
-    const auto table = std::move(builder).into_buffer();
-    EXPECT_EQ(table, expected.to_bytes().to_vector());
+    const auto* const data = builder.finish().data();
+    const auto table = std::move(builder).into_bytes();
+    EXPECT_EQ(table, expected.to_bytes());
     EXPECT_EQ(table.data(), data);
-    EXPECT_EQ(table.capacity(), capacity);
 
     // NOLINTBEGIN(bugprone-use-after-move): the state after it is the point
     EXPECT_EQ(builder.byte_length(), 12U);
@@ -1245,7 +1241,7 @@ TEST(TableBuilder, WritesIntoTheCallersBytes) {
     const auto table = builder.finish();
     EXPECT_EQ(table.data(), bytes.data());
     EXPECT_TRUE(std::ranges::equal(table, expected.to_bytes()));
-    EXPECT_EQ(std::move(builder).into_buffer(), expected.to_bytes().to_vector());
+    EXPECT_EQ(std::move(builder).into_bytes(), expected.to_bytes());
 
     EXPECT_THROW(static_cast<void>(TableBuilder::with_bytes(std::span(bytes).first(4), 4, layout)),
                  std::invalid_argument);

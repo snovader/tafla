@@ -13,12 +13,17 @@
 
 namespace tafla {
 
+namespace detail {
+class TableBuffer;
+}  // namespace detail
+
 /// The bytes of a written table, which own them.
 ///
 /// Writers allocate a table's bytes at its exact length, and write every
-/// byte once, without zeroing them first, as a `std::vector` would. They
-/// convert to a `std::span` of their bytes, which `TableReader` reads, and
-/// `to_vector()` copies them.
+/// byte once, without zeroing them first, as a `std::vector` would. The bytes
+/// that `TableBuilder::into_bytes()` hands over hold the builder's buffer,
+/// which may have room past the table. They convert to a `std::span` of
+/// their bytes, which `TableReader` reads, and `to_vector()` copies them.
 class Bytes {
 public:
     using value_type = std::uint8_t;
@@ -109,6 +114,12 @@ public:
     }
 
 private:
+    friend class detail::TableBuffer;
+
+    /// The first `size` of the bytes that `data` owns, which a builder hands
+    /// over with the room past them
+    Bytes(std::unique_ptr<std::uint8_t[]> data, std::size_t size) noexcept : data_(std::move(data)), size_(size) {}
+
     std::unique_ptr<std::uint8_t[]> data_;
     std::size_t size_ = 0;
 };

@@ -90,25 +90,26 @@ type, offset size, vector, builder and decode error.
   the header, and its bytes after the last field's. The table comes out
   three ways. `finish()` writes a sized table's length and lends the table,
   a `std::span` of the buffer, valid until the builder is next changed,
-  reset, moved or destroyed. `std::move(builder).into_buffer()` hands over
-  the buffer, a `std::vector` as long as the table, with its capacity, so a
-  table is never copied. `to_bytes()` copies it into `Bytes` of its exact
-  length, leaving the builder as it was. The buffer is a vector of the
-  builder's own, with room for 64 bytes a field, at least 256 and at most
-  64 KiB, growing fourfold below 64 KiB and twofold above. A vector keeps
-  every byte up to its capacity initialized, so the room that it grows into
-  is zeroed once. `with_buffer()` takes the caller's vector, whose capacity
-  it keeps, `with_bytes()` writes into the caller's bytes, which it never
-  grows, and allocates nothing, throwing `std::invalid_argument` for a field
-  that they can't hold, as `TableWriter::finish_into()` does, and `reset()`
-  starts the next table in the same buffer, so that a loop allocates only
-  while its tables outgrow it. A failed setter or `fill` leaves the builder
-  as it was, by truncating the buffer to a saved length. It replaced a
-  builder that recorded each field and wrote them all in `to_bytes()`, and
-  then one that wrote each field when it was set but kept values of 64
-  bytes or more as segments, copied by `to_bytes()`.
+  reset, moved or destroyed. `std::move(builder).into_bytes()` hands over
+  the buffer, as `Bytes` as long as the table, which hold the room past it,
+  so a table is never copied. `to_bytes()` copies it into `Bytes` of its
+  exact length, leaving the builder as it was. The buffer is an allocation
+  of the builder's own, which isn't zeroed, with room for 64 bytes a field,
+  at least 256 and at most 64 KiB, growing fourfold below 64 KiB and twofold
+  above. `with_capacity()` starts it with more room, `with_bytes()` writes
+  into the caller's bytes, which it never grows, and allocates nothing,
+  throwing `std::invalid_argument` for a field that they can't hold, as
+  `TableWriter::finish_into()` does, and `reset()` starts the next table in
+  the same buffer, so that a loop allocates only while its tables outgrow
+  it. A failed setter or `fill` leaves the builder as it was, by truncating
+  the buffer to a saved length. It replaced a builder that recorded each
+  field and wrote them all in `to_bytes()`, and then one that wrote each
+  field when it was set but kept values of 64 bytes or more as segments,
+  copied by `to_bytes()`. A `std::vector` buffer, which the caller could
+  give and take back, zeroed the room it grew into, and made tables that
+  outgrow their first bytes take 1.2 to 1.9 times as long.
   [snovader/tafla#212](https://github.com/snovader/tafla/pull/212) and the
-  pull request that followed it compare the three.
+  pull request that followed it compare them.
 - **Nested tables can be written in place.** `set_table(fields, fill)` and
   `set_vector(count, fields, fill)` write a nested table, or each item of a
   vector, straight into the builder's buffer, through the

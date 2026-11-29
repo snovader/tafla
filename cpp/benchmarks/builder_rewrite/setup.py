@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Copies the builders that the harness compares into namespaces of their own.
 
-Usage: setup.py <out> [main revision] [#212 revision]
+Usage: setup.py <out> [main revision] [#212 revision] [vector revision]
 
 Writes <out>/<namespace>/*.hpp for each builder that isn't this branch's:
-tafla_main (main's), tafla_212 (#212's), tafla_buf2 (this branch's, an
-identical copy in another namespace) and tafla_raw (this branch's, with its
-buffer allocated by `std::make_unique_for_overwrite()` rather than held in a
-`std::vector`, and handed over as `Bytes`). The harness includes this
-branch's own headers as `tafla`.
+tafla_main (main's), tafla_212 (#212's), tafla_vec (this branch's builder
+when its buffer was a `std::vector` kept as long as its capacity, which
+zeroes the room it grows into), and tafla_rea (this branch's, growing its
+buffer with `std::realloc()`, as Rust's `Vec` does, and handing it over as
+`Bytes` that free it with `std::free()`). The harness includes this branch's
+own headers as `tafla`.
 """
 
 import pathlib
@@ -20,7 +21,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 HEADERS = "cpp/include/tafla"
 
-RAW_BUFFER = '''class TableBuffer {
+# The runtime's buffer, with its allocation grown by std::realloc()
+REALLOC_BUFFER = '''class TableBuffer {
 public:
     static constexpr std::size_t kFirstCapacity = 256;
     static constexpr std::size_t kRoomForAField = 64;
@@ -29,29 +31,18 @@ public:
 
     TableBuffer() noexcept = default;
 
-    /// Room for `capacity` bytes, which the harness gives the raw variant
-    /// where the others take a vector of that capacity
-    explicit TableBuffer(std::size_t capacity)
-        : owned_(std::make_unique_for_overwrite<std::uint8_t[]>(capacity)),
-          data_(owned_.get()),
-          capacity_(capacity) {}
-
-    /// A vector's capacity, which the harness doesn't give this variant
-    explicit TableBuffer(std::vector<std::uint8_t>&& vector) : TableBuffer(vector.capacity()) {}
-
     explicit TableBuffer(std::span<std::uint8_t> bytes) noexcept
         : data_(bytes.data()), capacity_(bytes.size()), fixed_(true) {}
 
     TableBuffer(TableBuffer&& other) noexcept
-        : owned_(std::move(other.owned_)),
-          data_(std::exchange(other.data_, nullptr)),
+        : data_(std::exchange(other.data_, nullptr)),
           size_(std::exchange(other.size_, 0)),
           capacity_(std::exchange(other.capacity_, 0)),
           fixed_(std::exchange(other.fixed_, false)) {}
 
     TableBuffer& operator=(TableBuffer&& other) noexcept {
         if (this != &other) {
-            owned_ = std::move(other.owned_);
+            release_memory();
             data_ = std::exchange(other.data_, nullptr);
             size_ = std::exchange(other.size_, 0);
             capacity_ = std::exchange(other.capacity_, 0);
@@ -62,7 +53,10 @@ public:
 
     TableBuffer(const TableBuffer&) = delete;
     TableBuffer& operator=(const TableBuffer&) = delete;
-    ~TableBuffer() = default;
+
+    ~TableBuffer() {
+        release_memory();
+    }
 
     [[nodiscard]] std::uint8_t* data() noexcept {
         return data_;
@@ -77,9 +71,8 @@ public:
     }
 
     [[nodiscard]] static std::size_t first_capacity(std::size_t header, std::size_t fields) noexcept {
-        const auto room =
-            static_cast<std::size_t>((std::min<std::uint64_t>)(saturating_product(fields, kRoomForAField),
-                                                               kMostRoomForFields));
+        const auto room = static_cast<std::size_t>(
+            (std::min<std::uint64_t>)(saturating_product(fields, kRoomForAField), kMostRoomForFields));
         const auto capacity = header > SIZE_MAX - room ? SIZE_MAX : header + room;
         return (std::max)(kFirstCapacity, capacity);
     }
@@ -121,7 +114,12 @@ public:
     }
 
     [[nodiscard]] Bytes release() {
-        auto released = fixed_ ? Bytes::copy_of({data_, size_}) : Bytes::adopt(std::move(owned_), size_);
+        if (fixed_) {
+            auto copy = Bytes::copy_of({data_, size_});
+            *this = TableBuffer();
+            return copy;
+        }
+        Bytes released(std::exchange(data_, nullptr), size_);
         *this = TableBuffer();
         return released;
     }
@@ -135,22 +133,39 @@ private:
 
         const std::size_t factor = capacity_ < kFourfoldBelow ? 4 : 2;
         const auto grown = capacity_ > SIZE_MAX / factor ? SIZE_MAX : factor * capacity_;
-        const std::size_t most = PTRDIFF_MAX;
+        constexpr std::size_t most = PTRDIFF_MAX;
         if (needed > most) {
             throw std::bad_alloc();
         }
         replace((std::max)({needed, (std::min)(grown, most), kFirstCapacity}), size_);
     }
 
+    /// Grows the allocation with std::realloc(), which keeps the bytes and,
+    /// for a large one, can extend it in place or remap its pages, or
+    /// allocates anew when nothing is kept
     void replace(std::size_t capacity, std::size_t keep) {
-        auto grown = std::make_unique_for_overwrite<std::uint8_t[]>(capacity);
-        copy(grown.get(), data_, keep);
-        owned_ = std::move(grown);
-        data_ = owned_.get();
+        void* grown = nullptr;
+        if (keep != 0 && data_ != nullptr) {
+            grown = std::realloc(data_, capacity);
+        } else {
+            grown = std::malloc(capacity == 0 ? 1 : capacity);
+            if (grown != nullptr) {
+                std::free(data_);
+            }
+        }
+        if (grown == nullptr) {
+            throw std::bad_alloc();
+        }
+        data_ = static_cast<std::uint8_t*>(grown);
         capacity_ = capacity;
     }
 
-    std::unique_ptr<std::uint8_t[]> owned_;
+    void release_memory() noexcept {
+        if (!fixed_) {
+            std::free(data_);
+        }
+    }
+
     std::uint8_t* data_ = nullptr;
     std::size_t size_ = 0;
     std::size_t capacity_ = 0;
@@ -158,24 +173,13 @@ private:
 };
 '''
 
-ADOPT = '''    /// The first `size` of the bytes that `data` owns, which may be more
-    static Bytes adopt(std::unique_ptr<std::uint8_t[]> data, std::size_t size) noexcept {
-        Bytes bytes;
-        bytes.data_ = std::move(data);
-        bytes.size_ = size;
-        return bytes;
-    }
+FREE_MEMBER = """    struct Free {
+        void operator()(std::uint8_t* data) const noexcept {
+            std::free(data);
+        }
+    };
 
-    Bytes(Bytes&& other) noexcept'''
-
-WITH_CAPACITY = '''    /// Starts a table as the constructor does, in a buffer of `capacity`
-    template <bool Versioned>
-    [[nodiscard]] static TableBuilder with_capacity(std::size_t capacity, std::size_t fields,
-                                                    TableLayout<Versioned> layout) {
-        return TableBuilder(detail::TableBuffer(capacity), fields, layout);
-    }
-
-    /// Starts a table as the constructor does, in `bytes`, the caller's,'''
+    std::unique_ptr<std::uint8_t[], Free> data_;"""
 
 
 def headers_at(revision):
@@ -204,23 +208,35 @@ def renamed(text, namespace):
     return text
 
 
-def raw(headers):
+def replaced(text, old, new):
+    assert old in text, old[:60]
+    return text.replace(old, new, 1)
+
+
+def realloc(headers):
     builder = headers["table_builder.hpp"]
     start = builder.index("class TableBuffer {")
     end = builder.index("};\n", start) + 3
-    builder = builder[:start] + RAW_BUFFER + builder[end:]
-    builder = builder.replace(
-        "[[nodiscard]] std::vector<std::uint8_t> into_buffer() && {",
-        "[[nodiscard]] Bytes into_buffer() && {",
-    )
-    marker = "    /// Starts a table as the constructor does, in `bytes`, the caller's,"
-    assert marker in builder
-    builder = builder.replace(marker, WITH_CAPACITY, 1)
-    builder = builder.replace("#include <initializer_list>\n", "#include <initializer_list>\n#include <memory>\n", 1)
+    builder = builder[:start] + REALLOC_BUFFER + builder[end:]
+    builder = replaced(builder, "#include <initializer_list>\n", "#include <cstdlib>\n#include <initializer_list>\n")
 
     bytes = headers["bytes.hpp"]
-    assert "    Bytes(Bytes&& other) noexcept" in bytes
-    bytes = bytes.replace("    Bytes(Bytes&& other) noexcept", ADOPT, 1)
+    bytes = replaced(bytes, "    std::unique_ptr<std::uint8_t[]> data_;", FREE_MEMBER)
+    bytes = replaced(
+        bytes,
+        "    Bytes(std::unique_ptr<std::uint8_t[]> data, std::size_t size) noexcept : data_(std::move(data)), size_(size) {}",
+        "    Bytes(std::uint8_t* data, std::size_t size) noexcept : data_(data), size_(size) {}",
+    )
+    bytes = replaced(
+        bytes,
+        "            bytes.data_ = std::make_unique_for_overwrite<std::uint8_t[]>(size);",
+        """            auto* data = static_cast<std::uint8_t*>(std::malloc(size));
+            if (data == nullptr) {
+                throw std::bad_alloc();
+            }
+            bytes.data_.reset(data);""",
+    )
+    bytes = replaced(bytes, "#include <memory>\n", "#include <cstdlib>\n#include <memory>\n#include <new>\n")
     return {**headers, "table_builder.hpp": builder, "bytes.hpp": bytes}
 
 
@@ -235,11 +251,12 @@ def main():
     out = pathlib.Path(sys.argv[1]).resolve()
     main_revision = sys.argv[2] if len(sys.argv) > 2 else "630f0016"
     rewrite_revision = sys.argv[3] if len(sys.argv) > 3 else "59d1c2d7"
+    vector_revision = sys.argv[4] if len(sys.argv) > 4 else "59b79f77"
 
     write(out, "tafla_main", headers_at(main_revision))
     write(out, "tafla_212", headers_at(rewrite_revision))
-    write(out, "tafla_buf2", working_headers())
-    write(out, "tafla_raw", raw(working_headers()))
+    write(out, "tafla_vec", headers_at(vector_revision))
+    write(out, "tafla_rea", realloc(working_headers()))
 
 
 if __name__ == "__main__":

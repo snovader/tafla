@@ -167,12 +167,13 @@ void add(Row& row, const char* name, const Input& input, Call call, std::vector<
 inline const std::vector<std::string> kVariants{"main",
                                                 "main A/A",
                                                 "#212",
-                                                "buffer, into_buffer()",
-                                                "buffer A/A",
-                                                "buffer, to_bytes()",
-                                                "buffer, reused, view",
-                                                "declared alignment",
-                                                "raw storage"};
+                                                "this, into_bytes()",
+                                                "this A/A",
+                                                "this, to_bytes()",
+                                                "this, reused, view",
+                                                "this, declared alignment",
+                                                "vector storage",
+                                                "realloc storage"};
 
 template <class Input, class Call>
 Row row(std::string name, const Input& input, Call call) {
@@ -186,7 +187,8 @@ Row row(std::string name, const Input& input, Call call) {
     add<BufferCopy, 0>(result, kVariants[5].c_str(), input, call, expected);
     add<BufferReused, 0>(result, kVariants[6].c_str(), input, call, expected);
     add<Declared, 0>(result, kVariants[7].c_str(), input, call, expected);
-    add<Raw, 0>(result, kVariants[8].c_str(), input, call, expected);
+    add<VectorStorage, 0>(result, kVariants[8].c_str(), input, call, expected);
+    add<Realloc, 0>(result, kVariants[9].c_str(), input, call, expected);
     return result;
 }
 

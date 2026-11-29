@@ -19,10 +19,9 @@ namespace tafla::benchmarks {
 ///
 /// Nested tables are written in place into their parent builder's buffer,
 /// with `set_table(fields, fill)` and `set_vector(count, fields, fill)`. The
-/// builder copies the columns when they're set, and hands over its buffer,
-/// as long as the table, with `into_buffer()`. Arrays are read in place as
-/// `ArrayView`s, whose `as_span()` views them when they're aligned on a
-/// little-endian host.
+/// builder copies the columns when they're set, and hands over its buffer
+/// with `into_bytes()`. Arrays are read in place as `ArrayView`s, whose
+/// `as_span()` views them when they're aligned on a little-endian host.
 ///
 /// The runtime writes tables, and leaves fixed-size records to
 /// `tafla::store_le()` and `load_le()`. The fixed-size record is written with
@@ -43,13 +42,13 @@ struct Tafla {
     static constexpr std::size_t kItemSize = 12;
     static constexpr auto kItemAlignment = Alignment::four;
 
-    [[nodiscard]] std::vector<std::uint8_t> serialize(RecordShape, const Record& input) const {
+    [[nodiscard]] Bytes serialize(RecordShape, const Record& input) const {
         TableBuilder builder(4, TableLayout());
         builder.set_float64(input.x);
         builder.set_float64(input.y);
         builder.set_int64(input.id);
         builder.set_string(input.name.view());
-        return std::move(builder).into_buffer();
+        return std::move(builder).into_bytes();
     }
 
     [[nodiscard]] Record deserialize(RecordShape, std::span<const std::uint8_t> bytes) const {
@@ -62,7 +61,7 @@ struct Tafla {
         };
     }
 
-    [[nodiscard]] std::vector<std::uint8_t> serialize(DocumentShape, const Document& input) const {
+    [[nodiscard]] Bytes serialize(DocumentShape, const Document& input) const {
         TableBuilder document(4, kDocumentLayout);
         document.set_float64(input.x);
         document.set_float64(input.y);
@@ -73,7 +72,7 @@ struct Tafla {
             columns.set_float32_array(input.a.span());
             columns.set_float32_array(input.b.span());
         });
-        return std::move(document).into_buffer();
+        return std::move(document).into_bytes();
     }
 
     [[nodiscard]] Document deserialize(DocumentShape, std::span<const std::uint8_t> bytes) const {
@@ -96,13 +95,13 @@ struct Tafla {
         return sum_column(reader.get_float32_array(reader.field_offset(reader.root_offset(3), 2)));
     }
 
-    [[nodiscard]] std::vector<std::uint8_t> serialize(ListShape, const List& input) const {
+    [[nodiscard]] Bytes serialize(ListShape, const List& input) const {
         const auto& items = input.items;
 
         TableBuilder builder(1, TableLayout());
         builder.set_vector(items.size(), 2,
                            [&](std::size_t index, TableBuilder::Item& item) { set_item(item, items[index]); });
-        return std::move(builder).into_buffer();
+        return std::move(builder).into_bytes();
     }
 
     [[nodiscard]] List deserialize(ListShape, std::span<const std::uint8_t> bytes) const {
@@ -120,7 +119,7 @@ struct Tafla {
     /// Writes the structs one after another into a vector, which the builder
     /// views until it writes the table. tafla-gen's code writes them straight
     /// into the table, with `TableWriter::set_structs()`.
-    [[nodiscard]] std::vector<std::uint8_t> serialize(StructsShape, const List& input) const {
+    [[nodiscard]] Bytes serialize(StructsShape, const List& input) const {
         std::vector<std::uint8_t> structs(input.items.size() * kItemSize);
         for (std::size_t index = 0; index < input.items.size(); ++index) {
             write_item_struct(input.items[index], structs.data() + index * kItemSize);
@@ -128,7 +127,7 @@ struct Tafla {
 
         TableBuilder builder(1, TableLayout());
         builder.set_struct_array(std::span<const std::uint8_t>(structs), kItemSize, kItemAlignment);
-        return std::move(builder).into_buffer();
+        return std::move(builder).into_bytes();
     }
 
     [[nodiscard]] List deserialize(StructsShape, std::span<const std::uint8_t> bytes) const {
@@ -155,12 +154,12 @@ struct Tafla {
         return {reader.get_uint32(0), reader.get_float32(4), reader.get_float32(8)};
     }
 
-    [[nodiscard]] std::vector<std::uint8_t> serialize(StringsShape, const Strings& input) const {
+    [[nodiscard]] Bytes serialize(StringsShape, const Strings& input) const {
         TableBuilder builder(kStrings, TableLayout());
         for (const auto& string : input) {
             builder.set_string(string.view());
         }
-        return std::move(builder).into_buffer();
+        return std::move(builder).into_bytes();
     }
 
     [[nodiscard]] Strings deserialize(StringsShape, std::span<const std::uint8_t> bytes) const {

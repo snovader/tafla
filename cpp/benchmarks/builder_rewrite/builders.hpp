@@ -22,9 +22,9 @@
 
 #include <tafla/tafla.hpp>
 #include "tafla_212/tafla.hpp"
-#include "tafla_buf2/tafla.hpp"
 #include "tafla_main/tafla.hpp"
-#include "tafla_raw/tafla.hpp"
+#include "tafla_rea/tafla.hpp"
+#include "tafla_vec/tafla.hpp"
 
 #include "../src/harness.hpp"
 #include "../src/string_workloads.hpp"
@@ -41,8 +41,10 @@ using tafla::benchmarks::Record;
 enum class Take : std::uint8_t {
     /// `to_bytes()`, a copy
     copy,
-    /// `std::move(builder).into_buffer()`, its buffer
-    buffer,
+    /// `std::move(builder).into_bytes()`, its buffer
+    bytes,
+    /// `std::move(builder).into_buffer()`, the vector variant's buffer
+    vector,
     /// `finish()` of a builder that the loop keeps and resets, a view
     reused,
 };
@@ -60,37 +62,35 @@ struct Version {
     static constexpr Take take = How;
     /// Whether tables in place are given their alignment
     static constexpr bool declares = Declares;
-    static constexpr bool raw = Namespace::raw;
 };
 
-#define BUILDER_NAMESPACE(Name, ns, is_raw)                                                        \
+#define BUILDER_NAMESPACE(Name, ns)                                                                \
     struct Name {                                                                                  \
         using TableBuilder = ns::TableBuilder;                                                     \
         using NestedTable = ns::NestedTable;                                                       \
         using BuildError = ns::BuildError;                                                         \
         using Alignment = ns::Alignment;                                                           \
-        static constexpr bool raw = is_raw;                                                        \
         static constexpr auto layout = ns::TableLayout();                                          \
         static constexpr auto document = ns::TableLayout().sized().with_version(1);                \
         static constexpr auto uint16 = ns::TableLayout().with_offset_type(ns::OffsetType::uint16); \
     };
 
-BUILDER_NAMESPACE(MainNs, tafla_main, false)
-BUILDER_NAMESPACE(Rewrite212Ns, tafla_212, false)
-BUILDER_NAMESPACE(BufferNs, tafla, false)
-BUILDER_NAMESPACE(Buffer2Ns, tafla_buf2, false)
-BUILDER_NAMESPACE(RawNs, tafla_raw, true)
+BUILDER_NAMESPACE(MainNs, tafla_main)
+BUILDER_NAMESPACE(Rewrite212Ns, tafla_212)
+BUILDER_NAMESPACE(BufferNs, tafla)
+BUILDER_NAMESPACE(VectorNs, tafla_vec)
+BUILDER_NAMESPACE(ReallocNs, tafla_rea)
 
 #undef BUILDER_NAMESPACE
 
 using Main = Version<MainNs, Take::copy, false>;
 using Rewrite212 = Version<Rewrite212Ns, Take::copy, false>;
-using Buffer = Version<BufferNs, Take::buffer, false>;
-using Buffer2 = Version<Buffer2Ns, Take::buffer, false>;
+using Buffer = Version<BufferNs, Take::bytes, false>;
 using BufferCopy = Version<BufferNs, Take::copy, false>;
 using BufferReused = Version<BufferNs, Take::reused, false>;
-using Declared = Version<BufferNs, Take::buffer, true>;
-using Raw = Version<RawNs, Take::buffer, false>;
+using Declared = Version<BufferNs, Take::bytes, true>;
+using VectorStorage = Version<VectorNs, Take::vector, false>;
+using Realloc = Version<ReallocNs, Take::bytes, false>;
 
 /// A table's values of 32 fields: 16 strings and 16 float32 arrays
 struct Medium {
@@ -208,7 +208,9 @@ struct Rows {
     static auto take(Builder& builder) {
         if constexpr (V::take == Take::copy) {
             return builder.to_bytes();
-        } else if constexpr (V::take == Take::buffer) {
+        } else if constexpr (V::take == Take::bytes) {
+            return std::move(builder).into_bytes();
+        } else if constexpr (V::take == Take::vector) {
             return std::move(builder).into_buffer();
         } else {
             return builder.finish();
@@ -258,14 +260,14 @@ struct Rows {
     /// The document into a buffer with room for it, where the builder takes
     /// one, and the reused builder has the room of the tables before
     [[gnu::noinline]] static auto roomy_document(const RoomyDocument& input, State<V>& state) {
-        if constexpr (V::take == Take::buffer) {
-            if constexpr (V::raw) {
-                state.builder.emplace(Builder::with_capacity(input.length, 4, V::Ns::document));
-            } else {
-                std::vector<std::uint8_t> buffer;
-                buffer.reserve(input.length);
-                state.builder.emplace(Builder::with_buffer(std::move(buffer), 4, V::Ns::document));
-            }
+        if constexpr (V::take == Take::bytes) {
+            state.builder.emplace(Builder::with_capacity(input.length, 4, V::Ns::document));
+            document_fields(*state.builder, input.document);
+            return take(*state.builder);
+        } else if constexpr (V::take == Take::vector) {
+            std::vector<std::uint8_t> buffer;
+            buffer.reserve(input.length);
+            state.builder.emplace(Builder::with_buffer(std::move(buffer), 4, V::Ns::document));
             document_fields(*state.builder, input.document);
             return take(*state.builder);
         } else {

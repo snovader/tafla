@@ -373,7 +373,8 @@ void set_fields(TableBuilder& builder, std::string_view string, const TableBuild
 }
 
 /// A builder of the caller's bytes allocates nothing, nor does a builder
-/// reset for a table that fits in its buffer, to the table's end
+/// reset for a table that fits in its buffer, to the table's end, and a
+/// builder with room for a table allocates only that room
 TEST(Allocation, ABuilderOfTheCallersBytesOrResetForATableThatFitsAllocatesNothing) {
     const std::string string(500, 's');
     const auto nested = owning();
@@ -392,6 +393,13 @@ TEST(Allocation, ABuilderOfTheCallersBytesOrResetForATableThatFitsAllocatesNothi
         reused.reset(5, TableLayout().sized());
         set_fields(reused, std::string_view(string).substr(0, 400), nested);
         static_cast<void>(reused.finish());
+    }
+
+    auto roomy = TableBuilder::with_capacity(8 << 10, 5, TableLayout().sized());
+    {
+        const NoAllocations none;
+        set_fields(roomy, string, nested);
+        static_cast<void>(roomy.finish());
     }
 }
 
