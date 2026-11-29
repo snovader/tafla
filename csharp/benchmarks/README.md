@@ -8,7 +8,9 @@ languages' numbers compare. `Tafla.Benchmarks` and its tests,
 `Tafla.Benchmarks.Tests`, are projects of their own, which reference the
 runtime, so that the runtime depends on none of their packages. Run the
 commands below from `csharp/`. `-- lists` runs the suite of lists of
-strings instead, which [its section](#lists-of-strings) describes.
+strings instead, which [its section](#lists-of-strings) describes, and
+`-- builders` the suite of nested builders, which
+[its own](#nested-builders) describes.
 
 ## Workloads
 
@@ -604,3 +606,66 @@ bytes that each call allocates:
   code, run on 2026-11-27, both read 256 characters of ASCII and 8 of 3
   bytes in 0.68–0.80 of the time, and 16 of ASCII in 0.93–1.00, and the
   ratios above moved by at most 0.05.
+
+## Nested builders
+
+`dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders`
+times `TableBuilder` writing tables nested in tables, in the shapes that
+every language's suite of nested builders writes, with the same values, as
+the redesigns of the builder time them. `NestedShapes.cs` writes each shape
+in two ways, each a row of its own:
+
+- **from builders**: a `TableBuilder` for each table, nested in its parent
+  with `SetTable(TableBuilder)`, or with `SetVector()` of the builders as
+  `NestedTable`s, which copies each table, with every table in it, into
+  its parent.
+- **in place**: each nested table, or each item of a vector, recorded in
+  place among its parent's bytes, with the overloads of `SetTable()` and
+  `SetVector()` that take a `static` lambda, and the state that it needs,
+  such as the tables left to nest, so that it allocates no closures.
+
+The shapes:
+
+- **chain of 10, 200 and 2,000 builders**: a table of a string of 100
+  ASCII characters, then that many tables of the string and the table
+  before them, the last of which is the root.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
+  10)**: each node above the leaves holds its level, as a uint32, and a
+  vector of as many nodes of the level below as the fanout, and each leaf
+  a uint32 1, a float64 2 and a string of 20 characters: 4,096 and 10,000
+  leaves.
+- **vector of 100,000 builders of a uint32**: a table of a vector of
+  100,000 tables of one uint32, the item's index.
+- **vector of 5,000 builders of a string**: a table of a vector of 5,000
+  tables of a uint32 1 and a string of 300 characters.
+- **padded nesting of depth 1, 10, 100 and 1,000**: a table of one table,
+  then that many tables plus one, each of a uint8 1 and the next, around a
+  table of a float64 array of four 1.5 and 500 uint8 arrays of 200 bytes of
+  7. The float64 array aligns the innermost table, and so every table
+  around it, to 8 bytes, so each is padded where it's nested, and in place
+  each table moves the tables in it by its padding once it's recorded.
+
+Before timing, each row writes its shape once, and checks that its bytes
+are those of the shape's builders, and that they read back as the shape:
+the string of every table of a chain, the level and count of every node of
+a tree and the values of every leaf, the count of a vector and every item's
+values, and the uint8 of every level of the padded nesting, and its
+innermost table, at a multiple of 8 bytes, with every value of its arrays.
+`dotnet test` runs the same checks, and `BuildersTests` checks that the
+rows are the other languages'. The suite runs with the comparison's harness
+and method, interleaved, the fastest of 30 rounds after 3 warm-up rounds
+and 4 tiering passes, each row with its **A/A** copy, and each way of
+writing a shape is marked `NoInlining`.
+
+The long rows, the chain of 2,000 builders, the vectors of 100,000 and the
+padded nesting of depth 1,000, run only with `--long`.
+
+```sh
+uptime
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --long
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --quick
+```
+
+`--run`, `--rounds` and the comparison's other options apply to it too, and
+`--quick` runs each row briefly, to check that it works, as CI does.

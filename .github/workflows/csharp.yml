@@ -311,6 +311,9 @@ jobs:
       - name: Run the lists of strings briefly
         run: dotnet run -c Release --no-build --project benchmarks/Tafla.Benchmarks -- lists --quick
 
+      - name: Run the nested builders briefly
+        run: dotnet run -c Release --no-build --project benchmarks/Tafla.Benchmarks -- builders --quick
+
       - name: Print the encoded sizes
         run: dotnet run -c Release --no-build --project benchmarks/Tafla.Benchmarks -- encoding
 
