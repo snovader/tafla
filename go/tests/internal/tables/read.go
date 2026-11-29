@@ -121,6 +121,9 @@ func (r descriptionReader) readField(position int, field Field) (Field, error) {
 	case Uint64:
 		value, err := reader.GetUint64(position)
 		return Uint64(value), err
+	case Float16:
+		value, err := reader.GetFloat16(position)
+		return Float16(value), err
 	case Float32:
 		value, err := reader.GetFloat32(position)
 		return Float32(value), err
@@ -154,6 +157,9 @@ func (r descriptionReader) readField(position int, field Field) (Field, error) {
 	case Uint64Array:
 		values, err := reader.GetUint64Array(position)
 		return Uint64Array(values.Append(nil)), err
+	case Float16Array:
+		values, err := reader.GetFloat16Array(position)
+		return Float16Array(values.Append(nil)), err
 	case Float32Array:
 		values, err := reader.GetFloat32Array(position)
 		return Float32Array(values.Append(nil)), err
@@ -402,6 +408,9 @@ func readScalar(reader tafla.TableReader, scalar ScalarType, position int) (Fiel
 	case Uint64Type:
 		value, err := reader.GetUint64(position)
 		return Uint64(value), err
+	case Float16Type:
+		value, err := reader.GetFloat16(position)
+		return Float16(value), err
 	case Float32Type:
 		value, err := reader.GetFloat32(position)
 		return Float32(value), err

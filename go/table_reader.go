@@ -255,6 +255,14 @@ func (r TableReader) GetUint64(position int) (uint64, error) {
 	return binary.LittleEndian.Uint64(r.bytes[position:]), nil
 }
 
+// GetFloat16 reads the float16 at position, widened to a float32, which holds
+// it exactly, as [Float16.Float32] widens it. It fails with OutOfRange if the
+// value doesn't lie within the bytes.
+func (r TableReader) GetFloat16(position int) (float32, error) {
+	value, err := r.GetUint16(position)
+	return Float16(value).Float32(), err
+}
+
 // GetFloat32 reads the float32 at position. It fails with OutOfRange if the
 // value doesn't lie within the bytes.
 func (r TableReader) GetFloat32(position int) (float32, error) {
@@ -315,6 +323,13 @@ func (r TableReader) GetInt64Array(position int) (ArrayView[int64], error) {
 // OutOfRange if the array doesn't lie within the bytes.
 func (r TableReader) GetUint64Array(position int) (ArrayView[uint64], error) {
 	return getArray[uint64](r, position)
+}
+
+// GetFloat16Array reads the array of float16s at position, as their bits,
+// which [Float16.Float32] widens, in place, as other arrays are read. It
+// fails with OutOfRange if the array doesn't lie within the bytes.
+func (r TableReader) GetFloat16Array(position int) (ArrayView[Float16], error) {
+	return getArray[Float16](r, position)
 }
 
 // GetFloat32Array reads the array of float32s at position. It fails with

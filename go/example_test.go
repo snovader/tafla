@@ -118,6 +118,46 @@ func ExampleTableReader_GetBoolArray() {
 	// [true false true] <nil>
 }
 
+func ExampleTableReader_GetFloat16Array() {
+	builder, err := tafla.NewTableBuilder(2, tafla.TableLayout{})
+	if err != nil {
+		panic(err)
+	}
+	// A float32, rounded to the nearest float16, and float16s, as their bits
+	_ = builder.SetFloat16(0.1)
+	_ = builder.SetFloat16Array([]tafla.Float16{
+		tafla.Float16FromFloat32(1.5),
+		tafla.Float16FromFloat32(65520),
+	})
+	bytes, err := builder.Bytes()
+	if err != nil {
+		panic(err)
+	}
+
+	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(reader.GetFloat16(position)) // widened to a float32
+
+	position, err = reader.RootOffset(1)
+	if err != nil {
+		panic(err)
+	}
+	values, err := reader.GetFloat16Array(position) // the bits, in place
+	if err != nil {
+		panic(err)
+	}
+	for value := range values.Values() {
+		fmt.Printf("%#04x %v\n", uint16(value), value.Float32())
+	}
+	// Output:
+	// 0.099975586 <nil>
+	// 0x3e00 1.5
+	// 0x7c00 +Inf
+}
+
 func ExampleTableBuilder_SetVectorFunc() {
 	type point struct{ x, y float32 }
 	points := []point{{1.5, 2}, {3, 4.25}}
