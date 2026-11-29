@@ -1670,7 +1670,10 @@ class TableBuilder:
         once the table is finished, counting its bytes as written. A table
         nested in place copies it instead, with the builders it keeps."""
         data = self.__data
-        if self.__checkpoint is not None:
+        # Only the root's slots follow its header: a table nested in place,
+        # or an item of set_vector_in_place(), whose parent's counters it
+        # keeps itself rather than in a checkpoint, has its own
+        if self.__slots != self.__header_size:
             data += nested if kept is None else _with_kept(nested, kept)
             return
 

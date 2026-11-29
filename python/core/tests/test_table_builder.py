@@ -724,8 +724,8 @@ class TestNestedBuilders(unittest.TestCase):
         self,
     ) -> None:
         """A table nested in place, by a fill or a block, or a vector's item
-        that a block writes, copies a builder, with the builders that it
-        keeps, rather than keeping it"""
+        that a block or a fill writes, copies a builder, with the builders
+        that it keeps, rather than keeping it"""
         nested = chain_of_builders(200)
         copy = chain_of_builders(200).to_bytes()
 
@@ -754,6 +754,10 @@ class TestNestedBuilders(unittest.TestCase):
         builder = TableBuilder(1)
         with builder.vector(1) as vector, vector.table(2) as item:
             fill(item)
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+        builder = TableBuilder(1)
+        builder.set_vector_in_place([0], lambda item, _: fill(item), fields=2)
         self.assertEqual(builder.bytes(), expected.bytes())
 
     def test_writes_a_nested_builders_values_as_they_were_when_set(self) -> None:

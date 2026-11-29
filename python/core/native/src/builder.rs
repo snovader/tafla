@@ -739,6 +739,14 @@ impl TableBuilder {
         self.written().len().wrapping_sub(self.base)
     }
 
+    /// Whether the builder is writing its root table's fields, rather than
+    /// those of a table, or a vector's item, written in place, whose
+    /// checkpoint `set_vector_in_place()` keeps outside `open`. Only the root
+    /// keeps builders.
+    const fn writes_root(&self) -> bool {
+        self.slots == self.shape.header_size()
+    }
+
     /// Whether a complete builder is nested by keeping it: if it's `KEEP`
     /// bytes or more, or keeps builders itself
     const fn is_kept(&self, length: usize) -> bool {
@@ -836,7 +844,7 @@ impl TableBuilder {
             Some(alignment) => self::alignment(alignment)?,
             None => default_alignment,
         };
-        let index = if builder.open.is_empty() {
+        let index = if builder.writes_root() {
             let index = builder.place_table(byte_length, alignment, 0)?;
             builder.keep(kept, byte_length);
             index
@@ -859,7 +867,7 @@ impl TableBuilder {
     /// Keeps a kept builder's `_Table` as the next field, or copies it, in a
     /// table nested in place
     fn keep_or_push(&mut self, table: Py<Table>, length: usize) {
-        if self.open.is_empty() {
+        if self.writes_root() {
             self.keep(table, length);
         } else {
             self.push_table(&table);
@@ -870,7 +878,7 @@ impl TableBuilder {
     /// are written where the bytes end once the table is finished, counting
     /// them as written
     fn keep(&mut self, table: Py<Table>, length: usize) {
-        debug_assert!(self.open.is_empty(), "only the root keeps builders");
+        debug_assert!(self.writes_root(), "only the root keeps builders");
         self.kept.push(Kept {
             position: self.data.len,
             table,
@@ -2056,7 +2064,7 @@ impl TableBuilder {
                 Nested::Itself => unreachable!("a builder that holds itself holds all its fields"),
             };
             byte_length = byte_length.saturating_add(length);
-            if !matches!(item, Nested::Kept(..)) || !builder.open.is_empty() {
+            if !matches!(item, Nested::Kept(..)) || !builder.writes_root() {
                 room = room.saturating_add(length);
             }
         }
