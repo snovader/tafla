@@ -1,6 +1,8 @@
 use std::iter;
 
-use crate::{Alignment, BuildError, Element, OffsetType, TableLayout, element::extend_elements};
+use crate::{
+    Alignment, BuildError, Element, F16, OffsetType, TableLayout, element::extend_elements,
+};
 
 /// Counts the bytes of a table, so that a [`TableWriter`] can write it into
 /// bytes of exactly that length.
@@ -199,6 +201,12 @@ impl TableSizer {
         add_f64(f64)
     );
 
+    /// Adds a float16 field, of 2 bytes
+    #[inline]
+    pub fn add_f16(&mut self) {
+        self.add(size_of::<F16>() as u64);
+    }
+
     array_adders!(
         add_i8_array(i8),
         add_u8_array(u8),
@@ -208,6 +216,7 @@ impl TableSizer {
         add_u32_array(u32),
         add_i64_array(i64),
         add_u64_array(u64),
+        add_f16_array(F16),
         add_f32_array(f32),
         add_f64_array(f64)
     );
@@ -589,6 +598,14 @@ impl TableWriter {
         set_f64(f64)
     );
 
+    /// Writes float16 field `index`, `value` rounded to the nearest float16
+    /// as [`F16::from_f32()`] rounds it
+    #[inline]
+    pub fn set_f16(&mut self, index: usize, value: f32) {
+        self.set_offset(index);
+        self.push(&F16::f32_to_le_bytes(value));
+    }
+
     array_setters!(
         set_i8_array(i8),
         set_u8_array(u8),
@@ -598,6 +615,7 @@ impl TableWriter {
         set_u32_array(u32),
         set_i64_array(i64),
         set_u64_array(u64),
+        set_f16_array(F16),
         set_f32_array(f32),
         set_f64_array(f64)
     );
