@@ -45,7 +45,7 @@
 
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_int;
-use std::mem::{self, MaybeUninit};
+use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ptr;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
@@ -71,7 +71,10 @@ use crate::writer::{STR_VECTOR_MESSAGE, alignment, header_length};
 #[pyclass(frozen, module = "tafla._native", name = "_Table")]
 pub struct Table {
     data: UnsafeCell<Bytes>,
-    kept: UnsafeCell<Vec<Kept>>,
+    /// Dropped by `Drop` alone, rather than by the struct's drop glue after
+    /// it too, so that freeing a table that keeps nothing takes a check
+    /// rather than a call
+    kept: UnsafeCell<ManuallyDrop<Vec<Kept>>>,
 }
 
 // SAFETY: the bytes, and the builders kept, change only while the builder
@@ -86,7 +89,7 @@ impl Table {
             py,
             Self {
                 data: UnsafeCell::new(data),
-                kept: UnsafeCell::new(kept),
+                kept: UnsafeCell::new(ManuallyDrop::new(kept)),
             },
         )
     }
@@ -100,7 +103,7 @@ impl Table {
     /// The builders that the table keeps, which are written into its bytes
     /// once a table that it's nested in is finished
     #[inline]
-    const fn kept(&self) -> &Vec<Kept> {
+    fn kept(&self) -> &Vec<Kept> {
         // SAFETY: as for Sync
         unsafe { &*self.kept.get() }
     }
@@ -115,7 +118,9 @@ impl Table {
         }
         // SAFETY: only the builder, which is borrowed mutably, reaches the
         // table, and nothing views its bytes
-        drop(mem::take(unsafe { &mut *table.get().kept.get() }));
+        drop(ManuallyDrop::into_inner(mem::take(unsafe {
+            &mut *table.get().kept.get()
+        })));
         Some(mem::replace(
             unsafe { &mut *table.get().data.get() },
             Bytes::empty(),
@@ -129,25 +134,40 @@ impl Table {
         // SAFETY: as for take()
         unsafe {
             *table.get().data.get() = data;
-            *table.get().kept.get() = kept;
+            *table.get().kept.get() = ManuallyDrop::new(kept);
         }
     }
 }
 
 impl Drop for Table {
-    /// Lets go of the builders kept, and of those that they keep, one level
-    /// after another rather than recursing, since a chain of builders can be
-    /// nested deeper than the stack has room for. A kept table that's
-    /// referenced only here would drop its own when it's dropped, so they're
-    /// taken first.
+    /// Lets go of the builders kept, if any. A table that a builder exports
+    /// keeps none, and is freed once the builder and its views are, so the
+    /// loop that lets go of them is out of line.
     fn drop(&mut self) {
-        let mut kept = mem::take(self.kept.get_mut());
-        while let Some(nested) = kept.pop() {
-            // SAFETY: the table is a live object, and one referenced only
-            // here is reached from nowhere else
-            if unsafe { ffi::Py_REFCNT(nested.table.as_ptr()) } == 1 {
-                kept.append(unsafe { &mut *nested.table.get().kept.get() });
-            }
+        // SAFETY: the field isn't read again
+        let kept = unsafe { ManuallyDrop::take(self.kept.get_mut()) };
+        if kept.capacity() == 0 {
+            // Neither builders nor an allocation to free
+            mem::forget(kept);
+        } else {
+            drop_kept(kept);
+        }
+    }
+}
+
+/// Lets go of the builders that a table kept, and of those that they keep,
+/// one level after another rather than recursing, since a chain of builders
+/// can be nested deeper than the stack has room for. A kept table that's
+/// referenced only here would drop its own when it's dropped, so they're
+/// taken first.
+#[cold]
+#[inline(never)]
+fn drop_kept(mut kept: Vec<Kept>) {
+    while let Some(nested) = kept.pop() {
+        // SAFETY: the table is a live object, and one referenced only here
+        // is reached from nowhere else
+        if unsafe { ffi::Py_REFCNT(nested.table.as_ptr()) } == 1 {
+            kept.append(unsafe { &mut *nested.table.get().kept.get() });
         }
     }
 }
@@ -789,16 +809,24 @@ impl TableBuilder {
             self.write_slot(0, length);
         }
 
+        Ok((self.move_to_table(py)?, length))
+    }
+
+    /// Moves the bytes, with the builders that the table keeps, into a
+    /// `_Table`, which holds them from then on: the one that `reset()`
+    /// emptied, if it kept one, or a new one. `freeze()` and `export()`
+    /// share it, so that `Table::new()` has one caller, and stays inlined.
+    fn move_to_table(&mut self, py: Python<'_>) -> PyResult<Py<Table>> {
         let data = mem::replace(&mut self.data, Bytes::empty());
         let kept = mem::take(&mut self.kept);
         if let Some(table) = &self.table {
             // Emptied by reset(), and so referenced by the builder alone
             Table::put(table.bind(py), data, kept);
-            return Ok((table.clone_ref(py), length));
+            return Ok(table.clone_ref(py));
         }
         let table = Table::new(py, data, kept)?;
         self.table = Some(table.clone_ref(py));
-        Ok((table, length))
+        Ok(table)
     }
 
     /// Takes a complete builder to nest: the `_Table` that holds its bytes,
@@ -1415,24 +1443,10 @@ impl TableBuilder {
     /// exports them: the one that `reset()` emptied, if it kept one
     fn export<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, Table>> {
         self.finish()?;
-        if let Some(table) = &self.table {
-            let table = table.bind(py);
-            if table.get().bytes().capacity != 0 {
-                return Ok(table.clone());
-            }
-            // Emptied by reset(), and so referenced by the builder alone
-            Table::put(
-                table,
-                mem::replace(&mut self.data, Bytes::empty()),
-                Vec::new(),
-            );
-            return Ok(table.clone());
+        if let Some(table) = self.holder() {
+            return Ok(table.bind(py).clone());
         }
-
-        let data = mem::replace(&mut self.data, Bytes::empty());
-        let table = Table::new(py, data, Vec::new())?;
-        self.table = Some(table.clone_ref(py));
-        Ok(table.into_bound(py))
+        Ok(self.move_to_table(py)?.into_bound(py))
     }
 
     /// The `_Table` that holds the table's bytes rather than `data`, once
