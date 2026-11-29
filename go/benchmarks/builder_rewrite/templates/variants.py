@@ -21,8 +21,9 @@ if variant == 'grow2':
     patch('builder_buffer.go', 'return max(4*capacity, firstCapacity)', 'return max(2*capacity, firstCapacity)')
 elif variant == 'roomfields':
     # New bytes start with room for 64 bytes a field after the header, rather
-    # than for at least 256 bytes
+    # than for at least 256 bytes, which the first growth applies too
     patch('table_builder.go', 'return max(firstCapacity, int(uint64(header)+room))', 'return int(uint64(header) + room)')
+    patch('builder_buffer.go', 'return max(4*capacity, firstCapacity)', 'return 4 * capacity')
 elif variant == 'appendgrow':
     # A value that doesn't fit is appended, so that growing the buffer, as
     # append grows a slice, doesn't zero the bytes that the value fills
