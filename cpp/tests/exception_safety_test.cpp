@@ -136,11 +136,12 @@ TableBuilder sized() {
     return builder;
 }
 
-/// A builder of a sized table, which its parent keeps
+/// A builder of a sized table, which its parent keeps, longer than a new
+/// builder's buffer has room for
 TableBuilder kept() {
     TableBuilder builder(2, TableLayout().sized());
     builder.set_string(std::string(40, 'k'));
-    builder.set_uint8_array(std::vector<std::uint8_t>(TableBuilder::kKeepFrom, 7));
+    builder.set_uint8_array(std::vector<std::uint8_t>(TableBuilder::kKeepFrom + 1024, 7));
     return builder;
 }
 
@@ -442,7 +443,7 @@ TEST(Allocation, AFinishWritesTheBuildersKeptAndLeavesTheBuilderAsItWasIfItFails
     set(expected);
     const auto expected_bytes = expected.to_bytes();
 
-    auto roomy = TableBuilder::with_capacity(4 << 10, 3, TableLayout().sized());
+    auto roomy = TableBuilder::with_capacity(TableBuilder::kKeepFrom + (4 << 10), 3, TableLayout().sized());
     set(roomy);
     {
         const NoAllocations none;
