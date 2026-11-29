@@ -234,11 +234,10 @@ class TableBuilder:
     ) -> Self:
         """Returns a builder as the constructor does, of a table expected to
         take ``capacity`` bytes, which the native builder allocates at once,
-        rather than growing its bytes as fields are set. That kept the native
-        100,000-row document of the benchmarks at 20 µs in every process,
-        where some took 25 to 40 µs as its bytes grew. The pure-Python
-        builder's ``bytearray`` grows as CPython grows it, whatever the
-        capacity, which is checked alone.
+        rather than growing its bytes as fields are set, which spares the
+        copies that growing makes. The pure-Python builder's ``bytearray``
+        grows as CPython grows it, whatever the capacity, which is checked
+        alone.
 
         Raises ``ValueError`` if ``capacity`` is negative, and as the
         constructor does.

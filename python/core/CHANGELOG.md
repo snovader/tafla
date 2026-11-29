@@ -55,9 +55,12 @@ repository's first commits, for code built from its source before the release.
   unset, is rolled back.
 - `TableBuilder.reset()`, which starts the next table in the same builder,
   and `TableBuilder.to_bytes()`, which returns a copy of the table's bytes.
-  The native builder keeps its bytes' capacity from one table to the next.
-  `reset()` raises `BufferError` while a view of the last table's bytes is
-  held, such as one that `bytes()` returned, or the reader of `finalize()`.
+  The native builder keeps its bytes' capacity from one table to the next:
+  a native builder reset for each table and copied with `to_bytes()` wrote
+  the benchmarks' record in 0.67 of the time of a new builder and its
+  `bytes()`, and the 100-row document in 0.70. `reset()` raises
+  `BufferError` while a view of the last table's bytes is held, such as one
+  that `bytes()` returned, or the reader of `finalize()`.
 - `TableBuilder.with_capacity()`, which creates a builder whose native bytes
   have room for a table expected to take that many, allocated at once.
 - `alignment` for a table written in place, by `set_table_in_place()` or

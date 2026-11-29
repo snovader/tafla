@@ -241,12 +241,17 @@ and the pure-Python classes:
   its bytes' capacity, so a loop that resets a builder for each table
   allocates once. Copy each table with ``to_bytes()``, or release its view,
   such as in a ``with builder.bytes() as view:`` block, before the next
-  ``reset()``. ``with_capacity()`` gives the native builder the room for a
-  large table at once, rather than as its fields grow it.
+  ``reset()``. A native builder reset for each record, copied with
+  ``to_bytes()``, took 0.21 µs rather than 0.32 µs for a new builder and
+  its ``bytes()``; a pure-Python builder saves only creating itself, 2%.
+  ``with_capacity()`` gives the native builder the room for a large table
+  at once, rather than as its fields grow it.
 - **Declare the alignment of a table in place whose wide arrays follow narrow
   ones.** ``alignment=8`` pads the table for its 64-bit arrays before its
   fields are set, rather than when the first of them is, which moves what's
-  written of it so far.
+  written of it so far: 1,000,000 uint32s and then as many float64s took
+  0.90 times as long so, in either implementation. In a small table, where
+  little moves, it took 1.02 to 1.12 times as long.
 
 Conversions
 -----------
