@@ -1,6 +1,6 @@
 use std::str;
 
-use crate::{ArrayView, DecodeError, Element, OffsetType, StringVector, TableLayout, Vector};
+use crate::{ArrayView, DecodeError, Element, F16, OffsetType, StringVector, TableLayout, Vector};
 
 /// Reads a table from the supplied bytes, in the layout it was written with.
 ///
@@ -154,6 +154,16 @@ impl<'a, const VERSIONED: bool> TableReader<'a, VERSIONED> {
         get_f32 -> f32, get_f64 -> f64
     );
 
+    /// Reads the float16 at `position`, widened exactly to an `f32`
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::OutOfRange`] if the value doesn't lie within the bytes.
+    #[inline]
+    pub fn get_f16(&self, position: usize) -> Result<f32, DecodeError> {
+        self.get::<F16>(position).map(F16::to_f32)
+    }
+
     /// Reads the array of bytes at `position`
     ///
     /// # Errors
@@ -170,6 +180,17 @@ impl<'a, const VERSIONED: bool> TableReader<'a, VERSIONED> {
         get_i64_array -> i64, get_u64_array -> u64,
         get_f32_array -> f32, get_f64_array -> f64
     );
+
+    /// Reads the array of float16s at `position`, as [`F16`]s, which
+    /// [`F16::to_f32()`] widens
+    ///
+    /// # Errors
+    ///
+    /// [`DecodeError::OutOfRange`] if the array doesn't lie within the bytes.
+    #[inline]
+    pub fn get_f16_array(&self, position: usize) -> Result<ArrayView<'a, F16>, DecodeError> {
+        self.get_array(position)
+    }
 
     /// Reads the array of bools at `position` into a new `Vec`: a `u8` array
     /// whose bytes are true where they aren't 0. They're copied, since a

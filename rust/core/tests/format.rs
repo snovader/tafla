@@ -13,7 +13,7 @@ use common::{
     strategy,
 };
 use proptest::prelude::*;
-use tafla::Alignment;
+use tafla::{Alignment, F16};
 
 proptest! {
     #![proptest_config(common::config())]
@@ -313,6 +313,7 @@ impl Value {
             Field::U32(value) => Self::scalar(value.to_le_bytes()),
             Field::I64(value) => Self::scalar(value.to_le_bytes()),
             Field::U64(value) => Self::scalar(value.to_le_bytes()),
+            Field::F16(value) => Self::scalar(value.to_le_bytes()),
             Field::F32(value) => Self::scalar(value.to_le_bytes()),
             Field::F64(value) => Self::scalar(value.to_le_bytes()),
             Field::Bool(value) => Self::scalar([u8::from(*value)]),
@@ -324,6 +325,7 @@ impl Value {
             Field::U32Array(values) => Self::array(values, u32::to_le_bytes),
             Field::I64Array(values) => Self::array(values, i64::to_le_bytes),
             Field::U64Array(values) => Self::array(values, u64::to_le_bytes),
+            Field::F16Array(values) => Self::array(values, F16::to_le_bytes),
             Field::F32Array(values) => Self::array(values, f32::to_le_bytes),
             Field::F64Array(values) => Self::array(values, f64::to_le_bytes),
             // A byte for each bool, 1 or 0

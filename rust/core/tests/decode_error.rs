@@ -258,6 +258,8 @@ fn test_return_error_outside_slice() {
     );
     assert!(reader.get_u32(5).is_err());
     assert!(reader.get_i8(8).is_err());
+    assert_eq!(reader.get_f16(7), Err(outside(7, 2)));
+    assert_eq!(reader.get_f16(6).map(f32::to_bits), Ok(0));
     assert_eq!(reader.get_u32(4), Ok(0));
 
     assert!(reader.root_offset(usize::MAX).is_err());
@@ -299,6 +301,7 @@ fn test_reject_array_string_struct_and_vector_item_outside_slice() {
     assert_eq!(reader.get_u8_array(4), Err(outside(8, 13)));
     assert_eq!(reader.get_bool_array(4), Err(outside(8, 13)));
     assert_eq!(reader.get_str(4), Err(outside(8, 13)));
+    assert_eq!(reader.get_f16_array(4).unwrap_err(), outside(8, 26));
     assert_eq!(reader.get_f32_array(4).unwrap_err(), outside(8, 52));
     assert_eq!(reader.get_struct_array(4, 2), Err(outside(8, 26)));
 

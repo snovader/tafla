@@ -17,7 +17,7 @@
 //! `StringVector::get()` and `TableReader::get_str_vector_item()`, and
 //! compared with the strings that iterating finds.
 
-use tafla::{DecodeError, TableLayout, TableReader};
+use tafla::{DecodeError, F16, TableLayout, TableReader};
 
 use super::description::{Field, Layout, Nested, ScalarType, Table, struct_size, struct_types};
 
@@ -150,6 +150,7 @@ impl<const V: bool> Reader<'_, V> {
             Field::U32(_) => Field::U32(reader.get_u32(position)?),
             Field::I64(_) => Field::I64(reader.get_i64(position)?),
             Field::U64(_) => Field::U64(reader.get_u64(position)?),
+            Field::F16(_) => Field::F16(F16::from_f32(reader.get_f16(position)?)),
             Field::F32(_) => Field::F32(reader.get_f32(position)?),
             Field::F64(_) => Field::F64(reader.get_f64(position)?),
             Field::Bool(_) => Field::Bool(reader.get_u8(position)? != 0),
@@ -161,6 +162,7 @@ impl<const V: bool> Reader<'_, V> {
             Field::U32Array(_) => Field::U32Array(reader.get_u32_array(position)?.to_vec()),
             Field::I64Array(_) => Field::I64Array(reader.get_i64_array(position)?.to_vec()),
             Field::U64Array(_) => Field::U64Array(reader.get_u64_array(position)?.to_vec()),
+            Field::F16Array(_) => Field::F16Array(reader.get_f16_array(position)?.to_vec()),
             Field::F32Array(_) => Field::F32Array(reader.get_f32_array(position)?.to_vec()),
             Field::F64Array(_) => Field::F64Array(reader.get_f64_array(position)?.to_vec()),
             Field::BoolArray(_) => Field::BoolArray(reader.get_bool_array(position)?),
@@ -340,6 +342,7 @@ fn read_scalar(
         ScalarType::U32 => Field::U32(reader.get_u32(position)?),
         ScalarType::I64 => Field::I64(reader.get_i64(position)?),
         ScalarType::U64 => Field::U64(reader.get_u64(position)?),
+        ScalarType::F16 => Field::F16(F16::from_f32(reader.get_f16(position)?)),
         ScalarType::F32 => Field::F32(reader.get_f32(position)?),
         ScalarType::F64 => Field::F64(reader.get_f64(position)?),
     })

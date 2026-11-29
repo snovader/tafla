@@ -109,6 +109,7 @@ const RUST: &[&str] = &[
     "BuildError",
     "DecodeError",
     "ExactSizeIterator",
+    "F16",
     "OffsetType",
     "Option",
     "Result",

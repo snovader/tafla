@@ -11,7 +11,9 @@ use std::fmt::{self, Debug};
 use proptest::arbitrary::Arbitrary;
 use proptest::collection::vec;
 use proptest::prelude::*;
-use tafla::{Alignment, ArrayView, BuildError, DecodeError, Element, TableBuilder, TableLayout};
+use tafla::{
+    Alignment, ArrayView, BuildError, DecodeError, Element, F16, TableBuilder, TableLayout,
+};
 
 /// The cases of each property: enough to draw every kind of edge value
 /// several times, while `cargo test` stays fast
@@ -60,6 +62,8 @@ pub enum Value {
     U32(u32),
     I64(i64),
     U64(u64),
+    /// A float16, as the `f32` that the getter widens it to
+    F16(Bits<f32>),
     F32(Bits<f32>),
     F64(Bits<f64>),
     I8Array(Vec<i8>),
@@ -70,6 +74,8 @@ pub enum Value {
     U32Array(Vec<u32>),
     I64Array(Vec<i64>),
     U64Array(Vec<u64>),
+    /// The bits of float16s, which arrays of them hold as they're given
+    F16Array(Vec<u16>),
     F32Array(Vec<Bits<f32>>),
     F64Array(Vec<Bits<f64>>),
     /// An array of bools, which tables store as the `u8` array of 1 and 0,
@@ -96,6 +102,16 @@ pub enum Value {
 }
 
 impl Value {
+    /// The value of a float16 field written from `value`: the float16 that
+    /// it rounds to, which the getter widens to an `f32`
+    pub const fn f16(value: f32) -> Self {
+        Self::F16(Bits(F16::from_f32(value).to_f32()))
+    }
+
+    pub fn f16_array(values: impl IntoIterator<Item = F16>) -> Self {
+        Self::F16Array(values.into_iter().map(F16::to_bits).collect())
+    }
+
     pub const fn f32(value: f32) -> Self {
         Self::F32(Bits(value))
     }
@@ -257,6 +273,7 @@ fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), Build
         Value::U32(value) => builder.set_u32(*value),
         Value::I64(value) => builder.set_i64(*value),
         Value::U64(value) => builder.set_u64(*value),
+        Value::F16(Bits(value)) => builder.set_f16(*value),
         Value::F32(Bits(value)) => builder.set_f32(*value),
         Value::F64(Bits(value)) => builder.set_f64(*value),
         Value::I8Array(values) => builder.set_i8_array(values),
@@ -267,6 +284,13 @@ fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), Build
         Value::U32Array(values) => builder.set_u32_array(values),
         Value::I64Array(values) => builder.set_i64_array(values),
         Value::U64Array(values) => builder.set_u64_array(values),
+        Value::F16Array(values) => builder.set_f16_array(
+            values
+                .iter()
+                .copied()
+                .map(F16::from_bits)
+                .collect::<Vec<_>>(),
+        ),
         Value::F32Array(values) => builder.set_f32_array(floats(values)),
         Value::F64Array(values) => builder.set_f64_array(floats(values)),
         Value::BoolArray(values) => builder.set_bool_array(values),
@@ -312,6 +336,7 @@ pub fn struct_bytes(scalars: &[Value]) -> Vec<u8> {
             Value::U32(value) => value.to_le_bytes().to_vec(),
             Value::I64(value) => value.to_le_bytes().to_vec(),
             Value::U64(value) => value.to_le_bytes().to_vec(),
+            Value::F16(Bits(value)) => F16::f32_to_le_bytes(*value).to_vec(),
             Value::F32(Bits(value)) => value.to_le_bytes().to_vec(),
             Value::F64(Bits(value)) => value.to_le_bytes().to_vec(),
             _ => unreachable!("structs hold scalars"),
@@ -403,6 +428,23 @@ pub fn float32s() -> impl Strategy<Value = f32> {
         nans,
         prop::sample::select(edges),
     ]
+}
+
+/// Float32s for float16 fields: those of [`float32s()`], most of which round
+/// to infinity or zero, the value of any float16's bits, and any float32
+/// within the float16s' range, which rounds to the nearest
+pub fn float16s() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        float32s(),
+        any::<u16>().prop_map(|bits| F16::from_bits(bits).to_f32()),
+        -65_520.0_f32..65_520.0,
+    ]
+}
+
+/// Float16s of any bits, NaNs with any payload among them, as arrays of them
+/// hold them
+pub fn float16_bits() -> impl Strategy<Value = F16> {
+    any::<u16>().prop_map(F16::from_bits)
 }
 
 /// Float64s as [`float32s()`] draws float32s

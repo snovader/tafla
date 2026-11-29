@@ -16,7 +16,8 @@ use std::{
 
 use libfuzzer_sys::fuzz_target;
 use tafla::{
-    ArrayView, DecodeError, Element, OffsetType, StringVector, TableLayout, TableReader, Vector,
+    ArrayView, DecodeError, Element, F16, OffsetType, StringVector, TableLayout, TableReader,
+    Vector,
 };
 
 /// The elements of an array, and items of a vector, at its start and end
@@ -147,6 +148,14 @@ fn check_scalars(reader: &TableReader<'_>, position: usize) {
         get_i64 -> i64, get_u64 -> u64,
         get_f32 -> f32, get_f64 -> f64
     );
+
+    // A float16 is read as the f32 that its bytes widen to
+    let bytes = reader.bytes();
+    let expected = bytes
+        .get(position..)
+        .and_then(<[u8]>::first_chunk)
+        .map(|&bytes| F16::f32_from_le_bytes(bytes).to_bits());
+    check_result(bytes, reader.get_f16(position).map(f32::to_bits), expected);
 }
 
 macro_rules! check_array {
@@ -169,7 +178,7 @@ fn check_arrays(reader: &TableReader<'_>, position: usize) {
     check_array!(
         reader, position,
         get_i8_array -> i8,
-        get_i16_array -> i16, get_u16_array -> u16,
+        get_i16_array -> i16, get_u16_array -> u16, get_f16_array -> F16,
         get_i32_array -> i32, get_u32_array -> u32,
         get_i64_array -> i64, get_u64_array -> u64,
         get_f32_array -> f32, get_f64_array -> f64

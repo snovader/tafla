@@ -28,12 +28,12 @@ use proptest::array::uniform5;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use tables::{
-    CASES, Fields, Header, MAX_LENGTH, Value, arbitrary_bytes, arrays, bools, build,
-    check_truncated, expected, float32s, float64s, integers, overwrites, placements, strings,
-    struct_bytes, table, to_vec, truncations, vector,
+    Bits, CASES, Fields, Header, MAX_LENGTH, Value, arbitrary_bytes, arrays, bools, build,
+    check_truncated, expected, float16_bits, float16s, float32s, float64s, integers, overwrites,
+    placements, strings, struct_bytes, table, to_vec, truncations, vector,
 };
 use tafla::{
-    Alignment, BuildError, DecodeError, OffsetType, StringVector, TableLayout, TableReader,
+    Alignment, BuildError, DecodeError, F16, OffsetType, StringVector, TableLayout, TableReader,
 };
 
 /// The header of every message but `NarrowStringVectors`, none of which has
@@ -59,6 +59,7 @@ fn read_scalars(scalars: &Scalars) -> Fields {
         scalars.float32().map(Value::f32),
         scalars.float64().map(Value::f64),
         scalars.bool().map(Value::Bool),
+        scalars.float16().map(|value| Value::F16(Bits(value))),
     ]
 }
 
@@ -75,6 +76,7 @@ fn read_arrays(arrays: &Arrays) -> Fields {
         arrays.float32().map(Value::f32_array),
         arrays.float64().map(Value::f64_array),
         arrays.bool().map(bools).map(Value::BoolArray),
+        arrays.float16().map(Value::f16_array),
     ]
 }
 
@@ -358,6 +360,7 @@ fn describe_scalars(fields: &ScalarsFields) -> Vec<Value> {
         Value::f32(fields.float32),
         Value::f64(fields.float64),
         Value::Bool(fields.bool),
+        Value::f16(fields.float16),
     ]
 }
 
@@ -374,6 +377,7 @@ fn describe_arrays(fields: &ArraysFields) -> Vec<Value> {
         Value::f32_array(fields.float32.iter().copied()),
         Value::f64_array(fields.float64.iter().copied()),
         Value::BoolArray(fields.bool.to_vec()),
+        Value::f16_array(fields.float16.iter().copied()),
     ]
 }
 
@@ -435,6 +439,7 @@ fn describe_packed(packed: &Packed) -> Vec<Value> {
         Value::f32(packed.float32),
         Value::f64(packed.float64),
         Value::Bool(packed.bool),
+        Value::f16(packed.float16),
     ]
 }
 
@@ -584,6 +589,7 @@ fn packed_bytes(packed: &Packed) -> Vec<u8> {
         &packed.float32.to_le_bytes(),
         &packed.float64.to_le_bytes(),
         &[u8::from(packed.bool)],
+        &F16::f32_to_le_bytes(packed.float16),
     ]
     .concat()
 }
@@ -613,8 +619,8 @@ fn scalars() -> impl Strategy<Value = ScalarsFields> {
         integers(0, u64::MAX),
     );
 
-    (integers, float32s(), float64s(), any::<bool>()).prop_map(
-        |(integers, float32, float64, bool)| {
+    (integers, float32s(), float64s(), any::<bool>(), float16s()).prop_map(
+        |(integers, float32, float64, bool, float16)| {
             let (int8, uint8, int16, uint16, int32, uint32, int64, uint64) = integers;
             ScalarsFields {
                 int8,
@@ -628,6 +634,7 @@ fn scalars() -> impl Strategy<Value = ScalarsFields> {
                 float32,
                 float64,
                 bool,
+                float16,
             }
         },
     )
@@ -647,6 +654,7 @@ struct OwnedArrays {
     float32: Vec<f32>,
     float64: Vec<f64>,
     bool: Vec<bool>,
+    float16: Vec<F16>,
 }
 
 impl OwnedArrays {
@@ -663,6 +671,7 @@ impl OwnedArrays {
             float32: &self.float32,
             float64: &self.float64,
             bool: &self.bool,
+            float16: &self.float16,
         }
     }
 }
@@ -682,11 +691,12 @@ fn owned_arrays() -> impl Strategy<Value = OwnedArrays> {
         arrays(float32s()),
         arrays(float64s()),
         arrays(any::<bool>()),
+        arrays(float16_bits()),
     );
 
     (integers, others).prop_map(|(integers, others)| {
         let (int8, uint8, int16, uint16, int32, uint32, int64, uint64) = integers;
-        let (float32, float64, bool) = others;
+        let (float32, float64, bool, float16) = others;
         OwnedArrays {
             int8,
             uint8,
@@ -699,6 +709,7 @@ fn owned_arrays() -> impl Strategy<Value = OwnedArrays> {
             float32,
             float64,
             bool,
+            float16,
         }
     })
 }
@@ -885,6 +896,7 @@ fn packeds() -> impl Strategy<Value = Packed> {
         float32: fields.float32,
         float64: fields.float64,
         bool: fields.bool,
+        float16: fields.float16,
     })
 }
 
@@ -1697,16 +1709,20 @@ proptest! {
     // The structs
 
     #[test]
-    fn packed_is_written_in_43_bytes_at_fixed_offsets_and_read_back_wherever_they_lie(
+    fn packed_is_written_in_45_bytes_at_fixed_offsets_and_read_back_wherever_they_lie(
         packed in packeds(),
         placement in placements(),
     ) {
         let bytes = packed.to_bytes();
-        prop_assert_eq!(Packed::SIZE, 43);
+        prop_assert_eq!(Packed::SIZE, 45);
         prop_assert_eq!(bytes.to_vec(), packed_bytes(&packed));
 
         let read = Packed::read(placement.place(&bytes).bytes())?;
         prop_assert_eq!(describe_packed(&read), describe_packed(&packed));
+
+        // The float16 that it was rounded to, widened exactly
+        let float16 = F16::from_f32(packed.float16).to_f32();
+        prop_assert_eq!(read.float16.to_bits(), float16.to_bits());
     }
 
     #[test]
@@ -1727,7 +1743,7 @@ proptest! {
     }
 
     #[test]
-    fn packed_fails_to_read_from_fewer_than_43_bytes(bytes in shorter_than(Packed::SIZE)) {
+    fn packed_fails_to_read_from_fewer_than_45_bytes(bytes in shorter_than(Packed::SIZE)) {
         let read = Packed::read(&bytes);
         prop_assert!(matches!(read, Err(DecodeError::OutOfRange { .. })), "{:?}", read);
     }
@@ -1984,6 +2000,28 @@ fn arrays_of_bools_read_as_their_bytes_in_place() -> Result<(), Box<dyn std::err
     let read = Arrays::new(&bytes).bool()?;
     assert_eq!(read, [1, 0, 1]);
     assert!(bytes.as_ptr_range().contains(&read.as_ptr()));
+    Ok(())
+}
+
+/// An array of float16s is written from `F16`s as their bits, a NaN's payload
+/// too, and its getter reads them in place, aligned to 2
+#[test]
+fn arrays_of_float16s_read_as_their_bits() -> Result<(), Box<dyn std::error::Error>> {
+    let bits = [0x3e00, 0x7d01, 0x8000];
+    let arrays = OwnedArrays {
+        float16: bits.map(F16::from_bits).to_vec(),
+        ..OwnedArrays::default()
+    };
+    let bytes = arrays.fields().serialize()?;
+
+    let read = Arrays::new(&bytes).float16()?;
+    assert!(read.iter().map(F16::to_bits).eq(bits));
+    assert_eq!(read.get(0).map(F16::to_f32), Some(1.5));
+    assert!(bytes.as_ptr_range().contains(&read.as_bytes().as_ptr()));
+
+    // In place, at an offset from the table's start that's a multiple of 2
+    let offset = read.as_bytes().as_ptr().addr() - bytes.as_ptr().addr();
+    assert_eq!(offset % 2, 0);
     Ok(())
 }
 
