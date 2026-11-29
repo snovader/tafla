@@ -63,14 +63,23 @@ nothing else, as [Strings](#strings) describes.
 
 `BuilderBenchmark` times only tafla's `TableBuilder`, to compare one version
 of it with another, on tables of shapes that the workloads don't have, which
-`BuilderShapes` holds: tables of arrays shorter and longer than the builder
-copies when they're set, and of more arrays than it keeps in its fields, a
-table of mixed fields, the documents and the vector of nested tables with
-their nested tables written from builders and from those builders' bytes
-rather than in place, a chain of 100 nested builders, and a chain of 1,000
-tables in place, each padded. Before timing, the check that
-the builder writes each shape as `TableWriter` writes it, or as it writes the
-same tables in place, fails the benchmark if it doesn't.
+`BuilderShapes` holds: tables of arrays of 100 to 256 bytes and of `float64`
+columns, a table of mixed fields, the documents and the vector of nested
+tables with their nested tables written from builders and from those
+builders' bytes rather than in place, documents whose columns, written in
+place, are moved by their padding, a chain of 100 nested builders, chains of
+10, 100 and 1,000 tables in place, each padded, and a vector of 100,000
+builders. It uses only the calls that every version has. Before timing, the
+check that the builder writes each shape as `TableWriter` writes it, or as it
+writes the same tables in place, fails the benchmark if it doesn't.
+
+`BufferBuilderBenchmark` times what the builder offers beyond those calls, on
+shapes of `BufferBuilderShapes`, to compare with the same tables of
+`BuilderBenchmark` or of the workloads: a builder reused with `reset()` whose
+table `finish()` views, a view of a new builder's table rather than a copy, a
+buffer started with `withCapacity()`'s room for the document, and the padded
+chains and documents with their tables' alignment declared. Each shape is
+checked against the table written with the other calls.
 
 ### What differs from TypeScript
 
@@ -219,11 +228,11 @@ uptime
 ./gradlew :benchmarks:jmh
 ```
 
-The full run takes about 2 hours and 40 minutes: 33 minutes for the
-workloads, 7 for `BuilderBenchmark`, 90 for the [strings](#strings), which
-`--jmhArgs="-e Strings"` leaves out, and 30 for the
-[lists of strings](#lists-of-strings), which `-e StringLists` leaves out, and
-`-e String` with the strings.
+The full run takes about 2 hours and 50 minutes: 33 minutes for the
+workloads, 11 for `BuilderBenchmark`, 7 for `BufferBuilderBenchmark`, 90 for
+the [strings](#strings), which `--jmhArgs="-e Strings"` leaves out, and 30
+for the [lists of strings](#lists-of-strings), which `-e StringLists` leaves
+out, and `-e String` with the strings.
 `--jmhArgs` passes JMH's own options, which override those in
 `build.gradle.kts`: a regular expression selects benchmarks, `-e` excludes
 them, and `-p` sets a parameter.

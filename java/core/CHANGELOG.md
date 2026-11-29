@@ -50,6 +50,29 @@ repository's first commits, for code built from its source before the release.
   leave the builder as it was if the fill throws or leaves fields unset. The
   benchmarks' vector of 100 nested tables took 3.8 µs so, against 4.3 µs
   from a builder per item, and allocated 13.0 KB rather than 29.1 KB.
+- `TableBuilder.finish()`, which returns a read-only, little-endian
+  `ByteBuffer` view of the table in the builder's buffer, without copying it,
+  and `writeTo(OutputStream)`, which writes the table to a stream from the
+  buffer. `bytes()` still copies the table. From a new builder, the
+  benchmarks' record took 0.47 times as long to write as the recording
+  builder took with `finish()`, the document of 100 rows 0.86 times, and of
+  100,000 rows 1.06 times.
+- `TableBuilder.reset()`, which starts the next table in the same buffer,
+  whatever state the builder is in, so that a builder that writes many
+  tables allocates its buffer once, and `TableBuilder.withCapacity()`, which
+  starts a builder with room for a table known to be large. A builder reset
+  for each table, whose table `finish()` viewed, wrote the benchmarks' record
+  in 0.41 times the recording builder's time, the document of 100 rows in
+  0.90 and of 100,000 rows in 0.62, and the vector of 100 nested tables in
+  0.32, allocating only the view. With room for the document,
+  `withCapacity()` and `bytes()` took 1.04 and 1.94 times.
+- `TableBuilder.setTable(int, int, Consumer)`, which pads a table in place
+  for an alignment declared before its fill runs, so that it's written where
+  it stays rather than moved by its padding once its fields are set, as
+  `setTable(int, Consumer)` moves it. If the fields need more, it's moved by
+  the rest. The benchmarks' chain of 1,000 tables in place, each padded,
+  took 0.55 times the recording builder's time with each table's alignment
+  declared, against 4.5 times without.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.setBoolArray()`, `TableSizer.addBoolArray()`,
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`, which reads
@@ -117,41 +140,44 @@ repository's first commits, for code built from its source before the release.
   document of 100 rows, so that each copy was a call that allocated two
   views. The document took 0.128 µs to write rather than 0.146, and 1,704
   bytes rather than 1,928.
-- `TableBuilder` writes each field, and its offset, when it's set, into bytes
-  that grow, and `bytes()` copies them into the table, rather than recording
-  each field and writing them all in `bytes()`. The API and the bytes are the
-  same. Arrays, strings and tables shorter than 64 bytes are now read when
-  they're set, and longer ones still when `bytes()` runs. A nested builder is
-  read when it's nested, unless its bytes apart from such arrays are 64 or
-  more, when the outermost table's `bytes()` writes it. So arrays still
-  mustn't change before `bytes()`. As the fastest of 3 rounds, the
-  benchmarks' record took 19.6 ns rather than 37.6, the vector of 100 nested
-  tables 1.75 µs rather than 3.80 and 8.0 KB rather than 13.0, and the
-  document of 100 rows 0.111 µs rather than 0.128. These cases are slower,
-  most of them tables of the benchmarks' new `BuilderBenchmark`:
-  - a table of one array of 100 bytes, by 17%, of four, by 68% to 95%, and
-    of eight arrays of 255 or 256 bytes, by 50%;
-  - a table of 1,000 arrays of 255 bytes, by 42%, allocating 6% more;
-  - a chain of 100 builders, each nested in the next with an array of 100
-    bytes, by 2.0 times, allocating 1.8 times as much;
-  - a chain of 1,000 tables written in place, each padded, by 4.6 times,
-    since each table is moved by its padding with the tables in it, so that
-    the time grows with the square of the depth;
-  - a document of 100 rows whose columns are nested as bytes, by 13%, and as
-    a builder, by 3%;
-  - a table nesting a builder of three arrays of 100 bytes, by 27% in most
-    runs, though 24% faster in others;
-  - the array of 100 structs, by 2% to 3%, allocating 144 bytes more for the
-    builder's buffer;
-  - the document of 100,000 rows, by 1% to 2%, less than the 4% by which two
-    copies of the recording builder differed in an earlier run.
+- `TableBuilder` writes each field, and its offset, into one buffer when it's
+  set, copying its value, rather than recording each field and writing them
+  all in `bytes()`, which copies the table out of the buffer. The bytes and
+  the calls are the same. An array, a struct's bytes, a table's bytes or a
+  nested builder is copied when its setter is called, so it can change, or a
+  builder be reset, once the setter returns: the contract that arrays mustn't
+  change before `bytes()` is gone. The buffer starts with room for 128 bytes,
+  and when a field outgrows it, makes room for the table's other fields, each
+  as long. As the fastest of 3 rounds against the recording builder, the
+  benchmarks' record took 0.54 times as long to write, the vector of 100
+  nested tables 0.38 times, allocating 7.7 KB rather than 13.0, and 16 short
+  strings 0.73 to 0.74 times. From a new builder, tables of values of hundreds
+  of bytes are slower, since Java zeroes each buffer that the builder
+  allocates, and `bytes()` allocates the table again:
+  - the document of 100 rows, by 15%, allocating 2,856 bytes rather than
+    1,696, and of 100,000 rows, by 1.97 times, allocating 2.4 MB rather than
+    1.2;
+  - tables of 4 to 1,000 arrays of 100 to 256 bytes, or of 5 to 33
+    `float64[100]`s, by 1.37 to 1.76 times;
+  - tables of 16 strings of 256 or 1,024 chars, by 12% and 63%;
+  - the array of 100 structs, by 12%, allocating 3,808 bytes rather than
+    2,440;
+  - tables nesting builders, which are copied into them: the documents with
+    their columns from a builder, by 1.64 times for 100 rows and 3.25 for
+    100,000, and a chain of 100 builders, each copied into the next, by 10.6
+    times;
+  - a chain of 1,000 tables in place, each padded, by 4.5 times, since each
+    table is moved by its padding with the tables in it, so that the time
+    grows with the square of the depth;
+  - the document of 100,000 rows whose columns are moved by their padding, by
+    2.4 times.
 
-  A vector of tables nested from a builder per table took 16% less time but
-  allocated 64 KB rather than 29 KB, mostly the 128-byte buffer that each
-  builder starts with. A vector in place whose fields shorter than 64 bytes
-  make a table of `uint32` offsets too long may need 2 GiB of memory before
-  it's rejected, and throw an `OutOfMemoryError` first, where the recording
-  builder threw an `IllegalArgumentException`.
+  `finish()` saves the copy, `reset()` the buffer's allocation and
+  `withCapacity()` its growth, and a declared alignment the moves, as their
+  entries say. A vector in place whose items make a table of `uint32` offsets
+  too long may need 2 GiB of memory before it's rejected, and throw an
+  `OutOfMemoryError` first, where the recording builder threw an
+  `IllegalArgumentException`.
 - `TableBuilder` rejects a builder nested while a fill writes a table in it
   with an `IllegalArgumentException`, rather than writing a table that the
   parent's `bytes()` then failed on. The message of `bytes()` in that state

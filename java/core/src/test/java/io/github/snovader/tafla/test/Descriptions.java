@@ -154,10 +154,8 @@ final class Descriptions {
     /**
      * {@return the table with the elements of each array, array of structs and string, and each
      * string of a vector of strings, repeated {@code times} times}, in its nested tables and vector
-     * items too, each table's offsets widened
-     * as far as its fields need. Builders keep runs of 64 bytes or more apart from the bytes they
-     * copy fields into, and descriptions' arrays and strings are mostly shorter, so this makes them
-     * common.
+     * items too, each table's offsets widened as far as its fields need. Descriptions' arrays and
+     * strings are mostly short, so this makes tables that grow a builder's buffer common.
      */
     static TableDescription lengthened(TableDescription table, int times) {
         var fields = table.fields().stream().map(field -> lengthened(field, times)).toList();

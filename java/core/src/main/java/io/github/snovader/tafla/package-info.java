@@ -1,10 +1,10 @@
 /**
  * Binary tables of scalars, structs, strings and arrays.
- * {@link io.github.snovader.tafla.TableBuilder} writes a table's fields as they're set, copying
- * arrays in bulk, and returns it at its exact size, and
- * {@link io.github.snovader.tafla.TableReader} reads fields back by offset, into Java arrays. Every
- * read checks that it stays within the bytes it was given. The TypeScript and Python
- * implementations write and read the same bytes.
+ * {@link io.github.snovader.tafla.TableBuilder} writes each field into one buffer as it's set,
+ * copying arrays in bulk, and hands out the table as a view of that buffer, written to a stream,
+ * or copied at its exact size, and {@link io.github.snovader.tafla.TableReader} reads fields back
+ * by offset, into Java arrays. Every read checks that it stays within the bytes it was given. The
+ * TypeScript and Python implementations write and read the same bytes.
  *
  * <p>Code that knows a table's fields before it writes them, such as the code that tafla-gen
  * generates, can count the table with a {@link io.github.snovader.tafla.TableSizer} and write it
@@ -37,6 +37,21 @@
  * String timeZone = reader.getString(reader.rootOffset(1));
  * int table = reader.rootOffset(2);
  * float[] values = reader.getFloat32Array(reader.fieldOffset(table, 1));
+ * }
+ *
+ * <p>{@code bytes()} copies the table out of the builder's buffer. {@code finish()} returns a
+ * read-only {@link java.nio.ByteBuffer} view of it instead, and {@code writeTo(OutputStream)}
+ * writes it to a stream, neither copying it. {@code reset()} then starts the next table in the
+ * same buffer, so a builder that writes many tables allocates once:</p>
+ *
+ * {@snippet :
+ * var builder = new TableBuilder(2);
+ * for (var reading : readings) {
+ *     builder.reset(2);
+ *     builder.setUint32(reading.time());
+ *     builder.setFloat32(reading.value());
+ *     builder.writeTo(out); // the table, from the builder's buffer
+ * }
  * }
  *
  * <p>Records at fixed offsets without a header or offsets, such as stream frames, are better
@@ -97,23 +112,27 @@
  *     27,028-element {@code float32} array with {@code getFloat32()} took 6.8 µs, against 9.5 µs
  *     with {@code getFloat32Array()}, which copies it first. In TypeScript and Python, the scalar
  *     getters are the slower way.</li>
- *   <li><b>Nest builders rather than bytes.</b> {@code setTable()} and {@code setVector()} copy a
- *     {@code TableBuilder}'s bytes into its parent, apart from its arrays and strings of 64 bytes
- *     or more, which are copied once, when the outermost table is written. A builder whose bytes
- *     apart from those are 64 or more is kept whole, and written into the outermost table then
- *     too. A table nested as bytes was built into an array of its own, its long arrays copied into
- *     it, and is copied again, as is a builder written already. As the fastest of 3 rounds of JMH's
- *     iterations, a vector of 100 tables that each nest another took 3.7 µs to build from builders
- *     and 4.1 µs from bytes, and a table nesting 100,000 rows of three columns took 42 µs and
- *     90 µs.</li>
  *   <li><b>Write nested tables in place.</b> {@code setTable(int, Consumer)} and
  *     {@code setVector(int, int, ObjIntConsumer)} write a nested table, or each item of a vector,
- *     among its parent's fields, without a builder of its own. The vector of 100 tables that each
- *     nest another took 1.7 µs so, under half as long as from a builder per table, and allocated
- *     8.0 KB rather than 63.6 KB, mostly the 128-byte buffers that each of the 200 builders starts
- *     with.</li>
+ *     among its parent's fields, without a builder of its own. As the fastest of 3 rounds of JMH's
+ *     iterations, a vector of 100 tables that each nest another took 1.5 µs so, against 3.1 µs
+ *     from a builder per table and 3.6 µs from their bytes. {@code setTable()} and
+ *     {@code setVector()} copy a builder's table into its parent when they're called, so a builder
+ *     nested in a builder nested in another is copied once for each: a chain of 100 such builders
+ *     took 29 µs. A table nested as bytes was built into an array of its own, and is copied again.
+ *     A table nesting 100,000 rows of three columns took 82 µs in place, 136 µs from a builder and
+ *     179 µs from bytes.</li>
+ *   <li><b>Declare a padded table's alignment.</b> A table in place is padded to its alignment,
+ *     which is known once its fields are set, so it's moved by its padding then, with the tables in
+ *     it. {@code setTable(int, int, Consumer)} pads it before its fields are set: a chain of 1,000
+ *     tables in place, each padded, took 20 µs so, against 165 µs moved.</li>
+ *   <li><b>Reuse a builder for many tables.</b> {@code reset()} starts the next table in the same
+ *     buffer, and {@code finish()} views the table without copying it. The record below took
+ *     0.016 µs so rather than 0.020, and the table of 100,000 rows 26 µs rather than 82. A new
+ *     builder's buffer grows as it needs to, and Java zeroes each one it allocates, so for a single
+ *     large table {@code withCapacity()} saves its growth.</li>
  *   <li><b>Small tables are cheap.</b> A table of two {@code float64}s, an {@code int64} and a
- *     16-byte string took 0.05 µs to write and 0.02 µs to read.</li>
+ *     16-byte string took 0.020 µs to write and 0.02 µs to read.</li>
  * </ul>
  *
  * <h2>Conversions</h2>
@@ -168,18 +187,20 @@
  *     {@code build()} and from {@code withVersion()} for a version that doesn't fit in the offset
  *     type.</li>
  *   <li>{@code TableBuilder} throws an {@link IllegalStateException} for a field beyond the number
- *     that its table holds, a table written in place too, for writing before every field is set
- *     or while a fill writes a table in it, and for a field set after writing. It throws an
- *     {@link IllegalArgumentException} for a negative number of fields or count, a nested builder
- *     or a table written in place with fields left to set, a nested builder while a fill writes a
- *     table in it, an alignment other than 1, 2, 4 or 8, and a struct size below 1 or bytes that
- *     aren't a whole number of structs. A field that would make the table too long for its offset
- *     type throws an {@code IllegalArgumentException} from its setter and isn't added. A table
- *     written in place passes on what its fill throws, and leaves the builder as it was whatever
- *     is thrown. The builder holds the bytes that it writes, apart from arrays, strings and nested
- *     builders of 64 bytes or more, so a vector in place whose shorter fields make a table of
- *     {@code uint32} offsets too long may need the 2 GiB that an array holds before it's rejected,
- *     and throw an {@link OutOfMemoryError} first.</li>
+ *     that its table holds, a table written in place too, for writing the table with
+ *     {@code bytes()}, {@code finish()} or {@code writeTo()} before every field is set or while a
+ *     fill writes a table in it, for a field set after writing, and for {@code reset()} while a
+ *     fill writes a table in it. It throws an {@link IllegalArgumentException} for a negative
+ *     number of fields, count or capacity, a nested builder or a table written in place with
+ *     fields left to set, a nested builder while a fill writes a table in it, an alignment other
+ *     than 1, 2, 4 or 8, and a struct size below 1 or bytes that aren't a whole number of structs.
+ *     A field that would make the table too long for its offset type throws an
+ *     {@code IllegalArgumentException} from its setter and isn't added. A table written in place
+ *     passes on what its fill throws, and leaves the builder as it was whatever is thrown, as a
+ *     {@code reset()} that throws does. The builder holds the table that it writes in its buffer,
+ *     so a vector in place whose items make a table of {@code uint32} offsets too long may need
+ *     the 2 GiB that an array holds before it's rejected, and throw an {@link OutOfMemoryError}
+ *     first.</li>
  *   <li>{@code TableSizer} throws the {@code IllegalArgumentException}s of {@code TableBuilder}'s
  *     constructor, and one for a negative count, a negative struct size, a struct size below 1 in
  *     an array of structs, and an alignment other than 1, 2, 4 or 8. Its {@code byteLength()} and

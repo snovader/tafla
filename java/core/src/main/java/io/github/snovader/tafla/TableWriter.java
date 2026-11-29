@@ -7,7 +7,7 @@ import java.util.*;
  * counted, or into the start of bytes that the caller gives {@link TableSizer#writer(byte[])}.
  * Its writer comes from the sizer, and takes the fields that the sizer added, in the same order,
  * each with its index in its table. {@link TableBuilder} writes the same bytes without counting
- * them first, into bytes that grow, which it then copies.
+ * them first, into a buffer that grows.
  *
  * <p>Each field's offset is written as the writer reaches the field. A nested table follows its
  * parent's {@link #setTable}, between {@link #startTable} and {@link #endTable}; the items of a

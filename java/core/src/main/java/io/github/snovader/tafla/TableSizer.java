@@ -8,7 +8,7 @@ import java.util.*;
  * Counts the bytes of a table, so that a {@link TableWriter} can write it into new bytes of exactly
  * that length, or into the start of bytes that the caller reuses. It's for code that knows a
  * table's fields before it writes them, such as the code that tafla-gen generates, which writes
- * each table once, into bytes of its length, rather than into bytes that grow and are copied, as
+ * each table once, into bytes of its length, rather than into a buffer that grows, as
  * {@link TableBuilder} writes it.
  *
  * <p>The fields are added in order, each with its type's method, which takes what decides its
