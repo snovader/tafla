@@ -54,18 +54,18 @@ repository's first commits, for code built from its source before the release.
   `ByteBuffer` view of the table in the builder's buffer, without copying it,
   and `writeTo(OutputStream)`, which writes the table to a stream from the
   buffer. `bytes()` still copies the table. From a new builder, the
-  benchmarks' record took 0.47 times as long to write as the recording
-  builder took with `finish()`, the document of 100 rows 0.86 times, and of
-  100,000 rows 1.06 times.
+  benchmarks' record took 0.48 times as long to write as the recording
+  builder took with `finish()`, the document of 100 rows 0.95 times, and of
+  100,000 rows 1.04 times.
 - `TableBuilder.reset()`, which starts the next table in the same buffer,
   whatever state the builder is in, so that a builder that writes many
   tables allocates its buffer once, and `TableBuilder.withCapacity()`, which
   starts a builder with room for a table known to be large. A builder reset
   for each table, whose table `finish()` viewed, wrote the benchmarks' record
-  in 0.41 times the recording builder's time, the document of 100 rows in
-  0.90 and of 100,000 rows in 0.62, and the vector of 100 nested tables in
-  0.32, allocating only the view. With room for the document,
-  `withCapacity()` and `bytes()` took 1.04 and 1.94 times.
+  in 0.43 times the recording builder's time, the document of 100 rows in
+  0.88 and of 100,000 rows in 0.62, and the vector of 100 nested tables in
+  0.33, allocating only the view. With room for the document,
+  `withCapacity()` and `bytes()` took 1.05 and 1.91 times.
 - `TableBuilder.setTable(int, int, Consumer)`, which pads a table in place
   for an alignment declared before its fill runs, so that it's written where
   it stays rather than moved by its padding once its fields are set, as
@@ -143,29 +143,36 @@ repository's first commits, for code built from its source before the release.
 - `TableBuilder` writes each field, and its offset, into one buffer when it's
   set, copying its value, rather than recording each field and writing them
   all in `bytes()`, which copies the table out of the buffer. The bytes and
-  the calls are the same. An array, a struct's bytes, a table's bytes or a
-  nested builder is copied when its setter is called, so it can change, or a
-  builder be reset, once the setter returns: the contract that arrays mustn't
-  change before `bytes()` is gone. The buffer starts with room for 128 bytes,
-  and when a field outgrows it, makes room for the table's other fields, each
-  as long. As the fastest of 3 rounds against the recording builder, the
-  benchmarks' record took 0.54 times as long to write, the vector of 100
-  nested tables 0.38 times, allocating 7.7 KB rather than 13.0, and 16 short
-  strings 0.73 to 0.74 times. From a new builder, tables of values of hundreds
-  of bytes are slower, since Java zeroes each buffer that the builder
+  the calls are the same. An array, a struct's bytes or a table's bytes is
+  copied when its setter is called, so it can change once the setter returns:
+  the contract that arrays mustn't change before `bytes()` is gone. A nested
+  builder's table is copied too if it's shorter than 512 bytes, and otherwise
+  kept, with the tables that it keeps, and written into the outermost table
+  once, when that's written, so a chain of nested builders takes time and
+  memory that grow with its depth rather than with its square. Either way the
+  nested builder can be reset at once: one whose table is kept starts its next
+  table in a new buffer. The buffer starts with room for 128 bytes, and when a
+  field outgrows it, makes room for the table's other fields, each as long. As
+  the fastest of 3 rounds against the recording builder, the benchmarks'
+  record took 0.54 times as long to write, the vector of 100 nested tables
+  0.40 times, allocating 7.8 KB rather than 13.0, 16 short strings 0.72 to
+  0.75 times, and trees of builders of depth 4 and fanout 10, and of depth 12
+  and fanout 2, 0.84 and 0.88 times. From a new builder, tables of values of
+  hundreds of bytes are slower, since Java zeroes each buffer that the builder
   allocates, and `bytes()` allocates the table again:
-  - the document of 100 rows, by 15%, allocating 2,856 bytes rather than
-    1,696, and of 100,000 rows, by 1.97 times, allocating 2.4 MB rather than
+  - the document of 100 rows, by 18%, allocating 2,872 bytes rather than
+    1,696, and of 100,000 rows, by 1.95 times, allocating 2.4 MB rather than
     1.2;
   - tables of 4 to 1,000 arrays of 100 to 256 bytes, or of 5 to 33
-    `float64[100]`s, by 1.37 to 1.76 times;
-  - tables of 16 strings of 256 or 1,024 chars, by 12% and 63%;
-  - the array of 100 structs, by 12%, allocating 3,808 bytes rather than
+    `float64[100]`s, by 1.38 to 1.76 times;
+  - tables of 16 strings of 256 or 1,024 chars, by 12% and 59%;
+  - the array of 100 structs, by 9%, allocating 3,808 bytes rather than
     2,440;
-  - tables nesting builders, which are copied into them: the documents with
-    their columns from a builder, by 1.64 times for 100 rows and 3.25 for
-    100,000, and a chain of 100 builders, each copied into the next, by 10.6
-    times;
+  - tables nesting builders: the documents with their columns from a builder,
+    by 1.45 times for 100 rows and 2.15 for 100,000, chains of 10, 100 and
+    1,000 builders of a string, by 1.41, 1.31 and 1.06 times, and vectors of
+    1,000 builders, by up to 2.0 times, since each builder allocates a buffer
+    of its own;
   - a chain of 1,000 tables in place, each padded, by 4.5 times, since each
     table is moved by its padding with the tables in it, so that the time
     grows with the square of the depth;

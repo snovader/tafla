@@ -115,13 +115,15 @@
  *   <li><b>Write nested tables in place.</b> {@code setTable(int, Consumer)} and
  *     {@code setVector(int, int, ObjIntConsumer)} write a nested table, or each item of a vector,
  *     among its parent's fields, without a builder of its own. As the fastest of 3 rounds of JMH's
- *     iterations, a vector of 100 tables that each nest another took 1.5 µs so, against 3.1 µs
- *     from a builder per table and 3.6 µs from their bytes. {@code setTable()} and
- *     {@code setVector()} copy a builder's table into its parent when they're called, so a builder
- *     nested in a builder nested in another is copied once for each: a chain of 100 such builders
- *     took 29 µs. A table nested as bytes was built into an array of its own, and is copied again.
- *     A table nesting 100,000 rows of three columns took 82 µs in place, 136 µs from a builder and
- *     179 µs from bytes.</li>
+ *     iterations, a vector of 100 tables that each nest another took 1.5 µs so, against 3.3 µs
+ *     from a builder per table and 3.7 µs from their bytes. {@code setTable()} and
+ *     {@code setVector()} copy a builder's table of fewer than 512 bytes into its parent, and keep
+ *     a longer one, which the outermost table writes once, however deeply it's nested: a chain of
+ *     100 builders, each of a 100-byte array, took 4.1 µs, against 29 µs copying each into the
+ *     next. A builder allocates a buffer of its own, though, and one whose table is kept allocates
+ *     another when it's reset. A table nested as bytes was built into an array of its own, and is
+ *     copied again. A table nesting 100,000 rows of three columns took 82 µs in place, 90 µs from a
+ *     builder and 179 µs from bytes.</li>
  *   <li><b>Declare a padded table's alignment.</b> A table in place is padded to its alignment,
  *     which is known once its fields are set, so it's moved by its padding then, with the tables in
  *     it. {@code setTable(int, int, Consumer)} pads it before its fields are set: a chain of 1,000
