@@ -58,44 +58,6 @@ void release(void* pointer) noexcept {
 
 }  // namespace
 
-// The C allocator, which the realloc variant grows its buffer with, counted
-// as `operator new` is: a reallocation counts its new size
-extern "C" {
-
-void* malloc(std::size_t size) {
-    void* pointer = system_malloc(size);
-    if (pointer != nullptr) {
-        counted(pointer, size);
-    }
-    return pointer;
-}
-
-void* calloc(std::size_t count, std::size_t size) {
-    void* pointer = malloc_zone_calloc(malloc_default_zone(), count, size);
-    if (pointer != nullptr) {
-        counted(pointer, count * size);
-    }
-    return pointer;
-}
-
-void* realloc(void* pointer, std::size_t size) {
-    if (pointer == nullptr) {
-        return malloc(size);
-    }
-    const auto before = malloc_size(pointer);
-    void* grown = malloc_zone_realloc(malloc_zone_from_ptr(pointer), pointer, size);
-    if (grown != nullptr) {
-        held -= before;
-        counted(grown, size);
-    }
-    return grown;
-}
-
-void free(void* pointer) {
-    release(pointer);
-}
-}
-
 void* operator new(std::size_t size) {
     return allocate(size);
 }
@@ -125,10 +87,11 @@ int main(int argc, char** argv) {
     std::vector<std::string> filters(argv + 1, argv + argc);
 
     std::printf(
-        "# sizeof: main %zu, #212 %zu, this %zu, vector %zu, realloc %zu; NestedTable: main %zu, #212 %zu, this %zu\n",
-        sizeof(tafla_main::TableBuilder), sizeof(tafla_212::TableBuilder), sizeof(tafla::TableBuilder),
-        sizeof(tafla_vec::TableBuilder), sizeof(tafla_rea::TableBuilder), sizeof(tafla_main::NestedTable),
-        sizeof(tafla_212::NestedTable), sizeof(tafla::NestedTable));
+        "# sizeof: main %zu, #212 %zu, before %zu, this %zu; NestedTable: main %zu, #212 %zu, before %zu, this "
+        "%zu\n",
+        sizeof(tafla_main::TableBuilder), sizeof(tafla_212::TableBuilder), sizeof(tafla_cp::TableBuilder),
+        sizeof(tafla::TableBuilder), sizeof(tafla_main::NestedTable), sizeof(tafla_212::NestedTable),
+        sizeof(tafla_cp::NestedTable), sizeof(tafla::NestedTable));
     std::printf("# row\tvariant\tbytes per call\tallocations per call\tmost held\n");
 
     const builder_rewrite::Inputs inputs;

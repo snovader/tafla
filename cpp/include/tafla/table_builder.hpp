@@ -116,6 +116,16 @@ public:
         return size_;
     }
 
+    /// The bytes that can be added without growing the buffer
+    [[nodiscard]] std::size_t room() const noexcept {
+        return capacity_ - size_;
+    }
+
+    /// Whether the bytes are the caller's, which aren't grown
+    [[nodiscard]] bool fixed() const noexcept {
+        return fixed_;
+    }
+
     /// The room for the next table, of `fields` fields after a header of
     /// `header` bytes: the header, and room for its fields, unless the bytes
     /// have more
@@ -190,6 +200,31 @@ public:
         return released;
     }
 
+    /// Hands over the allocation, which isn't the caller's, and leaves the
+    /// buffer without any
+    [[nodiscard]] std::unique_ptr<std::uint8_t[]> take() noexcept {
+        auto taken = std::move(owned_);
+        *this = TableBuffer();
+        return taken;
+    }
+
+    /// Replaces the bytes with a new allocation of `size` bytes, all
+    /// written, which `write` writes, or throws as growing the caller's
+    /// bytes to `size` does, leaving them as they were
+    template <class Write>
+    void rewrite(std::size_t size, Write write) {
+        if (fixed_) {
+            throw_too_short(size, capacity_);
+        }
+
+        auto written = std::make_unique_for_overwrite<std::uint8_t[]>(size);
+        write(written.get());
+        owned_ = std::move(written);
+        data_ = owned_.get();
+        size_ = size;
+        capacity_ = size;
+    }
+
 private:
     /// Grows the bytes to hold `count` more: fourfold, or twofold from
     /// `kFourfoldBelow`, or to what they need if that's more
@@ -229,6 +264,57 @@ private:
     bool fixed_ = false;
 };
 
+/// A table that a builder keeps rather than copying it into its buffer: the
+/// buffer of a complete builder that was moved into it, and the tables that
+/// that builder kept in turn. They're written into the table once, when it's
+/// finished, so that a builder nested in a builder nested in another is
+/// copied once, rather than once at each level.
+struct KeptTable {
+    /// The position in its keeper's buffer before which it goes
+    std::size_t at;
+    /// Its length, with the tables that it keeps
+    std::size_t length;
+    /// The length of its keeper's tables kept up to it, and of it
+    std::size_t through;
+    /// How deep the tables that it keeps nest in one another, 0 if it keeps
+    /// none, which `TableBuilder::kMostKeptDepth` limits
+    std::size_t depth;
+    /// Its own bytes, as long as `length` less its kept tables'
+    std::unique_ptr<std::uint8_t[]> bytes;
+    std::vector<KeptTable> kept;
+};
+
+/// The length of the tables in `kept`
+[[nodiscard]] inline std::size_t kept_length(const std::vector<KeptTable>& kept) noexcept {
+    return kept.empty() ? 0 : kept.back().through;
+}
+
+/// How deep the tables in `kept` nest: 1 more than the deepest's depth, or 0
+/// for none
+[[nodiscard]] inline std::size_t kept_depth(const std::vector<KeptTable>& kept) noexcept {
+    std::size_t depth = 0;
+    for (const auto& table : kept) {
+        depth = (std::max)(depth, table.depth + 1);
+    }
+    return depth;
+}
+
+/// Writes the table of `size` bytes at `own`, with the tables in `kept`
+/// between them where they go, to `to`. It calls itself for each kept
+/// table, no deeper than they nest.
+inline void write_kept(std::uint8_t* to, const std::uint8_t* own, std::size_t size,
+                       const std::vector<KeptTable>& kept) noexcept {
+    std::size_t from = 0;
+    for (const auto& table : kept) {
+        copy(to, own + from, table.at - from);
+        to += table.at - from;
+        write_kept(to, table.bytes.get(), table.length - kept_length(table.kept), table.kept);
+        to += table.length;
+        from = table.at;
+    }
+    copy(to, own + from, size - from);
+}
+
 }  // namespace detail
 
 /// Builds a table, which a `TableReader` reads back.
@@ -259,6 +345,18 @@ private:
 /// it never grows. `reset()` starts the next table in the same buffer, so
 /// that a loop allocates only while its tables outgrow it.
 ///
+/// A nested builder that's moved in, with `set_table(std::move(builder))`
+/// or in a `NestedTable` of `set_vector()`, can't change before the table is
+/// written, so one of `kKeepFrom` bytes or more is kept rather than copied:
+/// the builder takes its buffer, with the builders that it kept in turn, and
+/// writes them into the table once, when it's finished or copied. A chain of
+/// builders, each nested in the next, is then written in time proportional
+/// to its length, where copying each into the next took time proportional
+/// to its square. A builder nested by `const` reference, which may change or
+/// be destroyed before then, is copied at once, as are a shorter one and one
+/// that writes into the caller's bytes. Nesting in place, with
+/// `set_table(fields, fill)`, writes a table once without keeping anything.
+///
 /// A setter throws a `BuildError`, and leaves the builder as it was, when the
 /// table already holds all its fields or the field would make it too long
 /// for the layout's offset type: longer than 255 bytes, 64 KiB or 4 GiB. One
@@ -267,6 +365,24 @@ private:
 /// too.
 class TableBuilder {
 public:
+    /// The length from which a builder moved into this one is kept, rather
+    /// than copied, as the class describes. Keeping a builder saves copies
+    /// only when it's nested again, in a chain or a tree of builders; one
+    /// nested once took longer to keep than to copy, at every length
+    /// measured, from 64 to 512 bytes. From 1 KiB, a chain of builders is
+    /// copied up to its first kilobyte, and kept from there.
+    static constexpr std::size_t kKeepFrom = 1024;
+    /// How deep the builders that a builder keeps may nest in one another.
+    /// A builder that would nest them deeper writes them into its own buffer
+    /// first, as `finish()` does, so that a chain of builders is copied once
+    /// for each `kMostKeptDepth` of them, and writing and destroying the
+    /// tables kept, which recurse for each level, stays within a thread's
+    /// stack. Without the limit, a chain of 12,000 builders overflowed the
+    /// 512 KiB stack of a thread other than the main one on macOS, and one of
+    /// 200,000 the main thread's 8 MiB; with it, a chain of 2,000 is written
+    /// on a thread of 16 KiB, the least that macOS allows.
+    static constexpr std::size_t kMostKeptDepth = 256;
+
     /// Starts a table of `fields` fields in `layout`, which its readers must
     /// use too, writing its header: an offset for each field, and the slots
     /// of the layout's length and version, with the layout's version when it
@@ -330,16 +446,22 @@ public:
         reset(fields, layout, 0);
     }
 
-    /// Writes a sized table's length into its header, and lends the table:
-    /// the builder's buffer, as long as the table. The view is valid until
-    /// the builder is next changed, reset, moved or destroyed.
+    /// Writes the tables that the builder kept into its buffer, once, and a
+    /// sized table's length into its header, and lends the table: the
+    /// builder's buffer, as long as the table. The view is valid until the
+    /// builder is next changed, reset, moved or destroyed.
     ///
     /// Throws a `BuildError` if fewer fields were set than the table holds,
-    /// and, for a builder that was moved from, as its first setter would.
+    /// and, for a builder that was moved from, as its first setter would,
+    /// and `std::bad_alloc` if the buffer can't grow to hold the tables
+    /// kept, leaving the builder as it was.
     [[nodiscard]] std::span<const std::uint8_t> finish() {
         check_complete();
         if (restarting_) {
             restart_now();
+        }
+        if (!kept_.empty()) [[unlikely]] {
+            write_kept_tables();
         }
 
         if (sized_) {
@@ -374,9 +496,10 @@ public:
         return bytes;
     }
 
-    /// The table's byte length with the fields set so far
+    /// The table's byte length with the fields set so far, and the tables
+    /// that it keeps
     [[nodiscard]] std::size_t byte_length() const noexcept {
-        return restarting_ ? header_length(restart_fields_) : bytes_.size();
+        return restarting_ ? header_length(restart_fields_) : bytes_.size() + detail::kept_length(kept_);
     }
 
     /// The largest alignment that a field needs from the table's start,
@@ -547,8 +670,11 @@ public:
     /// so the table should have no header and the parent's offset type:
     /// that's the default layout in a parent of `uint32` offsets.
     ///
-    /// A builder must have all its fields set, and is copied into this table
-    /// at once, in its own layout, so it may then change or be destroyed.
+    /// A builder must have all its fields set, and is written in its own
+    /// layout. One moved in, of `kKeepFrom` bytes or more, is kept, and
+    /// written when this table is, as the class describes; any other is
+    /// copied into this table at once, so it may then change or be
+    /// destroyed.
     ///
     /// The nested table's arrays are aligned from its own start, so it's
     /// padded to start at a multiple of an alignment, which they need to be
@@ -559,23 +685,23 @@ public:
     ///
     /// Throws a `BuildError` if the builder has fields left to set, or as the
     /// scalars' setters do.
-    void set_table(const NestedTable& table);
+    void set_table(NestedTable table);
 
     /// Embeds a table as the overload without an alignment does, padded to
     /// start at a multiple of `alignment`, such as `Alignment::eight` for a
     /// table of 64-bit arrays given as bytes
-    void set_table(const NestedTable& table, Alignment alignment);
+    void set_table(NestedTable table, Alignment alignment);
 
     /// Writes a vector of tables, from their builders or their bytes, after
     /// the end of each, which lets readers find any item without reading the
-    /// others. Builders must have all their fields set, and are copied into
-    /// this table as `set_table()` copies them. Items aren't padded, so their
-    /// arrays are read in place only when they happen to be aligned.
+    /// others. Builders must have all their fields set, and are kept or
+    /// copied as `set_table()` keeps or copies them. Items aren't padded, so
+    /// their arrays are read in place only when they happen to be aligned.
     ///
     /// Throws a `BuildError` if a builder has fields left to set, or as the
     /// scalars' setters do, and leaves the builder as it was, as it does if
     /// an allocation fails.
-    void set_vector(std::span<const NestedTable> items);
+    void set_vector(std::vector<NestedTable> items);
 
     class Item;
 
@@ -593,7 +719,8 @@ public:
     ///
     /// Throws a `BuildError` if `fill` leaves fields of the table unset, or as
     /// the setters do, and passes on what `fill` throws, leaving the builder
-    /// as it was either way.
+    /// as it was either way: without the table, and the builders moved into
+    /// it, which are discarded, and left as builders moved from.
     template <std::invocable<Item&> Fill>
     void set_table(std::size_t fields, Fill&& fill);
 
@@ -619,12 +746,16 @@ public:
     /// before any item is written, with the length that its count and its
     /// items' ends make it, if `fill` leaves an item's fields unset, or as
     /// the setters do, and passes on what `fill` throws, leaving the builder
-    /// as it was either way.
+    /// as it was either way, as `set_table(fields, fill)` does.
     template <std::invocable<std::size_t, Item&> Fill>
     void set_vector(std::size_t count, std::size_t fields, Fill&& fill);
 
 private:
     friend class NestedTable;
+
+    /// Embeds `table`, padded for `alignment`, keeping or copying a builder
+    /// as `set_table()` describes
+    void nest(NestedTable& table, Alignment alignment);
 
     /// The most room that a vector written in place makes for its items
     /// after its first, as `reserve_items_like()` describes. Without that
@@ -637,8 +768,13 @@ private:
     /// What the builder counts of the table that it's writing: its own, or
     /// one that it writes in place
     struct Counters {
-        std::size_t table;
-        std::size_t slots;
+        /// The position in the buffer that the table's offsets count from:
+        /// where it starts, less the length of the tables kept before the
+        /// buffer's end, which go between its bytes, so that a field written
+        /// at the end has its offset from the table's start
+        std::size_t origin;
+        /// The position in the buffer of the table's first offset
+        std::size_t offsets;
         std::uint32_t fields;
         std::uint32_t set;
         Alignment alignment;
@@ -649,6 +785,8 @@ private:
     struct Checkpoint {
         Counters counters;
         std::size_t bytes;
+        /// The number of tables kept
+        std::size_t kept;
     };
 
     template <bool Versioned>
@@ -680,7 +818,8 @@ private:
         sized_ = sized;
         restarting_ = false;
         offset_type_ = offset_type;
-        table_ = 0;
+        origin_ = 0;
+        kept_.clear();
         write_header(header);
     }
 
@@ -705,7 +844,7 @@ private:
         if (versioned_) {
             detail::store_slot(at + (sized_ ? width() : 0), version_, offset_type_);
         }
-        slots_ = ((sized_ ? 1U : 0U) + (versioned_ ? 1U : 0U)) * width();
+        offsets_ = ((sized_ ? 1U : 0U) + (versioned_ ? 1U : 0U)) * width();
     }
 
     /// Leaves the builder as its constructor did, without fields, after its
@@ -717,8 +856,10 @@ private:
         restarting_ = true;
         fields_ = 0;
         set_ = 0;
-        table_ = 0;
+        origin_ = 0;
+        offsets_ = 0;
         alignment_ = Alignment::one;
+        kept_.clear();
     }
 
     /// Writes the header of a builder that was moved from, into a buffer of
@@ -731,30 +872,43 @@ private:
     }
 
     /// The length of the table being written, which is where its next field
-    /// goes
+    /// goes, with the tables kept in it
     [[nodiscard]] std::size_t table_length() const noexcept {
-        return bytes_.size() - table_;
+        return bytes_.size() - origin_;
     }
 
     [[nodiscard]] Counters counters() const noexcept {
-        return {table_, slots_, fields_, set_, alignment_};
+        return {origin_, offsets_, fields_, set_, alignment_};
     }
 
-    void restore(const Counters& counters) noexcept {
-        table_ = counters.table;
-        slots_ = counters.slots;
+    void set_counters(const Counters& counters) noexcept {
+        origin_ = counters.origin;
+        offsets_ = counters.offsets;
         fields_ = counters.fields;
         set_ = counters.set;
         alignment_ = counters.alignment;
     }
 
     [[nodiscard]] Checkpoint checkpoint() const noexcept {
-        return {counters(), bytes_.size()};
+        return {counters(), bytes_.size(), kept_.size()};
     }
 
+    /// Returns to the table that was being written at `checkpoint`, after a
+    /// table in place whose fields are set, counting its offsets past the
+    /// tables kept since
+    void restore(const Checkpoint& checkpoint) noexcept {
+        set_counters(checkpoint.counters);
+        if (kept_.size() != checkpoint.kept) [[unlikely]] {
+            const auto before = checkpoint.kept == 0 ? 0 : kept_[checkpoint.kept - 1].through;
+            origin_ -= detail::kept_length(kept_) - before;
+        }
+    }
+
+    /// Removes what was written since `checkpoint`, and the tables kept
     void truncate(const Checkpoint& checkpoint) noexcept {
-        restore(checkpoint.counters);
+        set_counters(checkpoint.counters);
         bytes_.truncate(checkpoint.bytes);
+        kept_.erase(kept_.begin() + static_cast<std::ptrdiff_t>(checkpoint.kept), kept_.end());
     }
 
     /// Checks that the builder's table has every field set, for it to be
@@ -840,10 +994,14 @@ private:
     }
 
     /// Writes the offset of the field being set, which starts at `position`
-    /// in the buffer
+    /// in the buffer, past every table kept so far
     TAFLA_ALWAYS_INLINE void write_offset(std::size_t position) noexcept {
-        detail::store_slot(bytes_.data() + table_ + slots_ + std::size_t{set_} * width(), position - table_,
-                           offset_type_);
+        store_offset(position - origin_);
+    }
+
+    /// Writes `offset` as the offset of the field being set
+    TAFLA_ALWAYS_INLINE void store_offset(std::size_t offset) noexcept {
+        detail::store_slot(bytes_.data() + offsets_ + std::size_t{set_} * width(), offset, offset_type_);
     }
 
     /// Counts the field just written, which needs `alignment` from the
@@ -958,11 +1116,51 @@ private:
             return;
         }
 
-        detail::copy(to, bytes_.data(), length);
+        // Copied at once when it keeps no tables, as most builders, so
+        // that a builder copied into its parent doesn't call through the
+        // writer of kept tables
+        if (kept_.empty()) [[likely]] {
+            detail::copy(to, bytes_.data(), length);
+        } else {
+            detail::write_kept(to, bytes_.data(), bytes_.size(), kept_);
+        }
         // A sized table holds its length's slot, so it's never empty
         if (sized_ && length != 0) {
             detail::store_slot(to, length, offset_type_);
         }
+    }
+
+    /// Writes the tables kept into the buffer, where they go, so that it
+    /// holds the whole table and keeps none: in place, from the last back,
+    /// if the buffer has room, as each stretch of its own bytes moves past
+    /// the tables before it, or into a new allocation of the table's length,
+    /// which holds the bytes on their way, otherwise. Each table kept is
+    /// copied once, either way.
+    ///
+    /// Throws `std::bad_alloc` if the allocation fails, leaving the builder
+    /// as it was.
+    TAFLA_COLD void write_kept_tables() {
+        const auto own = bytes_.size();
+        const auto kept = detail::kept_length(kept_);
+        if (bytes_.room() >= kept) {
+            auto* data = bytes_.data();
+            bytes_.extend(kept);
+            auto end = own + kept;
+            auto from = own;
+            for (auto table = kept_.rbegin(); table != kept_.rend(); ++table) {
+                const auto stretch = from - table->at;
+                std::memmove(data + end - stretch, data + table->at, stretch);
+                end -= stretch + table->length;
+                detail::write_kept(data + end, table->bytes.get(), table->length - detail::kept_length(table->kept),
+                                   table->kept);
+                from = table->at;
+            }
+        } else {
+            bytes_.rewrite(own + kept, [&](std::uint8_t* to) { detail::write_kept(to, bytes_.data(), own, kept_); });
+        }
+
+        origin_ += kept;
+        kept_.clear();
     }
 
     /// Makes room, after the first of a vector's `count` items wrote `first`
@@ -995,26 +1193,80 @@ private:
     TAFLA_ALWAYS_INLINE void start_in_place(std::uint32_t fields, std::uint32_t header) {
         const auto start = bytes_.size();
         bytes_.extend(header);
-        restore({start, 0, fields, 0, Alignment::one});
+        set_counters({start, start, fields, 0, Alignment::one});
     }
 
     /// Moves the table written in place from `start` to the buffer's end
-    /// forward by `padding`, and zeros the padding before it. None of the
-    /// comparison's tables needs it, so it's called rather than inlined.
+    /// forward by `padding`, with the tables kept in it, and zeros the
+    /// padding before it. None of the comparison's tables needs it, so it's
+    /// called rather than inlined.
     TAFLA_COLD void move_by(std::size_t padding, std::size_t start) {
         const auto length = bytes_.size() - start;
         bytes_.extend(padding);
         auto* table = bytes_.data() + start;
         std::memmove(table + padding, table, length);
         detail::zero(table, padding);
+
+        // Its header comes first, so the tables kept in it go past its start
+        for (auto kept = kept_.rbegin(); kept != kept_.rend() && kept->at > start; ++kept) {
+            kept->at += padding;
+        }
+    }
+
+    /// Whether the builder keeps `table`, a builder moved into it, rather
+    /// than copying it, as the class describes
+    [[nodiscard]] bool keeps(const TableBuilder& table) const noexcept {
+        return !table.restarting_ && !table.bytes_.fixed() && !bytes_.fixed() && table.byte_length() >= kKeepFrom;
+    }
+
+    /// Makes room to keep `count` more tables, growing the list of them as a
+    /// `std::vector` grows when it adds one, so that keeping them doesn't
+    /// throw
+    void reserve_kept(std::size_t count) {
+        const auto needed = kept_.size() + count;
+        if (needed > kept_.capacity()) {
+            kept_.reserve((std::max)(needed, 2 * kept_.capacity()));
+        }
+    }
+
+    /// Writes the tables that `table` keeps into its buffer if keeping it
+    /// would nest them deeper than `kMostKeptDepth`, and returns how deep
+    /// they then nest
+    static std::size_t limit_depth(TableBuilder& table) {
+        auto depth = detail::kept_depth(table.kept_);
+        if (depth >= kMostKeptDepth) [[unlikely]] {
+            table.write_kept_tables();
+            depth = 0;
+        }
+        return depth;
+    }
+
+    /// Keeps `table`, of `length` bytes and kept tables `depth` deep, where
+    /// the table being written's next field goes, for which `reserve_kept()`
+    /// made room: takes its buffer, and the tables that it keeps, leaving it
+    /// as a builder moved from, and counts its length in this table's
+    void keep(TableBuilder& table, std::size_t length, std::size_t depth) noexcept {
+        // A nested table's length is written as a builder writes it
+        if (table.sized_) {
+            detail::store_slot(table.bytes_.data(), length, table.offset_type_);
+        }
+
+        const auto through = detail::kept_length(kept_) + length;
+        kept_.push_back({bytes_.size(), length, through, depth, table.bytes_.take(), std::move(table.kept_)});
+        table.restart();
+        origin_ -= length;
     }
 
     detail::TableBuffer bytes_;
-    /// The position in the buffer of the table being written, which its
-    /// offsets count from: 0 for the builder's own
-    std::size_t table_ = 0;
-    /// The position in that table of its first offset
-    std::size_t slots_ = 0;
+    /// The tables kept, in the order that they go in the table, as `keep()`
+    /// keeps them
+    std::vector<detail::KeptTable> kept_;
+    /// The position in the buffer that the offsets of the table being
+    /// written count from, as `Counters` describes: 0 for the builder's own,
+    /// until it keeps a table
+    std::size_t origin_ = 0;
+    /// The position in the buffer of that table's first offset
+    std::size_t offsets_ = 0;
     /// The number of fields that the table being written holds, which a
     /// header of `uint32` offsets limits to fewer than 2^30
     std::uint32_t fields_ = 0;
@@ -1039,7 +1291,10 @@ private:
 /// can't own, such as a `const Bytes` or a `std::array` returned by value,
 /// doesn't convert to one.
 ///
-/// A builder or bytes are copied into the parent when they're nested.
+/// A builder that it owns may be kept by the parent that it's nested in, as
+/// `TableBuilder` describes, which takes its buffer and leaves it as a
+/// builder moved from. Any other builder, and bytes, are copied into the
+/// parent when they're nested.
 class NestedTable {
 public:
     // NOLINTBEGIN(google-explicit-constructor): each converts as an argument
@@ -1084,6 +1339,11 @@ private:
         if (const auto* borrowed = std::get_if<const TableBuilder*>(&table_)) {
             return *borrowed;
         }
+        return std::get_if<TableBuilder>(&table_);
+    }
+
+    /// The builder that it owns, which a parent may keep, or null
+    [[nodiscard]] TableBuilder* owned_builder() noexcept {
         return std::get_if<TableBuilder>(&table_);
     }
 
@@ -1256,12 +1516,12 @@ public:
         builder_->set_string_vector(strings);
     }
 
-    void set_table(const NestedTable& table) {
-        builder_->set_table(table);
+    void set_table(NestedTable table) {
+        builder_->nest(table, table.default_alignment());
     }
 
-    void set_table(const NestedTable& table, Alignment alignment) {
-        builder_->set_table(table, alignment);
+    void set_table(NestedTable table, Alignment alignment) {
+        builder_->nest(table, alignment);
     }
 
     template <std::invocable<Item&> Fill>
@@ -1274,8 +1534,8 @@ public:
         builder_->set_table(fields, alignment, std::forward<Fill>(fill));
     }
 
-    void set_vector(std::span<const NestedTable> items) {
-        builder_->set_vector(items);
+    void set_vector(std::vector<NestedTable> items) {
+        builder_->set_vector(std::move(items));
     }
 
     template <std::invocable<std::size_t, Item&> Fill>
@@ -1310,24 +1570,28 @@ TAFLA_ALWAYS_INLINE void TableBuilder::set_table(std::size_t fields, Alignment a
         const auto declared = detail::padding(table_length(), alignment);
         detail::zero(bytes_.extend(declared), declared);
 
+        const auto start = bytes_.size();
         start_in_place(static_cast<std::uint32_t>(fields), header);
         Item item(*this);
         std::invoke(fill, item);
         check_filled();
 
         // Moved forward by the padding that its fields need beyond that,
-        // which a multiple of a larger alignment than theirs needs none of
-        const auto start = table_;
+        // which a multiple of a larger alignment than theirs needs none of.
+        // Its offset is where it starts in this table, counted from the
+        // origins of both, past the same tables kept.
+        const auto origin = origin_;
         const auto needed = alignment_;
-        restore(saved.counters);
-        const auto padding = detail::padding(start - table_, needed);
+        restore(saved);
+        const auto position = origin - origin_;
+        const auto padding = detail::padding(position, needed);
         check_length(detail::saturating_sum(table_length(), padding));
 
         if (padding != 0) [[unlikely]] {
             move_by(padding, start);
         }
 
-        write_offset(start + padding);
+        store_offset(position + padding);
         commit((std::max)(alignment, needed));
     } catch (...) {
         truncate(saved);
@@ -1346,6 +1610,9 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
     try {
         const auto vector = bytes_.size();
         const auto ends = vector + width();
+        // Its position in the table, which its items' ends count from, with
+        // the tables kept in them
+        const auto position = table_length();
         // The items' ends are written after each item, so they aren't zeroed
         auto* at = bytes_.extend(static_cast<std::size_t>(slots));
         write_offset(vector);
@@ -1367,9 +1634,9 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
             Item item(*this);
             std::invoke(fill, index, item);
             check_filled();
-            restore(saved.counters);
+            restore(saved);
 
-            detail::store_slot(bytes_.data() + ends + index * width(), bytes_.size() - vector, offset_type_);
+            detail::store_slot(bytes_.data() + ends + index * width(), table_length() - position, offset_type_);
             if (index == 0 && count > 1) {
                 reserve_items_like(bytes_.size() - item_start, count);
             }
@@ -1399,8 +1666,9 @@ std::uint64_t TableBuilder::discard_item(std::size_t index, std::size_t fields, 
 
 inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
     : bytes_(std::move(other.bytes_)),
-      table_(other.table_),
-      slots_(other.slots_),
+      kept_(std::move(other.kept_)),
+      origin_(other.origin_),
+      offsets_(other.offsets_),
       fields_(other.fields_),
       set_(other.set_),
       restart_fields_(other.restart_fields_),
@@ -1416,8 +1684,9 @@ inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
 inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
     if (this != &other) {
         bytes_ = std::move(other.bytes_);
-        table_ = other.table_;
-        slots_ = other.slots_;
+        kept_ = std::move(other.kept_);
+        origin_ = other.origin_;
+        offsets_ = other.offsets_;
         fields_ = other.fields_;
         set_ = other.set_;
         restart_fields_ = other.restart_fields_;
@@ -1432,11 +1701,16 @@ inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
     return *this;
 }
 
-inline void TableBuilder::set_table(const NestedTable& table) {
-    set_table(table, table.default_alignment());
+inline void TableBuilder::set_table(NestedTable table) {
+    const auto alignment = table.default_alignment();
+    nest(table, alignment);
 }
 
-inline void TableBuilder::set_table(const NestedTable& table, Alignment alignment) {
+inline void TableBuilder::set_table(NestedTable table, Alignment alignment) {
+    nest(table, alignment);
+}
+
+inline void TableBuilder::nest(NestedTable& table, Alignment alignment) {
     table.check_complete();
     check_room();
 
@@ -1444,6 +1718,19 @@ inline void TableBuilder::set_table(const NestedTable& table, Alignment alignmen
     const auto padding = detail::padding(table_length(), alignment);
     const auto length = table.byte_length();
     check_length(detail::saturating_sum(table_length(), detail::saturating_sum(padding, length)));
+
+    auto* owned = table.owned_builder();
+    if (owned != nullptr && keeps(*owned)) {
+        const auto depth = limit_depth(*owned);
+        reserve_kept(1);
+
+        const auto start = bytes_.size() + padding;
+        detail::zero(bytes_.extend(padding), padding);
+        write_offset(start);
+        keep(*owned, length, depth);
+        commit(alignment);
+        return;
+    }
 
     const auto start = bytes_.size() + padding;
     auto* at = bytes_.extend(padding + length);
@@ -1453,31 +1740,52 @@ inline void TableBuilder::set_table(const NestedTable& table, Alignment alignmen
     commit(alignment);
 }
 
-inline void TableBuilder::set_vector(std::span<const NestedTable> items) {
+inline void TableBuilder::set_vector(std::vector<NestedTable> items) {
+    // The items' length, and that of those copied rather than kept, whose
+    // kept tables are written first if they nest too deep
     std::uint64_t nested_bytes = 0;
-    for (const auto& item : items) {
+    std::uint64_t copied_bytes = 0;
+    std::size_t kept = 0;
+    for (auto& item : items) {
         item.check_complete();
-        nested_bytes = detail::saturating_sum(nested_bytes, item.byte_length());
+        const auto length = item.byte_length();
+        nested_bytes = detail::saturating_sum(nested_bytes, length);
+
+        auto* owned = item.owned_builder();
+        if (owned != nullptr && keeps(*owned)) {
+            static_cast<void>(limit_depth(*owned));
+            ++kept;
+        } else {
+            copied_bytes = detail::saturating_sum(copied_bytes, length);
+        }
     }
 
     const auto slots = detail::vector_bytes(items.size(), width());
-    const auto length = detail::saturating_sum(slots, nested_bytes);
-    check_field(length);
+    check_field(detail::saturating_sum(slots, nested_bytes));
     // Within the table's length, which `check_field()` limited, so that
     // nothing after this throws
-    bytes_.reserve_more(static_cast<std::size_t>(length));
+    reserve_kept(kept);
+    bytes_.reserve_more(static_cast<std::size_t>(slots + copied_bytes));
 
     const auto vector = bytes_.size();
     const auto ends = vector + width();
+    // Its position in the table, which its items' ends count from, with the
+    // tables kept
+    const auto position = table_length();
     // The items' ends are written after each item, so they aren't zeroed
     auto* at = bytes_.extend(static_cast<std::size_t>(slots));
     write_offset(vector);
     detail::store_slot(at, items.size(), offset_type_);
 
     for (std::size_t index = 0; index < items.size(); ++index) {
-        const auto& item = items[index];
-        item.copy_to(bytes_.extend(item.byte_length()));
-        detail::store_slot(bytes_.data() + ends + index * width(), bytes_.size() - vector, offset_type_);
+        auto& item = items[index];
+        auto* owned = kept == 0 ? nullptr : item.owned_builder();
+        if (owned != nullptr && keeps(*owned)) {
+            keep(*owned, owned->byte_length(), detail::kept_depth(owned->kept_));
+        } else {
+            item.copy_to(bytes_.extend(item.byte_length()));
+        }
+        detail::store_slot(bytes_.data() + ends + index * width(), table_length() - position, offset_type_);
     }
     commit(Alignment::one);
 }

@@ -696,7 +696,7 @@ TEST(TableBuilder, RejectsATableOf32BitOffsetsPast4GiBBeforeWritingIt) {
     const std::vector<std::string_view> views(65, string);
 
     TableBuilder builder(1, TableLayout());
-    for (const auto& error : {build_error_of([&] { builder.set_vector(builders); }),
+    for (const auto& error : {build_error_of([&] { builder.set_vector(std::move(builders)); }),
                               build_error_of([&] { builder.set_string_vector(views); })}) {
         EXPECT_EQ(error.kind(), BuildError::Kind::too_long);
         EXPECT_EQ(error.index(), 0U);
@@ -1348,6 +1348,300 @@ TEST(TableBuilder, WritesATableInPlaceWithTheAlignmentItsGiven) {
             EXPECT_EQ(builder.to_bytes(), expected.to_bytes());
             EXPECT_EQ(builder.alignment(), expected.alignment());
         }
+    }
+}
+
+// A builder moved into its parent is kept, from `TableBuilder::kKeepFrom`
+// bytes, and written when its parent's table is: the tables here are longer
+// or shorter than that
+
+/// Where a level of a chain of builders nests the builder before it
+enum class Wrap : std::uint8_t {
+    /// With `set_table()`
+    field,
+    /// In a vector, before an item of bytes
+    item,
+    /// In a table written in place, after a uint8 and in it an array of
+    /// float64, so that it's padded by its move once its fields are set
+    in_place,
+    /// In the first item of a vector written in place
+    in_place_item,
+};
+
+/// A level of a chain of builders: a builder of a string of `before` bytes,
+/// the builder before it, nested as `wrap` says, moved or by reference, and
+/// a uint8
+struct Level {
+    Wrap wrap;
+    std::size_t before;
+    bool moved;
+};
+
+const std::vector<double> kDoubles{1.5, -0.0, 2.5};
+
+TableBuilder wrapped(NestedTable table, const Level& level) {
+    TableBuilder parent(3, TableLayout());
+    parent.set_string(std::string(level.before, 'w'));
+    switch (level.wrap) {
+        case Wrap::field:
+            parent.set_table(std::move(table));
+            break;
+        case Wrap::item: {
+            std::vector<NestedTable> items;
+            items.push_back(std::move(table));
+            items.emplace_back(std::vector<std::uint8_t>{1, 2, 3});
+            parent.set_vector(std::move(items));
+            break;
+        }
+        case Wrap::in_place:
+            parent.set_uint8(2);
+            parent.set_table(2, [&](TableBuilder::Item& item) {
+                item.set_float64_array(kDoubles);
+                item.set_table(std::move(table));
+            });
+            return parent;
+        case Wrap::in_place_item:
+            parent.set_vector(2, 1, [&](std::size_t index, TableBuilder::Item& item) {
+                if (index == 0) {
+                    item.set_table(std::move(table));
+                } else {
+                    item.set_string("second");
+                }
+            });
+            break;
+    }
+    parent.set_uint8(1);
+    return parent;
+}
+
+/// The chain of `levels` around `table`, each nesting the builder before it
+/// as it says
+TableBuilder chain_of(const Table& table, const std::vector<Level>& levels) {
+    auto current = build(table);
+    for (const auto& level : levels) {
+        if (level.moved) {
+            current = wrapped(std::move(current), level);
+        } else {
+            current = wrapped(std::as_const(current), level);
+        }
+    }
+    return current;
+}
+
+/// A chain of builders around any table, each nested in the next by moving
+/// it or by reference, in a field or a vector, from a builder or in place,
+/// writes the bytes that the chain writes with each nested by reference,
+/// which copies it, through each way of taking a table
+RC_GTEST_PROP(TableBuilder, BuildersMovedInWriteWhatTheyWriteByReference, ()) {
+    const auto table = *strategy::table();
+    const auto count = *rc::gen::inRange<std::size_t>(0, 5);
+    const auto levels = *rc::gen::container<std::vector<Level>>(
+        count, rc::gen::construct<Level>(rc::gen::element(Wrap::field, Wrap::item, Wrap::in_place, Wrap::in_place_item),
+                                         rc::gen::inRange<std::size_t>(0, 2 * TableBuilder::kKeepFrom),
+                                         rc::gen::arbitrary<bool>()));
+
+    auto by_reference = levels;
+    for (auto& level : by_reference) {
+        level.moved = false;
+    }
+    const auto expected = built_by([&] { return chain_of(table, by_reference).to_bytes(); });
+
+    RC_ASSERT(same_built(built_by([&] { return chain_of(table, levels).to_bytes(); }), expected));
+    RC_ASSERT(same_built(built_by([&] { return chain_of(table, levels).into_bytes(); }), expected));
+    RC_ASSERT(same_built(built_by([&] {
+                             auto builder = chain_of(table, levels);
+                             auto finished = Bytes::copy_of(builder.finish());
+                             RC_ASSERT(builder.to_bytes() == finished);
+                             return finished;
+                         }),
+                         expected));
+}
+
+/// A builder of a string of `kKeepFrom` bytes, which its parent keeps
+TableBuilder kept_builder() {
+    TableBuilder builder(1, TableLayout());
+    builder.set_string(std::string(TableBuilder::kKeepFrom, 'k'));
+    return builder;
+}
+
+/// A builder moved into its parent, nested or in a vector, is left as any
+/// builder moved from is: as a new builder of its layout and fields, which
+/// writes its own table once they're set again
+TEST(TableBuilder, LeavesABuilderMovedIntoItsParentAsABuilderMovedFrom) {
+    const auto layout = TableLayout().sized();
+    const auto fill = [](TableBuilder& builder) {
+        builder.set_string(std::string(TableBuilder::kKeepFrom, 'm'));
+        builder.set_uint8(7);
+    };
+    TableBuilder expected_child(2, layout);
+    fill(expected_child);
+    TableBuilder expected(2, TableLayout());
+    expected.set_table(expected_child);
+    std::vector<NestedTable> expected_items;
+    expected_items.emplace_back(expected_child);
+    expected.set_vector(std::move(expected_items));
+
+    TableBuilder child(2, layout);
+    fill(child);
+    TableBuilder parent(2, TableLayout());
+    parent.set_table(std::move(child));
+    // NOLINTBEGIN(bugprone-use-after-move): the state after it is the point
+    EXPECT_EQ(child.byte_length(), 12U);
+    const auto incomplete = build_error_of([&] { static_cast<void>(child.to_bytes()); });
+    EXPECT_EQ(incomplete.kind(), BuildError::Kind::incomplete);
+    EXPECT_EQ(incomplete.fields(), 2U);
+
+    fill(child);
+    EXPECT_EQ(child.to_bytes(), expected_child.to_bytes());
+    std::vector<NestedTable> items;
+    items.emplace_back(std::move(child));
+    parent.set_vector(std::move(items));
+    EXPECT_EQ(child.byte_length(), 12U);
+    // NOLINTEND(bugprone-use-after-move)
+
+    EXPECT_EQ(parent.byte_length(), expected.byte_length());
+    EXPECT_EQ(parent.to_bytes(), expected.to_bytes());
+    EXPECT_TRUE(std::ranges::equal(parent.finish(), expected.to_bytes()));
+}
+
+/// A table or a vector written in place whose `fill` fails after a builder
+/// was moved into it leaves its builder as it was, without that builder,
+/// which is discarded with the table, and left as a builder moved from
+TEST(TableBuilder, AFillThatFailsAfterABuilderWasMovedInLeavesTheBuilderAsItWas) {
+    TableBuilder expected(2, TableLayout());
+    expected.set_uint8(1);
+    expected.set_table(kept_builder());
+    const auto expected_bytes = expected.to_bytes();
+
+    using Item = TableBuilder::Item;
+    const std::vector<std::function<void(TableBuilder&, TableBuilder&)>> failing{
+        [](TableBuilder& parent, TableBuilder& moved) {
+            parent.set_table(2, [&](Item& item) {
+                item.set_table(std::move(moved));
+                throw std::runtime_error("fill");
+            });
+        },
+        // Incomplete
+        [](TableBuilder& parent, TableBuilder& moved) {
+            parent.set_table(2, [&](Item& item) { item.set_table(std::move(moved)); });
+        },
+        [](TableBuilder& parent, TableBuilder& moved) {
+            parent.set_vector(3, 1, [&](std::size_t index, Item& item) {
+                if (index == 2) {
+                    throw std::runtime_error("fill");
+                }
+                item.set_table(index == 0 ? NestedTable(std::move(moved)) : NestedTable(kept_builder()));
+            });
+        },
+        [](TableBuilder& parent, TableBuilder& moved) {
+            parent.set_table(2, [&](Item& outer) {
+                outer.set_uint8(3);
+                outer.set_table(1, [&](Item& inner) { inner.set_table(std::move(moved)); });
+                throw std::runtime_error("fill");
+            });
+        },
+    };
+
+    for (std::size_t index = 0; index < failing.size(); ++index) {
+        TableBuilder parent(2, TableLayout());
+        parent.set_uint8(1);
+        auto moved = kept_builder();
+        EXPECT_ANY_THROW(failing[index](parent, moved)) << "fill " << index;
+
+        EXPECT_EQ(parent.byte_length(), 9U) << "fill " << index;
+        EXPECT_EQ(moved.byte_length(), 4U) << "fill " << index;  // NOLINT(bugprone-use-after-move)
+        parent.set_table(kept_builder());
+        EXPECT_EQ(parent.to_bytes(), expected_bytes) << "fill " << index;
+    }
+}
+
+/// A builder of the caller's bytes, which it can't grow, copies a builder
+/// moved into it, so that a table too long for them fails as it's set, and
+/// leaves the builder as it was
+TEST(TableBuilder, ABuilderOfTheCallersBytesCopiesABuilderMovedIn) {
+    TableBuilder expected(2, TableLayout());
+    expected.set_uint8(1);
+    expected.set_table(kept_builder());
+    const auto expected_bytes = expected.to_bytes();
+
+    std::vector<std::uint8_t> bytes(expected_bytes.size());
+    auto builder = TableBuilder::with_bytes(bytes, 2, TableLayout());
+    builder.set_uint8(1);
+    builder.set_table(kept_builder());
+    EXPECT_EQ(builder.finish().data(), bytes.data());
+    EXPECT_TRUE(std::ranges::equal(bytes, expected_bytes.span()));
+
+    auto shorter = TableBuilder::with_bytes(std::span(bytes).first(bytes.size() - 1), 2, TableLayout());
+    shorter.set_uint8(1);
+    EXPECT_THROW(shorter.set_table(kept_builder()), std::invalid_argument);
+    EXPECT_EQ(shorter.byte_length(), 9U);
+}
+
+/// A reset discards the builders that the builder kept, and the table that
+/// follows is written as a new builder writes it, as is one that follows a
+/// builder moved from
+TEST(TableBuilder, AResetDiscardsTheBuildersKept) {
+    TableBuilder expected(1, TableLayout());
+    expected.set_string("next");
+
+    TableBuilder builder(2, TableLayout());
+    builder.set_table(kept_builder());
+    builder.reset(1, TableLayout());
+    builder.set_string("next");
+    EXPECT_EQ(builder.to_bytes(), expected.to_bytes());
+
+    TableBuilder keeping(2, TableLayout());
+    keeping.set_table(kept_builder());
+    const TableBuilder moved(std::move(keeping));
+    keeping.set_string("first");  // NOLINT(bugprone-use-after-move): the state after it is the point
+    keeping.set_string("second");
+    TableBuilder expected_moved(2, TableLayout());
+    expected_moved.set_string("first");
+    expected_moved.set_string("second");
+    EXPECT_EQ(keeping.to_bytes(), expected_moved.to_bytes());
+    EXPECT_EQ(moved.byte_length(), 8U + 8U + TableBuilder::kKeepFrom);
+}
+
+/// A chain of builders, each moved into the next, writes what the same chain
+/// nested by reference writes, past the depth to which a builder keeps
+/// builders too, and a builder that keeps a chain is copied with it when it's
+/// nested by reference. Each builder is kept, but for chains of short ones,
+/// which are copied up to `kKeepFrom` bytes.
+TEST(TableBuilder, AChainOfBuildersMovedInWritesWhatItWritesByReference) {
+    for (const auto& [string, length] :
+         {std::pair{std::string(100, 'c'), std::size_t{2}}, std::pair{std::string(100, 'c'), std::size_t{100}},
+          std::pair{std::string(TableBuilder::kKeepFrom, 'c'), std::size_t{1}},
+          std::pair{std::string(TableBuilder::kKeepFrom, 'c'), TableBuilder::kMostKeptDepth},
+          std::pair{std::string(TableBuilder::kKeepFrom, 'c'), TableBuilder::kMostKeptDepth + 1},
+          std::pair{std::string(TableBuilder::kKeepFrom, 'c'), 2 * TableBuilder::kMostKeptDepth + 1}}) {
+        TableBuilder moved(1, TableLayout());
+        moved.set_string(string);
+        TableBuilder copied(1, TableLayout());
+        copied.set_string(string);
+        for (std::size_t level = 0; level < length; ++level) {
+            TableBuilder next(2, TableLayout());
+            next.set_string(string);
+            next.set_table(std::move(moved));
+            moved = std::move(next);
+
+            TableBuilder next_copy(2, TableLayout());
+            next_copy.set_string(string);
+            next_copy.set_table(copied);
+            copied = std::move(next_copy);
+        }
+
+        const auto expected = copied.to_bytes();
+        EXPECT_EQ(moved.byte_length(), expected.size()) << length;
+        EXPECT_EQ(moved.to_bytes(), expected) << length;
+
+        TableBuilder parent(1, TableLayout());
+        parent.set_table(moved);
+        TableBuilder expected_parent(1, TableLayout());
+        expected_parent.set_table(expected);
+        EXPECT_EQ(parent.to_bytes(), expected_parent.to_bytes()) << length;
+
+        EXPECT_TRUE(std::ranges::equal(moved.finish(), expected.span())) << length;
+        EXPECT_TRUE(std::ranges::equal(moved.finish(), expected.span())) << length;
     }
 }
 

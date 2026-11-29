@@ -1,7 +1,8 @@
 // The builders that the harness compares, and the rows that each writes: the
-// comparison's rows that build tables, Rust's harness's rows of #378, and the
-// shapes of #212's reviews. Every builder makes the same calls, in a function
-// of its own, which a loop of its own calls.
+// comparison's rows that build tables, Rust's harness's rows of #378, with its
+// chains and trees of nested builders, and the shapes of #212's reviews.
+// Every builder makes the same calls, in a function of its own, which a loop
+// of its own calls.
 
 #ifndef TAFLA_BUILDER_REWRITE_BUILDERS_HPP
 #define TAFLA_BUILDER_REWRITE_BUILDERS_HPP
@@ -22,9 +23,10 @@
 
 #include <tafla/tafla.hpp>
 #include "tafla_212/tafla.hpp"
+#include "tafla_cp/tafla.hpp"
+#include "tafla_k0/tafla.hpp"
+#include "tafla_k128/tafla.hpp"
 #include "tafla_main/tafla.hpp"
-#include "tafla_rea/tafla.hpp"
-#include "tafla_vec/tafla.hpp"
 
 #include "../src/harness.hpp"
 #include "../src/string_workloads.hpp"
@@ -43,8 +45,6 @@ enum class Take : std::uint8_t {
     copy,
     /// `std::move(builder).into_bytes()`, its buffer
     bytes,
-    /// `std::move(builder).into_buffer()`, the vector variant's buffer
-    vector,
     /// `finish()` of a builder that the loop keeps and resets, a view
     reused,
 };
@@ -77,20 +77,22 @@ struct Version {
 
 BUILDER_NAMESPACE(MainNs, tafla_main)
 BUILDER_NAMESPACE(Rewrite212Ns, tafla_212)
+BUILDER_NAMESPACE(BeforeNs, tafla_cp)
 BUILDER_NAMESPACE(BufferNs, tafla)
-BUILDER_NAMESPACE(VectorNs, tafla_vec)
-BUILDER_NAMESPACE(ReallocNs, tafla_rea)
+BUILDER_NAMESPACE(KeepAllNs, tafla_k0)
+BUILDER_NAMESPACE(KeepFrom128Ns, tafla_k128)
 
 #undef BUILDER_NAMESPACE
 
 using Main = Version<MainNs, Take::copy, false>;
 using Rewrite212 = Version<Rewrite212Ns, Take::copy, false>;
+using Before = Version<BeforeNs, Take::bytes, false>;
 using Buffer = Version<BufferNs, Take::bytes, false>;
 using BufferCopy = Version<BufferNs, Take::copy, false>;
 using BufferReused = Version<BufferNs, Take::reused, false>;
 using Declared = Version<BufferNs, Take::bytes, true>;
-using VectorStorage = Version<VectorNs, Take::vector, false>;
-using Realloc = Version<ReallocNs, Take::bytes, false>;
+using KeepAll = Version<KeepAllNs, Take::bytes, false>;
+using KeepFrom128 = Version<KeepFrom128Ns, Take::bytes, false>;
 
 /// A table's values of 32 fields: 16 strings and 16 float32 arrays
 struct Medium {
@@ -167,11 +169,35 @@ struct RoomyDocument {
 };
 
 /// `count` fields of one string of `size` bytes, or a vector in place of as
-/// many items of one such string
+/// many items of one such string, or of builders of it, moved into their
+/// parent or nested by reference
 struct Repeated {
     std::string name;
     std::size_t count;
     std::string value;
+    bool by_reference = false;
+};
+
+/// A chain of builders, as Rust's harness of #378 chains them: a builder of
+/// a string of 100 bytes, nested in `depth - 1` builders, each of the string
+/// and the builder before it, in a root of the string and the chain, each
+/// moved into the next or nested by reference
+struct Chain {
+    std::string name;
+    std::size_t depth;
+    std::string value;
+    bool by_reference;
+};
+
+/// A tree of builders, as Rust's harness of #378 builds it: `depth` levels
+/// of builders of a uint32 and a vector of `fanout` builders, around leaves
+/// of a uint32, a float64 and a string of 20 bytes
+struct Tree {
+    std::string name;
+    std::size_t depth;
+    std::size_t fanout;
+    std::string value;
+    bool by_reference;
 };
 
 struct Inputs;
@@ -210,8 +236,6 @@ struct Rows {
             return builder.to_bytes();
         } else if constexpr (V::take == Take::bytes) {
             return std::move(builder).into_bytes();
-        } else if constexpr (V::take == Take::vector) {
-            return std::move(builder).into_buffer();
         } else {
             return builder.finish();
         }
@@ -262,12 +286,6 @@ struct Rows {
     [[gnu::noinline]] static auto roomy_document(const RoomyDocument& input, State<V>& state) {
         if constexpr (V::take == Take::bytes) {
             state.builder.emplace(Builder::with_capacity(input.length, 4, V::Ns::document));
-            document_fields(*state.builder, input.document);
-            return take(*state.builder);
-        } else if constexpr (V::take == Take::vector) {
-            std::vector<std::uint8_t> buffer;
-            buffer.reserve(input.length);
-            state.builder.emplace(Builder::with_buffer(std::move(buffer), 4, V::Ns::document));
             document_fields(*state.builder, input.document);
             return take(*state.builder);
         } else {
@@ -454,12 +472,58 @@ struct Rows {
     /// A vector of `count` builders of one string
     [[gnu::noinline]] static auto string_builders(const Repeated& input, State<V>& state) {
         const std::string_view string(input.value);
+        std::vector<Builder> builders;
         std::vector<Nested> items;
         items.reserve(input.count);
+        if (input.by_reference) {
+            builders.reserve(input.count);
+        }
         for (std::size_t index = 0; index < input.count; ++index) {
             Builder item(1, V::Ns::layout);
             item.set_string(string);
+            nest_item(items, builders, std::move(item), input.by_reference);
+        }
+        auto& builder = start(state, 1, V::Ns::layout);
+        builder.set_vector(std::move(items));
+        return take(builder);
+    }
+
+    /// Adds `item` to `items`, moved, or kept in `builders`, which have room
+    /// for it, and nested by reference
+    static void nest_item(std::vector<Nested>& items, std::vector<Builder>& builders, Builder&& item,
+                          bool by_reference) {
+        if (by_reference) {
+            builders.push_back(std::move(item));
+            items.emplace_back(std::as_const(builders.back()));
+        } else {
             items.emplace_back(std::move(item));
+        }
+    }
+
+    /// Nests `table` in `parent`, moved or by reference
+    static void nest_builder(Builder& parent, Builder& table, bool by_reference) {
+        if (by_reference) {
+            parent.set_table(std::as_const(table));
+        } else {
+            parent.set_table(std::move(table));
+        }
+    }
+
+    /// A vector of `count` builders of a uint32 and one string, as Rust's
+    /// harness of #378 writes them
+    [[gnu::noinline]] static auto tagged_builders(const Repeated& input, State<V>& state) {
+        const std::string_view string(input.value);
+        std::vector<Builder> builders;
+        std::vector<Nested> items;
+        items.reserve(input.count);
+        if (input.by_reference) {
+            builders.reserve(input.count);
+        }
+        for (std::size_t index = 0; index < input.count; ++index) {
+            Builder item(2, V::Ns::layout);
+            item.set_uint32(1);
+            item.set_string(string);
+            nest_item(items, builders, std::move(item), input.by_reference);
         }
         auto& builder = start(state, 1, V::Ns::layout);
         builder.set_vector(std::move(items));
@@ -481,38 +545,87 @@ struct Rows {
         return take(builder);
     }
 
-    /// A chain of `count` builders, each of a string and the one before it
-    [[gnu::noinline]] static auto chain(const Repeated& input, State<V>& state) {
+    [[gnu::noinline]] static auto chain(const Chain& input, State<V>& state) {
         const std::string_view string(input.value);
-        Builder current(1, V::Ns::layout);
-        current.set_string(string);
-        for (std::size_t index = 0; index < input.count; ++index) {
-            Builder next(2, V::Ns::layout);
-            next.set_string(string);
-            next.set_table(std::move(current));
-            current = std::move(next);
+        Builder inner(1, V::Ns::layout);
+        inner.set_string(string);
+        for (std::size_t level = 1; level < input.depth; ++level) {
+            Builder outer(2, V::Ns::layout);
+            outer.set_string(string);
+            nest_builder(outer, inner, input.by_reference);
+            inner = std::move(outer);
         }
-        auto& builder = start(state, 1, V::Ns::layout);
-        builder.set_table(std::move(current));
+
+        auto& builder = start(state, 2, V::Ns::layout);
+        builder.set_string(string);
+        nest_builder(builder, inner, input.by_reference);
+        return take(builder);
+    }
+
+    /// The children of a node of a tree `depth` levels above its leaves:
+    /// their builders, moved or kept here, and the tables that nest them
+    struct Children {
+        std::vector<Builder> builders;
+        std::vector<Nested> items;
+    };
+
+    static Children children(const Tree& input, std::size_t depth) {
+        Children children;
+        children.items.reserve(input.fanout);
+        if (input.by_reference) {
+            children.builders.reserve(input.fanout);
+        }
+        for (std::size_t index = 0; index < input.fanout; ++index) {
+            nest_item(children.items, children.builders, node(input, depth - 1), input.by_reference);
+        }
+        return children;
+    }
+
+    /// A node of the tree `depth` levels above its leaves
+    static Builder node(const Tree& input, std::size_t depth) {
+        if (depth == 0) {
+            Builder leaf(3, V::Ns::layout);
+            leaf.set_uint32(1);
+            leaf.set_float64(2.0);
+            leaf.set_string(std::string_view(input.value));
+            return leaf;
+        }
+
+        auto nested = children(input, depth);
+        Builder builder(2, V::Ns::layout);
+        builder.set_uint32(static_cast<std::uint32_t>(depth));
+        builder.set_vector(std::move(nested.items));
+        return builder;
+    }
+
+    [[gnu::noinline]] static auto tree(const Tree& input, State<V>& state) {
+        auto nested = children(input, input.depth);
+        auto& builder = start(state, 2, V::Ns::layout);
+        builder.set_uint32(static_cast<std::uint32_t>(input.depth));
+        builder.set_vector(std::move(nested.items));
         return take(builder);
     }
 
     /// A vector of `count` builders, each nesting a builder nesting a builder
     [[gnu::noinline]] static auto deep_builders(const Repeated& input, State<V>& state) {
         const std::string_view string(input.value);
+        std::vector<Builder> builders;
         std::vector<Nested> items;
         items.reserve(input.count);
+        if (input.by_reference) {
+            builders.reserve(input.count);
+        }
         for (std::size_t index = 0; index < input.count; ++index) {
             Builder a(2, V::Ns::layout);
             a.set_uint32(1);
             a.set_string(string);
             Builder c(2, V::Ns::layout);
             c.set_uint32(2);
-            c.set_table(std::move(a));
+            nest_builder(c, a, input.by_reference);
             Builder d(2, V::Ns::layout);
             d.set_uint32(3);
-            d.set_table(std::move(c));
-            items.emplace_back(std::move(d));
+            nest_builder(d, c, input.by_reference);
+            nest_item(items, builders, std::move(d), input.by_reference);
         }
         auto& builder = start(state, 1, V::Ns::layout);
         builder.set_vector(std::move(items));

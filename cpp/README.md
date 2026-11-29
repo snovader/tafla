@@ -81,10 +81,11 @@ type, offset size, vector, builder and decode error.
   `std::string_view`, or anything that converts to one, so the value may
   then change or be destroyed, and a temporary is set as safely as a
   variable. `set_string_vector()` takes views, `std::string`s, or a list of
-  either. A builder nested from a reference or bytes is copied into its
-  parent when it's set. `NestedTable` still owns a builder or bytes given as
-  an rvalue, and rejects a temporary that it can't own, since a
-  `std::vector` of them may hold items built in a loop.
+  either. A builder nested by reference, and bytes, are copied into the
+  parent when they're set, and a builder moved in is kept, as below.
+  `NestedTable` owns a builder or bytes given as an rvalue, and rejects a
+  temporary that it can't own, since a `std::vector` of them may hold items
+  built in a loop.
 - **`TableBuilder` writes each field into one buffer when it's set**, as
   FlatBuffers', protobuf's and MessagePack's builders do: its offset into
   the header, and its bytes after the last field's. The table comes out
@@ -114,7 +115,7 @@ type, offset size, vector, builder and decode error.
   `set_vector(count, fields, fill)` write a nested table, or each item of a
   vector, straight into the builder's buffer, through the
   `TableBuilder::Item` that `fill` sets the fields on, rather than from a
-  builder of its own, which is copied into its parent. They write the bytes
+  builder of its own. They write the bytes
   that nested builders write, and leave the builder as it was if `fill`
   throws or leaves fields unset. A table nested in place starts where its
   parent's next field goes, unpadded, and once its fields are set, and its
@@ -125,6 +126,28 @@ type, offset size, vector, builder and decode error.
   with each. A table nested from a builder or bytes, with `set_table(table)`
   and `set_vector(items)`, is still what a table built elsewhere, or
   reused, needs.
+- **A builder moved into its parent is kept, not copied.**
+  `set_table(std::move(builder))`, or a `NestedTable` of a builder moved
+  into `set_vector()`, gives the parent a builder that can't change before
+  the parent's table is written, so the parent keeps one of
+  `TableBuilder::kKeepFrom`, 1 KiB, or more: it takes the builder's buffer,
+  with the builders that it kept in turn, and counts their length in its
+  offsets. `finish()`, `into_bytes()` and `to_bytes()` write them into the
+  table once, into the parent's buffer when it has room for them, and
+  otherwise into an allocation of the table's length. A chain of builders,
+  each nested in the next, is then written in time proportional to its
+  length, where copying each into the next took time proportional to its
+  square. A builder nested by `const` reference, which may change or be
+  destroyed before then, is copied when it's set, as are one that writes
+  into the caller's bytes, which its parent can't keep, and a shorter one:
+  keeping a builder saves copies only when it's nested again, and one
+  nested once took longer to keep than to copy, from 64 to 512 bytes.
+  A builder moved in is left as any builder moved from is, and a `fill` that
+  fails discards the builders kept in its table. A parent keeps builders
+  at most `TableBuilder::kMostKeptDepth`, 256, deep in one another, writing
+  any deeper into their own buffer first, so that writing and destroying
+  them, which recurse, stay within a thread's stack. Nesting in place
+  writes a table once without keeping anything.
 - **`Bytes` aren't zeroed.** A writer allocates a table's bytes at its exact
   length, uninitialized, and writes each byte once, which a `std::vector`
   would zero first. `Bytes` convert to a `std::span`, and `to_vector()` copies

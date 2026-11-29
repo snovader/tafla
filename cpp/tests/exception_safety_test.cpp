@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -135,6 +136,14 @@ TableBuilder sized() {
     return builder;
 }
 
+/// A builder of a sized table, which its parent keeps
+TableBuilder kept() {
+    TableBuilder builder(2, TableLayout().sized());
+    builder.set_string(std::string(40, 'k'));
+    builder.set_uint8_array(std::vector<std::uint8_t>(TableBuilder::kKeepFrom, 7));
+    return builder;
+}
+
 /// Setters of every kind of value, and of tables, nested and written in
 /// place, whose bytes grow and move
 const std::vector<Setter> setters{
@@ -197,6 +206,21 @@ const std::vector<Setter> setters{
         arm();
         parent.set_table(nested);
     },
+    // Kept, rather than copied
+    [](TableBuilder& parent, const Arm& arm) {
+        auto nested = kept();
+        arm();
+        parent.set_table(std::move(nested));
+    },
+    // Kept in a table written in place, which is then moved by its padding
+    [](TableBuilder& parent, const Arm& arm) {
+        auto nested = kept();
+        arm();
+        parent.set_table(2, [&](TableBuilder::Item& item) {
+            item.set_float64_array(std::span<const double>(kDoubles));
+            item.set_table(std::move(nested));
+        });
+    },
     [](TableBuilder& parent, const Arm& arm) {
         auto bytes = sized().to_bytes();
         arm();
@@ -225,6 +249,7 @@ const std::vector<Setter> setters{
         items.emplace_back(borrowed);
         items.emplace_back(sized());
         items.emplace_back(sized().to_bytes());
+        items.emplace_back(kept());
         items.emplace_back(sized().to_bytes().to_vector());
         items.emplace_back(std::span<const std::uint8_t>(kBytes));
         items.emplace_back(owning());
@@ -401,6 +426,37 @@ TEST(Allocation, ABuilderOfTheCallersBytesOrResetForATableThatFitsAllocatesNothi
         set_fields(roomy, string, nested);
         static_cast<void>(roomy.finish());
     }
+}
+
+/// A builder writes the builders that it kept into its buffer when its
+/// table is finished: in place when its buffer has room for them, which
+/// allocates nothing, and into new bytes of the table's length otherwise. A
+/// `finish()` whose allocation fails leaves the builder as it was.
+TEST(Allocation, AFinishWritesTheBuildersKeptAndLeavesTheBuilderAsItWasIfItFails) {
+    const auto set = [](TableBuilder& builder) {
+        builder.set_uint8(5);
+        builder.set_table(kept());
+        builder.set_string(std::string(30, 'a'));
+    };
+    TableBuilder expected(3, TableLayout().sized());
+    set(expected);
+    const auto expected_bytes = expected.to_bytes();
+
+    auto roomy = TableBuilder::with_capacity(4 << 10, 3, TableLayout().sized());
+    set(roomy);
+    {
+        const NoAllocations none;
+        EXPECT_TRUE(std::ranges::equal(roomy.finish(), expected_bytes.span()));
+    }
+
+    TableBuilder builder(3, TableLayout().sized());
+    set(builder);
+    allocations_left = 0;
+    EXPECT_THROW(static_cast<void>(builder.finish()), std::bad_alloc);
+    allocations_left = -1;
+    EXPECT_EQ(builder.byte_length(), expected_bytes.size());
+    EXPECT_EQ(builder.to_bytes(), expected_bytes);
+    EXPECT_EQ(std::move(builder).into_bytes(), expected_bytes);
 }
 
 /// A reset whose allocation fails leaves the builder as it was

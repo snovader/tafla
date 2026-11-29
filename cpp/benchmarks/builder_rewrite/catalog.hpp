@@ -51,10 +51,26 @@ struct Inputs {
                                         repeat("20,000 structs of 63 bytes", 20'000, 63)};
     Repeated uint32s = repeat("20,000 uint32s", 20'000, 0);
     Repeated string_items = repeat("vector in place of 10,000 strings of 255 bytes", 10'000, 255);
-    Repeated string_builders = repeat("vector of 2,000 builders of a 255-byte string", 2'000, 255);
+    // Builders of tables of 64 to 512 bytes, for the length from which
+    // keeping one takes less time than copying it
+    std::vector<Repeated> string_builders{
+        repeat("vector of 2,000 builders of 64 bytes", 2'000, 56),
+        repeat("vector of 2,000 builders of 128 bytes", 2'000, 120),
+        repeat("vector of 2,000 builders of 192 bytes", 2'000, 184),
+        repeat("vector of 2,000 builders of a 255-byte string", 2'000, 255),
+        repeat("vector of 2,000 builders of a 255-byte string, by reference", 2'000, 255, true),
+        repeat("vector of 2,000 builders of 512 bytes", 2'000, 504)};
+    std::vector<Repeated> tagged_builders{
+        repeat("vector of 5,000 builders of a uint32 and a 300-byte string", 5'000, 300),
+        repeat("vector of 5,000 builders of a uint32 and a 300-byte string, by reference", 5'000, 300, true)};
     Repeated shared = repeat("5,000 fields of a 10 KB builder by reference", 5'000, 250);
-    Repeated chain = repeat("chain of 1,000 builders of 100 bytes", 1'000, 100);
-    Repeated deep = repeat("vector of 1,000 builders 3 deep", 1'000, 30);
+    std::vector<Chain> chains = chains_rows();
+    std::vector<Tree> trees{{"tree of builders, depth 4, fanout 10", 4, 10, std::string(20, 'd'), false},
+                            {"tree of builders, depth 4, fanout 10, by reference", 4, 10, std::string(20, 'd'), true},
+                            {"tree of builders, depth 12, fanout 2", 12, 2, std::string(20, 'd'), false},
+                            {"tree of builders, depth 12, fanout 2, by reference", 12, 2, std::string(20, 'd'), true}};
+    std::vector<Repeated> deep{repeat("vector of 1,000 builders 3 deep", 1'000, 30),
+                               repeat("vector of 1,000 builders 3 deep, by reference", 1'000, 30, true)};
     Repeated rejected = repeat("uint16 vector of 2,000 items of 60 KB, rejected", 2'000, 250);
 
     Inputs() {
@@ -105,8 +121,20 @@ struct Inputs {
         return rows;
     }
 
-    static Repeated repeat(std::string name, std::size_t count, std::size_t length) {
-        return {std::move(name), count, std::string(length, 'x')};
+    static Repeated repeat(std::string name, std::size_t count, std::size_t length, bool by_reference = false) {
+        return {std::move(name), count, std::string(length, 'x'), by_reference};
+    }
+
+    static std::vector<Chain> chains_rows() {
+        std::vector<Chain> rows;
+        for (const std::size_t depth : {10, 200, 1'000, 2'000}) {
+            for (const bool by_reference : {false, true}) {
+                rows.push_back({"chain of " + with_commas(depth) + " builders, 100 B string each" +
+                                    (by_reference ? ", by reference" : ""),
+                                depth, std::string(100, 'c'), by_reference});
+            }
+        }
+        return rows;
     }
 
     static std::string with_commas(std::size_t value) {
@@ -167,13 +195,14 @@ void add(Row& row, const char* name, const Input& input, Call call, std::vector<
 inline const std::vector<std::string> kVariants{"main",
                                                 "main A/A",
                                                 "#212",
+                                                "before",
                                                 "this, into_bytes()",
                                                 "this A/A",
                                                 "this, to_bytes()",
                                                 "this, reused, view",
                                                 "this, declared alignment",
-                                                "vector storage",
-                                                "realloc storage"};
+                                                "keep all",
+                                                "keep from 128 B"};
 
 template <class Input, class Call>
 Row row(std::string name, const Input& input, Call call) {
@@ -182,13 +211,14 @@ Row row(std::string name, const Input& input, Call call) {
     add<Main, 0>(result, kVariants[0].c_str(), input, call, expected);
     add<Main, 1>(result, kVariants[1].c_str(), input, call, expected);
     add<Rewrite212, 0>(result, kVariants[2].c_str(), input, call, expected);
-    add<Buffer, 0>(result, kVariants[3].c_str(), input, call, expected);
-    add<Buffer, 1>(result, kVariants[4].c_str(), input, call, expected);
-    add<BufferCopy, 0>(result, kVariants[5].c_str(), input, call, expected);
-    add<BufferReused, 0>(result, kVariants[6].c_str(), input, call, expected);
-    add<Declared, 0>(result, kVariants[7].c_str(), input, call, expected);
-    add<VectorStorage, 0>(result, kVariants[8].c_str(), input, call, expected);
-    add<Realloc, 0>(result, kVariants[9].c_str(), input, call, expected);
+    add<Before, 0>(result, kVariants[3].c_str(), input, call, expected);
+    add<Buffer, 0>(result, kVariants[4].c_str(), input, call, expected);
+    add<Buffer, 1>(result, kVariants[5].c_str(), input, call, expected);
+    add<BufferCopy, 0>(result, kVariants[6].c_str(), input, call, expected);
+    add<BufferReused, 0>(result, kVariants[7].c_str(), input, call, expected);
+    add<Declared, 0>(result, kVariants[8].c_str(), input, call, expected);
+    add<KeepAll, 0>(result, kVariants[9].c_str(), input, call, expected);
+    add<KeepFrom128, 0>(result, kVariants[10].c_str(), input, call, expected);
     return result;
 }
 
@@ -253,10 +283,22 @@ void for_each_row(const Inputs& in, const std::vector<std::string>& filters, Vis
     }
     add_row(in.uint32s.name, in.uint32s, BUILDER_ROW(uint32s));
     add_row(in.string_items.name, in.string_items, BUILDER_ROW(string_items));
-    add_row(in.string_builders.name, in.string_builders, BUILDER_ROW(string_builders));
+    for (const auto& input : in.string_builders) {
+        add_row(input.name, input, BUILDER_ROW(string_builders));
+    }
+    for (const auto& input : in.tagged_builders) {
+        add_row(input.name, input, BUILDER_ROW(tagged_builders));
+    }
     add_row(in.shared.name, in.shared, BUILDER_ROW(shared_builder));
-    add_row(in.chain.name, in.chain, BUILDER_ROW(chain));
-    add_row(in.deep.name, in.deep, BUILDER_ROW(deep_builders));
+    for (const auto& input : in.chains) {
+        add_row(input.name, input, BUILDER_ROW(chain));
+    }
+    for (const auto& input : in.trees) {
+        add_row(input.name, input, BUILDER_ROW(tree));
+    }
+    for (const auto& input : in.deep) {
+        add_row(input.name, input, BUILDER_ROW(deep_builders));
+    }
     add_row(in.rejected.name, in.rejected, BUILDER_ROW(rejected));
 }
 
