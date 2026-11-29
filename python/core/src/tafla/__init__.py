@@ -68,23 +68,19 @@ its fields on the parent's builder,
 
 or by a function that sets them, which ``set_table_in_place()`` and
 ``set_vector_in_place()`` call. ``reset()`` starts the next table in the same
-builder, once nothing holds a view of the last one's bytes, such as the
-reader, and ``to_bytes()`` returns a copy of them, which a reset doesn't
-change:
+builder, and ``to_bytes()`` returns a copy of the last one's bytes. A view of
+them that's still held, such as the reader's, keeps them as they were:
 
 >>> written = log.to_bytes()
->>> log.reset(1)
-Traceback (most recent call last):
-  ...
-BufferError: Existing exports of data: object cannot be re-sized
->>> del reader
 >>> def set_reading(item, reading):
 ...     item.set_uint32(reading[0])
 ...     item.set_float32(reading[1])
 >>> log.reset(1)
->>> log.set_vector_in_place([(0, 21.75), (86400, 18.5)], set_reading, fields=2)
+>>> log.set_vector_in_place([(0, 20.5)], set_reading, fields=2)
 >>> log.to_bytes() == written
-True
+False
+>>> [reader.get_float32(reader.field_offset(item, 1)) for item in items]
+[21.75, 18.5]
 
 A vector of strings holds each string's UTF-8 after the end of each, so a
 ``StringVector`` reads any string without reading the others, or every string
@@ -185,9 +181,8 @@ and their messages included. They differ only in these ways:
   class derived from one.
 - The capacity of ``TableBuilder.with_capacity()``, and the capacity of a
   builder's bytes across a ``reset()``, are kept by the native builder
-  alone. The pure-Python one
-  writes into a ``bytearray``, which grows as CPython grows it, and gives its
-  capacity back when the next table truncates it.
+  alone. The pure-Python one writes into a ``bytearray``, which grows as
+  CPython grows it, and takes a new one for the next table.
 
 The classes are public as ``tafla`` exports them. The submodules that hold
 the pure-Python ones, such as ``tafla.layout`` and ``tafla.table_reader``,
@@ -217,15 +212,16 @@ and the pure-Python classes:
   summing a 27,028-element float32 array with ``get_float32()`` took 3.4 ms,
   against 0.24 ms through the array's view.
 - **Write nested tables in place, especially large ones.** A table nested
-  from its builder is copied into its parent as its bytes, as one nested as
-  bytes is, so the parent holds and copies a large nested table twice, and
-  each builder that it's nested in copies it again: nesting a builder of
-  1,000,000 float64s took 0.36 ms and held 16 MB at its peak, and nesting
-  that in 7 more builders, one in each, took 1.9 ms. ``set_table_in_place()``
-  and ``set_vector_in_place()`` write nested tables among their parent's
-  fields instead, from a function that sets them, without a builder for each
-  or a copy: the same table took 0.13 ms and held 8 MB, and 0.13 to 0.14 ms
-  in the 16th of 16 tables in place, each in the next. A field that raises a
+  from its builder is copied into its parent's bytes, when it's set if it's
+  small, and once the outermost table is finished if it's large, 4 KiB or
+  more natively and 16 KiB in pure Python, so that a builder nested in a
+  chain of builders isn't copied again at every level. Either way, a large
+  nested table is held twice at its peak, by its builder and its parent.
+  ``set_table_in_place()`` and ``set_vector_in_place()`` write nested tables
+  among their parent's fields instead, from a function that sets them,
+  without a builder for each or a copy: a table of 1,000,000 float64s took
+  0.13 ms in place and held 8 MB, and 0.13 to 0.14 ms in the 16th of 16
+  tables in place, each in the next. A field that raises a
   table's alignment pads it, and the tables in place that it's nested in,
   which moves what they hold so far, so set the arrays of the widest
   elements first, while the tables are small. A table built elsewhere, or
@@ -241,7 +237,9 @@ and the pure-Python classes:
   its bytes' capacity, so a loop that resets a builder for each table
   allocates once. Copy each table with ``to_bytes()``, or release its view,
   such as in a ``with builder.bytes() as view:`` block, before the next
-  ``reset()``. A native builder reset for each record, copied with
+  ``reset()``, which takes new bytes while a view of the last table's is
+  held, or a table that the builder is nested in keeps them. A native
+  builder reset for each record, copied with
   ``to_bytes()``, took 0.21 µs rather than 0.32 µs for a new builder and
   its ``bytes()``; a pure-Python builder saves only creating itself, 2%.
   ``with_capacity()`` gives the native builder the room for a large table
@@ -321,8 +319,7 @@ Using the API wrongly raises other errors, whatever the bytes:
 - ``TableBuilder`` raises ``ValueError`` for more or fewer fields than it was
   created with, or a table written in place whose slots alone are too long
   for its ``offset_type``, and for a vector of ``vector()`` that holds more or
-  fewer items than its count. ``reset()`` raises ``BufferError`` while a view
-  of the last table's bytes is held, as a ``bytearray`` does. A field that would make the table too long for its
+  fewer items than its count. A field that would make the table too long for its
   ``offset_type`` raises ``ValueError`` from its setter and isn't added. A
   value that its field's type can't hold raises as Conversions lists, and
   isn't added either. A field set after ``finalize()`` raises ``TypeError``.

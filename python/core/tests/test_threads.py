@@ -165,6 +165,27 @@ class TestThreads(unittest.TestCase):
             written = buffer.get_float64_array(buffer.root_offset(index))
             self.assertEqual(written[-1], 9999)
 
+    def test_nests_a_builder_that_threads_share_whole_in_each_table(self) -> None:
+        """A complete builder that threads nest at once, long enough for each
+        table to keep it, is written whole in each, without a RuntimeError
+        for the threads that take it at once"""
+        shared = TableBuilder(1)
+        shared.set_float64_array(array("d", range(4000)))
+        written: list[bytes] = []
+
+        def nest() -> None:
+            for _ in range(50):
+                builder = TableBuilder(2)
+                builder.set_table(shared)
+                builder.set_vector([shared, shared])
+                written.append(builder.to_bytes())
+
+        self.assertEqual(run_together(nest), [])
+        expected = TableBuilder(2)
+        expected.set_table(shared.to_bytes(), 8)
+        expected.set_vector([shared.to_bytes()] * 2)
+        self.assertEqual(set(written), {expected.to_bytes()})
+
     @unittest.skipIf(
         tafla.IMPLEMENTATION == "python",
         "a pure-Python builder used by threads at once writes undefined bytes",

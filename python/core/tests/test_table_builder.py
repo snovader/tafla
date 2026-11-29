@@ -1,8 +1,9 @@
+import sys
 import tracemalloc
 import unittest
 from array import array
 from collections.abc import Buffer, Callable, Generator, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 from struct import pack
 from typing import Any, cast, override
@@ -71,6 +72,76 @@ def _field_as_bytes(field: Description) -> Description:
         return {**field, "items": items}
 
     return field
+
+
+# A string that makes a table long enough for its builder to be kept by the
+# table it's nested in, rather than copied, by either implementation: 4 KiB
+# or more natively, and 16 KiB or more in pure Python
+KEPT_STRING = "k" * 16384
+
+
+def with_long_strings(table: Description) -> Description:
+    """Returns a table's description with ``KEPT_STRING`` set last in every
+    table nested in it, at any depth, so that each nested builder is kept"""
+    fields = [_field_with_long_strings(field) for field in table["fields"]]
+    return {**table, "fields": fields}
+
+
+def _field_with_long_strings(field: Description) -> Description:
+    kind = field["type"]
+
+    if kind == "table":
+        return {**field, "table": _with_long_string(field["table"])}
+
+    if kind == "vector":
+        items = [
+            {**item, "table": _with_long_string(item["table"])}
+            for item in field["items"]
+        ]
+        return {**field, "items": items}
+
+    return field
+
+
+def _with_long_string(table: Description) -> Description:
+    long = with_long_strings(table)
+    string = {"type": "string", "value": KEPT_STRING}
+    return {**long, "fields": [*long["fields"], string]}
+
+
+def string_builder(value: str) -> TableBuilder:
+    """A builder of a table of a string"""
+    builder = TableBuilder(1)
+    builder.set_string(value)
+    return builder
+
+
+def chain_of_builders(depth: int, value: str = "c" * 100) -> TableBuilder:
+    """A builder of a string and the builder before it, ``depth`` times,
+    around a builder of the string alone"""
+    inner = TableBuilder(1)
+    inner.set_string(value)
+    for _ in range(depth):
+        outer = TableBuilder(2)
+        outer.set_string(value)
+        outer.set_table(inner)
+        inner = outer
+
+    return inner
+
+
+def chain_in_place(depth: int, value: str = "c" * 100) -> bytes:
+    """What ``chain_of_builders()`` writes, written in place with blocks,
+    which are entered and exited one after another rather than recursively"""
+    builder = TableBuilder(2)
+    builder.set_string(value)
+    with ExitStack() as blocks:
+        table = builder
+        for level in range(depth):
+            table = blocks.enter_context(table.table(1 if level == depth - 1 else 2))
+            table.set_string(value)
+
+    return bytes(builder.bytes())
 
 
 def root_vector(reader: TableReader, index: int) -> list[bytes]:
@@ -543,6 +614,147 @@ class TestNestedBuilders(unittest.TestCase):
 
         self.assertEqual(second.bytes(), written)
         self.assertEqual(root_vector(second.finalize(), 1), [own, own])
+
+    @given(tables(offset_types=("uint32",)))
+    def test_writes_builders_long_enough_to_be_kept_as_their_bytes(
+        self, table: Description
+    ) -> None:
+        """A builder long enough is kept by the table that it's nested
+        in, and written once the outermost table is finished, as the bytes
+        that it writes, with those of the builders that it keeps, at any
+        depth"""
+        long = with_long_strings(table)
+        expected = attempt(lambda: bytes(build_table(nested_as_bytes(long)).bytes()))
+
+        self.assertEqual(attempt(lambda: bytes(build_table(long).bytes())), expected)
+        self.assertEqual(attempt(lambda: build_table(long).to_bytes()), expected)
+        self.assertEqual(
+            attempt(lambda: bytes(build_table(long).finalize().bytes())), expected
+        )
+
+    def test_writes_a_chain_of_builders_deeper_than_python_recurses(self) -> None:
+        """Each builder of a chain is kept by the next once it's long enough,
+        and the chain is written once, at its end, as blocks write it in
+        place"""
+        depth = 3 * sys.getrecursionlimit()
+        builder = chain_of_builders(depth)
+
+        written = bytes(builder.bytes())
+        self.assertEqual(written, chain_in_place(depth))
+
+        reader = TableReader(written)
+        table = reader.root_offset(1)
+        for _ in range(depth - 1):
+            self.assertEqual(
+                reader.get_string(reader.field_offset(table, 0)), "c" * 100
+            )
+            table = reader.field_offset(table, 1)
+
+    def test_writes_a_builder_as_it_was_when_set_though_reset_and_set_again(
+        self,
+    ) -> None:
+        """A builder copied, kept, or keeping others, can be reset and set
+        again at once, and the table that it's nested in writes it as it was
+        when it was set"""
+        for name, nested in (
+            ("copied", lambda: string_builder("copied")),
+            ("kept", lambda: string_builder(KEPT_STRING)),
+            ("keeping", lambda: chain_of_builders(200)),
+        ):
+            with self.subTest(nested=name):
+                expected = TableBuilder(3)
+                expected.set_table(nested())
+                expected.set_vector([nested(), nested()])
+                expected.set_uint8(7)
+
+                table = nested()
+                item = nested()
+                builder = TableBuilder(3)
+                builder.set_table(table)
+                table.reset(1)
+                table.set_string("next")
+                builder.set_vector([item, item])
+                item.reset(0)
+                builder.set_uint8(7)
+
+                self.assertEqual(builder.bytes(), expected.bytes())
+                self.assertEqual(table.bytes(), string_builder("next").bytes())
+                self.assertEqual(item.bytes(), b"")
+
+    def test_counts_kept_builders_in_the_tables_length(self) -> None:
+        """A sized header holds the table's length with the bytes of the
+        builders it keeps, and a builder kept past what the offset type
+        addresses raises, as one copied does, leaving the table as it was"""
+        kept = string_builder(KEPT_STRING)
+        copy = kept.to_bytes()
+        for sized in (False, True):
+            with self.subTest(sized=sized):
+                layout = TableLayout(sized=sized, offset_type="uint16")
+                builder = TableBuilder(3, layout)
+                builder.set_table(kept)
+                builder.set_vector([kept, kept])
+                expected = TableBuilder(3, layout)
+                expected.set_table(copy, 1)
+                expected.set_vector([copy, copy])
+
+                # More than the 65,535 bytes that uint16 offsets address: the
+                # header, the table, and a vector of 2 and one of 13
+                header = (2 if sized else 0) + 3 * 2
+                length = header + len(copy) + 2 + 15 * (2 + len(copy)) + 2
+                with self.assertRaises(ValueError) as raised:
+                    builder.set_vector([kept] * 13)
+                self.assertEqual(
+                    str(raised.exception),
+                    f"Field 3 makes the table {length} bytes, too long for uint16 "
+                    "offsets",
+                )
+                builder.set_vector([])
+                expected.set_vector([])
+
+                written = builder.to_bytes()
+                self.assertEqual(written, expected.to_bytes())
+                reader = TableReader(written, layout)
+                self.assertEqual(root_vector(reader, 1), [copy, copy])
+                if sized:
+                    self.assertEqual(
+                        int.from_bytes(written[:2], "little"), len(written)
+                    )
+
+    def test_copies_a_kept_builder_into_a_table_in_place_with_what_it_keeps(
+        self,
+    ) -> None:
+        """A table nested in place, by a fill or a block, or a vector's item
+        that a block writes, copies a builder, with the builders that it
+        keeps, rather than keeping it"""
+        nested = chain_of_builders(200)
+        copy = chain_of_builders(200).to_bytes()
+
+        def fill(table: TableBuilder) -> None:
+            table.set_table(nested)
+            table.set_vector([nested, nested])
+
+        def fill_copies(table: TableBuilder) -> None:
+            table.set_table(copy, 1)
+            table.set_vector([copy, copy])
+
+        expected = TableBuilder(1)
+        expected.set_table_in_place(fill_copies, fields=2)
+        builder = TableBuilder(1)
+        builder.set_table_in_place(fill, fields=2)
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+        builder = TableBuilder(1)
+        with builder.table(2) as table:
+            fill(table)
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+        expected = TableBuilder(1)
+        with expected.vector(1) as vector, vector.table(2) as item:
+            fill_copies(item)
+        builder = TableBuilder(1)
+        with builder.vector(1) as vector, vector.table(2) as item:
+            fill(item)
+        self.assertEqual(builder.bytes(), expected.bytes())
 
     def test_writes_a_nested_builders_values_as_they_were_when_set(self) -> None:
         values = array("f", [1, 2])
@@ -1511,36 +1723,40 @@ class TestReset(unittest.TestCase):
             self.assertEqual(copied, bytes(builder.bytes()))
             self.assertEqual(builder.to_bytes(), copied)
 
-    def test_raises_while_a_view_of_the_table_is_held_and_leaves_it_as_it_was(
+    def test_writes_the_next_table_in_new_bytes_while_the_last_is_viewed(
         self,
     ) -> None:
+        """A view of the last table's bytes, or a reader of them, keeps them
+        as they were, while the next table is written in new bytes"""
+        views: list[tuple[str, Callable[[TableBuilder], Buffer]]] = [
+            ("bytes()", lambda builder: builder.bytes()),
+            ("a slice of bytes()", lambda builder: builder.bytes()[1:3]),
+            ("finalize()", lambda builder: builder.finalize().bytes()),
+            ("a struct", lambda builder: builder.finalize().get_struct(4, 1)),
+        ]
+        for name, view in views:
+            with self.subTest(view=name):
+                builder = TableBuilder(1)
+                builder.set_uint8(7)
+                held = view(builder)
+                viewed = bytes(held)
+
+                builder.reset(2)
+                builder.set_uint8(1)
+                builder.set_uint8(2)
+
+                self.assertEqual(
+                    bytes(builder.bytes()), bytes.fromhex("08000000 09000000 0102")
+                )
+                self.assertEqual(bytes(held), viewed)
+
         builder = TableBuilder(1)
         builder.set_uint8(7)
-        written = bytes.fromhex("04000000 07")
-        views: list[Callable[[], object]] = [
-            builder.bytes,
-            lambda: builder.bytes()[1:3],
-            builder.finalize,
-            lambda: builder.finalize().bytes(),
-            lambda: builder.finalize().get_struct(4, 1),
-        ]
-        for view in views:
-            held = view()
-            with self.subTest(view=held), self.assertRaises(BufferError):
-                builder.reset(2)
-            self.assertEqual(builder.to_bytes(), written)
-            self.assertEqual(bytes(builder.bytes()), written)
-            self.assertEqual(bytes(builder.finalize().bytes()), written)
-            with self.assertRaises(TypeError):
-                builder.set_uint8(1)
-            del held
-
-        builder.reset(2)
-        builder.set_uint8(1)
-        builder.set_uint8(2)
-        self.assertEqual(
-            bytes(builder.bytes()), bytes.fromhex("08000000 09000000 0102")
-        )
+        reader = builder.finalize()
+        builder.reset(1)
+        builder.set_uint8(8)
+        self.assertEqual(reader.get_uint8(reader.root_offset(0)), 7)
+        self.assertEqual(builder.finalize().get_uint8(reader.root_offset(0)), 8)
 
     def test_resets_once_a_view_in_a_with_block_is_released(self) -> None:
         builder = TableBuilder(1)

@@ -91,6 +91,21 @@ _VECTOR = 0
 # block writes, whose table() blocks write items rather than nested tables
 _BETWEEN_ITEMS = -2
 
+# A builder that a table keeps rather than copies: where its bytes are written
+# in the table's bytes, its bytes, and the builders that it keeps itself, or
+# None. The bytes are its bytearray, which it never changes once it holds all
+# its fields: its setters raise, and reset() starts the next table in a new
+# one.
+type _Kept = tuple[int, bytearray, list[_Kept] | None]
+
+# A nested builder of this many bytes or more, counting those of the tables
+# it keeps, is kept by the table it's nested in rather than copied into it,
+# and written once, when the outermost table is finished, so that a chain of
+# builders, each nested in the next, isn't copied again at every level. The
+# native builder keeps them from 4 KiB: keeping one takes Python calls here,
+# which cost as much as copying about 16 KiB.
+_KEEP = 16384
+
 # Comparisons rather than max() for alignments, and counted indices rather
 # than enumerate(), whose iteration Python 3.14 doesn't specialize: each made
 # writing the vector of 100 nested tables a few percent faster.
@@ -110,7 +125,10 @@ class TableBuilder:
     bytes, so finishing the table only writes its length into a sized header.
     Values are copied when they're set: a buffer changed after its setter
     returns doesn't change the table. A table nested from its builder is
-    copied as its bytes. ``table()`` and ``vector()`` blocks, and
+    written as it was when it was set: copied as its bytes, or, once it's
+    large, 4 KiB or more natively and 16 KiB or more in pure Python, kept as
+    they are and written once the table is finished, so that a chain of
+    builders, each nested in the next, isn't copied again at every level. ``table()`` and ``vector()`` blocks, and
     ``set_table_in_place()`` and ``set_vector_in_place()``, write a nested
     table, or each item of a vector, among this builder's own fields instead,
     without a builder of its own.
@@ -118,8 +136,9 @@ class TableBuilder:
     The finished table comes out three ways: ``bytes()`` returns a view of
     the builder's bytes, ``to_bytes()`` a copy of them, and ``finalize()`` a
     ``TableReader`` of them. ``reset()`` then starts the next table in the
-    same builder, and raises ``BufferError`` while a view of the last one's
-    bytes is held, as a ``bytearray`` raises for a change of its length.
+    same builder, in new bytes while the last one's are held, by a view of
+    them or by a table that the builder is nested in, which keep them as they
+    are.
 
     A setter checks its field before it writes anything, so one that raises
     leaves the builder as it was: ``ValueError`` when its field would make the
@@ -139,6 +158,7 @@ class TableBuilder:
         "__header_size",
         "__in_place",
         "__index",
+        "__kept",
         "__layout",
         "__length",
         "__max_length",
@@ -180,6 +200,12 @@ class TableBuilder:
     # Once the table is finished: its bytes, or the reader of them that
     # finalize() returns
     __written: bytearray | TableReader | None
+    # The builders that the root table keeps, in the order of their
+    # positions, while its base is less than 0 by the bytes they hold, so
+    # that its offsets count them. Unset until a builder is kept. Only the
+    # root keeps builders: a table nested in place copies them, so that its
+    # own base is where it starts.
+    __kept: list[_Kept]
 
     def __init__(self, fields: int, layout: TableLayout = TableLayout.DEFAULT) -> None:
         """``fields`` is the number of fields that the table will hold, and
@@ -248,20 +274,19 @@ class TableBuilder:
 
     def reset(self, fields: int, layout: TableLayout = TableLayout.DEFAULT) -> None:
         """Starts the next table, of ``fields`` fields in ``layout``, in this
-        builder's bytes, as a builder created with them starts it, whether
-        the last table was finished or not. The native builder keeps the
-        capacity of its bytes, so that a loop that resets one builder for
-        each table allocates once. A ``bytearray`` gives its capacity back
-        when it shrinks, so the pure-Python builder saves only creating
-        itself.
+        builder, as a builder created with them starts it, whether the last
+        table was finished or not.
 
-        Raises ``BufferError`` while a view of the last table's bytes is held,
-        such as one that ``bytes()`` or the reader of ``finalize()`` returned,
-        since the next table would overwrite them, as a ``bytearray`` raises
-        for a change of its length while it's exported. ``bytes(view)`` or
-        ``to_bytes()`` copies the table instead, and ``with builder.bytes()
-        as view:`` releases the view once its block ends. A ``finalize()``
-        after a reset that raised returns another reader of the same table.
+        The native builder writes it in the last table's bytes, keeping their
+        capacity, so that a loop that resets one builder for each table
+        allocates once. While they're held, by a view such as one that
+        ``bytes()`` or the reader of ``finalize()`` returned, or by a table
+        that the builder is nested in, which keeps them until it's finished,
+        the next table takes new bytes instead, and they stay as they are.
+        ``with builder.bytes() as view:`` releases a view once its block ends.
+        A ``bytearray`` gives its capacity back when it shrinks, so the
+        pure-Python builder always takes new bytes, and saves only creating
+        itself.
 
         Raises ``ValueError`` while ``fill`` sets the fields of a table nested
         in place, and as the constructor does, each leaving the builder as it
@@ -279,26 +304,14 @@ class TableBuilder:
         if self.__slots != self.__header_size:
             raise _written_in_place_error()
 
-        # The reader of finalize() holds a view of the bytes, which is
-        # released here unless it's held elsewhere too
-        finished = self.__written is not None
+        # New bytes, which a bytearray's own would be anyway, since it gives
+        # its capacity back as it shrinks, so that a view of the last table's,
+        # or a table that the builder was nested in, keeps them as they are
         self.__written = None
-        data = self.__data
-        if data:
-            try:
-                # Raises BufferError, having changed nothing, if a view of
-                # the bytes is held
-                del data[:]
-            except BufferError:
-                # Finished, as it was, but for another reader
-                self.__written = data if finished else None
-                raise
-        else:
-            # The bytes of a table of none, which a view may hold, with no
-            # bytes that the next table could change, but which couldn't
-            # grow while it's held
-            data = self.__data = bytearray()
-        data += header
+        data = self.__data = bytearray(header)
+        if self.__base:
+            self.__base = 0
+            del self.__kept
 
         size = layout.offset_size()
         sized = layout.sized()
@@ -341,9 +354,9 @@ class TableBuilder:
     def bytes(self) -> memoryview[int]:
         """Finishes the table, once, as ``finalize()`` does, and returns a
         view of its bytes, without the reader that ``finalize()`` creates.
-        The view holds the builder's bytes: a ``reset()`` raises while it's
-        held, and the bytes stay as they are until then. Raises as
-        ``finalize()`` does."""
+        The view holds the builder's bytes, which stay as they are: a
+        ``reset()`` writes the next table in new bytes while it's held.
+        Raises as ``finalize()`` does."""
         if self.__written is None:
             return memoryview(self.__finish())
 
@@ -370,7 +383,11 @@ class TableBuilder:
 
         data = self.__data
         if self.__sized:
-            self.__length.pack_into(data, 0, len(data))
+            self.__length.pack_into(data, 0, len(data) - self.__base)
+        if self.__base:
+            data = self.__data = _with_kept(data, self.__kept)
+            self.__base = 0
+            del self.__kept
         self.__written = data
 
         return data
@@ -644,9 +661,14 @@ class TableBuilder:
         prefix. Readers find its fields with ``TableReader.field_offset()`` from
         the field's offset, so its layout must be ``TableLayout.DEFAULT``.
 
-        A builder must have all its fields set, and is copied as the bytes
-        that it writes. It can still be finalized or nested elsewhere too,
-        since a complete builder doesn't change.
+        A builder must have all its fields set, and is written as it is when
+        it's set: copied as the bytes that it writes, or, if it's large, 4
+        KiB or more natively and 16 KiB or more in pure Python, or keeps
+        builders itself, kept as they are, and written once, when this table
+        is finished, rather than copied again at every level of a chain of
+        builders. Either way, it can still be finalized, nested elsewhere, or
+        reset for its next table, which doesn't change this one. A table
+        nested in place copies it, with the builders that it keeps.
 
         The nested table's arrays are aligned from its own start, so it's
         padded to start at a multiple of ``alignment``. For a builder, the
@@ -658,6 +680,9 @@ class TableBuilder:
         Raises ``ValueError`` if the builder has fields left to set.
         """
         if isinstance(table, TableBuilder):
+            if table.__base or len(table.__data) >= _KEEP:
+                self.__set_kept_table(table, alignment)
+                return
             nested = TableBuilder.__bytes_of(table)
             default_alignment = table.__alignment
         else:
@@ -691,26 +716,34 @@ class TableBuilder:
     def set_vector(self, vector: Sequence[TableBuilder | Buffer]) -> None:
         """Writes a vector of tables, from their builders or their bytes, after
         the end of each, which lets readers find any item without reading the
-        others. Builders must have all their fields set, and are copied as the
-        bytes that they write, as ``set_table()`` copies them. Items aren't
-        padded.
+        others. Builders must have all their fields set, and are written as
+        ``set_table()`` writes them: copied, or kept once they're large.
+        Items aren't padded.
 
         Raises ``ValueError`` if a builder has fields left to set.
         """
         # Bytes, which can't change, are kept as they are, rather than as a
-        # view, which holds a few hundred bytes for each item
-        items = [
+        # view, which holds a few hundred bytes for each item, and a builder
+        # to keep as __bytes_of() gives it
+        items: list[Any] = [
             item
             if type(item) is bytes
-            else TableBuilder.__bytes_of(item)
-            if isinstance(item, TableBuilder)
             else byte_view(item)
+            if not isinstance(item, TableBuilder)
+            else TableBuilder.__kept_builder(item)
+            if item.__base or len(item.__data) >= _KEEP
+            else TableBuilder.__bytes_of(item)
             for item in vector
         ]
         size = self.__size
         byte_length = size * (1 + len(items))
-        for item in items:
-            byte_length += len(item)
+        try:
+            for item in items:
+                byte_length += len(item)
+        except TypeError:
+            # A builder to keep, which has no len()
+            self.__set_kept_vector(items)
+            return
 
         index = self.__index
         if index == self.__fields:
@@ -1529,10 +1562,11 @@ class TableBuilder:
         self.__index = index + 1
 
     @staticmethod
-    def __bytes_of(table: TableBuilder) -> memoryview[int] | bytearray:
+    def __bytes_of(table: TableBuilder) -> bytearray:
         """The bytes of a builder to nest, with its length in a sized header,
-        which it has once all its fields are set. Raises ``ValueError`` if it
-        has fields left to set, or is writing a table in place."""
+        which it has once all its fields are set, without those of the
+        builders it keeps. Raises ``ValueError`` if it has fields left to set,
+        or is writing a table in place."""
         if table.__written is not None:
             return table.__data
 
@@ -1543,8 +1577,109 @@ class TableBuilder:
 
         data = table.__data
         if table.__sized:
-            table.__length.pack_into(data, 0, len(data))
+            table.__length.pack_into(data, 0, len(data) - table.__base)
         return data
+
+    @staticmethod
+    def __kept_builder(table: TableBuilder) -> _KeptBuilder:
+        """A builder to keep, as ``set_vector()`` takes it, which is _KEEP
+        bytes or more, or keeps builders itself. Raises as __bytes_of()
+        does."""
+        data = TableBuilder.__bytes_of(table)
+        kept = table.__base
+        return _KeptBuilder(data, table.__kept if kept else None, len(data) - kept)
+
+    def __set_kept_table(
+        self, table: TableBuilder, alignment: ElementSize | None
+    ) -> None:
+        """``set_table()`` of a builder that's _KEEP bytes or more, or keeps
+        builders itself"""
+        nested = TableBuilder.__bytes_of(table)
+        kept = table.__base
+        byte_length = len(nested) - kept
+        if alignment is None:
+            alignment = table.__alignment
+
+        data = self.__data
+        offset = len(data) - self.__base
+        padding = padding_to(offset, alignment)
+        index = self.__index
+        if index == self.__fields:
+            raise self.__full()
+
+        length = offset + padding + byte_length
+        if length > self.__max_length:
+            raise self.__too_long(index, length)
+
+        if alignment > self.__alignment:
+            self.__align_to(alignment)
+        if padding:
+            data += _ZEROS[padding]
+        self.__length.pack_into(
+            data, self.__slots + index * self.__size, offset + padding
+        )
+        self.__keep(nested, table.__kept if kept else None, byte_length)
+        self.__index = index + 1
+
+    def __set_kept_vector(self, items: list[Any]) -> None:
+        """``set_vector()`` of items among which are builders that
+        __bytes_of() gave to keep"""
+        size = self.__size
+        byte_length = size * (1 + len(items))
+        for item in items:
+            if isinstance(item, _KeptBuilder):
+                byte_length += item.length
+            else:
+                byte_length += len(item)
+
+        index = self.__index
+        if index == self.__fields:
+            raise self.__full()
+
+        data = self.__data
+        offset = len(data) - self.__base
+        length = offset + byte_length
+        if length > self.__max_length:
+            raise self.__too_long(index, length)
+
+        packing = self.__length
+        packing.pack_into(data, self.__slots + index * size, offset)
+        start = len(data)
+        ends = len(items) * size
+        data += packing.pack(len(items))
+        data += _zeros(ends)
+
+        # Each item's end counts from where the vector starts, with the bytes
+        # of the builders kept since
+        vector = offset
+        item = 0
+        for table in items:
+            if isinstance(table, _KeptBuilder):
+                self.__keep(table.data, table.kept, table.length)
+            else:
+                data += table
+            item += 1  # noqa: SIM113
+            packing.pack_into(
+                data, start + item * size, len(data) - self.__base - vector
+            )
+        self.__index = index + 1
+
+    def __keep(self, nested: bytearray, kept: list[_Kept] | None, length: int) -> None:
+        """Keeps a builder nested as the next field, of ``length`` bytes with
+        those of the builders it keeps, to be written where the bytes end
+        once the table is finished, counting its bytes as written. A table
+        nested in place copies it instead, with the builders it keeps."""
+        data = self.__data
+        if self.__checkpoint is not None:
+            data += nested if kept is None else _with_kept(nested, kept)
+            return
+
+        entry = (len(data), nested, kept)
+        if self.__base:
+            self.__kept.append(entry)
+        else:
+            self.__kept = [entry]
+        self.__base -= length
 
     def __full(self) -> Exception:
         """The error of a field that the table has no room for: it's
@@ -1568,6 +1703,53 @@ class TableBuilder:
 def _zeros(count: int) -> builtins.bytes:
     """``count`` zeros, from those kept for short runs"""
     return _ZEROS[count] if count < len(_ZEROS) else builtins.bytes(count)
+
+
+class _KeptBuilder:
+    """A builder nested by keeping it, as ``set_table()`` and
+    ``set_vector()`` take it: its bytes, the builders that it keeps, or
+    None, and its length with theirs. It has no ``len()``, which tells it
+    from the bytes of a builder that's copied."""
+
+    __slots__ = ("data", "kept", "length")
+
+    def __init__(self, data: bytearray, kept: list[_Kept] | None, length: int) -> None:
+        self.data = data
+        self.kept = kept
+        self.length = length
+
+
+def _with_kept(data: bytearray, kept: list[_Kept]) -> bytearray:
+    """``data`` with the bytes of the builders kept, and of those that they
+    keep, each where it's nested. Iterates rather than recursing, since
+    builders can be nested deeper than Python recurses, and joins the parts
+    once, rather than into zeros or growing bytes. Parts of a builder's own
+    bytes are copied, or viewed once they're _KEEP bytes or more."""
+    parts: list[Buffer] = []
+    levels: list[tuple[bytearray, list[_Kept], int, int]] = []
+    start = item = 0
+    while True:
+        if item < len(kept):
+            position, nested, nested_kept = kept[item]
+            item += 1
+            if position - start < _KEEP:
+                parts.append(data[start:position])
+            else:
+                parts.append(memoryview(data)[start:position])
+            if nested_kept is None:
+                parts.append(nested)
+                start = position
+            else:
+                levels.append((data, kept, item, position))
+                data, kept, item, start = nested, nested_kept, 0, 0
+        else:
+            if len(data) - start < _KEEP:
+                parts.append(data[start:])
+            else:
+                parts.append(memoryview(data)[start:])
+            if not levels:
+                return bytearray().join(parts)
+            data, kept, item, start = levels.pop()
 
 
 def _finalized_error() -> TypeError:

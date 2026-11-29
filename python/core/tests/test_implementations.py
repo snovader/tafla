@@ -1505,7 +1505,19 @@ def building_with(implementation: Implementation) -> Generator[None]:
 # Tables to nest, which build() makes with the builder's implementation: a
 # complete builder, one with a field left to set, one that was finalized,
 # one with a header, one of uint8 offsets, and the builder itself
-NESTED_BUILDERS = ["complete", "incomplete", "finalized", "sized", "uint8", "itself"]
+# Builders: those of 4 KiB or more, which tables keep rather than copy, as
+# those that keep builders themselves are
+NESTED_BUILDERS = [
+    "complete",
+    "incomplete",
+    "finalized",
+    "sized",
+    "uint8",
+    "itself",
+    "kept",
+    "keeping",
+    "keeping, finalized",
+]
 NESTED: SearchStrategy[Any] = one_of(
     sampled_from(NESTED_BUILDERS), STRUCTS, one_of(none(), integers(-1, 3))
 )
@@ -1560,13 +1572,17 @@ SETTERS: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
         just("set_struct_array"),
         tuples(STRUCTS, one_of(integers(-1, 4), INTEGERS, NOT_INTS), ALIGNMENTS),
     ),
-    tuples(just("set_table"), tuples(NESTED, one_of(none(), ALIGNMENTS))),
+    # A nested builder, which may be reset and set again once it's nested
+    tuples(just("set_table"), tuples(NESTED, one_of(none(), ALIGNMENTS), booleans())),
     # A vector's items, from an iterator that finalizes each builder that it
-    # gave already, or not
-    tuples(just("set_vector"), tuples(lists(NESTED, max_size=3), booleans())),
+    # gave already, or not, and which may be reset and set again once they're
+    # nested
+    tuples(
+        just("set_vector"), tuples(lists(NESTED, max_size=3), booleans(), booleans())
+    ),
     tuples(sampled_from(["bytes", "finalize", "to_bytes"]), just(())),
-    # The next table, of any layout or the default, which a view of the bytes
-    # that the builder holds makes raise until it's released
+    # The next table, of any layout or the default, in new bytes while a view
+    # of the last one's is held
     tuples(
         just("reset"),
         tuples(
@@ -1672,17 +1688,25 @@ def build(
                     fill(item, implementation, calls, raises and last, made)
         return None
     if method == "set_table":
-        nested, alignment = args
+        nested, alignment, resetting = args
         table = nested_table(builder, implementation, nested)
         if alignment is None:
-            return builder.set_table(table)
-        return builder.set_table(table, alignment)
+            result = builder.set_table(table)
+        else:
+            result = builder.set_table(table, alignment)
+        if resetting:
+            made.append(outcome(partial(set_again, builder, table)))
+        return result
     if method == "set_vector":
-        items, finalizing = args
+        items, finalizing, resetting = args
         tables = [nested_table(builder, implementation, item) for item in items]
-        return builder.set_vector(
+        result = builder.set_vector(
             finalizing_taken(tables, made) if finalizing else tables
         )
+        if resetting:
+            for table in tables:
+                made.append(outcome(partial(set_again, builder, table)))
+        return result
     if method == "set_table_in_place":
         fields, arguments, calls, raises, alignment = args
 
@@ -1726,6 +1750,17 @@ def fill(
         )
     if raises:
         raise FillRaised
+
+
+def set_again(builder: Any, table: Any) -> object:
+    """Resets a builder that was nested in ``builder``, other than the builder
+    itself, and sets its table again, differently, and returns its bytes"""
+    if table is builder or not hasattr(table, "reset"):
+        return None
+    table.reset(2)
+    table.set_uint8(9)
+    table.set_string("set again")
+    return bytes(table.bytes())
 
 
 def finalizing_taken(tables: list[Any], made: list[object]) -> Iterator[Any]:
@@ -1774,9 +1809,13 @@ def nested_table(builder: Any, implementation: Implementation, nested: Any) -> A
     )
     table = implementation.TableBuilder(2, table_layout)
     table.set_uint8(1)
-    if nested != "incomplete":
+    if nested == "kept":
+        table.set_float64_array([1.5] * 2048)
+    elif nested.startswith("keeping"):
+        table.set_table(nested_table(builder, implementation, "kept"))
+    elif nested != "incomplete":
         table.set_float64_array([1.5])
-    if nested == "finalized":
+    if nested.endswith("finalized"):
         table.finalize()
     return table
 

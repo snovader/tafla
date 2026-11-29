@@ -13,7 +13,16 @@
 //!   once it's written. Offsets count from their table's start, so none of
 //!   them changes. A nested table that fails takes back the padding that its
 //!   fields gave the tables it's nested in.
-//! - Values are copied when they're set, and a nested builder as its bytes.
+//! - Values are copied when they're set, and a nested builder as its bytes,
+//!   unless it's `KEEP` bytes or more, or keeps builders itself. Then the
+//!   root table keeps it, and counts its bytes in its offsets, as if they
+//!   were written, by a `base` that wraps below 0, and writes them once it's
+//!   finished, so that a chain of builders, each nested in the next, isn't
+//!   copied again at every level. Its bytes move into a `_Table`, as
+//!   `bytes()` moves them, which the table holds, so that they stay as they
+//!   are: the builder can't set another field, and `reset()` takes new bytes
+//!   while the `_Table` is held. A table nested in place copies it, so that
+//!   only the root keeps builders.
 //! - A setter checks its field before it writes anything. A nested table or
 //!   vector whose `fill` raises, or that's incomplete or too long, is undone
 //!   by truncating the bytes to where it started.
@@ -30,8 +39,9 @@
 //! builder holds no buffer of itself, which a `TableReader` that `finalize()`
 //! keeps would hold in a cycle with it. `reset()` takes them back, keeping
 //! their capacity, once nothing else holds the `_Table`, and so no view of
-//! them, and raises `BufferError` otherwise, as the pure-Python builder's
-//! `bytearray` does. `to_bytes()` copies them, wherever they are.
+//! them, and no table that keeps them, and takes new bytes otherwise, as the
+//! pure-Python builder always does. `to_bytes()` copies them, wherever they
+//! are.
 
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_int;
@@ -43,7 +53,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple, PyType};
 
-use crate::bytes::{Bytes, frozen, memory_error};
+use crate::bytes::{Bytes, memory_error};
 use crate::elements::{self, struct_count};
 use crate::layout::{Layout, Shape, shape_of};
 use crate::little_endian_host;
@@ -54,22 +64,29 @@ use crate::writer::{STR_VECTOR_MESSAGE, alignment, header_length};
 /// The bytes of a finished table, which ``TableBuilder.bytes()`` returns a
 /// view of. The builder takes them back to write its next table once
 /// nothing else holds this object, and so no view of it.
+///
+/// A builder nested in a table that keeps it moves its bytes here too, with
+/// the builders that it keeps itself, unfinished, so that the table holds
+/// them as they are until it's written.
 #[pyclass(frozen, module = "tafla._native", name = "_Table")]
 pub struct Table {
     data: UnsafeCell<Bytes>,
+    kept: UnsafeCell<Vec<Kept>>,
 }
 
-// SAFETY: the bytes change only while the builder that created the table
-// holds the only reference to it, which `take()` checks, and the builder is
-// borrowed mutably for that, so no other thread reads them meanwhile.
+// SAFETY: the bytes, and the builders kept, change only while the builder
+// that created the table holds the only reference to it, which `take()`
+// checks, and the builder is borrowed mutably for that, so no other thread
+// reads them meanwhile.
 unsafe impl Sync for Table {}
 
 impl Table {
-    fn new(py: Python<'_>, data: Bytes) -> PyResult<Py<Self>> {
+    fn new(py: Python<'_>, data: Bytes, kept: Vec<Kept>) -> PyResult<Py<Self>> {
         Py::new(
             py,
             Self {
                 data: UnsafeCell::new(data),
+                kept: UnsafeCell::new(kept),
             },
         )
     }
@@ -80,8 +97,17 @@ impl Table {
         unsafe { &*self.data.get() }
     }
 
-    /// Takes the bytes back, leaving none, if `table` is referenced only by
-    /// the builder, which then holds no other view of them either
+    /// The builders that the table keeps, which are written into its bytes
+    /// once a table that it's nested in is finished
+    #[inline]
+    const fn kept(&self) -> &Vec<Kept> {
+        // SAFETY: as for Sync
+        unsafe { &*self.kept.get() }
+    }
+
+    /// Takes the bytes back, leaving none, and lets go of the builders kept,
+    /// if `table` is referenced only by the builder, which then holds no
+    /// other view of them, and no table keeps them
     fn take(table: &Bound<'_, Self>) -> Option<Bytes> {
         // SAFETY: the table is a live object
         if unsafe { ffi::Py_REFCNT(table.as_ptr()) } != 1 {
@@ -89,17 +115,77 @@ impl Table {
         }
         // SAFETY: only the builder, which is borrowed mutably, reaches the
         // table, and nothing views its bytes
-        Some(std::mem::replace(
+        drop(mem::take(unsafe { &mut *table.get().kept.get() }));
+        Some(mem::replace(
             unsafe { &mut *table.get().data.get() },
             Bytes::empty(),
         ))
     }
 
-    /// Puts `data` in a table that `take()` emptied
-    fn put(table: &Bound<'_, Self>, data: Bytes) {
+    /// Puts `data`, and the builders that it keeps, in a table that `take()`
+    /// emptied
+    fn put(table: &Bound<'_, Self>, data: Bytes, kept: Vec<Kept>) {
         debug_assert_eq!(unsafe { ffi::Py_REFCNT(table.as_ptr()) }, 1);
         // SAFETY: as for take()
-        unsafe { *table.get().data.get() = data };
+        unsafe {
+            *table.get().data.get() = data;
+            *table.get().kept.get() = kept;
+        }
+    }
+}
+
+impl Drop for Table {
+    /// Lets go of the builders kept, and of those that they keep, one level
+    /// after another rather than recursing, since a chain of builders can be
+    /// nested deeper than the stack has room for. A kept table that's
+    /// referenced only here would drop its own when it's dropped, so they're
+    /// taken first.
+    fn drop(&mut self) {
+        let mut kept = mem::take(self.kept.get_mut());
+        while let Some(nested) = kept.pop() {
+            // SAFETY: the table is a live object, and one referenced only
+            // here is reached from nowhere else
+            if unsafe { ffi::Py_REFCNT(nested.table.as_ptr()) } == 1 {
+                kept.append(unsafe { &mut *nested.table.get().kept.get() });
+            }
+        }
+    }
+}
+
+/// A builder that a table it's nested in keeps, rather than copying its
+/// bytes: where they're written in the table's bytes, and the `_Table` that
+/// holds them
+struct Kept {
+    position: usize,
+    table: Py<Table>,
+}
+
+/// A nested builder of this many bytes or more, counting those of the
+/// builders it keeps, is kept by the table it's nested in, rather than
+/// copied into it, and written once, when the outermost table is finished,
+/// so that a chain of builders, each nested in the next, isn't copied again
+/// at every level
+const KEEP: usize = 4096;
+
+/// Writes `data` into `into`, with the bytes of the builders kept, and of
+/// those that they keep, each where it's nested, within its capacity.
+/// Iterates rather than recursing, as `Table`'s drop does.
+fn write_kept(into: &mut Bytes, data: &[u8], kept: &[Kept]) {
+    let mut levels = Vec::new();
+    let (mut data, mut kept, mut item, mut start) = (data, kept, 0, 0);
+    loop {
+        if let Some(nested) = kept.get(item) {
+            into.push_within(&data[start..nested.position]);
+            levels.push((data, kept, item + 1, nested.position));
+            let table = nested.table.get();
+            (data, kept, item, start) = (table.bytes().as_slice(), table.kept(), 0, 0);
+        } else {
+            into.push_within(&data[start..]);
+            let Some(level) = levels.pop() else {
+                return;
+            };
+            (data, kept, item, start) = level;
+        }
     }
 }
 
@@ -186,6 +272,7 @@ enum Pending {
 /// not yet borrowed, or the bytes of a buffer
 enum Taken<'py> {
     Builder(Bound<'py, TableBuilder>),
+    Kept(Py<Table>, usize),
     Bytes(HeldBytes),
     Itself,
 }
@@ -194,6 +281,8 @@ enum Taken<'py> {
 /// setter writes it, as the pure-Python builder holds a view of it
 enum Nested<'py> {
     Builder(PyRef<'py, TableBuilder>),
+    /// The `_Table` of a kept builder, and its length
+    Kept(Py<Table>, usize),
     Bytes(HeldBytes),
     /// The builder that a vector is set on, which can't hold all its fields
     /// and so raises once the items are taken
@@ -265,6 +354,12 @@ pub struct TableBuilder {
     table: Option<Py<Table>>,
     /// The ``TableReader`` that ``finalize()`` returned
     reader: Option<Py<PyAny>>,
+    /// The builders that the root table keeps, in the order of their
+    /// positions, while its `base` wraps below 0 by the bytes they hold, so
+    /// that its offsets count them, as the pure-Python builder's negative
+    /// base does. Only the root keeps builders: a table nested in place
+    /// copies them, so that its own base is where it starts.
+    kept: Vec<Kept>,
     /// Whether the builder is between the items of a vector that a
     /// `vector()` block writes, so that a `table()` block writes an item
     between_items: bool,
@@ -294,7 +389,7 @@ impl TableBuilder {
     /// The offset from the table's start of a field at the end of the bytes
     #[inline]
     const fn offset(&self) -> usize {
-        self.data.len - self.base
+        self.data.len.wrapping_sub(self.base)
     }
 
     #[inline]
@@ -623,34 +718,187 @@ impl TableBuilder {
         }
     }
 
-    /// The bytes of a builder to nest, which it has once all its fields are
-    /// set. Raises `ValueError` if it has fields left to set, or is writing
-    /// a table in place.
-    fn nested_bytes(&self) -> PyResult<&[u8]> {
-        if self.finished {
-            return Ok(self.finished_bytes());
+    /// The length of a builder to nest, with the bytes of the builders it
+    /// keeps, once all its fields are set. Raises `ValueError` if it has
+    /// fields left to set, or is writing a table in place.
+    fn nested_length(&self) -> PyResult<usize> {
+        if !self.finished {
+            if self.slots != self.shape.header_size() {
+                return Err(written_in_place_error());
+            }
+            if self.index != self.fields {
+                return Err(unset_fields_error(self.index, self.fields, "the table's"));
+            }
         }
-        if self.slots != self.shape.header_size() {
-            return Err(written_in_place_error());
-        }
-        if self.index != self.fields {
-            return Err(unset_fields_error(self.index, self.fields, "the table's"));
-        }
-        Ok(self.data.as_slice())
+        Ok(self.length())
     }
 
-    /// Appends a nested builder's bytes, with their length in a sized header
-    /// that isn't written yet, into room made for them
-    fn push_builder(&mut self, nested: &Self) -> PyResult<()> {
-        let bytes = nested.nested_bytes()?;
+    /// The root table's length so far, with the bytes of the builders it
+    /// keeps, wherever its own bytes are
+    fn length(&self) -> usize {
+        self.written().len().wrapping_sub(self.base)
+    }
+
+    /// Whether a complete builder is nested by keeping it: if it's `KEEP`
+    /// bytes or more, or keeps builders itself
+    const fn is_kept(&self, length: usize) -> bool {
+        length >= KEEP || self.base != 0
+    }
+
+    /// Appends a complete builder's bytes, with those of the builders it
+    /// keeps, and their length in a sized header that isn't written yet,
+    /// into room made for them
+    fn push_builder(&mut self, nested: &Self) {
         let start = self.data.len;
-        self.data.push_within(bytes);
-        if !nested.finished && nested.shape.sized {
+        let holder = nested.holder();
+        match holder {
+            None if nested.kept.is_empty() => self.data.push_within(nested.data.as_slice()),
+            None => write_kept(&mut self.data, nested.data.as_slice(), &nested.kept),
+            Some(table) => {
+                let table = table.get();
+                write_kept(&mut self.data, table.bytes().as_slice(), table.kept());
+            }
+        }
+        if !nested.finished && holder.is_none() && nested.shape.sized {
             let size = nested.size();
             #[allow(clippy::cast_possible_truncation)]
-            let length = (bytes.len() as u32).to_le_bytes();
+            let length = ((self.data.len - start) as u32).to_le_bytes();
             self.data.as_mut_slice()[start..start + size].copy_from_slice(&length[..size]);
         }
+    }
+
+    /// Moves a complete builder's bytes, with their length in a sized
+    /// header, and the builders it keeps, into a `_Table`, which a table
+    /// that it's nested in keeps, and returns it: the one that holds them
+    /// already, once they're exported or kept, or the one that `reset()`
+    /// emptied, if it kept one. The builder stays unfinished.
+    fn freeze(&mut self, py: Python<'_>) -> PyResult<(Py<Table>, usize)> {
+        let length = self.nested_length()?;
+        if let Some(table) = self.holder() {
+            return Ok((table.clone_ref(py), length));
+        }
+        if !self.finished && self.shape.sized {
+            self.write_slot(0, length);
+        }
+
+        let data = mem::replace(&mut self.data, Bytes::empty());
+        let kept = mem::take(&mut self.kept);
+        if let Some(table) = &self.table {
+            // Emptied by reset(), and so referenced by the builder alone
+            Table::put(table.bind(py), data, kept);
+            return Ok((table.clone_ref(py), length));
+        }
+        let table = Table::new(py, data, kept)?;
+        self.table = Some(table.clone_ref(py));
+        Ok((table, length))
+    }
+
+    /// Takes a complete builder to nest: the `_Table` that holds its bytes,
+    /// and their length, if it's kept, or `None`, after checking that it's
+    /// complete, if it's copied
+    fn take_nested(nested: &Bound<'_, Self>) -> PyResult<Option<(Py<Table>, usize)>> {
+        let builder = borrow_to_nest(nested)?;
+        let length = builder.nested_length()?;
+        if !builder.is_kept(length) {
+            return Ok(None);
+        }
+        drop(builder);
+        let (table, length, _) = Self::take_kept(nested)?;
+        Ok(Some((table, length)))
+    }
+
+    /// Takes a complete builder to keep: the `_Table` that holds its bytes,
+    /// their length and the builder's alignment
+    fn take_kept(nested: &Bound<'_, Self>) -> PyResult<(Py<Table>, usize, usize)> {
+        let builder = borrow_to_nest(nested)?;
+        if let Some(table) = builder.holder() {
+            let length = builder.nested_length()?;
+            return Ok((table.clone_ref(nested.py()), length, builder.alignment));
+        }
+        drop(builder);
+        // Waiting, rather than raising, while another thread nests it too,
+        // which borrows it only while it checks it, as before it was kept
+        let mut builder = borrow_to_finish(nested)?;
+        let (table, length) = builder.freeze(nested.py())?;
+        Ok((table, length, builder.alignment))
+    }
+
+    /// `set_table()` of a complete builder that's kept, or copied with the
+    /// builders that it keeps into a table nested in place
+    fn set_kept_table(
+        slf: &Bound<'_, Self>,
+        nested: &Bound<'_, Self>,
+        alignment: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let (kept, byte_length, default_alignment) = Self::take_kept(nested)?;
+        let mut builder = slf.try_borrow_mut()?;
+        let alignment = match alignment {
+            Some(alignment) => self::alignment(alignment)?,
+            None => default_alignment,
+        };
+        let index = if builder.open.is_empty() {
+            let index = builder.place_table(byte_length, alignment, 0)?;
+            builder.keep(kept, byte_length);
+            index
+        } else {
+            let index = builder.place_table(byte_length, alignment, byte_length)?;
+            builder.push_table(&kept);
+            index
+        };
+        builder.finish_table(index);
+        Ok(())
+    }
+
+    /// Appends the bytes of a kept builder's `_Table`, with those of the
+    /// builders that it keeps, into room made for them
+    fn push_table(&mut self, table: &Py<Table>) {
+        let table = table.get();
+        write_kept(&mut self.data, table.bytes().as_slice(), table.kept());
+    }
+
+    /// Keeps a kept builder's `_Table` as the next field, or copies it, in a
+    /// table nested in place
+    fn keep_or_push(&mut self, table: Py<Table>, length: usize) {
+        if self.open.is_empty() {
+            self.keep(table, length);
+        } else {
+            self.push_table(&table);
+        }
+    }
+
+    /// Keeps the `_Table` of a builder nested as the next field, whose bytes
+    /// are written where the bytes end once the table is finished, counting
+    /// them as written
+    fn keep(&mut self, table: Py<Table>, length: usize) {
+        debug_assert!(self.open.is_empty(), "only the root keeps builders");
+        self.kept.push(Kept {
+            position: self.data.len,
+            table,
+        });
+        self.base = self.base.wrapping_sub(length);
+    }
+
+    /// Writes the root table's bytes with those of the builders it keeps, and
+    /// theirs, as its own, keeping none, once its length is in a sized
+    /// header. A `_Table` that held them, once a table kept the builder,
+    /// stays with that table.
+    fn write_kept_builders(&mut self) -> PyResult<()> {
+        let mut written = Bytes::zeroed_with_capacity(0, self.length())?;
+        match self.holder() {
+            Some(table) => {
+                let table = table.get();
+                write_kept(&mut written, table.bytes().as_slice(), table.kept());
+            }
+            None => write_kept(&mut written, self.data.as_slice(), &self.kept),
+        }
+        debug_assert_eq!(written.len, self.length());
+
+        if self.holder().is_some() {
+            self.table = None;
+        }
+        self.data = written;
+        self.kept = Vec::new();
+        self.base = 0;
         Ok(())
     }
 
@@ -814,7 +1062,8 @@ impl TableBuilder {
                 "A vector's items aren't padded, so take no alignment",
             ));
         }
-        let (fields, slot_bytes) = self.slots_of(vector.index, start - vector.base, fields)?;
+        let (fields, slot_bytes) =
+            self.slots_of(vector.index, start.wrapping_sub(vector.base), fields)?;
 
         self.room(slot_bytes)?;
         if let Some(items) = &mut self
@@ -957,7 +1206,7 @@ impl TableBuilder {
 
         // Padded from its parent's start, as a nested builder is
         let padding = self.padding;
-        let offset = checkpoint.start - checkpoint.base;
+        let offset = checkpoint.start.wrapping_sub(checkpoint.base);
         debug_assert_eq!(padding, padding_to(offset, self.alignment));
         debug_assert!(checkpoint.raised >= self.alignment);
         let length = offset + self.data.len - checkpoint.start;
@@ -1040,13 +1289,13 @@ impl TableBuilder {
     }
 
     fn end_vector(&mut self, checkpoint: &Checkpoint) -> PyResult<()> {
-        let length = self.data.len - checkpoint.base;
+        let length = self.data.len.wrapping_sub(checkpoint.base);
         if length > self.shape.max_length() {
             self.roll_back(checkpoint);
             return Err(self.too_long(checkpoint.index, length));
         }
 
-        let offset = checkpoint.start - checkpoint.base;
+        let offset = checkpoint.start.wrapping_sub(checkpoint.base);
         self.write_slot(checkpoint.slots + checkpoint.index * self.size(), offset);
         self.base = checkpoint.base;
         self.slots = checkpoint.slots;
@@ -1059,16 +1308,22 @@ impl TableBuilder {
     }
 
     /// Pads a nested table of `byte_length` bytes to `alignment` and writes
-    /// its offset, after checking that it fits, and makes room for it, having
-    /// raised this table's alignment
-    fn place_table(&mut self, byte_length: usize, alignment: usize) -> PyResult<usize> {
+    /// its offset, after checking that it fits, and makes room for the
+    /// `written` bytes of it that are written now, having raised this
+    /// table's alignment: all of a copy, and none of a builder kept
+    fn place_table(
+        &mut self,
+        byte_length: usize,
+        alignment: usize,
+        written: usize,
+    ) -> PyResult<usize> {
         let offset = self.offset();
         let padding = padding_to(offset, alignment);
         let index = self.next_index()?;
         self.check_length(index, offset + padding + byte_length)?;
 
         let raise = self.padding_to_raise(alignment);
-        self.room(raise + padding + byte_length)?;
+        self.room(raise + padding + written)?;
         self.raise_alignment(alignment, raise);
         self.data.zeros_within(padding);
         self.write_slot(self.slots + index * self.size(), offset + padding);
@@ -1118,6 +1373,7 @@ impl TableBuilder {
             finished: false,
             table: None,
             reader: None,
+            kept: Vec::new(),
             between_items: false,
             pending: None,
         })
@@ -1137,8 +1393,11 @@ impl TableBuilder {
             return Err(unset_fields_error(self.index, self.fields, "the table's"));
         }
 
-        if self.shape.sized {
-            self.write_slot(0, self.data.len);
+        if self.shape.sized && self.holder().is_none() {
+            self.write_slot(0, self.length());
+        }
+        if self.base != 0 {
+            self.write_kept_builders()?;
         }
         self.finished = true;
         Ok(())
@@ -1154,23 +1413,36 @@ impl TableBuilder {
                 return Ok(table.clone());
             }
             // Emptied by reset(), and so referenced by the builder alone
-            Table::put(table, std::mem::replace(&mut self.data, Bytes::empty()));
+            Table::put(
+                table,
+                mem::replace(&mut self.data, Bytes::empty()),
+                Vec::new(),
+            );
             return Ok(table.clone());
         }
 
-        let data = std::mem::replace(&mut self.data, Bytes::empty());
-        let table = Table::new(py, data)?;
+        let data = mem::replace(&mut self.data, Bytes::empty());
+        let table = Table::new(py, data, Vec::new())?;
         self.table = Some(table.clone_ref(py));
         Ok(table.into_bound(py))
     }
 
-    /// The bytes of the finished table: the builder's, or those of the
-    /// `_Table` that `export()` moved them into
-    fn finished_bytes(&self) -> &[u8] {
-        match &self.table {
-            Some(table) if table.get().bytes().capacity != 0 => table.get().bytes().as_slice(),
-            _ => self.data.as_slice(),
-        }
+    /// The `_Table` that holds the table's bytes rather than `data`, once
+    /// `bytes()` or `finalize()` exported them, or a table that the builder
+    /// is nested in keeps them
+    fn holder(&self) -> Option<&Py<Table>> {
+        self.table
+            .as_ref()
+            .filter(|table| table.get().bytes().capacity != 0)
+    }
+
+    /// The table's bytes so far, without those of the builders it keeps: the
+    /// builder's, or those of the `_Table` that holds them
+    fn written(&self) -> &[u8] {
+        self.holder().map_or_else(
+            || self.data.as_slice(),
+            |table| table.get().bytes().as_slice(),
+        )
     }
 
     /// The error of a field that the table has no room for: it's finalized,
@@ -1276,6 +1548,10 @@ fn call_fill<'a, 'py>(
 /// waiting for this thread. That leaves the nested table unfinished: writing
 /// the builder raises then, as within a fill, and an in-place setter that
 /// it's nested in rolls it back once its own fill returns.
+///
+/// It also borrows a complete builder whose bytes a table keeps, to move them
+/// into their `_Table`, which another thread that nests it at once holds
+/// only while it checks it.
 fn borrow_to_finish<'py>(slf: &Bound<'py, TableBuilder>) -> PyResult<PyRefMut<'py, TableBuilder>> {
     let py = slf.py();
     loop {
@@ -1285,6 +1561,25 @@ fn borrow_to_finish<'py>(slf: &Bound<'py, TableBuilder>) -> PyResult<PyRefMut<'p
         py.check_signals()?;
         py.detach(|| std::thread::sleep(std::time::Duration::from_micros(50)));
     }
+}
+
+/// How many times `borrow_to_nest()` tries again, yielding between tries
+const NEST_TRIES: usize = 1000;
+
+/// Borrows a builder to nest it, trying again for a while, yielding between
+/// tries, while another thread holds it mutably, as it does for the moment
+/// that it moves a kept builder's bytes into their `_Table`, so that threads
+/// that nest one builder at once don't raise for that. A builder held for
+/// longer, such as by a setter that converts values meanwhile, raises
+/// `RuntimeError` as before, rather than being waited for.
+fn borrow_to_nest<'py>(nested: &Bound<'py, TableBuilder>) -> PyResult<PyRef<'py, TableBuilder>> {
+    for _ in 0..NEST_TRIES {
+        if let Ok(builder) = nested.try_borrow() {
+            return Ok(builder);
+        }
+        nested.py().detach(std::thread::yield_now);
+    }
+    Ok(nested.try_borrow()?)
 }
 
 #[cold]
@@ -1394,9 +1689,8 @@ impl TableBuilder {
     }
     /// Starts the next table, of ``fields`` fields in ``layout``, in this
     /// builder's bytes, keeping their capacity, as a builder created with
-    /// them starts it. Raises ``BufferError`` while a view of the last
-    /// table's bytes is held, as the pure-Python builder's ``bytearray``
-    /// does.
+    /// them starts it, or in new bytes while a view of the last table's, or
+    /// a table that the builder is nested in, holds them.
     #[pyo3(signature = (fields, layout = None))]
     fn reset(
         &mut self,
@@ -1417,23 +1711,19 @@ impl TableBuilder {
 
         // The reader of finalize() holds a view of the bytes, which is
         // released here unless it's held elsewhere too. Then the bytes come
-        // back from the _Table that exported them, which is kept for the
-        // next table, unless something else holds it, such as a view.
+        // back from the _Table that exported or kept them, which is kept for
+        // the next table, unless something else holds it, such as a view, or
+        // a table that the builder is nested in, which keeps the bytes as
+        // they are, while the next table takes new ones.
         self.reader = None;
-        if let Some(table) = &self.table
-            && table.get().bytes().capacity != 0
+        self.kept.clear();
+        if let Some(table) = self.holder()
+            && let Some(data) = Table::take(table.bind(py))
         {
-            match Table::take(table.bind(py)) {
-                Some(data) => self.data = data,
-                // The bytes of a table of none, which a view holds, with no
-                // bytes that the next table could change, which takes bytes
-                // of its own, as the pure-Python builder does
-                None if table.get().bytes().len == 0 => {
-                    self.table = None;
-                    self.data = Bytes::zeroed(0)?;
-                }
-                None => return Err(frozen()),
-            }
+            self.data = data;
+        } else if self.holder().is_some() {
+            self.table = None;
+            self.data = Bytes::zeroed(0)?;
         }
 
         self.data.truncate(0);
@@ -1485,7 +1775,7 @@ impl TableBuilder {
     #[pyo3(name = "to_bytes")]
     fn copy_bytes<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         self.finish()?;
-        Ok(PyBytes::new(py, self.finished_bytes()))
+        Ok(PyBytes::new(py, self.written()))
     }
 
     /// Returns the builder as a context manager that writes a table of
@@ -1681,22 +1971,27 @@ impl TableBuilder {
             if nested.is(slf) {
                 // A builder that can be nested holds all its fields
                 let builder = slf.try_borrow()?;
-                builder.nested_bytes()?;
+                builder.nested_length()?;
                 if let Some(alignment) = alignment {
                     self::alignment(alignment)?;
                 }
                 return Err(builder.full());
             }
 
-            let nested = nested.try_borrow()?;
-            let byte_length = nested.nested_bytes()?.len();
+            // Borrowed until it's copied, so that it can't change meanwhile
+            let child = borrow_to_nest(nested)?;
+            let byte_length = child.nested_length()?;
+            if child.is_kept(byte_length) {
+                drop(child);
+                return Self::set_kept_table(slf, nested, alignment);
+            }
             let mut builder = slf.try_borrow_mut()?;
             let alignment = match alignment {
                 Some(alignment) => self::alignment(alignment)?,
-                None => nested.alignment,
+                None => child.alignment,
             };
-            let index = builder.place_table(byte_length, alignment)?;
-            builder.push_builder(&nested)?;
+            let index = builder.place_table(byte_length, alignment, byte_length)?;
+            builder.push_builder(&child);
             builder.finish_table(index);
             return Ok(());
         }
@@ -1707,7 +2002,7 @@ impl TableBuilder {
                 Some(alignment) => self::alignment(alignment)?,
                 None => 4,
             };
-            let index = builder.place_table(bytes.len(), alignment)?;
+            let index = builder.place_table(bytes.len(), alignment, bytes.len())?;
             builder.data.push_within(bytes);
             builder.finish_table(index);
             Ok(())
@@ -1723,10 +2018,11 @@ impl TableBuilder {
             let item = item?;
             taken.push(if let Ok(nested) = item.cast::<Self>() {
                 if nested.is(slf) {
-                    slf.try_borrow()?.nested_bytes()?;
+                    slf.try_borrow()?.nested_length()?;
                     Taken::Itself
+                } else if let Some((table, length)) = Self::take_nested(nested)? {
+                    Taken::Kept(table, length)
                 } else {
-                    nested.try_borrow()?.nested_bytes()?;
                     Taken::Builder(nested.clone())
                 }
             } else {
@@ -1737,7 +2033,8 @@ impl TableBuilder {
             .into_iter()
             .map(|item| {
                 Ok(match item {
-                    Taken::Builder(nested) => Nested::Builder(nested.try_borrow()?),
+                    Taken::Builder(nested) => Nested::Builder(borrow_to_nest(&nested)?),
+                    Taken::Kept(table, length) => Nested::Kept(table, length),
                     Taken::Bytes(held) => Nested::Bytes(held),
                     Taken::Itself => Nested::Itself,
                 })
@@ -1747,32 +2044,42 @@ impl TableBuilder {
         let mut builder = slf.try_borrow_mut()?;
         let index = builder.next_index()?;
         let size = builder.size();
+        // The vector's length, and the bytes that it writes, without those of
+        // the builders kept, which the table writes once it's finished
         let mut byte_length = size.saturating_mul(1 + items.len());
+        let mut room = byte_length;
         for item in &items {
             let length = match item {
-                Nested::Builder(nested) => nested.nested_bytes()?.len(),
+                Nested::Builder(nested) => nested.nested_length()?,
+                Nested::Kept(_, length) => *length,
                 Nested::Bytes(held) => held.bytes().len(),
                 Nested::Itself => unreachable!("a builder that holds itself holds all its fields"),
             };
             byte_length = byte_length.saturating_add(length);
+            if !matches!(item, Nested::Kept(..)) || !builder.open.is_empty() {
+                room = room.saturating_add(length);
+            }
         }
         let offset = builder.offset();
         builder.check_length(index, offset.saturating_add(byte_length))?;
 
-        builder.room(byte_length)?;
+        builder.room(room)?;
         let slot = builder.slots + index * size;
         builder.write_slot(slot, offset);
         let start = builder.data.len;
         builder.push_count(items.len());
         builder.data.zeros_within(items.len() * size);
 
-        for (item, table) in items.iter().enumerate() {
+        // Each item's end counts from where the vector starts, with the bytes
+        // of the builders kept since
+        for (item, table) in items.into_iter().enumerate() {
             match table {
-                Nested::Builder(nested) => builder.push_builder(nested)?,
+                Nested::Builder(nested) => builder.push_builder(&nested),
+                Nested::Kept(table, length) => builder.keep_or_push(table, length),
                 Nested::Bytes(held) => builder.data.push_within(held.bytes()),
                 Nested::Itself => unreachable!("a builder that holds itself holds all its fields"),
             }
-            let end = builder.data.len - start;
+            let end = builder.offset() - offset;
             builder.write_slot(start + (item + 1) * size, end);
         }
         builder.index = index + 1;

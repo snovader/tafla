@@ -58,9 +58,10 @@ repository's first commits, for code built from its source before the release.
   The native builder keeps its bytes' capacity from one table to the next:
   a native builder reset for each table and copied with `to_bytes()` wrote
   the benchmarks' record in 0.67 of the time of a new builder and its
-  `bytes()`, and the 100-row document in 0.70. `reset()` raises
-  `BufferError` while a view of the last table's bytes is held, such as one
-  that `bytes()` returned, or the reader of `finalize()`.
+  `bytes()`, and the 100-row document in 0.70. While the last table's bytes
+  are held, by a view such as one that `bytes()` returned or the reader of
+  `finalize()`, or by a table that the builder is nested in, `reset()`
+  writes the next table in new bytes and leaves them as they are.
 - `TableBuilder.with_capacity()`, which creates a builder whose native bytes
   have room for a table expected to take that many, allocated at once.
 - `alignment` for a table written in place, by `set_table_in_place()` or
@@ -124,12 +125,15 @@ repository's first commits, for code built from its source before the release.
   - Arrays, structs and tables given as buffers are copied when they're set,
     so a buffer changed after its setter returns doesn't change the table,
     and one whose length changed no longer raises from `finalize()`.
-  - A nested builder is copied into its parent as its bytes, so the parent
-    holds and copies a large nested table twice, and each builder that it's
-    nested in copies it again: nesting a builder of 1,000,000 float64s took
-    2.7 times as long as before, and peaked at 16 MB rather than 8, and
-    nesting that in 7 more builders, one in each, took 13.5 times as long.
-    Written in place with `set_table_in_place()`, the same table takes as
+  - A nested builder is copied into its parent's bytes rather than written
+    from its fields: when it's set, or, once it's 4 KiB or more natively and
+    16 KiB in pure Python, or keeps builders itself, kept and copied once,
+    when the outermost table is finished, so that a builder isn't copied
+    again at each builder that it's nested in. A large nested table is held
+    twice at its peak, by its builder and its parent, rather than once. A
+    chain of builders, each nested in the next, is written however deep it
+    is, where `finalize()` raised `RecursionError` for a chain of 2,000.
+    Written in place with `set_table_in_place()`, a large table takes as
     long as before, however deep the tables in place around it, and is held
     once. A builder whose layout has a header is no longer finalized by
     nesting it.
