@@ -234,6 +234,11 @@ repository's first commits, for code built from its source before the release.
   - A vector of 200 builders, each of a `uint32` and a `Float32Array` of
     128, took 1.8 times as long, since each array is copied into the
     buffer and then into the table.
+  - Chains of 10, 200 and 2,000 builders, each of a string of 100 bytes and
+    the one before, took 1.03–1.11 times as long, or 0.95–1.10 times with
+    `finish()`, and a vector of 5,000 builders, each of a `uint32` and a
+    string of 300 bytes, 1.17–1.22 times either way. Trees of builders took
+    0.85–0.97 times as long.
 - The package is one module, `dist/index.js`, which rolldown bundles, with
   the value of each constant, such as `SIZEOF_64`, written where it's used.
   V8 loads an imported binding from its module at every use, even in
