@@ -96,6 +96,10 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
             }
             Kind::Struct(_) => {
                 writer.line(format!("import {runtime}.DecodeException;"));
+                // Whose `float16Bits()` rounds the struct's float16s
+                if has_float16(definition) {
+                    writer.line(format!("import {runtime}.TableWriter;"));
+                }
                 writer.blank();
                 writer.line("import java.lang.invoke.MethodHandles;");
                 writer.line("import java.lang.invoke.VarHandle;");
@@ -119,6 +123,15 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
     }
 
     files
+}
+
+/// Whether a struct holds a float16 of its own, which its `write()` rounds
+/// with the runtime's `TableWriter.float16Bits()`
+fn has_float16(definition: &Definition) -> bool {
+    definition
+        .fields
+        .iter()
+        .any(|field| field.field_type == FieldType::Scalar(Scalar::Float16))
 }
 
 /// An enum: a class of a constant of each value, by its name in
@@ -1270,7 +1283,9 @@ const STRINGS_VIEW: [&str; 2] = [
 
 /// Writes the getter of the view of an array of scalars, `<field>View()`,
 /// beside its getter, which copies them. An array of bools is viewed as the
-/// bytes of a `uint8` array, which its getter reads into bools.
+/// bytes of a `uint8` array, which its getter reads into bools, and an array
+/// of float16s as their bits, which its getter widens to floats, since the
+/// JDK has no buffer of float16s.
 fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, offset: &str) {
     let getter = identifier(&field.name);
     let elements = format!("Views the elements of `{getter}()` in place, read-only, without");
@@ -1286,11 +1301,16 @@ fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, off
         ]),
         None => docs.push(format!("{elements} copying them")),
     }
-    if scalar == Scalar::Bool {
-        docs.extend([
+    match scalar {
+        Scalar::Bool => docs.extend([
             String::new(),
             "A byte for each bool, which is true where it isn't 0".to_owned(),
-        ]);
+        ]),
+        Scalar::Float16 => docs.extend([
+            String::new(),
+            format!("`Float.float16ToFloat()` widens each to the `float` that `{getter}()` reads"),
+        ]),
+        _ => {}
     }
 
     // Qualified, so that a schema can declare its own `FloatBuffer`
@@ -1314,21 +1334,21 @@ fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, off
 const fn nio_buffer(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => "ByteBuffer",
-        Scalar::Int16 | Scalar::Uint16 => "ShortBuffer",
+        Scalar::Int16 | Scalar::Uint16 | Scalar::Float16 => "ShortBuffer",
         Scalar::Int32 | Scalar::Uint32 => "IntBuffer",
         Scalar::Int64 | Scalar::Uint64 => "LongBuffer",
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => "FloatBuffer",
         Scalar::Float64 => "DoubleBuffer",
     }
 }
 
-/// The signed type of an unsigned scalar's size, which a view holds its
-/// elements in, with the same bits, as the runtime's view getters do
+/// The signed type of an unsigned scalar's size, or of a float16's, which a
+/// view holds its elements in, with the same bits, as the runtime's view
+/// getters do
 const fn signed_type(scalar: Scalar) -> Option<&'static str> {
     match scalar {
         Scalar::Uint8 => Some("byte"),
-        Scalar::Uint16 => Some("short"),
+        Scalar::Uint16 | Scalar::Float16 => Some("short"),
         Scalar::Uint32 => Some("int"),
         Scalar::Uint64 => Some("long"),
         _ => None,
@@ -1390,7 +1410,8 @@ fn method_name(scalar: Scalar) -> String {
 }
 
 /// Unsigned values widen to the next signed type, as the runtime returns
-/// them, except `uint64`, which is a `long` with its bits
+/// them, except `uint64`, which is a `long` with its bits, and a float16 to a
+/// `float`, which holds it exactly and which writers round to a float16
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "boolean",
@@ -1398,8 +1419,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint8 | Scalar::Int16 => "short",
         Scalar::Uint16 | Scalar::Int32 => "int",
         Scalar::Uint32 | Scalar::Int64 | Scalar::Uint64 => "long",
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
-        Scalar::Float32 => "float",
+        Scalar::Float16 | Scalar::Float32 => "float",
         Scalar::Float64 => "double",
     }
 }
@@ -1428,14 +1448,13 @@ fn input_type(field_type: FieldType, schema: &Schema) -> String {
 }
 
 /// The `VarHandle` constant that reads a scalar, and the array type it views,
-/// for those wider than a byte
+/// for those wider than a byte: a float16's bits are a short's
 const fn var_handle(scalar: Scalar) -> Option<(&'static str, &'static str)> {
     match scalar {
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => None,
-        Scalar::Int16 | Scalar::Uint16 => Some(("INT16", "short[]")),
+        Scalar::Int16 | Scalar::Uint16 | Scalar::Float16 => Some(("INT16", "short[]")),
         Scalar::Int32 | Scalar::Uint32 => Some(("INT32", "int[]")),
         Scalar::Int64 | Scalar::Uint64 => Some(("INT64", "long[]")),
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
         Scalar::Float32 => Some(("FLOAT32", "float[]")),
         Scalar::Float64 => Some(("FLOAT64", "double[]")),
     }
@@ -1479,7 +1498,7 @@ fn struct_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("(int) INT32.get(bytes, {at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong((int) INT32.get(bytes, {at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("(long) INT64.get(bytes, {at})"),
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
+        Scalar::Float16 => format!("Float.float16ToFloat((short) INT16.get(bytes, {at}))"),
         Scalar::Float32 => format!("(float) FLOAT32.get(bytes, {at})"),
         Scalar::Float64 => format!("(double) FLOAT64.get(bytes, {at})"),
     }
@@ -1497,12 +1516,14 @@ fn view_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("view.getInt({at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong(view.getInt({at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("view.getLong({at})"),
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
+        Scalar::Float16 => format!("Float.float16ToFloat(view.getShort({at}))"),
         Scalar::Float32 => format!("view.getFloat({at})"),
         Scalar::Float64 => format!("view.getDouble({at})"),
     }
 }
 
+/// Writes a scalar, little-endian, a float16 rounded as the runtime's
+/// `setFloat16()` rounds it
 fn struct_write(scalar: Scalar, at: &str, field: &str) -> String {
     match scalar {
         Scalar::Bool => format!("bytes[{at}] = (byte) ({field} ? 1 : 0)"),
@@ -1513,7 +1534,7 @@ fn struct_write(scalar: Scalar, at: &str, field: &str) -> String {
         Scalar::Int32 => format!("INT32.set(bytes, {at}, {field})"),
         Scalar::Uint32 => format!("INT32.set(bytes, {at}, (int) {field})"),
         Scalar::Int64 | Scalar::Uint64 => format!("INT64.set(bytes, {at}, {field})"),
-        Scalar::Float16 => panic!("TODO: float16 in tafla-gen's Java target"),
+        Scalar::Float16 => format!("INT16.set(bytes, {at}, TableWriter.float16Bits({field}))"),
         Scalar::Float32 => format!("FLOAT32.set(bytes, {at}, {field})"),
         Scalar::Float64 => format!("FLOAT64.set(bytes, {at}, {field})"),
     }

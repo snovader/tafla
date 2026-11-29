@@ -183,6 +183,15 @@ public final class TableWriter {
         setInt64(index, value);
     }
 
+    /**
+     * Writes {@code value} rounded to the nearest float16, as {@link #float16Bits} rounds it: ties
+     * to even, magnitudes from 65,520 to infinity, and a NaN as the quiet NaN {@code 0x7e00}, with
+     * its sign
+     */
+    public void setFloat16(int index, float value) {
+        setInt16(index, Elements.float16Bits(value));
+    }
+
     public void setFloat32(int index, float value) {
         setOffset(index);
         Elements.FLOAT32.set(bytes, position, value);
@@ -243,6 +252,13 @@ public final class TableWriter {
     /** Writes {@code uint64}s from {@code long}s with their bits */
     public void setUint64Array(int index, long[] values) {
         setInt64Array(index, values);
+    }
+
+    /** Writes an array of float16s, each value rounded as {@link #setFloat16} rounds it */
+    public void setFloat16Array(int index, float[] values) {
+        startArray(index, values.length, Short.BYTES);
+        Elements.setFloat16(bytes, position, values);
+        position += values.length * Short.BYTES;
     }
 
     public void setFloat32Array(int index, float[] values) {
@@ -343,6 +359,25 @@ public final class TableWriter {
     private void writeUtf8(byte[] utf8) {
         System.arraycopy(utf8, 0, bytes, position, utf8.length);
         position += utf8.length;
+    }
+
+    /**
+     * Returns the bits of the float16 nearest {@code value}, which {@link #setFloat16} writes, for
+     * code that writes a float16 itself, such as a generated struct's {@code write()}:
+     *
+     * {@snippet :
+     * INT16.set(bytes, offset, TableWriter.float16Bits(value));
+     * }
+     *
+     * <p>It rounds to the nearest float16, ties to even, as {@link Float#floatToFloat16} does:
+     * magnitudes from 65,520, halfway from the largest float16 to 2^16, to the infinity of their
+     * sign, and those below the smallest normal float16, 2^-14, to its subnormals, and from 2^-25
+     * down to the zero of their sign. A NaN is the quiet NaN {@code 0x7e00}, or {@code 0xfe00}
+     * when its sign bit is set, without its payload, which {@code Float.floatToFloat16()} would
+     * keep the top bits of. {@link Float#float16ToFloat} widens the bits back exactly.</p>
+     */
+    public static short float16Bits(float value) {
+        return Elements.float16Bits(value);
     }
 
     /**

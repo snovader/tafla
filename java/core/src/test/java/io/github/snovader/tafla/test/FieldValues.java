@@ -51,6 +51,15 @@ final class FieldValues {
         return Descriptions.values(ScalarType.FLOAT32).map(bits -> Float.intBitsToFloat(bits.intValue()));
     }
 
+    /**
+     * {@return the floats that float16 fields take}: float16s, which they hold exactly, and
+     * sometimes any float32, which writers round to the nearest float16
+     */
+    static Arbitrary<Float> float16s() {
+        var float16s = Descriptions.values(ScalarType.FLOAT16).map(bits -> Float.float16ToFloat(bits.shortValue()));
+        return Arbitraries.frequencyOf(Tuple.of(3, float16s), Tuple.of(1, float32s()));
+    }
+
     static Arbitrary<Double> float64s() {
         return Descriptions.values(ScalarType.FLOAT64).map(Double::longBitsToDouble);
     }
@@ -93,6 +102,11 @@ final class FieldValues {
 
     static Arbitrary<float[]> float32Arrays() {
         return Descriptions.arrays(ScalarType.FLOAT32).map(ScalarType::toFloats);
+    }
+
+    /** {@return arrays of the floats of {@link #float16s()}, empty too} */
+    static Arbitrary<float[]> float16Arrays() {
+        return float16s().array(float[].class).ofMaxSize(Descriptions.MAX_ELEMENTS);
     }
 
     static Arbitrary<double[]> float64Arrays() {

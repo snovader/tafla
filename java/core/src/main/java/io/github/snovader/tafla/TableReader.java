@@ -147,6 +147,14 @@ public final class TableReader {
         return getInt64(position);
     }
 
+    /**
+     * Reads the float16 at {@code position}, widened exactly to a {@code float}, a NaN to a NaN.
+     * {@link #getInt16} reads its bits.
+     */
+    public float getFloat16(int position) {
+        return Float.float16ToFloat(getInt16(position));
+    }
+
     public float getFloat32(int position) {
         try {
             return (float) Elements.FLOAT32.get(bytes, position);
@@ -226,6 +234,16 @@ public final class TableReader {
         return getInt64Array(position);
     }
 
+    /** {@return the {@code float16} array at {@code position}, each widened exactly to a {@code float}} */
+    public float[] getFloat16Array(int position) {
+        var values = new float[arrayLength(position, Short.BYTES)];
+        for (int i = 0, j = position + offsetSize; i < values.length; i++, j += Short.BYTES) {
+            values[i] = Float.float16ToFloat((short) Elements.INT16.get(bytes, j));
+        }
+
+        return values;
+    }
+
     public float[] getFloat32Array(int position) {
         var values = new float[arrayLength(position, Float.BYTES)];
         elementsAt(position, values.length * Float.BYTES).asFloatBuffer().get(values);
@@ -299,6 +317,15 @@ public final class TableReader {
     /** {@return a view of the {@code uint64} array at {@code position}, as longs with the same bits} */
     public LongBuffer getUint64ArrayView(int position) {
         return getInt64ArrayView(position);
+    }
+
+    /**
+     * {@return a view of the {@code float16} array at {@code position}, as shorts with the same
+     * bits}, which {@link Float#float16ToFloat} widens to {@code float}s, since the JDK has no
+     * buffer of float16s
+     */
+    public ShortBuffer getFloat16ArrayView(int position) {
+        return getInt16ArrayView(position);
     }
 
     public FloatBuffer getFloat32ArrayView(int position) {

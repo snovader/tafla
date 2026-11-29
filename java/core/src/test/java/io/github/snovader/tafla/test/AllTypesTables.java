@@ -25,12 +25,12 @@ final class AllTypesTables {
     // within a struct in its place
 
     /**
-     * Every scalar type, in the order of {@link ScalarType}'s constants, and then the uint8 that
-     * stores a bool
+     * Every scalar type but float16, in the order of {@link ScalarType}'s constants, then the uint8
+     * that stores a bool, and then the float16
      */
     static final List<ScalarType> PACKED_TYPES = java.util.stream.Stream.concat(
-        java.util.Arrays.stream(ScalarType.values()),
-        java.util.stream.Stream.of(ScalarType.UINT8)
+        java.util.Arrays.stream(ScalarType.values()).filter(type -> type != ScalarType.FLOAT16),
+        java.util.stream.Stream.of(ScalarType.UINT8, ScalarType.FLOAT16)
     ).toList();
     static final List<ScalarType> DOCUMENTED_TYPES = List.of(ScalarType.UINT8, ScalarType.UINT16, ScalarType.UINT32);
     static final List<ScalarType> POINT_TYPES = List.of(ScalarType.FLOAT32, ScalarType.FLOAT32);
@@ -55,7 +55,8 @@ final class AllTypesTables {
             scalars.uint64(),
             scalars.float32(),
             scalars.float64(),
-            scalars.bool()
+            scalars.bool(),
+            scalars.float16()
         );
     }
 
@@ -71,7 +72,8 @@ final class AllTypesTables {
             arrays.uint64(),
             arrays.float32(),
             arrays.float64(),
-            arrays.bool()
+            arrays.bool(),
+            arrays.float16()
         );
     }
 
@@ -168,7 +170,8 @@ final class AllTypesTables {
 
     /**
      * Reads every array through its view, element by element, with unsigned elements widened from
-     * their bits as the getters widen them, and each byte of the bools true where it isn't 0
+     * their bits as the getters widen them, each byte of the bools true where it isn't 0, and the
+     * bits of float16s widened by the JDK
      */
     static Arrays.Fields readArraysViews(Arrays arrays) {
         var int8 = arrays.int8View();
@@ -237,6 +240,12 @@ final class AllTypesTables {
             bools[i] = bool.get(i) != 0;
         }
 
+        var float16 = arrays.float16View();
+        var float16s = new float[float16.remaining()];
+        for (int i = 0; i < float16s.length; i++) {
+            float16s[i] = Float.float16ToFloat(float16.get(i));
+        }
+
         return new Arrays.Fields(
             int8s,
             uint8s,
@@ -248,7 +257,8 @@ final class AllTypesTables {
             uint64s,
             float32s,
             float64s,
-            bools
+            bools,
+            float16s
         );
     }
 
@@ -278,7 +288,8 @@ final class AllTypesTables {
             uint64(scalars.uint64()),
             float32(scalars.float32()),
             float64(scalars.float64()),
-            new BoolField(scalars.bool())
+            new BoolField(scalars.bool()),
+            float16(scalars.float16())
         );
     }
 
@@ -295,7 +306,8 @@ final class AllTypesTables {
             uint64Array(arrays.uint64()),
             float32Array(arrays.float32()),
             float64Array(arrays.float64()),
-            boolArray(arrays.bool())
+            boolArray(arrays.bool()),
+            float16Array(arrays.float16())
         );
     }
 
@@ -353,7 +365,7 @@ final class AllTypesTables {
 
     /**
      * {@return the fields of a {@code Packed} in the order of their offsets, with the bool as the
-     * uint8 that stores it}
+     * uint8 that stores it, and the float16 rounded as its writer rounds it}
      */
     static List<ScalarField> describePacked(Packed packed) {
         return List.of(
@@ -367,7 +379,8 @@ final class AllTypesTables {
             uint64(packed.uint64()),
             float32(packed.float32()),
             float64(packed.float64()),
-            uint8((short) (packed.bool() ? 1 : 0))
+            uint8((short) (packed.bool() ? 1 : 0)),
+            float16(packed.float16())
         );
     }
 
@@ -404,8 +417,8 @@ final class AllTypesTables {
             uint64s()
         ).as(Tuple::of);
 
-        return Combinators.combine(integers, float32s(), float64s(), Arbitraries.of(false, true)).as(
-            (ints, float32, float64, bool) -> new Scalars.Fields(
+        return Combinators.combine(integers, float32s(), float64s(), Arbitraries.of(false, true), float16s()).as(
+            (ints, float32, float64, bool, float16) -> new Scalars.Fields(
                 ints.get1(),
                 ints.get2(),
                 ints.get3(),
@@ -416,7 +429,8 @@ final class AllTypesTables {
                 ints.get8(),
                 float32,
                 float64,
-                bool
+                bool,
+                float16
             )
         );
     }
@@ -434,8 +448,8 @@ final class AllTypesTables {
             uint64Arrays()
         ).as(Tuple::of);
 
-        return Combinators.combine(integers, float32Arrays(), float64Arrays(), boolArrays()).as(
-            (ints, float32, float64, bool) -> new Arrays.Fields(
+        return Combinators.combine(integers, float32Arrays(), float64Arrays(), boolArrays(), float16Arrays()).as(
+            (ints, float32, float64, bool, float16) -> new Arrays.Fields(
                 ints.get1(),
                 ints.get2(),
                 ints.get3(),
@@ -446,7 +460,8 @@ final class AllTypesTables {
                 ints.get8(),
                 float32,
                 float64,
-                bool
+                bool,
+                float16
             )
         );
     }
@@ -488,7 +503,8 @@ final class AllTypesTables {
             scalars.uint64(),
             scalars.float32(),
             scalars.float64(),
-            scalars.bool()
+            scalars.bool(),
+            scalars.float16()
         );
     }
 

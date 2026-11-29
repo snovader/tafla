@@ -166,6 +166,14 @@ public final class TableBuilder {
         addField(Long.BYTES, 0, (writer, index) -> writer.setUint64(index, value));
     }
 
+    /**
+     * Sets a {@code float16}, {@code value} rounded to the nearest one as
+     * {@link TableWriter#float16Bits} rounds it
+     */
+    public void setFloat16(float value) {
+        addField(Short.BYTES, 0, (writer, index) -> writer.setFloat16(index, value));
+    }
+
     public void setFloat32(float value) {
         addField(Float.BYTES, 0, (writer, index) -> writer.setFloat32(index, value));
     }
@@ -205,6 +213,14 @@ public final class TableBuilder {
     /** Sets {@code uint64}s from {@code long}s with their bits */
     public void setUint64Array(long[] values) {
         addArray(values.length, Long.BYTES, (writer, index) -> writer.setUint64Array(index, values));
+    }
+
+    /**
+     * Sets an array of {@code float16}s, each value rounded to the nearest one as
+     * {@link TableWriter#float16Bits} rounds it
+     */
+    public void setFloat16Array(float[] values) {
+        addArray(values.length, Short.BYTES, (writer, index) -> writer.setFloat16Array(index, values));
     }
 
     public void setFloat32Array(float[] values) {
@@ -785,6 +801,10 @@ public final class TableBuilder {
             TableBuilder.this.setUint64(value);
         }
 
+        public void setFloat16(float value) {
+            TableBuilder.this.setFloat16(value);
+        }
+
         public void setFloat32(float value) {
             TableBuilder.this.setFloat32(value);
         }
@@ -824,6 +844,10 @@ public final class TableBuilder {
         /** Sets {@code uint64}s from {@code long}s with their bits */
         public void setUint64Array(long[] values) {
             TableBuilder.this.setUint64Array(values);
+        }
+
+        public void setFloat16Array(float[] values) {
+            TableBuilder.this.setFloat16Array(values);
         }
 
         public void setFloat32Array(float[] values) {

@@ -59,6 +59,12 @@
  *     elements are aligned to their size from the table's start. {@code setTable()} aligns a nested
  *     table to the largest alignment of its arrays, arrays of structs and nested tables when given
  *     its builder, and to 4 bytes by default when given bytes.</li>
+ *   <li>A {@code float16} is an IEEE 754 binary16, which {@code setFloat16()} and
+ *     {@code setFloat16Array()} round {@code float}s to, and {@code getFloat16()} and
+ *     {@code getFloat16Array()} widen exactly to {@code float}s. {@code getFloat16ArrayView()} views
+ *     their bits as shorts, which {@link java.lang.Float#float16ToFloat} widens, and
+ *     {@link io.github.snovader.tafla.TableWriter#float16Bits} rounds a {@code float} to them, for
+ *     code that writes structs itself.</li>
  *   <li>An array of bools is a {@code uint8} array of 1 and 0, which {@code setBoolArray()} writes
  *     from a {@code boolean[]} and {@code getBoolArray()} reads into one, true where a byte isn't
  *     0. {@code getUint8Array()} and {@code getUint8ArrayView()} read its bytes.</li>
@@ -116,8 +122,8 @@
  *
  * <p>Each setter takes a Java type that holds its field's values: a signed field's own type, such
  * as {@code int} for an {@code int32}, the next wider type for an unsigned field, such as
- * {@code short} for a {@code uint8}, and {@code float} for a {@code float32}. A cast converts a
- * wider value to it, and the setters convert the rest:</p>
+ * {@code short} for a {@code uint8}, and {@code float} for a {@code float32} and a
+ * {@code float16}. A cast converts a wider value to it, and the setters convert the rest:</p>
  *
  * <table>
  *   <caption>How values convert to their field's type</caption>
@@ -130,6 +136,13 @@
  *   <tr><td>A {@code double} too large for a {@code float32}</td>
  *     <td>The caller's cast to {@code float}, which makes it infinity of its sign and rounds
  *     other values to the nearest {@code float}.</td></tr>
+ *   <tr><td>A {@code float} for a {@code float16}</td>
+ *     <td>The nearest {@code float16}, a value halfway between two the one whose last bit is 0,
+ *     as {@link java.lang.Float#floatToFloat16} rounds it: a magnitude of 65,520 or more is
+ *     infinity of its sign, and one below 2^-14 a subnormal, or from 2^-25 down the zero of its
+ *     sign. A NaN is the quiet NaN {@code 0x7e00}, or {@code 0xfe00} with its sign bit set,
+ *     without its payload. A {@code double} is rounded twice so, by the caller's cast to
+ *     {@code float} first.</td></tr>
  *   <tr><td>A {@code boolean} of an array of bools</td><td>The byte 1 for true, and 0 for
  *     false.</td></tr>
  *   <tr><td>A lone surrogate in a string</td><td>U+FFFD.</td></tr>
