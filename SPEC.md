@@ -146,7 +146,9 @@ implementation:
   subnormals, multiples of 2^-24, and one of at most 2^-25 to the zero of its
   sign. -0 stays -0.
 - A NaN is written as the quiet NaN `0x7e00`, with the NaN's sign:
-  `0xfe00` for one whose sign bit is set. Its payload isn't kept.
+  `0xfe00` for one whose sign bit is set. Its payload isn't kept. A language
+  whose NaN has no sign that a program can rely on, such as JavaScript,
+  writes every NaN as `0x7e00`.
 
 A writer that takes a float16 of its language, such as a .NET `Half`, or an
 array of them, such as JavaScript's `Float16Array`, writes it as its bits,
