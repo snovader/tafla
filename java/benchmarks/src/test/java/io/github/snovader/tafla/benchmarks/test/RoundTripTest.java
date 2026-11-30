@@ -158,6 +158,30 @@ public class RoundTripTest {
         assertEquals(every, access.everyStruct(structs));
     }
 
+    @Provide
+    Arbitrary<BuilderShapes.Shape> builderShapes() {
+        return Arbitraries.of(BuilderShapes.ALL);
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_build_each_shape_from_builders_as_in_place(@ForAll("builderShapes") BuilderShapes.Shape shape) {
+        var fromBuilders = shape.fromBuilders().buildChecked();
+        var inPlace = shape.inPlace().buildChecked();
+
+        assertArrayEquals(fromBuilders, inPlace);
+        assertSame(shape.fromBuilders(), BuilderShapes.variant(shape.fromBuilders().name()));
+        assertSame(shape.inPlace(), BuilderShapes.variant(shape.inPlace().name()));
+    }
+
+    @Example
+    void should_fail_the_check_of_a_chain_of_another_length() {
+        var shorter = BuilderShapes.variant("chain of 10 builders");
+        var longer = BuilderShapes.variant("chain of 200 builders");
+
+        assertThrows(IllegalStateException.class, () -> shorter.check().accept(longer.build().get()));
+        assertThrows(IllegalStateException.class, () -> longer.check().accept(shorter.build().get()));
+    }
+
     @Example
     void should_write_the_builders_tables_from_generated_code() {
         var built = TaflaCodec.create();
