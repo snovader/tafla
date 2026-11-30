@@ -234,7 +234,7 @@ setters and typed arrays convert it:
 | A fraction or `NaN` for an integer field                                | Truncated: 1.5 is 1, and `NaN` is 0.                                                                                                |
 | A number too large for a `float32`                                      | Infinity of its sign. Other numbers round to the nearest `float32`.                                                                 |
 | A number for a `float16`                                                | Rounded to the nearest `float16`, ties to even, as `Math.f16round()` rounds it: from 65,520 to infinity of its sign, and below 2^-14 to subnormals and zeros of its sign. |
-| `NaN` for a `float16`                                                   | The quiet NaN `0x7e00`, or `0xfe00` for a NaN whose sign bit is set, whatever its payload. A `Float16Array` is copied as its bytes. |
+| `NaN` for a `float16`                                                   | The quiet NaN `0x7e00`, whatever its sign bit and payload, in a number, an array or any other typed array. A `Float16Array` is copied as its bytes. |
 | A lone surrogate in a string                                            | U+FFFD.                                                                                                                             |
 | A `number` for an `int64` or `uint64`, or a `bigint` for any other type | Throws a `TypeError`, from a writer's setter or a builder's `finalize()`.                                                           |
 

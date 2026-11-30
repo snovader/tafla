@@ -82,17 +82,18 @@ export function storeInt64(
  * The bits of `value` rounded to the nearest float16, ties to even, as
  * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
  * infinity, and those below the smallest normal float16 to its subnormals and
- * to zeros of their sign. A NaN is the quiet NaN 0x7e00, with the NaN's sign,
- * as `SPEC.md` describes. V8 writes that NaN from its runtime and its
- * builtins, such as a `Float16Array`'s `set()`, but optimized code keeps the
- * top bits of a NaN's payload, so they're cleared here.
+ * to zeros of their sign. A NaN is the quiet NaN 0x7e00, as `SPEC.md`
+ * describes for a language whose NaN has no sign. ECMAScript leaves the bits
+ * that a NaN is stored as to the engine: V8's optimized code keeps the top
+ * bits of a payload, and JavaScriptCore stores a sign bit in one tier and not
+ * in another, so every NaN's bits are replaced here.
  */
 export function float16Bits(value: number): number {
     scratch.setFloat16(0, value, true);
     const bits = scratch.getUint16(0, true);
 
     // An exponent of all ones with a fraction, which only a NaN has
-    return (bits & 0x7fff) > 0x7c00 ? (bits & 0x8000) | 0x7e00 : bits;
+    return (bits & 0x7fff) > 0x7c00 ? 0x7e00 : bits;
 }
 
 /** Stores {@link float16Bits} of `value` at `offset`, little-endian */

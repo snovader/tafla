@@ -196,6 +196,7 @@ a table reads back, so the valid cases can't show how a writer rounds. Each
 `value` is exact as a float32 and as a float64, so that a runtime converts the
 same value from either.
 
+### Invalid cases
 
 ```json
 {

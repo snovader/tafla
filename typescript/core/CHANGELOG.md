@@ -37,7 +37,8 @@ repository's first commits, for code built from its source before the release.
   `TableReader.getFloat16()` and `getFloat16Array()`, which reads a
   `Float16Array`, `StructWriter.setFloat16()`, `readFloat16()` and
   `writeFloat16()`. A number is rounded to the nearest float16, ties to even,
-  and a NaN written as the quiet NaN of its sign, as in every runtime.
+  and a NaN written as the quiet NaN `0x7e00`, whatever its sign and
+  payload, in every engine. A `Float16Array` is copied as its bytes.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.setStringVector()`, `TableSizer.addStringVector()` and
   `TableWriter.setStringVector()` write one from an array of strings,
