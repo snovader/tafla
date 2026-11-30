@@ -1,9 +1,9 @@
 use std::slice;
 
-use crate::Alignment;
+use crate::{Alignment, F16};
 
 /// A number type that tables store in arrays: `i8`, `u8`, `i16`, `u16`,
-/// `i32`, `u32`, `i64`, `u64`, `f32` or `f64`. Elements are stored
+/// `i32`, `u32`, `i64`, `u64`, [`F16`], `f32` or `f64`. Elements are stored
 /// little-endian and aligned to their size from the table's start.
 ///
 /// It's sealed, since an [`ArrayView`](crate::ArrayView) may return its
@@ -69,7 +69,7 @@ macro_rules! impl_element {
 
 impl_element!(
     i8 => One, u8 => One,
-    i16 => Two, u16 => Two,
+    i16 => Two, u16 => Two, F16 => Two,
     i32 => Four, u32 => Four, f32 => Four,
     i64 => Eight, u64 => Eight, f64 => Eight
 );
@@ -94,9 +94,9 @@ pub fn elements_in_place<T: Element>(bytes: &[u8]) -> Option<&[T]> {
         return None;
     }
 
-    // SAFETY: The elements are integers or floats, for which every bit
-    // pattern is valid, in the host's byte order. The pointer is aligned for
-    // them, and the slice covers whole elements within `bytes`, which it
-    // borrows immutably for as long.
+    // SAFETY: The elements are integers, floats or `F16`s, which are
+    // transparent `u16`s, for which every bit pattern is valid, in the host's
+    // byte order. The pointer is aligned for them, and the slice covers whole
+    // elements within `bytes`, which it borrows immutably for as long.
     Some(unsafe { slice::from_raw_parts(pointer, bytes.len() / size_of::<T>()) })
 }

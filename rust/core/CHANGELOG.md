@@ -55,6 +55,21 @@ first commits, for code built from its source before the release.
   `TableWriter::set_bool_array()` and `TableReader::get_bool_array()`, which
   reads each byte into a new `Vec<bool>`, true where it isn't 0.
   `get_u8_array()` reads the bytes in place.
+- float16s, which `SPEC.md` adds to the format, as scalars, arrays and the
+  scalars of structs. `F16` holds one as its bits, since Rust's own `f16`
+  isn't stable in the crate's minimum Rust version: `F16::from_f32()` rounds
+  an `f32` to the nearest float16, ties to even, to infinity from 65,520,
+  to subnormals and zeros of its sign, and a NaN to the quiet NaN `0x7e00`
+  of its sign, and `F16::to_f32()` widens it back exactly.
+  `TableBuilder::set_f16()`, `TableSizer::add_f16()` and
+  `TableWriter::set_f16()` write an `f32` so, and
+  `TableReader::get_f16()` reads one. `set_f16_array()` and
+  `add_f16_array()` write arrays of `F16`s as their bits, aligned to 2, and
+  `TableReader::get_f16_array()` reads them in place as an
+  `ArrayView<F16>`. `F16::f32_from_le_bytes()` and `f32_to_le_bytes()`
+  convert the bytes of structs' float16s for the code that tafla-gen
+  generates. The builder records an array of `F16`s as the `u16`s of their
+  bits, so its writing of other fields is unchanged.
 
 ### Changed
 

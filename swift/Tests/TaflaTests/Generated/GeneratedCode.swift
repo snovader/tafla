@@ -7,11 +7,11 @@ import Testing
 //
 // TableBuilder writes each message from its fields' struct, as the tests'
 // `build()` walks it with `Mirror`: each field by its Swift type, an enum as
-// its integer, an array of bools with `setBoolArray(_:)`, a struct from its
-// scalars' bytes, a nested table from its fields' struct, a vector from an
-// array of them and a vector of strings from an array of strings. Values read
-// back compare with those written by their bits, so that -0 and NaN count,
-// and strings by their UTF-8.
+// its integer, an array of bools with `setBoolArray(_:)`, a float16 by its
+// name, a struct from its scalars' bytes, a nested table from its fields'
+// struct, a vector from an array of them and a vector of strings from an
+// array of strings. Values read back compare with those written by their
+// bits, so that -0 and NaN count, and strings by their UTF-8.
 
 /// A message of an example schema, with its generated code
 struct Message: Sendable, CustomTestStringConvertible {
@@ -127,6 +127,11 @@ extension Array: GeneratedStructArray where Element: GeneratedStruct {
     var structBytes: [UInt8] { flatMap { scalarBytes(of: $0) } }
 }
 
+/// The name of every float16 field of the example schemas, which fields'
+/// structs and structs hold as a `Float`, as they hold a float32, so that the
+/// tests' `Mirror` tells them apart by name
+let float16Name = "float16"
+
 /// A struct that tafla-gen generates, with how to check it
 struct StructCase: Sendable, CustomTestStringConvertible {
     let name: String
@@ -162,7 +167,7 @@ func builder(of fields: Any, layout: TableLayout, version: UInt32? = nil) throws
     var builder = try TableBuilder(
         fields: children.count, layout: version.map { layout.withVersion($0) } ?? layout)
     for child in children {
-        try builder.set(value: child.value)
+        try builder.set(value: child.value, name: child.label)
     }
 
     return builder
@@ -170,11 +175,14 @@ func builder(of fields: Any, layout: TableLayout, version: UInt32? = nil) throws
 
 extension TableBuilder {
     /// Sets a field of a generated fields' struct, by its type: a bool as
-    /// the `uint8` 0 or 1, an enum as its integer, and a struct of fields as
-    /// a table nested from its builder, which it's padded to the alignment
-    /// of, as a fields' struct is
-    mutating func set(value: Any) throws(BuildError) {
+    /// the `uint8` 0 or 1, an enum as its integer, a float or an array of
+    /// floats named `float16Name` as float16s, and a struct of fields as a
+    /// table nested from its builder, which it's padded to the alignment of,
+    /// as a fields' struct is
+    mutating func set(value: Any, name: String? = nil) throws(BuildError) {
         switch value {
+        case let value as Float where name == float16Name: try setFloat16(value)
+        case let values as [Float] where name == float16Name: try setFloat16Array(values)
         case let value as Int8: try setInt8(value)
         case let value as UInt8: try setUInt8(value)
         case let value as Int16: try setInt16(value)
@@ -210,7 +218,7 @@ extension TableBuilder {
 
 /// The bytes of a struct's scalars, little-endian, one after another, and of
 /// the scalars of the structs within it in their place, such as an enum's
-/// integer
+/// integer, with a float named `float16Name` as a float16
 func scalarBytes(of value: Any) -> [UInt8] {
     Mirror(reflecting: value).children.flatMap { child -> [UInt8] in
         switch child.value {
@@ -222,6 +230,7 @@ func scalarBytes(of value: Any) -> [UInt8] {
         case let value as UInt32: littleEndianBytes(value)
         case let value as Int64: littleEndianBytes(value)
         case let value as UInt64: littleEndianBytes(value)
+        case let value as Float where child.label == float16Name: littleEndianBytes(Float16Bits(value).bitPattern)
         case let value as Float: littleEndianBytes(value.bitPattern)
         case let value as Double: littleEndianBytes(value.bitPattern)
         case let value as Bool: [value ? 1 : 0]
@@ -269,6 +278,15 @@ extension Draw {
 
     mutating func floats(most: Int) -> [Float] {
         array(most: most) { $0.float() }
+    }
+
+    /// A float that a float16 holds, which the setters write unrounded
+    mutating func float16Value() -> Float {
+        Float(Float16Bits(bitPattern: float16()))
+    }
+
+    mutating func float16Values(most: Int) -> [Float] {
+        array(most: most) { $0.float16Value() }
     }
 
     mutating func doubles(most: Int) -> [Double] {

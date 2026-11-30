@@ -177,6 +177,18 @@ export class TableReader {
         }
     }
 
+    /**
+     * Reads the float16 at `position`, widened exactly to a number. A NaN
+     * reads as a NaN, whose payload JavaScript doesn't keep.
+     */
+    getFloat16(position: number): number {
+        try {
+            return this._view.getFloat16(position, true);
+        } catch {
+            throw readError(position, SIZEOF_16, this._bytes);
+        }
+    }
+
     getFloat32(position: number): number {
         try {
             return this._view.getFloat32(position, true);
@@ -360,6 +372,30 @@ export class TableReader {
         return byteOffset % SIZEOF_64 === 0
             ? new BigUint64Array(this._view.buffer, byteOffset, length)
             : new BigUint64Array(this.#copy(byteOffset, byteLength));
+    }
+
+    /**
+     * Reads the array at `position`: a view of the buffer when its elements
+     * are aligned, as TableBuilder aligns them, and otherwise a copy, as on
+     * a big-endian host. Its elements read as numbers, widened exactly.
+     */
+    getFloat16Array(position: number): Float16Array {
+        const length = this.#getSize(position);
+        const byteLength = length * SIZEOF_16;
+        const byteOffset = this.#arrayOffset(position, byteLength);
+
+        if (!IS_LITTLE_ENDIAN) {
+            return byteOrderSwapped(
+                Float16Array,
+                this._view.buffer,
+                byteOffset,
+                length
+            );
+        }
+
+        return byteOffset % SIZEOF_16 === 0
+            ? new Float16Array(this._view.buffer, byteOffset, length)
+            : new Float16Array(this.#copy(byteOffset, byteLength));
     }
 
     /**

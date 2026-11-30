@@ -232,7 +232,8 @@ public struct Word: RawRepresentable, Hashable, Sendable {
     public static var value: Self { Self(rawValue: 12) }
 }
 
-/// A field of every scalar type, and a bool
+/// A field of every scalar type, and a bool, and then a float16, which
+/// writers round to
 @frozen
 public struct Scalars: ~Escapable {
     /// The layout that a `Scalars` is written and read in
@@ -314,6 +315,12 @@ public struct Scalars: ~Escapable {
     public var bool: Bool {
         get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(10)) != 0 }
     }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var float16: Float {
+        get throws(DecodeError) { try _reader.float16(at: _reader.rootOffset(11)) }
+    }
 }
 
 /// The fields of a `Scalars`, to write
@@ -329,6 +336,7 @@ public struct ScalarsFields: Hashable, Sendable {
     public var float32: Float
     public var float64: Double
     public var bool: Bool
+    public var float16: Float
 
     public init(
         int8: Int8,
@@ -341,7 +349,8 @@ public struct ScalarsFields: Hashable, Sendable {
         uint64: UInt64,
         float32: Float,
         float64: Double,
-        bool: Bool
+        bool: Bool,
+        float16: Float
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -354,13 +363,14 @@ public struct ScalarsFields: Hashable, Sendable {
         self.float32 = float32
         self.float64 = float64
         self.bool = bool
+        self.float16 = float16
     }
 
     /// Writes a `Scalars` with every field.
     ///
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
-        var sizer = try TableSizer(fields: 11, layout: Scalars.layout)
+        var sizer = try TableSizer(fields: 12, layout: Scalars.layout)
         sizer.addInt8()
         sizer.addUInt8()
         sizer.addInt16()
@@ -372,6 +382,7 @@ public struct ScalarsFields: Hashable, Sendable {
         sizer.addFloat32()
         sizer.addFloat64()
         sizer.addUInt8()
+        sizer.addFloat16()
 
         return try sizer.bytes { writer in
             writer.setInt8(0, self.int8)
@@ -385,11 +396,13 @@ public struct ScalarsFields: Hashable, Sendable {
             writer.setFloat32(8, self.float32)
             writer.setFloat64(9, self.float64)
             writer.setUInt8(10, self.bool ? 1 : 0)
+            writer.setFloat16(11, self.float16)
         }
     }
 }
 
-/// An array of every scalar type, and of bools, which are bytes of 0 and 1
+/// An array of every scalar type, and of bools, which are bytes of 0 and 1,
+/// and of float16s, which are aligned to 2
 @frozen
 public struct Arrays: ~Escapable {
     /// The layout that an `Arrays` is written and read in
@@ -484,6 +497,15 @@ public struct Arrays: ~Escapable {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint8Array(at: _reader.rootOffset(10)) }
     }
+
+    /// The float16s in place, each of which `Float(_:)` widens.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var float16: ArrayView<Float16Bits> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.float16Array(at: _reader.rootOffset(11)) }
+    }
 }
 
 /// The fields of an `Arrays`, to write
@@ -499,6 +521,7 @@ public struct ArraysFields: Hashable, Sendable {
     public var float32: [Float]
     public var float64: [Double]
     public var bool: [Bool]
+    public var float16: [Float]
 
     public init(
         int8: [Int8],
@@ -511,7 +534,8 @@ public struct ArraysFields: Hashable, Sendable {
         uint64: [UInt64],
         float32: [Float],
         float64: [Double],
-        bool: [Bool]
+        bool: [Bool],
+        float16: [Float]
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -524,13 +548,14 @@ public struct ArraysFields: Hashable, Sendable {
         self.float32 = float32
         self.float64 = float64
         self.bool = bool
+        self.float16 = float16
     }
 
     /// Writes an `Arrays` with every field.
     ///
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
-        var sizer = try TableSizer(fields: 11, layout: Arrays.layout)
+        var sizer = try TableSizer(fields: 12, layout: Arrays.layout)
         sizer.addInt8Array(count: self.int8.count)
         sizer.addUInt8Array(count: self.uint8.count)
         sizer.addInt16Array(count: self.int16.count)
@@ -542,6 +567,7 @@ public struct ArraysFields: Hashable, Sendable {
         sizer.addFloat32Array(count: self.float32.count)
         sizer.addFloat64Array(count: self.float64.count)
         sizer.addBoolArray(count: self.bool.count)
+        sizer.addFloat16Array(count: self.float16.count)
 
         return try sizer.bytes { writer in
             writer.setInt8Array(0, self.int8)
@@ -555,6 +581,7 @@ public struct ArraysFields: Hashable, Sendable {
             writer.setFloat32Array(8, self.float32)
             writer.setFloat64Array(9, self.float64)
             writer.setBoolArray(10, self.bool)
+            writer.setFloat16Array(11, self.float16)
         }
     }
 }
@@ -1779,11 +1806,11 @@ extension Array where Element == Point {
 }
 
 /// A struct of every scalar type and a bool, at fixed offsets without
-/// padding
+/// padding, whose float16 lies at an odd one
 @frozen
 public struct Packed: Hashable, Sendable {
     /// The byte length of a `Packed`
-    public static let size = 43
+    public static let size = 45
     /// The alignment of an array of `Packed`s: its largest scalar's size
     public static let alignment: Alignment = .eight
 
@@ -1798,6 +1825,7 @@ public struct Packed: Hashable, Sendable {
     public var float32: Float
     public var float64: Double
     public var bool: Bool
+    public var float16: Float
 
     public init(
         int8: Int8,
@@ -1810,7 +1838,8 @@ public struct Packed: Hashable, Sendable {
         uint64: UInt64,
         float32: Float,
         float64: Double,
-        bool: Bool
+        bool: Bool,
+        float16: Float
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -1823,6 +1852,7 @@ public struct Packed: Hashable, Sendable {
         self.float32 = float32
         self.float64 = float64
         self.bool = bool
+        self.float16 = float16
     }
 
     /// Reads a `Packed` from the start of `bytes`.
@@ -1847,6 +1877,7 @@ public struct Packed: Hashable, Sendable {
         self.float32 = Float(littleEndianBytes: bytes, at: offset + 30)
         self.float64 = Double(littleEndianBytes: bytes, at: offset + 34)
         self.bool = UInt8(littleEndianBytes: bytes, at: offset + 42) != 0
+        self.float16 = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 43))
     }
 
     /// The bytes of a `Packed`: its scalars, little-endian, one after another
@@ -1880,6 +1911,7 @@ public struct Packed: Hashable, Sendable {
         withUnsafeBytes(of: self.float32.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
         withUnsafeBytes(of: self.float64.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
         bytes.append(self.bool ? 1 : 0)
+        withUnsafeBytes(of: Float16Bits(self.float16).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -1896,6 +1928,7 @@ public struct Packed: Hashable, Sendable {
         writer.writeScalar(self.float32)
         writer.writeScalar(self.float64)
         writer.writeScalar(UInt8(self.bool ? 1 : 0))
+        writer.writeScalar(Float16Bits(self.float16))
     }
 }
 

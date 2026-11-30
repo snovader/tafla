@@ -21,6 +21,11 @@
 //! `tafla::Bools::from_bytes()` reads as bools. It's written from a span of
 //! bools.
 //!
+//! A float16 is a `float`, which is written rounded to the nearest float16
+//! and read widened, and an array of them is read in place and written as
+//! `tafla::Float16`s, the runtime's type of a float16's bits, which convert
+//! from and to `float`.
+//!
 //! The fields whose sizes the schema fixes, scalars, structs and nested
 //! tables of only such fields, the generated code lays out itself, as Go's
 //! does: a message of only such fields, and a string after them, is written
@@ -762,6 +767,9 @@ impl Generator<'_> {
             let at = at_offset("bytes", offset);
             let read = match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => format!("bytes[{offset}] != 0"),
+                FieldType::Scalar(Scalar::Float16) => {
+                    format!("::tafla::load_le<::tafla::Float16>({at}).to_float()")
+                }
                 FieldType::Scalar(scalar) => self.as_enum(
                     field,
                     format!("::tafla::load_le<{}>({at})", scalar_type(scalar)),
@@ -809,7 +817,7 @@ impl Generator<'_> {
                 }
                 FieldType::Scalar(scalar) => writer.line(format!(
                     "::tafla::store_le({at}, {});",
-                    as_integer(field, scalar, &name)
+                    as_stored(field, scalar, &name)
                 )),
                 FieldType::Struct(_) => writer.line(format!("{name}.to_bytes({at});")),
                 _ => unreachable!("structs hold scalars and structs only"),
@@ -1468,7 +1476,7 @@ impl Generator<'_> {
             FieldType::Array(Scalar::Uint8 | Scalar::Bool) => {
                 "std::span<const std::uint8_t>".to_owned()
             }
-            FieldType::Array(scalar) => format!("::tafla::ArrayView<{}>", scalar_type(scalar)),
+            FieldType::Array(scalar) => format!("::tafla::ArrayView<{}>", element_type(scalar)),
             FieldType::String => "std::string_view".to_owned(),
             FieldType::Struct(index) | FieldType::Table(index) => name(index),
             FieldType::StructArray(index) => format!("{}Array", name(index)),
@@ -1493,7 +1501,7 @@ impl Generator<'_> {
         match field.field_type {
             FieldType::StringVector => "std::span<const std::string_view>".to_owned(),
             FieldType::Scalar(scalar) => self.scalar_field_type(field, scalar),
-            FieldType::Array(scalar) => format!("std::span<const {}>", scalar_type(scalar)),
+            FieldType::Array(scalar) => format!("std::span<const {}>", element_type(scalar)),
             FieldType::String => "std::string_view".to_owned(),
             FieldType::Struct(index) => name(index),
             FieldType::StructArray(index) => format!("std::span<const {}>", name(index)),
@@ -1874,7 +1882,7 @@ fn put_fields(writer: &mut CodeWriter, fields: &[Field], positions: &[usize]) {
             )),
             FieldType::Scalar(scalar) => writer.line(format!(
                 "::tafla::store_le({at}, {});",
-                as_integer(field, scalar, &name)
+                as_stored(field, scalar, &name)
             )),
             FieldType::Struct(_) | FieldType::Table(_) => {
                 writer.line(format!("{name}.to_bytes({at});"));
@@ -1892,6 +1900,16 @@ fn as_integer(field: &Field, scalar: Scalar, value: &str) -> String {
         format!("static_cast<{}>({value})", scalar_type(scalar))
     } else {
         value.to_owned()
+    }
+}
+
+/// `value`, a scalar field's member, as the value that `store_le()` writes: a
+/// float16's `float` rounded to a `tafla::Float16`, or its integer
+fn as_stored(field: &Field, scalar: Scalar, value: &str) -> String {
+    if scalar == Scalar::Float16 {
+        format!("::tafla::Float16({value})")
+    } else {
+        as_integer(field, scalar, value)
     }
 }
 
@@ -2348,8 +2366,19 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "std::uint32_t",
         Scalar::Int64 => "std::int64_t",
         Scalar::Uint64 => "std::uint64_t",
-        Scalar::Float32 => "float",
+        // A float16 is a `float` as it's set and read, and only arrays and
+        // the code that writes its bits use `tafla::Float16`
+        Scalar::Float16 | Scalar::Float32 => "float",
         Scalar::Float64 => "double",
+    }
+}
+
+/// The type of an array's elements, which its view reads in place: a
+/// float16's `tafla::Float16`, or the scalar's type
+const fn element_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Float16 => "::tafla::Float16",
+        _ => scalar_type(scalar),
     }
 }
 

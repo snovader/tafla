@@ -8,6 +8,7 @@ from . import structs
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .elements import (
     as_elements,
+    as_float16_elements,
     bool_bytes,
     little_endian_bytes,
     str_vector_error,
@@ -15,6 +16,7 @@ from .elements import (
 )
 from .errors import describe_int
 from .fixed_fields import FixedFields
+from .float16 import float16_bytes
 from .layout import (
     ALIGNMENTS,
     MAX_LENGTHS,
@@ -469,6 +471,21 @@ class TableWriter:
 
         data += packed
 
+    def set_float16(self, index: int, value: float) -> None:
+        """Writes ``value`` rounded to the nearest float16, ties to even, as
+        ``SPEC.md`` describes: a magnitude of 65,520 or more as the infinity of
+        its sign, and a NaN as the quiet NaN of its sign. The float is rounded
+        once, straight to a float16."""
+        data = self.__data
+        offset = len(data) - self.__table
+        try:
+            packed = float16_bytes(value)
+            self.__length.pack_into(data, self.__slots + index * self.__size, offset)
+        except _PACK_ERRORS as error:
+            raise self.__scalar_error(value, offset, error) from error
+
+        data += packed
+
     def set_float32(self, index: int, value: float) -> None:
         data = self.__data
         offset = len(data) - self.__table
@@ -520,6 +537,14 @@ class TableWriter:
 
     def set_uint64_array(self, index: int, values: Buffer | Iterable[int]) -> None:
         self.__set_array(index, "Q", SIZEOF_64, values)
+
+    def set_float16_array(self, index: int, values: Buffer | Iterable[float]) -> None:
+        """Writes an array of float16s. A contiguous buffer of float16s in the
+        host's byte order, such as a numpy float16 array, is copied as its
+        bytes; anything else is converted as ``array("d", values)`` converts
+        it, and each float rounded as ``set_float16()`` rounds it."""
+        elements = as_float16_elements(values)
+        self.__set_array(index, "e", SIZEOF_16, elements)
 
     def set_float32_array(self, index: int, values: Buffer | Iterable[float]) -> None:
         self.__set_array(index, "f", SIZEOF_32, values)
@@ -863,6 +888,7 @@ _SETTERS = {
     "I": TableWriter.set_uint32,
     "q": TableWriter.set_int64,
     "Q": TableWriter.set_uint64,
+    "e": TableWriter.set_float16,
     "f": TableWriter.set_float32,
     "d": TableWriter.set_float64,
 }

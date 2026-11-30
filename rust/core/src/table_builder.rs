@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use crate::{Alignment, BuildError, Element, OffsetType, TableLayout, TableWriter};
+use crate::{
+    Alignment, BuildError, Element, F16, OffsetType, TableLayout, TableWriter, f16::bits_of,
+};
 
 /// Builds a table, which a `TableReader` reads back.
 ///
@@ -180,6 +182,37 @@ impl<'a> TableBuilder<'a> {
         set_i64_array(i64) => I64, set_u64_array(u64) => U64,
         set_f32_array(f32) => F32, set_f64_array(f64) => F64
     );
+
+    /// Sets a float16 field, `value` rounded to the nearest float16 as
+    /// [`F16::from_f32()`] rounds it
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::TooManyFields`] if the table holds all its fields
+    /// already, or [`BuildError::TooLong`] if the field would make it too
+    /// long for its offset type.
+    #[inline]
+    pub fn set_f16(&mut self, value: f32) -> Result<(), BuildError> {
+        let bits = F16::from_f32(value).to_bits();
+        self.add_field(Field::Scalar(Scalar::U16(bits)))
+    }
+
+    /// Sets an array field of float16s, written as their bits, from a slice
+    /// that the builder borrows or a `Vec` that it owns until the table is
+    /// written
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::TooManyFields`] if the table holds all its fields
+    /// already, or [`BuildError::TooLong`] if the field would make it too
+    /// long for its offset type.
+    #[inline]
+    pub fn set_f16_array(&mut self, values: impl Into<Cow<'a, [F16]>>) -> Result<(), BuildError> {
+        // Recorded as their bits, which are written alike, so that the
+        // builder's arrays have no kind of their own for float16s
+        let bits = bits_of(values.into());
+        self.add_field(Field::Array(Array::U16(bits)))
+    }
 
     /// Sets an array field of bools, written as a `u8` array of 1 for each
     /// true value and 0 for each false one, from a slice that the builder
@@ -789,6 +822,7 @@ impl<'a> InPlaceTable<'_, 'a> {
         set_u64(value: u64),
         set_f32(value: f32),
         set_f64(value: f64),
+        set_f16(value: f32),
         set_i8_array(values: impl Into<Cow<'a, [i8]>>),
         set_u8_array(values: impl Into<Cow<'a, [u8]>>),
         set_i16_array(values: impl Into<Cow<'a, [i16]>>),
@@ -799,6 +833,7 @@ impl<'a> InPlaceTable<'_, 'a> {
         set_u64_array(values: impl Into<Cow<'a, [u64]>>),
         set_f32_array(values: impl Into<Cow<'a, [f32]>>),
         set_f64_array(values: impl Into<Cow<'a, [f64]>>),
+        set_f16_array(values: impl Into<Cow<'a, [F16]>>),
         set_bool_array(values: impl Into<Cow<'a, [bool]>>),
         set_str(string: impl Into<Cow<'a, str>>),
         set_struct(bytes: impl Into<Cow<'a, [u8]>>),

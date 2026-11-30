@@ -295,6 +295,8 @@ public class TableReaderTest {
         assertThrows(DecodeException.class, () -> reader.getUint8ArrayView(0));
         assertThrows(DecodeException.class, () -> reader.getUint32ArrayView(0));
         assertThrows(DecodeException.class, () -> reader.getBoolArray(0));
+        assertThrows(DecodeException.class, () -> reader.getFloat16Array(0));
+        assertThrows(DecodeException.class, () -> reader.getFloat16ArrayView(0));
         assertThrows(DecodeException.class, () -> reader.getString(0));
         assertThrows(DecodeException.class, () -> reader.getStructArray(0, 1));
         assertThrows(DecodeException.class, () -> reader.getVectorLength(0));
@@ -348,6 +350,76 @@ public class TableReaderTest {
         assertArrayEquals(new boolean[0], reader.getBoolArray(0));
         var exception = assertThrows(DecodeException.class, () -> reader.getBoolArray(4));
         assertEquals("Read exceeds the supplied buffer: 3 bytes at 8 of 10", exception.getMessage());
+    }
+
+    /** The bits of float16s, and the floats that they widen to exactly, but for the NaNs */
+    private static final short[] FLOAT16_BITS = {
+        0x3c00, (short) 0xbe00, 0x2e66, 0x0000, (short) 0x8000, 0x7c00, (short) 0xfc00,
+        0x7bff, (short) 0xfbff, 0x0400, 0x03ff, 0x0001, (short) 0x8001
+    };
+    private static final float[] FLOAT16_VALUES = {
+        1, -1.5f, 0x1.998p-4f, 0, -0.0f, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY,
+        65_504, -65_504, 0x1p-14f, 0x3ffp-24f, 0x1p-24f, -0x1p-24f
+    };
+
+    @Example
+    void float16s_widen_exactly_at_any_alignment_with_their_sign_and_infinities_and_subnormals() {
+        // After one byte, so that every float16 and the array's elements lie at odd positions
+        var bytes = new byte[1 + FLOAT16_BITS.length * Short.BYTES + Integer.BYTES + FLOAT16_BITS.length * Short.BYTES];
+        var buffer = littleEndian(bytes).put((byte) 7);
+        for (var bits : FLOAT16_BITS) {
+            buffer.putShort(bits);
+        }
+        var array = buffer.position();
+        buffer.putInt(FLOAT16_BITS.length);
+        for (var bits : FLOAT16_BITS) {
+            buffer.putShort(bits);
+        }
+        var reader = new TableReader(bytes);
+
+        for (int i = 0; i < FLOAT16_BITS.length; i++) {
+            // Compared by their bits, so that -0 isn't 0
+            assertEquals(Float.floatToRawIntBits(FLOAT16_VALUES[i]), Float.floatToRawIntBits(reader.getFloat16(1 + i * 2)));
+        }
+        assertArrayEquals(FLOAT16_VALUES, reader.getFloat16Array(array));
+        assertEquals(java.nio.ShortBuffer.wrap(FLOAT16_BITS), reader.getFloat16ArrayView(array));
+    }
+
+    @Example
+    void float16_NaNs_read_as_NaNs_of_their_sign_and_their_bits_as_they_are() {
+        // The quiet NaN, a signaling NaN, the quiet NaN with its sign bit set, and a NaN of all ones
+        short[] nans = {0x7e00, 0x7c01, (short) 0xfe00, (short) 0xffff};
+        var bytes = new byte[Integer.BYTES + nans.length * Short.BYTES];
+        var buffer = littleEndian(bytes).putInt(nans.length);
+        for (var bits : nans) {
+            buffer.putShort(bits);
+        }
+        var reader = new TableReader(bytes);
+
+        var values = reader.getFloat16Array(0);
+        for (int i = 0; i < nans.length; i++) {
+            var value = reader.getFloat16(Integer.BYTES + i * Short.BYTES);
+            assertTrue(Float.isNaN(value), "NaN " + i);
+            assertEquals(nans[i] < 0, Float.floatToRawIntBits(value) < 0, "the sign of NaN " + i);
+            assertTrue(Float.isNaN(values[i]), "element " + i);
+            assertEquals(nans[i], reader.getInt16(Integer.BYTES + i * Short.BYTES));
+        }
+        assertEquals(java.nio.ShortBuffer.wrap(nans), reader.getFloat16ArrayView(0));
+    }
+
+    @Example
+    void an_empty_array_of_float16s_reads_as_none_and_one_past_the_end_throws_DecodeException() {
+        // A count of 0, a count of 2 with one float16 after it, and a float16 cut by the end
+        var reader = new TableReader(new byte[] {0, 0, 0, 0, 2, 0, 0, 0, 0, 0x3c, 0});
+
+        assertArrayEquals(new float[0], reader.getFloat16Array(0));
+        assertEquals(0, reader.getFloat16ArrayView(0).remaining());
+        var exception = assertThrows(DecodeException.class, () -> reader.getFloat16Array(4));
+        assertEquals("Read exceeds the supplied buffer: 4 bytes at 8 of 11", exception.getMessage());
+        assertThrows(DecodeException.class, () -> reader.getFloat16ArrayView(4));
+        assertEquals(1.0f, reader.getFloat16(8));
+        assertThrows(DecodeException.class, () -> reader.getFloat16(10));
+        assertThrows(DecodeException.class, () -> reader.getFloat16(-1));
     }
 
     @Example

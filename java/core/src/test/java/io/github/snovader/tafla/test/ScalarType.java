@@ -15,8 +15,13 @@ import java.util.*;
  *
  * <p>Descriptions hold every value as a {@code long}: an integer as its value, a {@code uint64} as
  * its bits, as {@link TableReader} reads it, and a float as its raw bits, a float32's as an
- * {@code int} widened to a {@code long}. Comparing values then compares floats by their bits,
- * telling -0.0 from 0.0, and NaN from any other value, NaNs included.</p>
+ * {@code int} widened to a {@code long}, and a float16's as an unsigned 16-bit value. Comparing
+ * values then compares floats by their bits, telling -0.0 from 0.0, and NaN from any other value,
+ * NaNs included.</p>
+ *
+ * <p>A float16 is written from the {@code float} that its bits widen to, and read as the bits of
+ * the {@code float} that its getter returns, with every NaN as the quiet NaN of its sign: writers
+ * write a NaN so, and a conversion in hardware may set the quiet bit of a NaN that it widens.</p>
  */
 enum ScalarType {
     INT8(Byte.BYTES),
@@ -27,6 +32,7 @@ enum ScalarType {
     UINT32(Integer.BYTES),
     INT64(Long.BYTES),
     UINT64(Long.BYTES),
+    FLOAT16(Short.BYTES),
     FLOAT32(Float.BYTES),
     FLOAT64(Double.BYTES);
 
@@ -56,6 +62,7 @@ enum ScalarType {
             case UINT32 -> builder.setUint32(value);
             case INT64 -> builder.setInt64(value);
             case UINT64 -> builder.setUint64(value);
+            case FLOAT16 -> builder.setFloat16(Float.float16ToFloat((short) value));
             case FLOAT32 -> builder.setFloat32(Float.intBitsToFloat((int) value));
             case FLOAT64 -> builder.setFloat64(Double.longBitsToDouble(value));
         }
@@ -71,6 +78,7 @@ enum ScalarType {
             case UINT32 -> builder.setUint32Array(values);
             case INT64 -> builder.setInt64Array(values);
             case UINT64 -> builder.setUint64Array(values);
+            case FLOAT16 -> builder.setFloat16Array(fromFloat16Bits(values));
             case FLOAT32 -> builder.setFloat32Array(toFloats(values));
             case FLOAT64 -> builder.setFloat64Array(toDoubles(values));
         }
@@ -86,6 +94,7 @@ enum ScalarType {
             case UINT32 -> item.setUint32(value);
             case INT64 -> item.setInt64(value);
             case UINT64 -> item.setUint64(value);
+            case FLOAT16 -> item.setFloat16(Float.float16ToFloat((short) value));
             case FLOAT32 -> item.setFloat32(Float.intBitsToFloat((int) value));
             case FLOAT64 -> item.setFloat64(Double.longBitsToDouble(value));
         }
@@ -101,6 +110,7 @@ enum ScalarType {
             case UINT32 -> item.setUint32Array(values);
             case INT64 -> item.setInt64Array(values);
             case UINT64 -> item.setUint64Array(values);
+            case FLOAT16 -> item.setFloat16Array(fromFloat16Bits(values));
             case FLOAT32 -> item.setFloat32Array(toFloats(values));
             case FLOAT64 -> item.setFloat64Array(toDoubles(values));
         }
@@ -116,6 +126,7 @@ enum ScalarType {
             case UINT32 -> sizer.addUint32();
             case INT64 -> sizer.addInt64();
             case UINT64 -> sizer.addUint64();
+            case FLOAT16 -> sizer.addFloat16();
             case FLOAT32 -> sizer.addFloat32();
             case FLOAT64 -> sizer.addFloat64();
         }
@@ -131,6 +142,7 @@ enum ScalarType {
             case UINT32 -> sizer.addUint32Array(count);
             case INT64 -> sizer.addInt64Array(count);
             case UINT64 -> sizer.addUint64Array(count);
+            case FLOAT16 -> sizer.addFloat16Array(count);
             case FLOAT32 -> sizer.addFloat32Array(count);
             case FLOAT64 -> sizer.addFloat64Array(count);
         }
@@ -146,6 +158,7 @@ enum ScalarType {
             case UINT32 -> writer.setUint32(index, value);
             case INT64 -> writer.setInt64(index, value);
             case UINT64 -> writer.setUint64(index, value);
+            case FLOAT16 -> writer.setFloat16(index, Float.float16ToFloat((short) value));
             case FLOAT32 -> writer.setFloat32(index, Float.intBitsToFloat((int) value));
             case FLOAT64 -> writer.setFloat64(index, Double.longBitsToDouble(value));
         }
@@ -161,6 +174,7 @@ enum ScalarType {
             case UINT32 -> writer.setUint32Array(index, values);
             case INT64 -> writer.setInt64Array(index, values);
             case UINT64 -> writer.setUint64Array(index, values);
+            case FLOAT16 -> writer.setFloat16Array(index, fromFloat16Bits(values));
             case FLOAT32 -> writer.setFloat32Array(index, toFloats(values));
             case FLOAT64 -> writer.setFloat64Array(index, toDoubles(values));
         }
@@ -176,6 +190,7 @@ enum ScalarType {
             case UINT32 -> reader.getUint32(position);
             case INT64 -> reader.getInt64(position);
             case UINT64 -> reader.getUint64(position);
+            case FLOAT16 -> float16Bits(reader.getFloat16(position));
             case FLOAT32 -> Float.floatToRawIntBits(reader.getFloat32(position));
             case FLOAT64 -> Double.doubleToRawLongBits(reader.getFloat64(position));
         };
@@ -191,12 +206,16 @@ enum ScalarType {
             case UINT32 -> reader.getUint32Array(position);
             case INT64 -> reader.getInt64Array(position);
             case UINT64 -> reader.getUint64Array(position);
+            case FLOAT16 -> toFloat16Bits(reader.getFloat16Array(position));
             case FLOAT32 -> fromFloats(reader.getFloat32Array(position));
             case FLOAT64 -> fromDoubles(reader.getFloat64Array(position));
         };
     }
 
-    /** Reads an array through its view getter, with unsigned elements widened as the array getters do */
+    /**
+     * Reads an array through its view getter, with unsigned elements widened as the array getters
+     * do, and the bits of float16s widened by the JDK
+     */
     long[] readArrayView(TableReader reader, int position) {
         return switch (this) {
             case INT8 -> fromBytes(toArray(reader.getInt8ArrayView(position)));
@@ -207,6 +226,7 @@ enum ScalarType {
             case UINT32 -> lowBits(fromInts(toArray(reader.getUint32ArrayView(position))));
             case INT64 -> toArray(reader.getInt64ArrayView(position));
             case UINT64 -> toArray(reader.getUint64ArrayView(position));
+            case FLOAT16 -> widened(toArray(reader.getFloat16ArrayView(position)));
             case FLOAT32 -> fromFloats(toArray(reader.getFloat32ArrayView(position)));
             case FLOAT64 -> fromDoubles(toArray(reader.getFloat64ArrayView(position)));
         };
@@ -235,6 +255,7 @@ enum ScalarType {
             case INT32 -> source.getInt(index);
             case UINT32 -> Integer.toUnsignedLong(source.getInt(index));
             case INT64, UINT64 -> source.getLong(index);
+            case FLOAT16 -> float16Bits(Float.float16ToFloat(source.getShort(index)));
             case FLOAT32 -> Float.floatToRawIntBits(source.getFloat(index));
             case FLOAT64 -> Double.doubleToRawLongBits(source.getDouble(index));
         };
@@ -247,7 +268,7 @@ enum ScalarType {
     void put(java.nio.ByteBuffer target, long value) {
         switch (this) {
             case INT8, UINT8 -> target.put((byte) value);
-            case INT16, UINT16 -> target.putShort((short) value);
+            case INT16, UINT16, FLOAT16 -> target.putShort((short) value);
             case INT32, UINT32 -> target.putInt((int) value);
             case INT64, UINT64 -> target.putLong(value);
             case FLOAT32 -> target.putFloat(Float.intBitsToFloat((int) value));
@@ -294,6 +315,16 @@ enum ScalarType {
         return array;
     }
 
+    /** {@return the floats that the bits of float16s widen to} */
+    static float[] fromFloat16Bits(long[] values) {
+        var array = new float[values.length];
+        for (int i = 0; i < values.length; i++) {
+            array[i] = Float.float16ToFloat((short) values[i]);
+        }
+
+        return array;
+    }
+
     static double[] toDoubles(long[] values) {
         var array = new double[values.length];
         for (int i = 0; i < values.length; i++) {
@@ -334,6 +365,36 @@ enum ScalarType {
         var values = new long[array.length];
         for (int i = 0; i < array.length; i++) {
             values[i] = Float.floatToRawIntBits(array[i]);
+        }
+
+        return values;
+    }
+
+    /** {@return the bits of the float16s that the floats round to, as {@link #float16Bits} rounds them} */
+    static long[] toFloat16Bits(float[] array) {
+        var values = new long[array.length];
+        for (int i = 0; i < array.length; i++) {
+            values[i] = float16Bits(array[i]);
+        }
+
+        return values;
+    }
+
+    /**
+     * {@return the bits of the float16 nearest {@code value}, as an unsigned 16-bit value}, with a
+     * NaN as the quiet NaN of its sign, which is how writers write it. It's the JDK's rounding,
+     * apart from {@link TableWriter#float16Bits}, which writers use.
+     */
+    static long float16Bits(float value) {
+        var bits = Float.floatToFloat16(value) & 0xffff;
+        return Float.isNaN(value) ? (bits & 0x8000) | 0x7e00 : bits;
+    }
+
+    /** {@return the bits of the float16s that the JDK widens, with NaNs as {@link #float16Bits} makes them} */
+    private static long[] widened(short[] bits) {
+        var values = new long[bits.length];
+        for (int i = 0; i < bits.length; i++) {
+            values[i] = float16Bits(Float.float16ToFloat(bits[i]));
         }
 
         return values;

@@ -21,6 +21,7 @@ public enum ScalarType
     UInt32,
     Int64,
     UInt64,
+    Float16,
     Float32,
     Float64,
 }

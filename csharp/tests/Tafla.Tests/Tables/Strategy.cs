@@ -104,6 +104,7 @@ public static class Strategy
             ScalarType.UInt32 => Integer(Gen.UInt, uint.MinValue, uint.MaxValue).Select(value => (ulong)value),
             ScalarType.Int64 => Integer(Gen.Long, long.MinValue, long.MaxValue).Select(value => (ulong)value),
             ScalarType.UInt64 => Integer(Gen.ULong, ulong.MinValue, ulong.MaxValue),
+            ScalarType.Float16 => Float16Bits,
             ScalarType.Float32 => Float32Bits,
             _ => Float64Bits,
         };
@@ -130,6 +131,24 @@ public static class Strategy
                 1 // the smallest subnormal
             )),
             (3, Gen.UInt)
+        )
+        .Select(bits => (ulong)bits);
+
+    /// <summary>Floats like <see cref="Float32Bits"/>, as float16s, which any 16 bits are</summary>
+    private static readonly Gen<ulong> Float16Bits = Gen.Frequency<ushort>(
+            (1, Gen.OneOf<ushort>(
+                0x8000, // -0
+                0x7e00, // NaN
+                0xfe00, // NaN of the other sign
+                0x7c01, // a signalling NaN
+                0x7c00, // infinity
+                0xfc00, // -infinity
+                0xfbff, // the least finite value
+                0x7bff, // the greatest finite value
+                0x0400, // the smallest normal
+                1 // the smallest subnormal
+            )),
+            (3, Gen.UShort)
         )
         .Select(bits => (ulong)bits);
 

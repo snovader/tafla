@@ -2902,6 +2902,7 @@ const fn typed_array(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "Uint32Array",
         Scalar::Int64 => "BigInt64Array",
         Scalar::Uint64 => "BigUint64Array",
+        Scalar::Float16 => "Float16Array",
         Scalar::Float32 => "Float32Array",
         Scalar::Float64 => "Float64Array",
     }

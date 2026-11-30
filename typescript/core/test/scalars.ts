@@ -1,5 +1,6 @@
 import { fc } from 'hypotes/fast-check';
 import {
+    writeFloat16,
     writeFloat32,
     writeFloat64,
     writeInt8,
@@ -70,6 +71,17 @@ const NUMBERS: fc.Arbitrary<unknown> = fc.oneof(
         2 ** 32 + 5,
         2 ** 53 + 2,
         -1e20,
+        // The largest float16, numbers that round to it and past it, ties
+        // to even, and numbers that round to its subnormals and to 0
+        65_504,
+        65_520 - 2 ** -8,
+        65_520,
+        2049,
+        2051,
+        2 ** -14 - 2 ** -25,
+        3 * 2 ** -25,
+        2 ** -25,
+        -(2 ** -25),
         // The largest float32, and numbers that round past it and to 0
         2 ** 128 - 2 ** 104,
         2 ** 128 - 2 ** 103,
@@ -128,6 +140,7 @@ const WRITE_FUNCTIONS: Readonly<Record<ScalarType, ScalarWrites['write']>> = {
     uint32: writeUint32,
     int64: writeInt64,
     uint64: writeUint64,
+    float16: writeFloat16,
     float32: writeFloat32,
     float64: writeFloat64
 } as Record<ScalarType, ScalarWrites['write']>;

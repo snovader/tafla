@@ -245,6 +245,13 @@ func checkScalars(t *testing.T, reader tafla.TableReader, position int) {
 	check(8, uint64(int64Value), err)
 	uint64Value, err := reader.GetUint64(position)
 	check(8, uint64Value, err)
+	// A float16 widened to a float32, compared with the model's
+	float16Value, err := reader.GetFloat16(position)
+	if _, ok := rangeOf(bytes, position, 2); ok {
+		checkResult(t, bytes, math.Float32bits(float16Value), err, widenedBits(uint16(scalar(2))), true)
+	} else {
+		checkError(t, bytes, err)
+	}
 	float32Value, err := reader.GetFloat32(position)
 	check(4, uint64(math.Float32bits(float32Value)), err)
 	float64Value, err := reader.GetFloat64(position)
@@ -255,6 +262,7 @@ func checkArrays(t *testing.T, reader tafla.TableReader, position int) {
 	checkArray(t, reader, position, tafla.TableReader.GetInt8Array, func(v int8) uint64 { return uint64(uint8(v)) })
 	checkArray(t, reader, position, tafla.TableReader.GetInt16Array, func(v int16) uint64 { return uint64(uint16(v)) })
 	checkArray(t, reader, position, tafla.TableReader.GetUint16Array, func(v uint16) uint64 { return uint64(v) })
+	checkArray(t, reader, position, tafla.TableReader.GetFloat16Array, func(v tafla.Float16) uint64 { return uint64(v) })
 	checkArray(t, reader, position, tafla.TableReader.GetInt32Array, func(v int32) uint64 { return uint64(uint32(v)) })
 	checkArray(t, reader, position, tafla.TableReader.GetUint32Array, func(v uint32) uint64 { return uint64(v) })
 	checkArray(t, reader, position, tafla.TableReader.GetInt64Array, func(v int64) uint64 { return uint64(v) })

@@ -5,7 +5,10 @@ import io.github.snovader.tafla.TableLayout;
 import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 
-/** A field of every scalar type, and a bool */
+/**
+ * A field of every scalar type, and a bool, and then a float16, which
+ * writers round to
+ */
 public final class Scalars {
     private static final TableLayout LAYOUT = TableLayout.DEFAULT;
 
@@ -17,7 +20,7 @@ public final class Scalars {
 
     /** Writes a {@code Scalars} with every field */
     public static byte[] serialize(Fields fields) {
-        var sizer = new TableSizer(11, LAYOUT);
+        var sizer = new TableSizer(12, LAYOUT);
         sizer.addInt8();
         sizer.addUint8();
         sizer.addInt16();
@@ -29,6 +32,7 @@ public final class Scalars {
         sizer.addFloat32();
         sizer.addFloat64();
         sizer.addUint8();
+        sizer.addFloat16();
 
         var writer = sizer.writer();
         writer.setInt8(0, fields.int8());
@@ -42,6 +46,7 @@ public final class Scalars {
         writer.setFloat32(8, fields.float32());
         writer.setFloat64(9, fields.float64());
         writer.setUint8(10, (short) (fields.bool() ? 1 : 0));
+        writer.setFloat16(11, fields.float16());
 
         return writer.bytes();
     }
@@ -58,7 +63,7 @@ public final class Scalars {
      *     them is written
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
-        var sizer = new TableSizer(11, LAYOUT);
+        var sizer = new TableSizer(12, LAYOUT);
         sizer.addInt8();
         sizer.addUint8();
         sizer.addInt16();
@@ -70,6 +75,7 @@ public final class Scalars {
         sizer.addFloat32();
         sizer.addFloat64();
         sizer.addUint8();
+        sizer.addFloat16();
 
         var writer = sizer.writer(bytes);
         writer.setInt8(0, fields.int8());
@@ -83,6 +89,7 @@ public final class Scalars {
         writer.setFloat32(8, fields.float32());
         writer.setFloat64(9, fields.float64());
         writer.setUint8(10, (short) (fields.bool() ? 1 : 0));
+        writer.setFloat16(11, fields.float16());
 
         return writer.byteLength();
     }
@@ -131,6 +138,10 @@ public final class Scalars {
         return reader.getUint8(reader.rootOffset(10)) != 0;
     }
 
+    public float float16() {
+        return reader.getFloat16(reader.rootOffset(11));
+    }
+
     /** The fields of a {@code Scalars}, to write */
     public record Fields(
         byte int8,
@@ -143,6 +154,7 @@ public final class Scalars {
         long uint64,
         float float32,
         double float64,
-        boolean bool
+        boolean bool,
+        float float16
     ) {}
 }

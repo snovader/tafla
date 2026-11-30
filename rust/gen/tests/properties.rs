@@ -27,9 +27,9 @@ const MAX_SCALAR_PATHS: usize = 1_024;
 const MAX_NESTING_DEPTH: usize = 64;
 
 /// The scalar types, each of which makes arrays too
-const SCALARS: [&str; 11] = [
-    "bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32",
-    "float64",
+const SCALARS: [&str; 12] = [
+    "bool", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float16",
+    "float32", "float64",
 ];
 
 /// The integer types, which store enums, each with its least and greatest

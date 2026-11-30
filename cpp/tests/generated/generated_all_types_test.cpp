@@ -96,7 +96,8 @@ void push_scalars(const all_types::Packed& packed, std::vector<Field>& scalars) 
                                    {packed.uint64},
                                    {packed.float32},
                                    {packed.float64},
-                                   {static_cast<std::uint8_t>(packed.bool_)}});
+                                   {static_cast<std::uint8_t>(packed.bool_)},
+                                   {Float16(packed.float16)}});
 }
 
 void push_scalars(const all_types::Turn& turn, std::vector<Field>& scalars) {
@@ -152,7 +153,9 @@ Table describe(const all_types::ScalarsFields& fields) {
              {fields.uint64},
              {fields.float32},
              {fields.float64},
-             {Bool{fields.bool_}}}};
+             {Bool{fields.bool_}},
+             // Rounded, as the writers round it
+             {Float16(fields.float16)}}};
 }
 
 Table describe(const all_types::ArraysFields& fields) {
@@ -168,7 +171,8 @@ Table describe(const all_types::ArraysFields& fields) {
              {vector_of(fields.uint64)},
              {vector_of(fields.float32)},
              {vector_of(fields.float64)},
-             {Bools(fields.bool_)}}};
+             {Bools(fields.bool_)},
+             {vector_of(fields.float16)}}};
 }
 
 std::vector<Field> describe_tree(const all_types::TreeFields& tree) {
@@ -261,7 +265,8 @@ Table read(const all_types::Scalars& scalars) {
              {scalars.uint64()},
              {scalars.float32()},
              {scalars.float64()},
-             {Bool{scalars.bool_()}}}};
+             {Bool{scalars.bool_()}},
+             {Float16(scalars.float16())}}};
 }
 
 Table read(const all_types::Arrays& arrays) {
@@ -278,7 +283,8 @@ Table read(const all_types::Arrays& arrays) {
              {arrays.float32().to_vector()},
              {arrays.float64().to_vector()},
              // The bytes in place, true where they aren't 0
-             {Bools::from_bytes(arrays.bool_())}}};
+             {Bools::from_bytes(arrays.bool_())},
+             {arrays.float16().to_vector()}}};
 }
 
 /// How a test reads the items of a vector or an array of structs from the
@@ -410,6 +416,8 @@ rc::Gen<all_types::ScalarsFields> scalars() {
             .float32 = *strategy::float32(),
             .float64 = *strategy::float64(),
             .bool_ = *rc::gen::arbitrary<bool>(),
+            // Any float, which the writers round
+            .float16 = *strategy::float32(),
         };
     });
 }
@@ -427,9 +435,10 @@ struct OwnedArrays {
     std::vector<float> float32;
     std::vector<double> float64;
     Bools bools;
+    std::vector<Float16> float16;
 
     [[nodiscard]] all_types::ArraysFields fields() const {
-        return {int8, uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64, bools};
+        return {int8, uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64, bools, float16};
     }
 };
 
@@ -447,6 +456,7 @@ rc::Gen<OwnedArrays> arrays() {
             *values::arrays(strategy::float32()),
             *values::arrays(strategy::float64()),
             *values::bools(),
+            *values::arrays(strategy::float16()),
         };
     });
 }
@@ -515,6 +525,8 @@ rc::Gen<all_types::Packed> packeds() {
             .float32 = *strategy::float32(),
             .float64 = *strategy::float64(),
             .bool_ = *rc::gen::arbitrary<bool>(),
+            // A float16, which reads back as it was
+            .float16 = (*strategy::float16()).to_float(),
         };
     });
 }
@@ -700,6 +712,27 @@ TEST(GeneratedAllTypes, ArraysOfBoolsAreReadAsTheirBytesInPlace) {
     EXPECT_EQ(Bools::from_bytes(all_types::Arrays(bytes).bool_()), (Bools{true, false, true}));
 }
 
+/// A float16 is written rounded from its float, in a table and in a struct,
+/// and read as the float16 that it rounds to, and the getter of an array of
+/// them returns their bits in place
+TEST(GeneratedAllTypes, Float16sAreRoundedAndTheirArraysReadInPlace) {
+    const auto scalars = all_types::ScalarsFields{.float16 = 0.1F}.serialize().to_vector();
+    EXPECT_EQ(all_types::Scalars(scalars).float16(), 0.0999755859375F);
+
+    std::vector<std::uint8_t> packed(all_types::Packed::SIZE);
+    all_types::Packed{.float16 = 65520.0F}.to_bytes(packed.data());
+    EXPECT_EQ(all_types::Packed::read(packed).float16, std::numeric_limits<float>::infinity());
+
+    const std::vector<Float16> values{Float16::from_bits(0x7d01), Float16(-0.0F)};
+    const auto arrays = all_types::ArraysFields{.float16 = values}.serialize().to_vector();
+    const auto in_place = all_types::Arrays(arrays).float16();
+    ASSERT_EQ(in_place.size(), 2U);
+    EXPECT_GE(in_place.bytes().data(), arrays.data());
+    EXPECT_LE(in_place.bytes().data() + in_place.bytes().size(), arrays.data() + arrays.size());
+    EXPECT_EQ(in_place[0].bits(), 0x7d01);
+    EXPECT_EQ(in_place[1].bits(), 0x8000);
+}
+
 RC_GTEST_PROP(GeneratedAllTypes, NestedTablesAndTreesAreWrittenAsTableBuilderWritesThemAndReadBack, ()) {
     const auto owned = *owned_nested();
     std::list<std::vector<all_types::TreeFields>> storage;
@@ -806,7 +839,8 @@ RC_GTEST_PROP(GeneratedAllTypes, StructsAreTheirScalarsLittleEndianOneAfterAnoth
     std::vector<std::uint8_t> bytes(all_types::Packed::SIZE);
     packed.to_bytes(bytes.data());
     RC_ASSERT(bytes == struct_bytes(std::get<Struct>(structure(packed).value).scalars));
-    RC_ASSERT(all_types::Packed::read(bytes) == packed || std::isnan(packed.float32) || std::isnan(packed.float64));
+    RC_ASSERT(all_types::Packed::read(bytes) == packed || std::isnan(packed.float32) || std::isnan(packed.float64) ||
+              std::isnan(packed.float16));
     RC_ASSERT(structure(all_types::Packed::read(bytes)) == structure(packed));
 
     const std::vector<all_types::Segment> segments{segment, segment};
@@ -815,7 +849,7 @@ RC_GTEST_PROP(GeneratedAllTypes, StructsAreTheirScalarsLittleEndianOneAfterAnoth
     expected.insert(expected.end(), expected.begin(), expected.end());
     RC_ASSERT(array == expected);
     RC_ASSERT(all_types::Segment::SIZE == 16U);
-    RC_ASSERT(all_types::Packed::SIZE == 43U);
+    RC_ASSERT(all_types::Packed::SIZE == 45U);
     RC_ASSERT(all_types::Documented::ALIGNMENT == Alignment::four);
 }
 

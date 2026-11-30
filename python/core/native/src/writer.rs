@@ -1308,6 +1308,7 @@ scalar_setters!(
     set_uint32: Kind::U32,
     set_int64: Kind::I64,
     set_uint64: Kind::U64,
+    set_float16: Kind::F16,
     set_float32: Kind::F32,
     set_float64: Kind::F64,
 );
@@ -1339,6 +1340,7 @@ array_setters!(
     set_uint32_array: 'I', 4,
     set_int64_array: 'q', 8,
     set_uint64_array: 'Q', 8,
+    set_float16_array: 'e', 2,
     set_float32_array: 'f', 4,
     set_float64_array: 'd', 8,
 );

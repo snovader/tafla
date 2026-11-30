@@ -34,6 +34,8 @@ public static class GeneratedDescriptions
 
     public static Scalar Of(ulong value) => new(ScalarType.UInt64, value);
 
+    public static Scalar Of(Half value) => new(ScalarType.Float16, BitConverter.HalfToUInt16Bits(value));
+
     public static Scalar Of(float value) => new(ScalarType.Float32, BitConverter.SingleToUInt32Bits(value));
 
     public static Scalar Of(double value) => new(ScalarType.Float64, BitConverter.DoubleToUInt64Bits(value));
@@ -71,6 +73,8 @@ public static class GeneratedDescriptions
     public static ArrayField Of(ReadOnlySpan<long> values) => ArrayOf(ScalarType.Int64, values, Of);
 
     public static ArrayField Of(ReadOnlySpan<ulong> values) => ArrayOf(ScalarType.UInt64, values, Of);
+
+    public static ArrayField Of(ReadOnlySpan<Half> values) => ArrayOf(ScalarType.Float16, values, Of);
 
     public static ArrayField Of(ReadOnlySpan<float> values) => ArrayOf(ScalarType.Float32, values, Of);
 
@@ -147,6 +151,8 @@ public static class Values
     public static Gen<long> Int64s => Strategy.Bits(ScalarType.Int64).Select(bits => (long)bits);
 
     public static Gen<ulong> UInt64s => Strategy.Bits(ScalarType.UInt64);
+
+    public static Gen<Half> Float16s => Strategy.Bits(ScalarType.Float16).Select(bits => BitConverter.UInt16BitsToHalf((ushort)bits));
 
     public static Gen<float> Float32s =>
         Strategy.Bits(ScalarType.Float32).Select(bits => BitConverter.UInt32BitsToSingle((uint)bits));

@@ -221,6 +221,14 @@ public readonly ref struct TableReader
     public ulong GetUInt64(int position) =>
         BinaryPrimitives.ReadUInt64LittleEndian(Scalar(position, sizeof(ulong)));
 
+    /// <summary>
+    /// Reads the <c>float16</c> at <paramref name="position"/> as a <see cref="Half"/>, with all its
+    /// bits, a NaN's payload too. A <see cref="Half"/> converts to a <see cref="float"/> exactly.
+    /// </summary>
+    /// <exception cref="DecodeException">The value doesn't lie within the bytes.</exception>
+    public Half GetFloat16(int position) =>
+        BinaryPrimitives.ReadHalfLittleEndian(Scalar(position, sizeof(ushort)));
+
     /// <summary>Reads the <c>float32</c> at <paramref name="position"/>, with all its bits, a NaN's payload too.</summary>
     /// <exception cref="DecodeException">The value doesn't lie within the bytes.</exception>
     public float GetFloat32(int position) =>
@@ -275,6 +283,14 @@ public readonly ref struct TableReader
     /// <exception cref="DecodeException">The array doesn't lie within the bytes.</exception>
     public ReadOnlySpan<ulong> GetUInt64Array(int position) =>
         Elements.Read<ulong>(ArrayBytes(position, sizeof(ulong)));
+
+    /// <summary>
+    /// Reads the array of <c>float16</c>s at <paramref name="position"/> as <see cref="Half"/>s, with
+    /// all their bits, as <see cref="GetInt16Array"/> does.
+    /// </summary>
+    /// <exception cref="DecodeException">The array doesn't lie within the bytes.</exception>
+    public ReadOnlySpan<Half> GetFloat16Array(int position) =>
+        Elements.Read<Half>(ArrayBytes(position, sizeof(ushort)));
 
     /// <summary>Reads the array of <c>float32</c>s at <paramref name="position"/>, as <see cref="GetInt16Array"/> does.</summary>
     /// <exception cref="DecodeException">The array doesn't lie within the bytes.</exception>

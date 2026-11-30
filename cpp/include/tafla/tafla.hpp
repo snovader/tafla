@@ -10,6 +10,7 @@
 #include "bytes.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "string_vector.hpp"
 #include "structs.hpp"

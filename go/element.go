@@ -6,15 +6,16 @@ import (
 )
 
 // Element is a number type that tables store in arrays: int8, uint8, int16,
-// uint16, int32, uint32, int64, uint64, float32 or float64. Elements are
-// stored little-endian and aligned to their size from the table's start.
+// uint16, int32, uint32, int64, uint64, float32, float64, or [Float16], the
+// bits of a float16. Elements are stored little-endian and aligned to their
+// size from the table's start.
 type Element interface {
-	int8 | uint8 | int16 | uint16 | int32 | uint32 | int64 | uint64 | float32 | float64
+	int8 | uint8 | int16 | uint16 | int32 | uint32 | int64 | uint64 | Float16 | float32 | float64
 }
 
 // sizeOf returns an element's size, which is also its alignment in arrays. It's
-// a constant in each instantiation, since every element type has a shape of
-// its own.
+// a constant in each instantiation, since each element type's shape, which
+// Float16 shares with uint16, has a size of its own.
 func sizeOf[T Element]() int {
 	var zero T
 	return int(unsafe.Sizeof(zero))

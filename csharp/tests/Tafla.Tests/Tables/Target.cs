@@ -23,6 +23,8 @@ public interface ITarget
 
     void SetUInt64(ulong value);
 
+    void SetFloat16(Half value);
+
     void SetFloat32(float value);
 
     void SetFloat64(double value);
@@ -42,6 +44,8 @@ public interface ITarget
     void SetInt64Array(ReadOnlySpan<long> values);
 
     void SetUInt64Array(ReadOnlySpan<ulong> values);
+
+    void SetFloat16Array(ReadOnlySpan<Half> values);
 
     void SetFloat32Array(ReadOnlySpan<float> values);
 
@@ -89,6 +93,8 @@ public readonly struct BuilderTarget(TableBuilder builder) : ITarget
 
     public void SetUInt64(ulong value) => builder.SetUInt64(value);
 
+    public void SetFloat16(Half value) => builder.SetFloat16(value);
+
     public void SetFloat32(float value) => builder.SetFloat32(value);
 
     public void SetFloat64(double value) => builder.SetFloat64(value);
@@ -108,6 +114,8 @@ public readonly struct BuilderTarget(TableBuilder builder) : ITarget
     public void SetInt64Array(ReadOnlySpan<long> values) => builder.SetInt64Array(values);
 
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => builder.SetUInt64Array(values);
+
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => builder.SetFloat16Array(values);
 
     public void SetFloat32Array(ReadOnlySpan<float> values) => builder.SetFloat32Array(values);
 
@@ -165,6 +173,8 @@ public readonly ref struct ItemTarget : ITarget
 
     public void SetUInt64(ulong value) => _item.SetUInt64(value);
 
+    public void SetFloat16(Half value) => _item.SetFloat16(value);
+
     public void SetFloat32(float value) => _item.SetFloat32(value);
 
     public void SetFloat64(double value) => _item.SetFloat64(value);
@@ -184,6 +194,8 @@ public readonly ref struct ItemTarget : ITarget
     public void SetInt64Array(ReadOnlySpan<long> values) => _item.SetInt64Array(values);
 
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => _item.SetUInt64Array(values);
+
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => _item.SetFloat16Array(values);
 
     public void SetFloat32Array(ReadOnlySpan<float> values) => _item.SetFloat32Array(values);
 

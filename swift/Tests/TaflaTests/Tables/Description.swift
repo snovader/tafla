@@ -7,7 +7,8 @@ import Tafla
 //
 // Floats are held by their bits and strings by their UTF-8, so that equal
 // descriptions hold the same bytes: NaN equals itself, -0 doesn't equal 0,
-// and strings that Unicode deems equivalent aren't equal.
+// and strings that Unicode deems equivalent aren't equal. A float16's NaN is
+// the quiet NaN of its sign, which writers write for any NaN.
 
 /// A table: its layout, its version and its fields, in the order that they're
 /// set
@@ -28,6 +29,9 @@ enum Field: Hashable, Sendable {
     case uint32(UInt32)
     case int64(Int64)
     case uint64(UInt64)
+    /// A float16, which is written from the `Float` that it widens to, which
+    /// rounds to it
+    case float16(bits: UInt16)
     case float32(bits: UInt32)
     case float64(bits: UInt64)
     /// A bool, which the runtimes have no API for: it's written as the uint8
@@ -42,6 +46,7 @@ enum Field: Hashable, Sendable {
     case uint32Array([UInt32])
     case int64Array([Int64])
     case uint64Array([UInt64])
+    case float16Array(bits: [UInt16])
     case float32Array(bits: [UInt32])
     case float64Array(bits: [UInt64])
     /// An array of bools, which is written as the uint8 array of their bytes,
@@ -60,6 +65,8 @@ enum Field: Hashable, Sendable {
     /// A vector of strings: a count, the end of each string, and the strings'
     /// UTF-8, one after another
     case stringVector(utf8: [[UInt8]])
+
+    static func float16(_ value: Float) -> Field { .float16(bits: Float16Bits(value).bitPattern) }
 
     static func float32(_ value: Float) -> Field { .float32(bits: value.bitPattern) }
 
@@ -80,6 +87,7 @@ enum Field: Hashable, Sendable {
         case .uint32: .uint32
         case .int64: .int64
         case .uint64: .uint64
+        case .float16: .float16
         case .float32: .float32
         case .float64: .float64
         default: nil
@@ -97,6 +105,7 @@ enum Field: Hashable, Sendable {
         case .uint32(let value): littleEndianBytes(value)
         case .int64(let value): littleEndianBytes(value)
         case .uint64(let value): littleEndianBytes(value)
+        case .float16(let bits): littleEndianBytes(bits)
         case .float32(let bits): littleEndianBytes(bits)
         case .float64(let bits): littleEndianBytes(bits)
         default: preconditionFailure("A struct holds scalars")
@@ -126,6 +135,7 @@ enum ScalarType: Hashable, Sendable, CaseIterable {
     case uint32
     case int64
     case uint64
+    case float16
     case float32
     case float64
 
@@ -133,7 +143,7 @@ enum ScalarType: Hashable, Sendable, CaseIterable {
     var size: Int {
         switch self {
         case .int8, .uint8: 1
-        case .int16, .uint16: 2
+        case .int16, .uint16, .float16: 2
         case .int32, .uint32, .float32: 4
         case .int64, .uint64, .float64: 8
         }

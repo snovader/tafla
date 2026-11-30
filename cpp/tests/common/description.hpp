@@ -11,6 +11,7 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -21,12 +22,29 @@ namespace tafla::test {
 struct Field;
 
 /// The type of a scalar, of which structs are made
-enum class ScalarType : std::uint8_t { int8, uint8, int16, uint16, int32, uint32, int64, uint64, float32, float64 };
+enum class ScalarType : std::uint8_t {
+    int8,
+    uint8,
+    int16,
+    uint16,
+    int32,
+    uint32,
+    int64,
+    uint64,
+    float16,
+    float32,
+    float64
+};
 
 inline constexpr ScalarType kScalarTypes[] = {
-    ScalarType::int8,   ScalarType::uint8, ScalarType::int16,  ScalarType::uint16,  ScalarType::int32,
-    ScalarType::uint32, ScalarType::int64, ScalarType::uint64, ScalarType::float32, ScalarType::float64,
+    ScalarType::int8,    ScalarType::uint8,   ScalarType::int16,   ScalarType::uint16,
+    ScalarType::int32,   ScalarType::uint32,  ScalarType::int64,   ScalarType::uint64,
+    ScalarType::float16, ScalarType::float32, ScalarType::float64,
 };
+
+/// Whether a field's value of type `T` is a scalar: a number, or a `Float16`
+template <class T>
+inline constexpr bool kScalar = std::is_arithmetic_v<T> || std::is_same_v<T, Float16>;
 
 /// The scalar's size in bytes, which is also its alignment in an array
 std::size_t size_of(ScalarType type);
@@ -118,14 +136,18 @@ struct StringVectorField {
 /// A field of each type that a table holds, with its value. Equal fields
 /// hold floats of the same bits, so that NaN equals itself and -0 doesn't
 /// equal 0. An array of bools holds `Bools`, which the builder borrows as a
-/// span of bools.
+/// span of bools. A float16 holds a `Float16`, which is set and read as the
+/// float that it widens to, so that its NaNs are the quiet NaNs that writers
+/// write, and an array of float16s holds `Float16`s, which are written as
+/// their bits.
 struct Field {
-    using Value = std::variant<std::int8_t, std::uint8_t, std::int16_t, std::uint16_t, std::int32_t, std::uint32_t,
-                               std::int64_t, std::uint64_t, float, double, Bool, std::vector<std::int8_t>,
-                               std::vector<std::uint8_t>, std::vector<std::int16_t>, std::vector<std::uint16_t>,
-                               std::vector<std::int32_t>, std::vector<std::uint32_t>, std::vector<std::int64_t>,
-                               std::vector<std::uint64_t>, std::vector<float>, std::vector<double>, Bools, std::string,
-                               Struct, StructArray, TableField, VectorField, StringVectorField>;
+    using Value =
+        std::variant<std::int8_t, std::uint8_t, std::int16_t, std::uint16_t, std::int32_t, std::uint32_t, std::int64_t,
+                     std::uint64_t, Float16, float, double, Bool, std::vector<std::int8_t>, std::vector<std::uint8_t>,
+                     std::vector<std::int16_t>, std::vector<std::uint16_t>, std::vector<std::int32_t>,
+                     std::vector<std::uint32_t>, std::vector<std::int64_t>, std::vector<std::uint64_t>,
+                     std::vector<Float16>, std::vector<float>, std::vector<double>, Bools, std::string, Struct,
+                     StructArray, TableField, VectorField, StringVectorField>;
 
     Value value;
 

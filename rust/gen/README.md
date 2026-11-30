@@ -57,9 +57,9 @@ Each field is `name: type;`, of one of these types:
 | Type                                                                     | Field                     |
 | ------------------------------------------------------------------------ | ------------------------- |
 | `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64` | An integer                |
-| `float32`, `float64`                                                     | A float                   |
+| `float16`, `float32`, `float64`                                          | A float                   |
 | `bool`                                                                   | A bool, in one byte       |
-| `[int8]` … `[float64]`                                                   | An array of a scalar type |
+| `[int8]` … `[float64]`, `[float16]`                                      | An array of a scalar type |
 | `[bool]`                                                                 | An array of bools         |
 | `string`                                                                 | A UTF-8 string            |
 | `[string]`                                                               | A vector of strings       |
@@ -86,6 +86,33 @@ its getters copy arrays, and `<field>View()` views the bytes. The fields that
 a message is written from, and that `fields()` reads, hold the language's
 bools, which the runtime's `setBoolArray()` writes and `getBoolArray()`
 reads, under each language's names.
+
+A `float16` is an IEEE 754 binary16, which the generated code writes from a
+wider float, rounded to the nearest float16, ties to even, to infinity from
+65,520, and a NaN as the quiet NaN of its sign, as
+[SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#float16)
+describes, in every target. Few languages have a float16, so a field of it is
+the language's float, in tables and structs, but in C#, which has one. An
+array of float16s is aligned to 2, and its getter reads it in place where the
+language's float16, or the runtime's type of its bits, lets it:
+
+| Target                 | `float16`             | `[float16]` getter                                     | `[float16]` written from            |
+| ---------------------- | --------------------- | ------------------------------------------------------ | ----------------------------------- |
+| TypeScript, JavaScript | `number`              | `Float16Array`                                         | `ArrayLike<number> \| Float16Array` |
+| Python                 | `float`               | `memoryview[float]` of format `e`                      | `Buffer \| Iterable[float]`         |
+| Java                   | `float`               | `float[]`, and `<field>View()`'s `ShortBuffer` of bits | `float[]`                           |
+| Rust                   | `f32`                 | `ArrayView<'a, F16>`                                   | `&'a [F16]`                         |
+| Go                     | `float32`             | `tafla.ArrayView[tafla.Float16]`                       | `[]tafla.Float16`                   |
+| C++                    | `float`               | `::tafla::ArrayView<::tafla::Float16>`                 | `std::span<const ::tafla::Float16>` |
+| Swift                  | `Float`               | `ArrayView<Float16Bits>`                               | `[Float]`                           |
+| C#                     | `global::System.Half` | `ReadOnlySpan<Half>`                                   | `ReadOnlyMemory<Half>`              |
+
+Rust's `F16`, Go's `tafla.Float16`, C++'s `::tafla::Float16` and Swift's
+`Float16Bits` hold a float16's bits, which they widen exactly to the
+language's float. Rust, Go and C++ write a `[float16]` from them unchanged,
+as TypeScript writes a `Float16Array` and C# a `Half`, and their runtimes
+round floats to them, as each runtime's README describes. The other targets
+round the floats that the fields hold.
 
 A `[string]` is a vector of strings: a count, the end of each string and
 the strings' UTF-8, one after another, as `SPEC.md` lays it out. Its
@@ -189,7 +216,8 @@ or read its tables, or a target couldn't generate its code:
   standard library that the code names, such as `Number` in TypeScript,
   `TypedDict` in Python, `List`, `String` and `Override` in Java, `Option`
   in Rust and `Int`, `RawSpan`, `Hashable` and `RawRepresentable` in Swift,
-  `Fields`, the record of a Java class's fields, keywords, such as `None` in
+  `Fields`, the record of a Java class's fields, the types of a float16's
+  bits, `F16` in Rust and `Float16Bits` in Swift, keywords, such as `None` in
   Python and `Self` in Rust and Swift, the macros of the C standard library
   that a C++ header may define, such as `NULL` and `EOF`, and the members
   that C#'s generated types declare, which a type of the same name can't,
@@ -459,7 +487,7 @@ checks an index only by reading within its bytes, so an index outside the
 array throws `DecodeError`, which is a `RangeError`, and the index must be an
 integer. A Go `<Struct>Array` also returns all of its structs at once, as the
 runtime's `ArrayView` returns arrays: `AsSlice()` in place, where the struct
-lies in memory as its bytes do, without a bool, and the bytes are aligned to
+lies in memory as its bytes do, without a bool or a float16, and the bytes are aligned to
 it on a little-endian host, and `Slice()` in place where it can, and
 otherwise a copy.
 

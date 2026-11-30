@@ -110,7 +110,7 @@ func drawField(t *rapid.T, offsetType tafla.OffsetType, depth int, small bool) F
 // which hold values rather than tables
 func drawValue(t *rapid.T, limits limits) Field {
 	elements := limits.elements
-	choices := make([]choice[Field], 0, 24)
+	choices := make([]choice[Field], 0, 26)
 	for _, scalar := range ScalarTypes {
 		choices = append(choices, choice[Field]{1, func(t *rapid.T) Field { return drawScalar(t, scalar) }})
 	}
@@ -124,6 +124,7 @@ func drawValue(t *rapid.T, limits limits) Field {
 		choice[Field]{1, func(t *rapid.T) Field { return Uint32Array(drawSlice(t, elements, uint32s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Int64Array(drawSlice(t, elements, int64s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Uint64Array(drawSlice(t, elements, uint64s)) }},
+		choice[Field]{1, func(t *rapid.T) Field { return Float16Array(drawSlice(t, elements, float16s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Float32Array(drawSlice(t, elements, float32s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Float64Array(drawSlice(t, elements, float64s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return BoolArray(drawSlice(t, elements, bools)) }},
@@ -160,6 +161,8 @@ func drawScalar(t *rapid.T, scalar ScalarType) Field {
 		return Int64(int64s(t))
 	case Uint64Type:
 		return Uint64(uint64s(t))
+	case Float16Type:
+		return Float16(float16Scalars(t))
 	case Float32Type:
 		return Float32(float32s(t))
 	default:
@@ -252,6 +255,41 @@ func float32s(t *rapid.T) float32 {
 	})
 
 	return math.Float32frombits(bits)
+}
+
+// float16s draws float16s as float32s draws float32s: of every class and
+// sign, NaNs with any payload among them, from any bits, which an array
+// writes unconverted
+func float16s(t *rapid.T) tafla.Float16 {
+	special := []tafla.Float16{
+		0x8000, // -0
+		0x7e00, // NaN
+		0xfe00, // NaN of the other sign
+		0x7c00, // infinity
+		0xfc00, // -infinity
+		0xfbff, // the most negative
+		0x7bff, // the largest
+		0x0400, // the smallest normal
+		1,      // the smallest subnormal
+	}
+
+	return weighted(t, "float16", []choice[tafla.Float16]{
+		{1, func(t *rapid.T) tafla.Float16 { return rapid.SampledFrom(special).Draw(t, "special") }},
+		{3, func(t *rapid.T) tafla.Float16 { return tafla.Float16(rapid.Uint16().Draw(t, "bits")) }},
+	})
+}
+
+// float16Scalars draws float16s as float16s does, as the float32s that set
+// a float16 field, which hold them exactly, and a NaN as the quiet NaN of
+// its sign, which a setter writes for any NaN, and which reads back as
+// itself
+func float16Scalars(t *rapid.T) float32 {
+	bits := float16s(t)
+	if bits&0x7c00 == 0x7c00 && bits&0x3ff != 0 {
+		bits = bits&0x8000 | 0x7e00
+	}
+
+	return bits.Float32()
 }
 
 // float64s draws floats like float32s, as float64s
@@ -412,7 +450,7 @@ func longest(field Field, width uint64) uint64 {
 	switch value := field.(type) {
 	case Int8, Uint8, Bool:
 		return 1
-	case Int16, Uint16:
+	case Int16, Uint16, Float16:
 		return 2
 	case Int32, Uint32, Float32:
 		return 4
@@ -425,6 +463,8 @@ func longest(field Field, width uint64) uint64 {
 	case Int16Array:
 		return array(len(value), 2)
 	case Uint16Array:
+		return array(len(value), 2)
+	case Float16Array:
 		return array(len(value), 2)
 	case Int32Array:
 		return array(len(value), 4)

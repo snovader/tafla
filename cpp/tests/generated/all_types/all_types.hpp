@@ -237,7 +237,7 @@ struct Segment {
 
 /**
  * A struct of every scalar type and a bool, at fixed offsets without
- * padding
+ * padding, whose float16 lies at an odd one
  */
 struct Packed {
     std::int8_t int8{};
@@ -251,9 +251,10 @@ struct Packed {
     float float32{};
     double float64{};
     bool bool_{};
+    float float16{};
 
     /** The byte length of a `Packed` */
-    static constexpr std::size_t SIZE = 43;
+    static constexpr std::size_t SIZE = 45;
 
     /** The alignment of an array of a `Packed`: its largest scalar's size */
     static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
@@ -280,6 +281,7 @@ struct Packed {
             .float32 = ::tafla::load_le<float>(bytes + 30),
             .float64 = ::tafla::load_le<double>(bytes + 34),
             .bool_ = bytes[42] != 0,
+            .float16 = ::tafla::load_le<::tafla::Float16>(bytes + 43).to_float(),
         };
     }
 
@@ -296,6 +298,7 @@ struct Packed {
         ::tafla::store_le(bytes_ + 30, float32);
         ::tafla::store_le(bytes_ + 34, float64);
         bytes_[42] = static_cast<std::uint8_t>(bool_);
+        ::tafla::store_le(bytes_ + 43, ::tafla::Float16(float16));
     }
 
     /** Writes `Packed`s one after another, as an array of them holds them */
@@ -498,7 +501,10 @@ using StepVector = ::tafla::TableVector<Step>;
 /** An array of `Mark`s, which reads each struct when it's asked for */
 using MarkArray = ::tafla::StructArray<Mark>;
 
-/** A field of every scalar type, and a bool */
+/**
+ * A field of every scalar type, and a bool, and then a float16, which
+ * writers round to
+ */
 class Scalars {
 public:
     /** The layout of the table, which its writer writes and its reader reads */
@@ -540,6 +546,9 @@ public:
     /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
     [[nodiscard]] TAFLA_ALWAYS_INLINE bool bool_() const;
 
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float float16() const;
+
 private:
     std::span<const std::uint8_t> bytes_;
 };
@@ -557,6 +566,7 @@ struct ScalarsFields {
     float float32{};
     double float64{};
     bool bool_{};
+    float float16{};
 
     /**
      * Writes a `Scalars` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
@@ -572,7 +582,10 @@ struct ScalarsFields {
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
-/** An array of every scalar type, and of bools, which are bytes of 0 and 1 */
+/**
+ * An array of every scalar type, and of bools, which are bytes of 0 and 1,
+ * and of float16s, which are aligned to 2
+ */
 class Arrays {
 public:
     /** The layout of the table, which its writer writes and its reader reads */
@@ -618,6 +631,9 @@ public:
      */
     [[nodiscard]] TAFLA_ALWAYS_INLINE std::span<const std::uint8_t> bool_() const;
 
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::ArrayView<::tafla::Float16> float16() const;
+
 private:
     std::span<const std::uint8_t> bytes_;
 };
@@ -635,6 +651,7 @@ struct ArraysFields {
     std::span<const float> float32{};
     std::span<const double> float64{};
     std::span<const bool> bool_{};
+    std::span<const ::tafla::Float16> float16{};
 
     /**
      * Writes an `Arrays` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
@@ -1766,63 +1783,73 @@ inline bool Scalars::bool_() const {
     return reader.get_uint8(position) != 0;
 }
 
+inline float Scalars::float16() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(11);
+    return reader.get_float16(position);
+}
+
 inline ::tafla::Bytes ScalarsFields::serialize() const {
-    auto table_ = ::tafla::Bytes::for_overwrite(87);
+    auto table_ = ::tafla::Bytes::for_overwrite(93);
     std::uint8_t* const bytes_ = table_.data();
 
-    ::tafla::store_le(bytes_, std::uint32_t{44});
-    ::tafla::store_le(bytes_ + 4, std::uint32_t{45});
-    ::tafla::store_le(bytes_ + 8, std::uint32_t{46});
-    ::tafla::store_le(bytes_ + 12, std::uint32_t{48});
-    ::tafla::store_le(bytes_ + 16, std::uint32_t{50});
-    ::tafla::store_le(bytes_ + 20, std::uint32_t{54});
-    ::tafla::store_le(bytes_ + 24, std::uint32_t{58});
-    ::tafla::store_le(bytes_ + 28, std::uint32_t{66});
-    ::tafla::store_le(bytes_ + 32, std::uint32_t{74});
-    ::tafla::store_le(bytes_ + 36, std::uint32_t{78});
-    ::tafla::store_le(bytes_ + 40, std::uint32_t{86});
-    ::tafla::store_le(bytes_ + 44, int8);
-    ::tafla::store_le(bytes_ + 45, uint8);
-    ::tafla::store_le(bytes_ + 46, int16);
-    ::tafla::store_le(bytes_ + 48, uint16);
-    ::tafla::store_le(bytes_ + 50, int32);
-    ::tafla::store_le(bytes_ + 54, uint32);
-    ::tafla::store_le(bytes_ + 58, int64);
-    ::tafla::store_le(bytes_ + 66, uint64);
-    ::tafla::store_le(bytes_ + 74, float32);
-    ::tafla::store_le(bytes_ + 78, float64);
-    bytes_[86] = static_cast<std::uint8_t>(bool_);
+    ::tafla::store_le(bytes_, std::uint32_t{48});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{49});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{50});
+    ::tafla::store_le(bytes_ + 12, std::uint32_t{52});
+    ::tafla::store_le(bytes_ + 16, std::uint32_t{54});
+    ::tafla::store_le(bytes_ + 20, std::uint32_t{58});
+    ::tafla::store_le(bytes_ + 24, std::uint32_t{62});
+    ::tafla::store_le(bytes_ + 28, std::uint32_t{70});
+    ::tafla::store_le(bytes_ + 32, std::uint32_t{78});
+    ::tafla::store_le(bytes_ + 36, std::uint32_t{82});
+    ::tafla::store_le(bytes_ + 40, std::uint32_t{90});
+    ::tafla::store_le(bytes_ + 44, std::uint32_t{91});
+    ::tafla::store_le(bytes_ + 48, int8);
+    ::tafla::store_le(bytes_ + 49, uint8);
+    ::tafla::store_le(bytes_ + 50, int16);
+    ::tafla::store_le(bytes_ + 52, uint16);
+    ::tafla::store_le(bytes_ + 54, int32);
+    ::tafla::store_le(bytes_ + 58, uint32);
+    ::tafla::store_le(bytes_ + 62, int64);
+    ::tafla::store_le(bytes_ + 70, uint64);
+    ::tafla::store_le(bytes_ + 78, float32);
+    ::tafla::store_le(bytes_ + 82, float64);
+    bytes_[90] = static_cast<std::uint8_t>(bool_);
+    ::tafla::store_le(bytes_ + 91, ::tafla::Float16(float16));
 
     return table_;
 }
 
 inline std::size_t ScalarsFields::serialize_into(std::span<std::uint8_t> given_) const {
-    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 87);
+    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 93);
 
-    ::tafla::store_le(bytes_, std::uint32_t{44});
-    ::tafla::store_le(bytes_ + 4, std::uint32_t{45});
-    ::tafla::store_le(bytes_ + 8, std::uint32_t{46});
-    ::tafla::store_le(bytes_ + 12, std::uint32_t{48});
-    ::tafla::store_le(bytes_ + 16, std::uint32_t{50});
-    ::tafla::store_le(bytes_ + 20, std::uint32_t{54});
-    ::tafla::store_le(bytes_ + 24, std::uint32_t{58});
-    ::tafla::store_le(bytes_ + 28, std::uint32_t{66});
-    ::tafla::store_le(bytes_ + 32, std::uint32_t{74});
-    ::tafla::store_le(bytes_ + 36, std::uint32_t{78});
-    ::tafla::store_le(bytes_ + 40, std::uint32_t{86});
-    ::tafla::store_le(bytes_ + 44, int8);
-    ::tafla::store_le(bytes_ + 45, uint8);
-    ::tafla::store_le(bytes_ + 46, int16);
-    ::tafla::store_le(bytes_ + 48, uint16);
-    ::tafla::store_le(bytes_ + 50, int32);
-    ::tafla::store_le(bytes_ + 54, uint32);
-    ::tafla::store_le(bytes_ + 58, int64);
-    ::tafla::store_le(bytes_ + 66, uint64);
-    ::tafla::store_le(bytes_ + 74, float32);
-    ::tafla::store_le(bytes_ + 78, float64);
-    bytes_[86] = static_cast<std::uint8_t>(bool_);
+    ::tafla::store_le(bytes_, std::uint32_t{48});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{49});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{50});
+    ::tafla::store_le(bytes_ + 12, std::uint32_t{52});
+    ::tafla::store_le(bytes_ + 16, std::uint32_t{54});
+    ::tafla::store_le(bytes_ + 20, std::uint32_t{58});
+    ::tafla::store_le(bytes_ + 24, std::uint32_t{62});
+    ::tafla::store_le(bytes_ + 28, std::uint32_t{70});
+    ::tafla::store_le(bytes_ + 32, std::uint32_t{78});
+    ::tafla::store_le(bytes_ + 36, std::uint32_t{82});
+    ::tafla::store_le(bytes_ + 40, std::uint32_t{90});
+    ::tafla::store_le(bytes_ + 44, std::uint32_t{91});
+    ::tafla::store_le(bytes_ + 48, int8);
+    ::tafla::store_le(bytes_ + 49, uint8);
+    ::tafla::store_le(bytes_ + 50, int16);
+    ::tafla::store_le(bytes_ + 52, uint16);
+    ::tafla::store_le(bytes_ + 54, int32);
+    ::tafla::store_le(bytes_ + 58, uint32);
+    ::tafla::store_le(bytes_ + 62, int64);
+    ::tafla::store_le(bytes_ + 70, uint64);
+    ::tafla::store_le(bytes_ + 78, float32);
+    ::tafla::store_le(bytes_ + 82, float64);
+    bytes_[90] = static_cast<std::uint8_t>(bool_);
+    ::tafla::store_le(bytes_ + 91, ::tafla::Float16(float16));
 
-    return 87;
+    return 93;
 }
 
 inline ::tafla::ArrayView<std::int8_t> Arrays::int8() const {
@@ -1891,8 +1918,14 @@ inline std::span<const std::uint8_t> Arrays::bool_() const {
     return reader.get_uint8_array(position);
 }
 
+inline ::tafla::ArrayView<::tafla::Float16> Arrays::float16() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(11);
+    return reader.get_float16_array(position);
+}
+
 inline ::tafla::Bytes ArraysFields::serialize() const {
-    ::tafla::TableSizer sizer_(11, Arrays::LAYOUT);
+    ::tafla::TableSizer sizer_(12, Arrays::LAYOUT);
     sizer_.add_int8_array(int8.size());
     sizer_.add_uint8_array(uint8.size());
     sizer_.add_int16_array(int16.size());
@@ -1904,6 +1937,7 @@ inline ::tafla::Bytes ArraysFields::serialize() const {
     sizer_.add_float32_array(float32.size());
     sizer_.add_float64_array(float64.size());
     sizer_.add_bool_array(bool_.size());
+    sizer_.add_float16_array(float16.size());
 
     auto writer_ = sizer_.writer();
     writer_.set_int8_array(0, int8);
@@ -1917,12 +1951,13 @@ inline ::tafla::Bytes ArraysFields::serialize() const {
     writer_.set_float32_array(8, float32);
     writer_.set_float64_array(9, float64);
     writer_.set_bool_array(10, bool_);
+    writer_.set_float16_array(11, float16);
 
     return writer_.finish();
 }
 
 inline std::size_t ArraysFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(11, Arrays::LAYOUT);
+    ::tafla::TableSizer sizer_(12, Arrays::LAYOUT);
     sizer_.add_int8_array(int8.size());
     sizer_.add_uint8_array(uint8.size());
     sizer_.add_int16_array(int16.size());
@@ -1934,6 +1969,7 @@ inline std::size_t ArraysFields::serialize_into(std::span<std::uint8_t> bytes_) 
     sizer_.add_float32_array(float32.size());
     sizer_.add_float64_array(float64.size());
     sizer_.add_bool_array(bool_.size());
+    sizer_.add_float16_array(float16.size());
 
     auto writer_ = sizer_.writer(bytes_);
     writer_.set_int8_array(0, int8);
@@ -1947,6 +1983,7 @@ inline std::size_t ArraysFields::serialize_into(std::span<std::uint8_t> bytes_) 
     writer_.set_float32_array(8, float32);
     writer_.set_float64_array(9, float64);
     writer_.set_bool_array(10, bool_);
+    writer_.set_float16_array(11, float16);
 
     return writer_.finish_into();
 }

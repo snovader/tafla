@@ -14,6 +14,10 @@ package generated_test
 //     description of the table that it writes, which TableBuilder builds,
 //   - drawFields draws a struct of fields of any values, and
 //   - sameValues compares structs of fields, with floats by their bits.
+//
+// A float16 is a float32 in Go, as a float32 is, so float16Members lists the
+// float16 scalars of the example schemas, which the tests describe and draw
+// as float16s.
 
 import (
 	"errors"
@@ -23,9 +27,28 @@ import (
 	"strings"
 
 	tafla "github.com/snovader/tafla/go"
+	alltypes "github.com/snovader/tafla/go/tests/generated/all_types"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"pgregory.net/rapid"
 )
+
+// member is a member of a struct of fields or of a struct, by name
+type member struct {
+	t    reflect.Type
+	name string
+}
+
+// float16Members are the members of the example schemas' structs and
+// structs of fields that are float16s
+var float16Members = map[member]bool{
+	{reflect.TypeFor[alltypes.ScalarsFields](), "Float16"}: true,
+	{reflect.TypeFor[alltypes.Packed](), "Float16"}:        true,
+}
+
+// isFloat16 reports whether member index of a struct type is a float16
+func isFloat16(t reflect.Type, index int) bool {
+	return float16Members[member{t, t.Field(index).Name}]
+}
 
 // isStruct reports whether a type is a struct that the generated code reads
 // and writes whole, rather than the fields of a table: one that unmarshals
@@ -261,6 +284,10 @@ func sameValues(a, b reflect.Value) bool {
 func describe(fields reflect.Value, layout tables.Layout, version uint32) tables.Table {
 	table := tables.Table{Layout: layout, Version: version}
 	for index := range fields.NumField() {
+		if isFloat16(fields.Type(), index) {
+			table.Fields = append(table.Fields, describeFloat16(fields.Field(index)))
+			continue
+		}
 		table.Fields = append(table.Fields, describeField(fields.Field(index)))
 	}
 
@@ -308,6 +335,11 @@ func describeField(value reflect.Value) tables.Field {
 	default:
 		return describeScalar(value)
 	}
+}
+
+// describeFloat16 describes a float32 that's a float16
+func describeFloat16(value reflect.Value) tables.Field {
+	return tables.Float16(value.Interface().(float32))
 }
 
 func describeScalar(value reflect.Value) tables.Field {
@@ -361,6 +393,8 @@ func describeArray(value reflect.Value) tables.Field {
 		return tables.Int64Array(values)
 	case []uint64:
 		return tables.Uint64Array(values)
+	case []tafla.Float16:
+		return tables.Float16Array(values)
 	case []float32:
 		return tables.Float32Array(values)
 	case []bool:
@@ -376,9 +410,12 @@ func structScalars(value reflect.Value) []tables.Field {
 	var scalars []tables.Field
 	for index := range value.NumField() {
 		field := value.Field(index)
-		if field.Kind() == reflect.Struct {
+		switch {
+		case field.Kind() == reflect.Struct:
 			scalars = append(scalars, structScalars(field)...)
-		} else {
+		case isFloat16(value.Type(), index):
+			scalars = append(scalars, describeFloat16(field))
+		default:
 			scalars = append(scalars, describeScalar(field))
 		}
 	}
@@ -400,6 +437,11 @@ func drawFields(t *rapid.T, fieldsType reflect.Type, depth int) reflect.Value {
 	switch fieldsType.Kind() {
 	case reflect.Struct:
 		for index := range fieldsType.NumField() {
+			if isFloat16(fieldsType, index) {
+				drawn := tables.DrawScalar(t, tables.Float16Type).(tables.Float16)
+				value.Field(index).Set(reflect.ValueOf(float32(drawn)))
+				continue
+			}
 			value.Field(index).Set(drawFields(t, fieldsType.Field(index).Type, depth-1))
 		}
 	case reflect.Slice:

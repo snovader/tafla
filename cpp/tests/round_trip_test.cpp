@@ -225,6 +225,40 @@ TEST(RoundTrip, BytesOfBoolsOtherThan0And1ReadAsTrueAndRebuildAs1) {
     EXPECT_EQ(rebuilt.to_bytes(), written);
 }
 
+TEST(RoundTrip, Float16s) {
+    const std::vector<float> floats{1.5F, -0.0F, 0x1p-24F, 65504.0F};
+
+    TableBuilder builder(4, TableLayout());
+    builder.set_uint8(7);
+    builder.set_float16(0.1F);
+    builder.set_float16_array(floats);
+    builder.set_float16_array(std::span<const Float16>());
+    const auto bytes = builder.to_bytes();
+
+    for (std::size_t byte_offset = 0; byte_offset < 4; ++byte_offset) {
+        const AtByteOffset copy(bytes, byte_offset);
+        const TableReader reader(copy.bytes(), TableLayout());
+
+        // At an odd position, unpadded, and read as the float16 that 0.1
+        // rounds to, which a float holds exactly
+        EXPECT_EQ(reader.root_offset(1), 17U);
+        EXPECT_EQ(reader.get_float16(reader.root_offset(1)), 0.0999755859375F);
+
+        // The array's elements lie a multiple of 2 bytes from the table's
+        // start, in place where the host aligns them there
+        const auto float16s = reader.get_float16_array(reader.root_offset(2));
+        const bool in_place = detail::kHostOrder && byte_offset % 2 == 0;
+        EXPECT_EQ(float16s.as_span().has_value(), in_place) << byte_offset;
+        std::vector<std::uint16_t> read;
+        for (const auto value : float16s) {
+            read.push_back(value.bits());
+        }
+        EXPECT_EQ(read, (std::vector<std::uint16_t>{0x3e00, 0x8000, 0x0001, 0x7bff}));
+        EXPECT_EQ(float16s[3], 65504.0F);
+        EXPECT_TRUE(reader.get_float16_array(reader.root_offset(3)).empty());
+    }
+}
+
 TEST(RoundTrip, BuilderNestedSeveralTimes) {
     const std::vector<double> values{1.0, 2.0};
     TableBuilder nested(2, TableLayout());

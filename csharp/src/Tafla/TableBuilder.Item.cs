@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 namespace Tafla;
 
@@ -59,6 +60,13 @@ public sealed partial class TableBuilder
         /// <inheritdoc cref="TableBuilder.SetUInt64"/>
         public void SetUInt64(ulong value) => _builder.SetUInt64(value);
 
+        /// <inheritdoc cref="TableBuilder.SetFloat16(Half)"/>
+        public void SetFloat16(Half value) => _builder.SetFloat16(value);
+
+        /// <inheritdoc cref="TableBuilder.SetFloat16(float)"/>
+        [OverloadResolutionPriority(1)]
+        public void SetFloat16(float value) => _builder.SetFloat16(value);
+
         /// <inheritdoc cref="TableBuilder.SetFloat32"/>
         public void SetFloat32(float value) => _builder.SetFloat32(value);
 
@@ -88,6 +96,13 @@ public sealed partial class TableBuilder
 
         /// <inheritdoc cref="TableBuilder.SetUInt64Array"/>
         public void SetUInt64Array(ReadOnlySpan<ulong> values) => _builder.SetUInt64Array(values);
+
+        /// <inheritdoc cref="TableBuilder.SetFloat16Array(ReadOnlySpan{Half})"/>
+        public void SetFloat16Array(ReadOnlySpan<Half> values) => _builder.SetFloat16Array(values);
+
+        /// <inheritdoc cref="TableBuilder.SetFloat16Array(ReadOnlySpan{float})"/>
+        [OverloadResolutionPriority(1)]
+        public void SetFloat16Array(ReadOnlySpan<float> values) => _builder.SetFloat16Array(values);
 
         /// <inheritdoc cref="TableBuilder.SetFloat32Array"/>
         public void SetFloat32Array(ReadOnlySpan<float> values) => _builder.SetFloat32Array(values);

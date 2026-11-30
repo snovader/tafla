@@ -3,6 +3,7 @@
 mod array_view;
 mod element;
 mod errors;
+mod f16;
 mod layout;
 mod string_vector;
 mod table_builder;
@@ -13,6 +14,7 @@ mod vector;
 pub use array_view::{ArrayView, Iter};
 pub use element::Element;
 pub use errors::{BuildError, DecodeError};
+pub use f16::F16;
 pub use layout::{Alignment, OffsetType, TableLayout};
 pub use string_vector::{StringVector, Strings};
 pub use table_builder::{InPlaceTable, NestedTable, TableBuilder};

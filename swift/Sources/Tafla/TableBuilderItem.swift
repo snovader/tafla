@@ -61,6 +61,11 @@ extension TableBuilder {
             try builder.pointee.setUInt64(value)
         }
 
+        /// Sets a `float16` field, as ``TableBuilder/setFloat16(_:)`` does.
+        public mutating func setFloat16(_ value: Float) throws(BuildError) {
+            try builder.pointee.setFloat16(value)
+        }
+
         /// Sets a `float32` field, as ``TableBuilder/setFloat32(_:)`` does.
         public mutating func setFloat32(_ value: Float) throws(BuildError) {
             try builder.pointee.setFloat32(value)
@@ -123,6 +128,12 @@ extension TableBuilder {
         /// ``TableBuilder/setUInt64Array(_:)`` does.
         public mutating func setUInt64Array(_ values: [UInt64]) throws(BuildError) {
             try builder.pointee.setUInt64Array(values)
+        }
+
+        /// Sets an array field of `float16`s, as
+        /// ``TableBuilder/setFloat16Array(_:)`` does.
+        public mutating func setFloat16Array(_ values: [Float]) throws(BuildError) {
+            try builder.pointee.setFloat16Array(values)
         }
 
         /// Sets an array field of `float32`s, as

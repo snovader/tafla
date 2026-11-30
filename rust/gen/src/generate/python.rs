@@ -202,6 +202,16 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
         runtime_names.push("TableReader");
         runtime_names.push("TableWriter");
     }
+    // Which rounds the float16s of structs to the bits that they pack
+    if has(|definition| {
+        definition.is_struct()
+            && definition
+                .fields
+                .iter()
+                .any(|field| field.field_type == FieldType::Scalar(Scalar::Float16))
+    }) {
+        runtime_names.push("float16_bits");
+    }
 
     let standard: Vec<(&str, Vec<&str>)> = vec![
         ("collections.abc", abc),
@@ -656,11 +666,11 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
 #[allow(clippy::too_many_lines)]
 fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
     let name = &definition.name;
-    let format: String = schema
-        .struct_scalars(definition)
-        .into_iter()
-        .map(struct_code)
-        .collect();
+    let scalars = schema.struct_scalars(definition);
+    let format: String = scalars.iter().copied().map(struct_code).collect();
+    // Packed through a Struct of their own, from their bits
+    let has_float16 = scalars.contains(&Scalar::Float16);
+    let packing = packing_struct(has_float16);
     // The struct's values as its Struct unpacks them, a struct within it as
     // a struct of its own
     let construction = construction(schema, definition, "cls", &mut 0);
@@ -705,6 +715,33 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
         )],
     );
     writer.line(format!("_STRUCT: ClassVar[Struct] = Struct(\"<{format}\")"));
+    if has_float16 {
+        // Struct's `e` raises OverflowError for a float from 65,520, rather
+        // than rounding it to infinity, and keeps the top bits of a NaN's
+        // payload, so float16s are packed from their bits, which
+        // float16_bits() rounds, and unpacked by `e`, which widens them
+        // exactly
+        let packing: String = scalars
+            .iter()
+            .map(|&scalar| {
+                if scalar == Scalar::Float16 {
+                    'H'
+                } else {
+                    struct_code(scalar)
+                }
+            })
+            .collect();
+        writer.line(format!(
+            "_PACKING: ClassVar[Struct] = Struct(\"<{packing}\")"
+        ));
+        docstring(
+            writer,
+            &[
+                "Packs the float16s' bits, which `float16_bits()` rounds them to, as".to_owned(),
+                "`TableWriter.set_float16()` does".to_owned(),
+            ],
+        );
+    }
     writer.blank();
     for field in &definition.fields {
         writer.line(format!(
@@ -816,7 +853,12 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     // struct raises its error for an integer out of range and OverflowError
     // for a float too large, neither of which is the runtime's ValueError
     writer.open("try:");
-    writer.statement(&STYLE, "return ", &call("self._STRUCT.pack", fields), "");
+    writer.statement(
+        &STYLE,
+        "return ",
+        &call(format!("self.{packing}.pack"), fields),
+        "",
+    );
     writer.dedent();
     writer.open("except (error, OverflowError) as cause:");
     writer.statement(&STYLE, "raise ", &values_do_not_fit, " from cause");
@@ -847,7 +889,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     // The size and the method in locals, rather than looked up on the class
     // for each struct, which took 13% longer
     writer.line("size = cls.SIZE");
-    writer.line("pack_into = cls._STRUCT.pack_into");
+    writer.line(format!("pack_into = cls.{packing}.pack_into"));
     writer.line("data = bytearray(len(items) * size)");
     let mut arguments = vec![text("data"), text("index * size")];
     push_values(schema, definition, "item", &mut arguments);
@@ -863,7 +905,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     writer.line("return data");
     writer.dedent();
     if has_struct_values(definition) {
-        struct_values(writer, schema, definition);
+        struct_values(writer, schema, definition, has_float16);
     }
     writer.dedent();
 
@@ -1254,13 +1296,29 @@ fn construction(
     call(constructor, arguments)
 }
 
+/// The name of the `Struct` that packs a struct: `_STRUCT`, which unpacks it
+/// too, or `_PACKING` for one with float16s, which packs their bits
+const fn packing_struct(has_float16: bool) -> &'static str {
+    if has_float16 { "_PACKING" } else { "_STRUCT" }
+}
+
+/// A struct's scalar `value` as its packing `Struct` takes it: a float16's
+/// bits, and any other as it is
+fn packed_value(scalar: Scalar, value: String) -> Expr {
+    if scalar == Scalar::Float16 {
+        call("float16_bits", vec![text(value)])
+    } else {
+        text(value)
+    }
+}
+
 /// Pushes the attributes of a struct's scalars, those of a struct within it
-/// in its place, as its `Struct` packs them
+/// in its place, as its packing `Struct` packs them
 fn push_values(schema: &Schema, definition: &Definition, owner: &str, values: &mut Vec<Expr>) {
     for field in &definition.fields {
         let attribute = format!("{owner}.{}", identifier(&field.name));
         match field.field_type {
-            FieldType::Scalar(_) => values.push(text(attribute)),
+            FieldType::Scalar(scalar) => values.push(packed_value(scalar, attribute)),
             FieldType::Struct(inner) => {
                 push_values(schema, schema.definition(inner), &attribute, values);
             }
@@ -2738,7 +2796,12 @@ fn fixed_value_arguments(definition: &Definition, names: &[String], count: usize
 /// `serialize_values()`, which read its values into tuples, as its `Struct`
 /// unpacks them, and write it from them, without its dataclass
 #[allow(clippy::too_many_lines)]
-fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
+fn struct_values(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    definition: &Definition,
+    has_float16: bool,
+) {
     let name = &definition.name;
     let types = value_types(schema, definition);
     let does_not_fit = call(
@@ -2826,12 +2889,13 @@ fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
     writer.dedent();
 
     // The values are parameters, positional only, so that a field named
-    // after the struct module's error, which the method catches, takes
-    // another name, which callers don't see
+    // after the struct module's error, which the method catches, or the
+    // runtime's float16_bits(), which it calls, takes another name, which
+    // callers don't see
     let names: Vec<String> = definition
         .fields
         .iter()
-        .map(|field| parameter(field, &["error"]))
+        .map(|field| parameter(field, &["error", "float16_bits"]))
         .collect();
     let mut parameters = vec!["cls".to_owned()];
     for (name, value_type) in names.iter().zip(&types) {
@@ -2860,7 +2924,16 @@ fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
         "ValueError",
         vec![text(format!("\"{name}'s values don't fit its fields\""))],
     );
-    let pack = call("cls._STRUCT.pack", names.iter().map(text).collect());
+    let values = definition
+        .fields
+        .iter()
+        .zip(&names)
+        .map(|(field, name)| match field.field_type {
+            FieldType::Scalar(scalar) => packed_value(scalar, name.clone()),
+            _ => unreachable!("only structs of scalars alone have values"),
+        })
+        .collect();
+    let pack = call(format!("cls.{}.pack", packing_struct(has_float16)), values);
     writer.open("try:");
     writer.statement(&STYLE, "return ", &pack, "");
     writer.dedent();
@@ -3236,7 +3309,7 @@ fn return_bool(writer: &mut CodeWriter, read: &Expr) {
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "bool",
-        Scalar::Float32 | Scalar::Float64 => "float",
+        Scalar::Float16 | Scalar::Float32 | Scalar::Float64 => "float",
         _ => "int",
     }
 }
@@ -3255,6 +3328,7 @@ const fn struct_code(scalar: Scalar) -> char {
         Scalar::Uint32 => 'I',
         Scalar::Int64 => 'q',
         Scalar::Uint64 => 'Q',
+        Scalar::Float16 => 'e',
         Scalar::Float32 => 'f',
         Scalar::Float64 => 'd',
     }

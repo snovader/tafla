@@ -63,6 +63,13 @@ commits, for code built from its source before the release.
   `TableWriter.SetBoolArray()`, which writes a bool that unsafe code makes of
   another byte as 1 too, and `TableReader.GetBoolArray()`, which reads them
   into a new `bool[]`, true where a byte isn't 0.
+- float16s, which are .NET's `Half`: `TableReader.GetFloat16()` and
+  `GetFloat16Array()`, which reads them in place as a `ReadOnlySpan<Half>`
+  where other arrays are, `TableSizer.AddFloat16()` and `AddFloat16Array()`,
+  and the setters of `TableBuilder`, its `Item` and `TableWriter`,
+  `SetFloat16()` and `SetFloat16Array()`, which write a `Half` as its bits,
+  and round a `float` to the nearest float16 as SPEC.md fixes it, with a NaN
+  as the quiet NaN `0x7e00` of its sign. Arrays are aligned to 2.
 - A public `DecodeException.OutOfRange()`, beside `UnsupportedVersion()`,
   with which code that reads bytes without a `TableReader`, such as the
   structs that tafla-gen generates, fails as the runtime's reads do.

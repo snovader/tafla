@@ -49,7 +49,7 @@ from tafla import (
     table_reader,
     table_writer,
 )
-from tests.tables import FORMATS
+from tests.tables import FORMATS, float16_view
 from tests.test_fixed_fields import Misreported
 
 try:
@@ -123,6 +123,9 @@ FLOATS: SearchStrategy[float] = one_of(
     floats(),
     floats(width=32),
     sampled_from([0.0, -0.0, 1e39, -1e39, 3.4028235677973366e38, 5e-324]),
+    # Around a float16's overflow, which rounds to infinity, and the
+    # smallest subnormal float16 and half of it, which rounds to 0
+    sampled_from([65504.0, 65519.99609375, 65520.0, -65520.0, 2.0**-24, 2.0**-25]),
     # NaNs of every payload, quiet and signaling
     integers(0, 2**64 - 1).map(
         lambda bits: struct.unpack("<d", bits.to_bytes(8, "little"))[0]
@@ -221,7 +224,7 @@ BOOL_ELEMENTS: SearchStrategy[Any] = one_of(booleans(), ELEMENTS, builds(Truthle
 def convertible(kind: str) -> SearchStrategy[Any]:
     """Elements that ``array()`` converts to an array of ``kind``"""
     code = FORMATS[kind]
-    if code in "fd":
+    if code in "efd":
         return one_of(FLOATS, integers(-(2**64), 2**64), booleans())
 
     bits = 8 * struct.calcsize(code)
@@ -1198,6 +1201,9 @@ ARRAYS: SearchStrategy[Any] = one_of(
     builds(array, just("i"), lists(integers(-(2**31), 2**31 - 1), max_size=4)),
     builds(array, just("d"), lists(FLOATS, max_size=4)),
     builds(array, just("B"), lists(integers(0, 255), max_size=4)),
+    # Float16s of any bits, NaNs with payloads too, which the float16 setters
+    # write as they are
+    binary(max_size=8).map(lambda data: float16_view(data[: len(data) // 2 * 2])),
     binary(max_size=8),
     binary(min_size=2, max_size=8).map(lambda data: memoryview(data)[::2]),
 )

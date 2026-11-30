@@ -2,8 +2,9 @@
 //! memory as its bytes do on every platform: each scalar at a multiple of its
 //! size, which is its alignment but for 64-bit scalars on 32-bit platforms,
 //! each struct within it lying so too, at a multiple of its alignment, and
-//! its size a multiple of its alignment, with no bool. The example schemas'
-//! structs lie at offsets of 4 bytes or less, so these cover the others.
+//! its size a multiple of its alignment, with no bool, nor a float16, which
+//! is a float32 in Go. The example schemas' structs lie at offsets of 4 bytes
+//! or less, so these cover the others.
 
 use tafla_gen::{Options, Target, compile};
 
@@ -17,6 +18,7 @@ message Arrays {
     odd_within: [OddWithin];
     padded_within: [PaddedWithin];
     single_bytes: [SingleBytes];
+    halves: [Halves];
 }
 
 /// At 0, 8, 12, 14 and 15
@@ -75,6 +77,12 @@ struct PaddedWithin {
     c: uint16;
 }
 
+/// float16s at 0 and 2, which Go holds as float32s
+struct Halves {
+    a: float16;
+    b: float16;
+}
+
 /// Single bytes, aligned to 1
 struct SingleBytes {
     a: int8;
@@ -111,6 +119,7 @@ fn go_reads_an_array_in_place_only_where_its_struct_lies_as_its_bytes() {
         "Flag",
         "OddWithin",
         "PaddedWithin",
+        "Halves",
     ] {
         assert_eq!(
             as_slice_returns(&go, structure),

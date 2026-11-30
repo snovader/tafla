@@ -1,4 +1,5 @@
 import {
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -45,6 +46,7 @@ export const ELEMENT_SIZES: Readonly<Record<ScalarType, Alignment>> = {
     uint32: 4,
     int64: 8,
     uint64: 8,
+    float16: 2,
     float32: 4,
     float64: 8
 };
@@ -213,6 +215,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             builder.setUint64(BigInt(field.value));
             break;
 
+        case 'float16':
+            builder.setFloat16(fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             builder.setFloat32(fromJsonNumber(field.value));
             break;
@@ -259,6 +265,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'uint64[]':
             builder.setUint64Array(field.value.map(toBigInt));
+            break;
+
+        case 'float16[]':
+            builder.setFloat16Array(field.value.map(fromJsonNumber));
             break;
 
         case 'float32[]':
@@ -540,6 +550,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
             sizer.addUint64();
             break;
 
+        case 'float16':
+            sizer.addFloat16();
+            break;
+
         case 'float32':
             sizer.addFloat32();
             break;
@@ -586,6 +600,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'uint64[]':
             sizer.addUint64Array(field.value.length);
+            break;
+
+        case 'float16[]':
+            sizer.addFloat16Array(field.value.length);
             break;
 
         case 'float32[]':
@@ -677,6 +695,10 @@ function writeField(
             writer.setUint64(index, BigInt(field.value));
             break;
 
+        case 'float16':
+            writer.setFloat16(index, fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             writer.setFloat32(index, fromJsonNumber(field.value));
             break;
@@ -723,6 +745,10 @@ function writeField(
 
         case 'uint64[]':
             writer.setUint64Array(index, field.value.map(toBigInt));
+            break;
+
+        case 'float16[]':
+            writer.setFloat16Array(index, field.value.map(fromJsonNumber));
             break;
 
         case 'float32[]':
@@ -857,6 +883,10 @@ function setScalar(
             writer.setUint64(BigInt(value));
             break;
 
+        case 'float16':
+            writer.setFloat16(fromJsonNumber(value));
+            break;
+
         case 'float32':
             writer.setFloat32(fromJsonNumber(value));
             break;
@@ -914,6 +944,9 @@ function readScalar(
 
         case 'uint64':
             return String(readUint64(bytes, offset));
+
+        case 'float16':
+            return toJsonNumber(readFloat16(bytes, offset));
 
         case 'float32':
             return toJsonNumber(readFloat32(bytes, offset));
@@ -1062,6 +1095,12 @@ export class DescriptionReader {
             case 'uint64':
                 return { ...field, value: String(reader.getUint64(position)) };
 
+            case 'float16':
+                return {
+                    ...field,
+                    value: toJsonNumber(reader.getFloat16(position))
+                };
+
             case 'float32':
                 return {
                     ...field,
@@ -1126,6 +1165,15 @@ export class DescriptionReader {
                 return {
                     ...field,
                     value: Array.from(reader.getUint64Array(position), String)
+                };
+
+            case 'float16[]':
+                return {
+                    ...field,
+                    value: Array.from(
+                        reader.getFloat16Array(position),
+                        toJsonNumber
+                    )
                 };
 
             case 'float32[]':

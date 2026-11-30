@@ -63,6 +63,12 @@ const VECTOR_IN_PLACE = 26;
 const STRING_VECTOR = 27;
 /** An array of bools, written as a `uint8` array of 1 and 0 */
 const BOOL_ARRAY = 28;
+/**
+ * A float16, which `writeField()` writes rather than `#writeFields()`, so
+ * that the scalars before it are written as they were
+ */
+const FLOAT16 = 29;
+const FLOAT16_ARRAY = 30;
 
 /** The size of a scalar of each kind, INT8 to FLOAT64 */
 const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
@@ -237,6 +243,14 @@ export class TableBuilder {
         this.#addField(UINT64, value, SIZEOF_64, 0, 0);
     }
 
+    /**
+     * Sets a float16: the value rounded to the nearest float16, ties to even,
+     * as `TableWriter.setFloat16()` writes it
+     */
+    setFloat16(value: number): void {
+        this.#addField(FLOAT16, value, SIZEOF_16, 0, 0);
+    }
+
     setFloat32(value: number): void {
         this.#addField(FLOAT32, value, SIZEOF_32, 0, 0);
     }
@@ -349,6 +363,21 @@ export class TableBuilder {
             values,
             values.length * SIZEOF_64,
             SIZEOF_64
+        );
+    }
+
+    /**
+     * Sets an array field. A `Float16Array` is copied as bytes; any other
+     * array-like, such as a `number[]` or another typed array, is rounded to
+     * float16s as `new Float16Array(values)` would, as `setFloat16()` rounds
+     * a value.
+     */
+    setFloat16Array(values: ArrayLike<number> | Float16Array): void {
+        this.#addArray(
+            FLOAT16_ARRAY,
+            values,
+            values.length * SIZEOF_16,
+            SIZEOF_16
         );
     }
 
@@ -1087,6 +1116,14 @@ function writeField(
 
         case BOOL_ARRAY:
             writer.setBoolArray(index, value as ArrayLike<boolean>);
+            break;
+
+        case FLOAT16:
+            writer.setFloat16(index, value as number);
+            break;
+
+        case FLOAT16_ARRAY:
+            writer.setFloat16Array(index, value as ArrayLike<number>);
             break;
     }
 }

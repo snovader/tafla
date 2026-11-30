@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -8,7 +9,7 @@ namespace Tafla;
 /// <summary>
 /// Reads and writes the little-endian elements of arrays: in place, as spans of the table's bytes,
 /// where the host reads them so, and otherwise copied, in the host's byte order. Bools are always
-/// copied, into bytes of 1 and 0 and out of any bytes.
+/// copied, into bytes of 1 and 0 and out of any bytes, and floats written as float16s are rounded.
 /// </summary>
 internal static class Elements
 {
@@ -59,6 +60,19 @@ internal static class Elements
     {
         MemoryMarshal.AsBytes(values).CopyTo(destination);
         ToLittleEndian(destination, Unsafe.SizeOf<T>());
+    }
+
+    /// <summary>
+    /// Writes floats as the little-endian bits of the float16s that they round to, as
+    /// <see cref="Float16.Round"/> rounds each, into <paramref name="destination"/>, which holds 2
+    /// bytes for each.
+    /// </summary>
+    internal static void WriteFloat16s(ReadOnlySpan<float> values, Span<byte> destination)
+    {
+        for (var index = 0; index < values.Length; index++)
+        {
+            BinaryPrimitives.WriteHalfLittleEndian(destination[(2 * index)..], Float16.Round(values[index]));
+        }
     }
 
     /// <summary>

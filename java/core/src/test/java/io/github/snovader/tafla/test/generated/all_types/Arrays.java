@@ -5,7 +5,10 @@ import io.github.snovader.tafla.TableLayout;
 import io.github.snovader.tafla.TableReader;
 import io.github.snovader.tafla.TableSizer;
 
-/** An array of every scalar type, and of bools, which are bytes of 0 and 1 */
+/**
+ * An array of every scalar type, and of bools, which are bytes of 0 and 1,
+ * and of float16s, which are aligned to 2
+ */
 public final class Arrays {
     private static final TableLayout LAYOUT = TableLayout.DEFAULT;
 
@@ -17,7 +20,7 @@ public final class Arrays {
 
     /** Writes an {@code Arrays} with every field */
     public static byte[] serialize(Fields fields) {
-        var sizer = new TableSizer(11, LAYOUT);
+        var sizer = new TableSizer(12, LAYOUT);
         sizer.addInt8Array(fields.int8().length);
         sizer.addUint8Array(fields.uint8().length);
         sizer.addInt16Array(fields.int16().length);
@@ -29,6 +32,7 @@ public final class Arrays {
         sizer.addFloat32Array(fields.float32().length);
         sizer.addFloat64Array(fields.float64().length);
         sizer.addBoolArray(fields.bool().length);
+        sizer.addFloat16Array(fields.float16().length);
 
         var writer = sizer.writer();
         writer.setInt8Array(0, fields.int8());
@@ -42,6 +46,7 @@ public final class Arrays {
         writer.setFloat32Array(8, fields.float32());
         writer.setFloat64Array(9, fields.float64());
         writer.setBoolArray(10, fields.bool());
+        writer.setFloat16Array(11, fields.float16());
 
         return writer.bytes();
     }
@@ -58,7 +63,7 @@ public final class Arrays {
      *     them is written
      */
     public static int serializeInto(Fields fields, byte[] bytes) {
-        var sizer = new TableSizer(11, LAYOUT);
+        var sizer = new TableSizer(12, LAYOUT);
         sizer.addInt8Array(fields.int8().length);
         sizer.addUint8Array(fields.uint8().length);
         sizer.addInt16Array(fields.int16().length);
@@ -70,6 +75,7 @@ public final class Arrays {
         sizer.addFloat32Array(fields.float32().length);
         sizer.addFloat64Array(fields.float64().length);
         sizer.addBoolArray(fields.bool().length);
+        sizer.addFloat16Array(fields.float16().length);
 
         var writer = sizer.writer(bytes);
         writer.setInt8Array(0, fields.int8());
@@ -83,6 +89,7 @@ public final class Arrays {
         writer.setFloat32Array(8, fields.float32());
         writer.setFloat64Array(9, fields.float64());
         writer.setBoolArray(10, fields.bool());
+        writer.setFloat16Array(11, fields.float16());
 
         return writer.byteLength();
     }
@@ -202,6 +209,20 @@ public final class Arrays {
         return reader.getUint8ArrayView(reader.rootOffset(10));
     }
 
+    public float[] float16() {
+        return reader.getFloat16Array(reader.rootOffset(11));
+    }
+
+    /**
+     * Views the elements of {@code float16()} in place, read-only, without
+     * copying them, as {@code short}s with the same bits
+     *
+     * {@code Float.float16ToFloat()} widens each to the {@code float} that {@code float16()} reads
+     */
+    public java.nio.ShortBuffer float16View() {
+        return reader.getFloat16ArrayView(reader.rootOffset(11));
+    }
+
     /** The fields of an {@code Arrays}, to write */
     @SuppressWarnings("ArrayRecordComponent") // Written, not compared
     public record Fields(
@@ -215,6 +236,7 @@ public final class Arrays {
         long[] uint64,
         float[] float32,
         double[] float64,
-        boolean[] bool
+        boolean[] bool,
+        float[] float16
     ) {}
 }

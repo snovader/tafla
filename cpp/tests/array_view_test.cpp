@@ -93,6 +93,36 @@ TEST(ArrayView, KeepsTheBitsOfFloats) {
     }
 }
 
+TEST(ArrayView, ReadsFloat16sInPlaceAtAnyAlignmentWithTheirBits) {
+    // -0, 1.5, the largest finite value, a NaN with a payload, the smallest
+    // subnormal and -infinity
+    const std::vector<std::uint16_t> bits{0x8000, 0x3e00, 0x7bff, 0x7d01, 0x0001, 0xfc00};
+    std::vector<Float16> values;
+    for (const auto value : bits) {
+        values.push_back(Float16::from_bits(value));
+    }
+
+    for (std::size_t byte_offset = 0; byte_offset < 4; ++byte_offset) {
+        const auto copy = bytes_of(values, byte_offset);
+        const ArrayView<Float16> view(copy.bytes().data(), values.size());
+
+        const auto read = view.to_vector();
+        for (std::size_t index = 0; index < values.size(); ++index) {
+            EXPECT_EQ(view[index].bits(), bits[index]) << byte_offset;
+            EXPECT_EQ(read[index].bits(), bits[index]) << byte_offset;
+        }
+        EXPECT_EQ(view[1].to_float(), 1.5F);
+        EXPECT_EQ(static_cast<float>(view.back()), -std::numeric_limits<float>::infinity());
+
+        const bool in_place = detail::kHostOrder && byte_offset % 2 == 0;
+        EXPECT_EQ(view.as_span().has_value(), in_place) << byte_offset;
+        if (const auto span = view.as_span()) {
+            EXPECT_EQ(static_cast<const void*>(span->data()), static_cast<const void*>(copy.bytes().data()));
+            EXPECT_EQ((*span)[3].bits(), 0x7d01);
+        }
+    }
+}
+
 TEST(ArrayView, AnEmptyArrayHasNoElements) {
     const ArrayView<double> view;
     EXPECT_TRUE(view.empty());

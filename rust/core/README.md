@@ -110,6 +110,12 @@ and then the fields in the order they were set:
   true where a byte isn't 0. `get_u8_array()` reads its bytes in place,
   which aren't viewed as bools, since a `bool` of any byte but 0 or 1 is
   undefined behavior.
+- A float16 is an IEEE 754 binary16, which `F16` holds as its bits, since
+  Rust's own `f16` isn't stable in the crate's minimum Rust version.
+  `set_f16()` rounds an `f32` to it and `get_f16()` widens it back exactly.
+  Arrays of them are aligned to 2: `set_f16_array()` writes `F16`s as their
+  bits, and `get_f16_array()` reads them in place as an `ArrayView<F16>`,
+  whose elements `F16::to_f32()` widens.
 - A vector starts with its item count, then the end of each item, counted
   from the vector's start, and then the items, so `Vector::get()` finds any
   item from two ends without reading the others. An item without a header
@@ -238,13 +244,15 @@ its README describes. Its fastest samples, on an Apple M2 Pro:
 
 Each setter takes its field's own Rust type, such as `u8` for a `uint8` and
 `f32` for a `float32`, so the caller converts a value to it, with `as` or
-`TryFrom`, and the runtime writes it as it is:
+`TryFrom`, and the runtime writes it as it is, but for a `float16`, which
+Rust has no stable type for, so its setter takes an `f32` and rounds it:
 
 | Value                                    | Written as                                                                                                          |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | An integer outside its field's range     | Not expressible. `as` keeps the low bits (`300_i32 as u8` is 44), and `u8::try_from()` returns an error.            |
 | A fraction or NaN for an integer field   | Not expressible. `as` truncates and saturates (`1.5_f64 as u8` is 1, and `f64::NAN as u8` is 0).                    |
 | An `f64` too large for an `f32`          | `as f32` makes it infinity of its sign, and rounds other values to the nearest `f32`, which the setter writes.      |
+| An `f32` for a `float16`                 | `set_f16()` and `F16::from_f32()` round it to the nearest float16, ties to even, as `SPEC.md` describes: a magnitude of 65,520 or more to infinity of its sign, one below 2^-14 to subnormals and at most 2^-25 to zero of its sign, and a NaN to the quiet NaN `0x7e00` of its sign, without its payload. An `f64` that's converted to an `f32` first is rounded twice, which can differ from rounding it once. |
 | A lone surrogate in a string             | Not expressible: a `&str` is always UTF-8.                                                                          |
 
 ## Validation and errors

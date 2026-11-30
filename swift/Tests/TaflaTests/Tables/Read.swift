@@ -15,7 +15,8 @@ import Tafla
 //
 // Every array is read element by element, copied, and in place where its
 // span is, and the three must agree. An array of bools is read as bools and
-// as its bytes, which must agree too. Every vector of strings is read string
+// as its bytes, which must agree too, and a float16 as a Float and as its
+// bits, which round back from the Float, or are a NaN of its sign. Every vector of strings is read string
 // by string, each from its ends alone, and all at once, and the two must
 // agree, failing alike too.
 
@@ -80,6 +81,7 @@ func readField(_ reader: TableReader, at position: Int, _ field: Field) throws -
     case .uint32: .uint32(try reader.uint32(at: position))
     case .int64: .int64(try reader.int64(at: position))
     case .uint64: .uint64(try reader.uint64(at: position))
+    case .float16: .float16(bits: try readFloat16(reader, at: position))
     case .float32: .float32(try reader.float32(at: position))
     case .float64: .float64(try reader.float64(at: position))
     case .bool: .bool(try reader.uint8(at: position) != 0)
@@ -91,6 +93,8 @@ func readField(_ reader: TableReader, at position: Int, _ field: Field) throws -
     case .uint32Array: .uint32Array(try elements(of: reader.uint32Array(at: position)))
     case .int64Array: .int64Array(try elements(of: reader.int64Array(at: position)))
     case .uint64Array: .uint64Array(try elements(of: reader.uint64Array(at: position)))
+    case .float16Array:
+        .float16Array(bits: try elements(of: reader.float16Array(at: position)).map(\.bitPattern))
     case .float32Array:
         .float32Array(bits: try elements(of: reader.float32Array(at: position)).map(\.bitPattern))
     case .float64Array:
@@ -168,6 +172,23 @@ func elements<T: ArrayElement>(of view: ArrayView<T>) throws -> [T] {
     }
 
     return copy
+}
+
+/// Reads a float16's bits, which must agree with the `Float` that it reads
+/// as: the bits that it rounds back to, or a NaN of their sign
+func readFloat16(_ reader: TableReader, at position: Int) throws -> UInt16 {
+    let bits = try reader.scalar(at: position, as: Float16Bits.self).bitPattern
+    let value = try reader.float16(at: position)
+
+    let agrees =
+        bits & 0x7fff > 0x7c00
+        ? value.isNaN && (value.sign == .minus) == (bits & 0x8000 != 0)
+        : Float16Bits(value).bitPattern == bits
+    guard agrees else {
+        throw Mismatch(.disagreement, "The float16 \(bits) reads as \(value)")
+    }
+
+    return bits
 }
 
 /// Reads an array of bools, which must agree with its bytes read in place,
@@ -319,6 +340,7 @@ func readScalar(_ reader: TableReader, at position: Int, _ type: ScalarType) thr
     case .uint32: .uint32(try reader.uint32(at: position))
     case .int64: .int64(try reader.int64(at: position))
     case .uint64: .uint64(try reader.uint64(at: position))
+    case .float16: .float16(bits: try readFloat16(reader, at: position))
     case .float32: .float32(try reader.float32(at: position))
     case .float64: .float64(try reader.float64(at: position))
     }

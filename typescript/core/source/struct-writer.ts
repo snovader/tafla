@@ -1,4 +1,5 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import { float16Bits } from './scalars.ts';
 
 /**
  * Writes scalars one after another into the supplied bytes, without a header,
@@ -75,6 +76,15 @@ export class StructWriter {
     setUint64(value: bigint): void {
         this._view.setBigUint64(this._position, value, true);
         this._position += SIZEOF_64;
+    }
+
+    /**
+     * Writes `value` rounded to the nearest float16, ties to even, and a NaN
+     * as the quiet NaN of its sign, as `TableWriter.setFloat16()` writes it
+     */
+    setFloat16(value: number): void {
+        this._view.setUint16(this._position, float16Bits(value), true);
+        this._position += SIZEOF_16;
     }
 
     setFloat32(value: number): void {

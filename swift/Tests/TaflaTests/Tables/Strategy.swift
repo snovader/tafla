@@ -187,6 +187,20 @@ struct Draw: RandomNumberGenerator {
         ])
     }
 
+    /// The bits of float16s of every class and sign, from any bits, and -0,
+    /// NaN, the infinities and the limits more often than chance. A NaN is the
+    /// quiet NaN of its sign, which writers write for any NaN, since a float16
+    /// is written from the `Float` that it widens to.
+    mutating func float16() -> UInt16 {
+        let special: [UInt16] = [0x8000, 0x7e00, 0xfe00, 0x7c00, 0xfc00, 0xfbff, 0x7bff, 0x0400, 0x0001, 0x03ff]
+        let bits: UInt16 = weighted([
+            (1, { $0.element(of: special) }),
+            (3, { $0.integer() }),
+        ])
+
+        return bits & 0x7fff > 0x7c00 ? bits & 0x8000 | 0x7e00 : bits
+    }
+
     /// The bits of float64s, drawn as `float32()` draws them
     mutating func float64() -> UInt64 {
         let special: [Double] = [
@@ -308,6 +322,7 @@ struct Draw: RandomNumberGenerator {
             (1, { .uint32Array($0.array(most: elements) { $0.integer() }) }),
             (1, { .int64Array($0.array(most: elements) { $0.integer() }) }),
             (1, { .uint64Array($0.array(most: elements) { $0.integer() }) }),
+            (1, { .float16Array(bits: $0.array(most: elements) { $0.float16() }) }),
             (1, { .float32Array(bits: $0.array(most: elements) { $0.float32() }) }),
             (1, { .float64Array(bits: $0.array(most: elements) { $0.float64() }) }),
             (1, { .boolArray($0.array(most: elements) { $0.bool() }) }),
@@ -332,6 +347,7 @@ struct Draw: RandomNumberGenerator {
         case .uint32: .uint32(integer())
         case .int64: .int64(integer())
         case .uint64: .uint64(integer())
+        case .float16: .float16(bits: float16())
         case .float32: .float32(bits: float32())
         case .float64: .float64(bits: float64())
         }
@@ -434,13 +450,14 @@ func longest(_ field: Field, width: UInt64) -> UInt64 {
 
     switch field {
     case .int8, .uint8, .bool: return 1
-    case .int16, .uint16: return 2
+    case .int16, .uint16, .float16: return 2
     case .int32, .uint32, .float32: return 4
     case .int64, .uint64, .float64: return 8
     case .int8Array(let values): return array(values.count, 1)
     case .uint8Array(let values): return array(values.count, 1)
     case .int16Array(let values): return array(values.count, 2)
     case .uint16Array(let values): return array(values.count, 2)
+    case .float16Array(let bits): return array(bits.count, 2)
     case .int32Array(let values): return array(values.count, 4)
     case .uint32Array(let values): return array(values.count, 4)
     case .float32Array(let bits): return array(bits.count, 4)

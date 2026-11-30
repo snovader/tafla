@@ -13,9 +13,11 @@ ints and floats, and ``comparable_table()`` compares the two forms exactly.
 """
 
 import struct
+from bisect import bisect_left
 from collections.abc import Buffer, Callable, Iterable
 from dataclasses import dataclass
-from math import copysign, isinf, isnan
+from fractions import Fraction
+from math import copysign, inf, isinf, isnan
 from typing import Any, Literal, cast
 
 from tafla import (
@@ -32,8 +34,9 @@ type Description = dict[str, Any]
 
 type Alignment = Literal[1, 2, 4, 8]
 
-# The struct format of each scalar type, which is also the type code of the
-# array module and of the memoryviews that array getters return
+# The struct format of each scalar type, which is also the format of the
+# memoryviews that array getters return, and the type code of the array
+# module, but for float16's "e", which it has only from Python 3.15
 FORMATS: dict[str, str] = {
     "int8": "b",
     "uint8": "B",
@@ -43,6 +46,7 @@ FORMATS: dict[str, str] = {
     "uint32": "I",
     "int64": "q",
     "uint64": "Q",
+    "float16": "e",
     "float32": "f",
     "float64": "d",
 }
@@ -51,7 +55,7 @@ ELEMENT_SIZES: dict[str, int] = {
     kind: struct.calcsize(f"<{code}") for kind, code in FORMATS.items()
 }
 
-FLOAT_TYPES = ("float32", "float64")
+FLOAT_TYPES = ("float16", "float32", "float64")
 INT64_TYPES = ("int64", "uint64")
 
 # TableLayout.DEFAULT, as cases.json describes it
@@ -70,6 +74,57 @@ LONGEST: dict[OffsetType, int] = {
 
 # The alignment that set_table() gives a table nested as bytes by default
 BYTES_ALIGNMENT: Alignment = 4
+
+
+# Every finite float16 from 0 up, in the order of their bits, which is the
+# order of their values, widened by struct, which widens them exactly
+_FLOAT16S: tuple[float, ...] = struct.unpack(
+    "<31744e", struct.pack("<31744H", *range(0x7C00))
+)
+
+
+def round_to_float16(value: float) -> float:
+    """Returns ``value`` rounded to the nearest float16, as ``SPEC.md``
+    describes, found among every float16 rather than converted as the runtime
+    converts it: the nearer of the two around it, by exact arithmetic, and of
+    two as near the one whose bits are even. Past the largest, 65,504, the
+    next would be 2^16, which infinity takes the place of. A NaN stays a NaN."""
+    if isnan(value) or isinf(value):
+        return value
+
+    magnitude = abs(value)
+    index = bisect_left(_FLOAT16S, magnitude)
+    if index == len(_FLOAT16S):
+        candidates = [(_FLOAT16S[-1], index - 1), (inf, index)]
+    elif index == 0 or _FLOAT16S[index] == magnitude:
+        candidates = [(_FLOAT16S[index], index)]
+    else:
+        candidates = [(_FLOAT16S[index - 1], index - 1), (_FLOAT16S[index], index)]
+
+    def distance(candidate: tuple[float, int]) -> tuple[Fraction, int]:
+        float16, bits = candidate
+        bound = Fraction(2**16) if isinf(float16) else Fraction(float16)
+        return abs(bound - Fraction(magnitude)), bits % 2
+
+    rounded, _ = min(candidates, key=distance)
+    return copysign(rounded, value)
+
+
+def float16_bytes_of(value: float) -> bytes:
+    """The bytes that writers write for ``value`` as a float16: its
+    ``round_to_float16()``, little-endian, and a NaN as the quiet NaN of its
+    sign"""
+    if isnan(value):
+        return b"\x00\xfe" if copysign(1.0, value) < 0 else b"\x00\x7e"
+
+    return struct.pack("<e", round_to_float16(value))
+
+
+def float16_view(data: Buffer) -> memoryview[float]:
+    """A view of the format ``e`` of the bytes of float16s in the host's byte
+    order, which the float16 array setters write as their bits"""
+    # typeshed's memoryview.cast() has no overload of the format e
+    return memoryview(data).cast("B").cast("e")  # ty: ignore[no-matching-overload]
 
 
 def from_json(kind: str, value: Any) -> Any:
@@ -420,7 +475,8 @@ def alignment_of(field: Description) -> Alignment:
 def comparable_table(table: Description) -> Description:
     """Returns a table's description, or one that a reader returned, with
     every value in a form that compares exactly: 64-bit integers as ints, and
-    floats as the bits of their float64, which a float32 widens to exactly, so
+    floats as the bits of their float64, which a float16 and a float32 widen
+    to exactly, so
     that -0.0 differs from 0.0 and NaN equals the same NaN, and bools as
     their names, which an int doesn't have. Other values are ints and
     strings in both forms already."""
@@ -491,6 +547,7 @@ _COMPARABLE: dict[str, Callable[[Any], int | str]] = {
     "bool": _bool_name,
     "int64": int,
     "uint64": int,
+    "float16": _float_bits,
     "float32": _float_bits,
     "float64": _float_bits,
 }

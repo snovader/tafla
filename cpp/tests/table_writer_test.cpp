@@ -330,7 +330,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 11), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 12), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -388,6 +388,9 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
                 break;
             case 9:
                 writer.set_bool_array(index, Bools(few));
+                break;
+            case 10:
+                writer.set_float16_array(index, std::vector<float>(few, 1.5F));
                 break;
             default:
                 if (!vectors.empty()) {
@@ -714,6 +717,42 @@ TEST(TableWriter, WritesAnArrayOfBoolsAsTableBuilderDoes) {
     builder.set_uint8_array(std::vector<std::uint8_t>{0, 1, 1});
     builder.set_uint8_array(std::vector<std::uint8_t>());
     EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+/// Float16s are written rounded from floats, as `TableBuilder` rounds them,
+/// or as their bits
+TEST(TableWriter, WritesFloat16sAsTableBuilderDoes) {
+    const std::vector<float> floats{1.5F, 65520.0F, -std::numeric_limits<float>::quiet_NaN()};
+    const std::vector<Float16> float16s{Float16::from_bits(0x7d01), Float16::from_bits(0x8000)};
+
+    TableSizer sizer(4, TableLayout());
+    sizer.add_float16();
+    sizer.add_float16_array(floats.size());
+    sizer.add_float16_array(float16s.size());
+    sizer.add_float16_array(0);
+    auto writer = sizer.writer();
+    writer.set_float16(0, 0.1F);
+    writer.set_float16_array(1, floats);
+    writer.set_float16_array(2, float16s);
+    writer.set_float16_array(3, std::span<const Float16>());
+
+    TableBuilder builder(4, TableLayout());
+    builder.set_uint16(0x2e66);
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x3e00, 0x7c00, 0xfe00});
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x7d01, 0x8000});
+    builder.set_uint16_array(std::vector<std::uint16_t>());
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+TEST(TableWriter, FailsForMoreFloat16sThanThoseSized) {
+    TableSizer sizer(1, TableLayout());
+    sizer.add_float16_array(1);
+    auto writer = sizer.writer();
+    writer.set_float16_array(0, std::vector<float>{1.0F, 2.0F});
+
+    // The offset and count were written before the float16s didn't fit
+    EXPECT_TRUE(
+        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 10)));
 }
 
 TEST(TableWriter, FailsForMoreBoolsThanThoseSized) {

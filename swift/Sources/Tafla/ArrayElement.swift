@@ -1,10 +1,10 @@
 /// A number type that tables store in arrays and as scalars: `Int8`, `UInt8`,
-/// `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Float` or
-/// `Double`, the format's `int8` to `uint64`, `float32` and `float64`.
-/// Elements are stored little-endian, and arrays of them are aligned to their
-/// size from the table's start.
+/// `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, `UInt64`, `Float16Bits`,
+/// `Float` or `Double`, the format's `int8` to `uint64`, `float16`, `float32`
+/// and `float64`. Elements are stored little-endian, and arrays of them are
+/// aligned to their size from the table's start.
 ///
-/// Only these ten types conform. Its requirements, which give an element's
+/// Only these eleven types conform. Its requirements, which give an element's
 /// bits, are for the runtime. `Bool` doesn't, so that no `ArrayView` reads
 /// a byte other than 0 and 1 as a `Bool`, which is undefined behavior:
 /// `TableReader.boolArray(at:)` reads an array of bools.
@@ -32,7 +32,7 @@ extension ArrayElement {
     /// The element's size, which arrays of it are aligned to
     @inlinable
     static var alignment: Alignment {
-        // The ten types are 1, 2, 4 or 8 bytes
+        // The eleven types are 1, 2, 4 or 8 bytes
         Alignment(rawValue: MemoryLayout<Self>.size).unsafelyUnwrapped
     }
 
@@ -58,7 +58,8 @@ extension ArrayElement {
 /// so that arrays are read in place and copied in bulk. The compilation
 /// condition `TAFLA_PORTABLE` turns it off, so that every array is read and
 /// written element by element, through the path that a big-endian host
-/// takes, which `swift test -Xswiftc -DTAFLA_PORTABLE` tests on any host.
+/// takes, which `swift test -Xswiftc -DTAFLA_PORTABLE` tests on any host. It
+/// also converts float16s without Swift's `Float16`, as on macOS on x86_64.
 @inlinable
 var elementsInHostOrder: Bool {
     #if _endian(little) && !TAFLA_PORTABLE

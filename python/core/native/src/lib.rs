@@ -13,6 +13,7 @@
 
 mod elements;
 mod fixed_fields;
+mod float16;
 mod layout;
 mod python;
 mod reader;

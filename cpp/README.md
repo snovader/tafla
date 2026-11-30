@@ -49,6 +49,7 @@ type, offset size, vector, builder and decode error.
 | `table_reader.hpp`      | `TableReader<Versioned>`, which reads a table                                  |
 | `array_view.hpp`       | `ArrayView<T>`, a random-access range of an array's elements                  |
 | `bools.hpp`            | `Bools`, the bools that `TableReader::get_bool_array()` reads                 |
+| `float16.hpp`          | `Float16`, a float16's bits, which convert from and to `float`                |
 | `vector.hpp`           | `Vector`, a vector of tables, and its ranges of items                         |
 | `table_builder.hpp`    | `TableBuilder` and `NestedTable`, which write a table field by field          |
 | `table_writer.hpp`     | `TableSizer` and `TableWriter`, which the generated code writes tables with   |
@@ -133,6 +134,26 @@ type, offset size, vector, builder and decode error.
   in `table_writer.hpp` checks: a loop that wrote 1 or 0 for each took 19 ns
   for 1,000 bools with GCC 16, where the copy took 12 ns, and 4.9 ns for 100
   with Apple Clang 21, where it took 2.3 ns.
+- **A float16 is a `float` as a scalar, and a `Float16` in an array.**
+  C++20 has no float16, and C++23's `std::float16_t` isn't in it, so
+  `Float16` holds a float16's bits and converts them itself, with integer
+  arithmetic, alike on every host and compiler and in constant expressions,
+  without `_Float16` or the host's conversion instructions. `Float16(value)`
+  rounds a `float` as SPEC.md's float16 section describes, to the nearest
+  float16, ties to even, to infinity from 65,520, and a NaN to `0x7e00` or
+  `0xfe00`, which the tests check against every conversion of the suite, and
+  which matched arm64's conversion of every float but the NaNs, the top bits
+  of whose payload the hardware keeps. A `Float16` widens to a `float`
+  exactly and implicitly, as a `std::float16_t` does. The scalars' setters,
+  such as `set_float16()`, take a `float`, and `get_float16()` returns one,
+  as the generated code's float16 fields do. Arrays are read in place, as an
+  `ArrayView<Float16>`, whose `as_span()` views them, and written from
+  `Float16`s as their bits, or from `float`s rounded one by one:
+  `TableWriter` rounds them as it writes them, and `TableBuilder` into
+  `Float16`s of its own, which it allocates, as it owns a `std::vector`, so
+  that floats may be a temporary. The generated code's arrays of float16 are
+  `ArrayView<Float16>`s, and its fields structs take a
+  `std::span<const Float16>`.
 - **`ArrayView::as_span()`** returns a `std::span<const T>` of the elements
   where they're aligned on a little-endian host, as `TableBuilder` aligns
   them within an aligned table. It deliberately reads the table's bytes as
@@ -234,7 +255,8 @@ reads an array of them. `set_structs<T>()` also writes a range of any items
 that convert into `T`, converting each as it writes it, with which a
 generated `generic::<Name>Fields` writes a view of the caller's items, a view
 that `tafla::ViewOf` accepts. `load_le()` and `store_le()` read and write a record's
-scalars at fixed offsets, without bounds, at any alignment.
+scalars at fixed offsets, without bounds, at any alignment, a float16 as a
+`Float16`.
 
 ## Development
 
@@ -288,7 +310,8 @@ and a failure prints the `RC_PARAMS` that reproduces it.
 - `conformance_test`: the conformance suite in `conformance/`: valid tables
   read back their values and rebuild byte for byte, also through
   `TableSizer` and `TableWriter`, equivalent tables read their valid case's
-  values, and invalid tables fail with a `DecodeError` at their field.
+  values, invalid tables fail with a `DecodeError` at their field, and every
+  float16 setter writes each of the suite's conversions as its bytes.
 - `round_trip_test`, `format_test`, `decode_error_test`, `table_builder_test`
   and `table_writer_test`: properties of tables generated from the
   conformance suite's descriptions, by `tests/common/strategy.cpp`, as Rust's
@@ -296,10 +319,12 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   the format's rules, read as values or decode errors cut short, overwritten
   or arbitrary, and fail with a `BuildError` where they can't be written, with
   examples of every error.
-- `table_reader_test`, `array_view_test`, `bools_test`, `utf8_test`,
-  `layout_test` and `compatibility_test`: every getter at every position of
-  arbitrary bytes, views at every alignment, bools read from bytes, UTF-8 at
-  its limits, layouts, and tables that the TypeScript runtime wrote.
+- `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
+  `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
+  position of arbitrary bytes, views at every alignment, bools read from
+  bytes, float16s rounded from any float and widened from every float16,
+  UTF-8 at its limits, layouts, and tables that the TypeScript runtime
+  wrote.
 - `string_vector_test`: vectors of strings read back every string, at once
   and each from its ends alone, take the bytes of a vector of tables whose
   bytes are the strings' UTF-8, are written alike by every writer, and read

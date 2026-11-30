@@ -1,5 +1,6 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 import {
+    setFloat16Elements,
     setFloat32Elements,
     setFloat64Elements,
     setInt8Elements,
@@ -21,6 +22,7 @@ import {
     TableLayout
 } from './layout.ts';
 import {
+    storeFloat16,
     storeFloat32,
     storeFloat64,
     storeInt8,
@@ -168,6 +170,10 @@ export class TableSizer {
         this._position += SIZEOF_64;
     }
 
+    addFloat16(): void {
+        this._position += SIZEOF_16;
+    }
+
     addFloat32(): void {
         this._position += SIZEOF_32;
     }
@@ -209,6 +215,10 @@ export class TableSizer {
 
     addUint64Array(count: number): void {
         this.#addArray(count, SIZEOF_64, SIZEOF_64);
+    }
+
+    addFloat16Array(count: number): void {
+        this.#addArray(count, SIZEOF_16, SIZEOF_16);
     }
 
     addFloat32Array(count: number): void {
@@ -607,6 +617,18 @@ export class TableWriter {
         this._position += SIZEOF_64;
     }
 
+    /**
+     * Writes `value` rounded to the nearest float16, ties to even, as
+     * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
+     * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
+     */
+    setFloat16(index: number, value: number): void {
+        assertFits(this._bytes, this._position + SIZEOF_16);
+        storeFloat16(this._bytes, this._position, value);
+        this.#setOffset(index);
+        this._position += SIZEOF_16;
+    }
+
     setFloat32(index: number, value: number): void {
         assertFits(this._bytes, this._position + SIZEOF_32);
         storeFloat32(this._bytes, this._position, value);
@@ -695,6 +717,21 @@ export class TableWriter {
 
         setUint64Elements(this._bytes, elements, values, count);
         this.#endArray(index, count, elements, count * SIZEOF_64);
+    }
+
+    /**
+     * Writes an array of float16s. A `Float16Array` is copied as its bytes;
+     * any other array-like is rounded as `setFloat16()` rounds a value.
+     */
+    setFloat16Array(
+        index: number,
+        values: ArrayLike<number> | Float16Array
+    ): void {
+        const count = values.length;
+        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
+
+        setFloat16Elements(this._bytes, elements, values, count);
+        this.#endArray(index, count, elements, count * SIZEOF_16);
     }
 
     setFloat32Array(

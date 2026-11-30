@@ -126,7 +126,10 @@ public enum Word : byte
     Value = 12,
 }
 
-/// <summary>A field of every scalar type, and a bool</summary>
+/// <summary>
+/// A field of every scalar type, and a bool, and then a float16, which
+/// writers round to
+/// </summary>
 public readonly ref struct Scalars
 {
     internal static readonly global::Tafla.TableLayout TableLayout = global::Tafla.TableLayout.Default;
@@ -160,6 +163,8 @@ public readonly ref struct Scalars
     public double Float64 => _reader.GetFloat64(_reader.RootOffset(9));
 
     public bool Bool => _reader.GetUInt8(_reader.RootOffset(10)) != 0;
+
+    public global::System.Half Float16 => _reader.GetFloat16(_reader.RootOffset(11));
 }
 
 /// <summary>The fields of a <see cref="Scalars"/>, to write.</summary>
@@ -187,34 +192,38 @@ public readonly record struct ScalarsFields
 
     public required bool Bool { get; init; }
 
+    public required global::System.Half Float16 { get; init; }
+
     /// <summary>Writes a <see cref="Scalars"/> with every field into new bytes of its length.</summary>
     public byte[] Serialize()
     {
-        var table = global::Tafla.TableWriter.CreateTableBytes(11, Scalars.TableLayout, 87);
+        var table = global::Tafla.TableWriter.CreateTableBytes(12, Scalars.TableLayout, 93);
         global::System.Span<byte> bytes = table;
 
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 44);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 45);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 46);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 48);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 50);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 54);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 58);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 66);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 74);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 78);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 86);
-        bytes[44] = unchecked((byte)Int8);
-        bytes[45] = Uint8;
-        global::System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bytes[46..], Int16);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[48..], Uint16);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[50..], Int32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[54..], Uint32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[58..], Int64);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes[66..], Uint64);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[74..], Float32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[78..], Float64);
-        bytes[86] = Bool ? (byte)1 : (byte)0;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 48);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 49);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 50);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 52);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 54);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 58);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 62);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 70);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 90);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 91);
+        bytes[48] = unchecked((byte)Int8);
+        bytes[49] = Uint8;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bytes[50..], Int16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[52..], Uint16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[54..], Int32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[58..], Uint32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[62..], Int64);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(bytes[70..], Uint64);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[78..], Float32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[82..], Float64);
+        bytes[90] = Bool ? (byte)1 : (byte)0;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteHalfLittleEndian(bytes[91..], Float16);
 
         return table;
     }
@@ -229,7 +238,7 @@ public readonly record struct ScalarsFields
     /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
     public int SerializeInto(byte[] bytes)
     {
-        var sizer = new global::Tafla.TableSizer(11, Scalars.TableLayout);
+        var sizer = new global::Tafla.TableSizer(12, Scalars.TableLayout);
         sizer.AddInt8();
         sizer.AddUInt8();
         sizer.AddInt16();
@@ -241,6 +250,7 @@ public readonly record struct ScalarsFields
         sizer.AddFloat32();
         sizer.AddFloat64();
         sizer.AddUInt8();
+        sizer.AddFloat16();
 
         var writer = sizer.CreateWriter(bytes);
         writer.SetInt8(0, Int8);
@@ -254,12 +264,16 @@ public readonly record struct ScalarsFields
         writer.SetFloat32(8, Float32);
         writer.SetFloat64(9, Float64);
         writer.SetUInt8(10, Bool ? (byte)1 : (byte)0);
+        writer.SetFloat16(11, Float16);
 
         return writer.ByteLength;
     }
 }
 
-/// <summary>An array of every scalar type, and of bools, which are bytes of 0 and 1</summary>
+/// <summary>
+/// An array of every scalar type, and of bools, which are bytes of 0 and 1,
+/// and of float16s, which are aligned to 2
+/// </summary>
 public readonly ref struct Arrays
 {
     internal static readonly global::Tafla.TableLayout TableLayout = global::Tafla.TableLayout.Default;
@@ -294,6 +308,8 @@ public readonly ref struct Arrays
 
     /// <summary>A byte for each bool, which is true where it isn't 0</summary>
     public global::System.ReadOnlySpan<byte> Bool => _reader.GetUInt8Array(_reader.RootOffset(10));
+
+    public global::System.ReadOnlySpan<global::System.Half> Float16 => _reader.GetFloat16Array(_reader.RootOffset(11));
 }
 
 /// <summary>The fields of an <see cref="Arrays"/>, to write.</summary>
@@ -321,11 +337,13 @@ public readonly record struct ArraysFields
 
     public required global::System.ReadOnlyMemory<bool> Bool { get; init; }
 
+    public required global::System.ReadOnlyMemory<global::System.Half> Float16 { get; init; }
+
     /// <summary>Writes an <see cref="Arrays"/> with every field into new bytes of its length.</summary>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(11, Arrays.TableLayout);
+        var sizer = new global::Tafla.TableSizer(12, Arrays.TableLayout);
         sizer.AddInt8Array(Int8.Length);
         sizer.AddUInt8Array(Uint8.Length);
         sizer.AddInt16Array(Int16.Length);
@@ -337,6 +355,7 @@ public readonly record struct ArraysFields
         sizer.AddFloat32Array(Float32.Length);
         sizer.AddFloat64Array(Float64.Length);
         sizer.AddBoolArray(Bool.Length);
+        sizer.AddFloat16Array(Float16.Length);
 
         var writer = sizer.CreateWriter();
         writer.SetInt8Array(0, Int8.Span);
@@ -350,6 +369,7 @@ public readonly record struct ArraysFields
         writer.SetFloat32Array(8, Float32.Span);
         writer.SetFloat64Array(9, Float64.Span);
         writer.SetBoolArray(10, Bool.Span);
+        writer.SetFloat16Array(11, Float16.Span);
 
         return writer.Bytes;
     }
@@ -365,7 +385,7 @@ public readonly record struct ArraysFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeInto(byte[] bytes)
     {
-        var sizer = new global::Tafla.TableSizer(11, Arrays.TableLayout);
+        var sizer = new global::Tafla.TableSizer(12, Arrays.TableLayout);
         sizer.AddInt8Array(Int8.Length);
         sizer.AddUInt8Array(Uint8.Length);
         sizer.AddInt16Array(Int16.Length);
@@ -377,6 +397,7 @@ public readonly record struct ArraysFields
         sizer.AddFloat32Array(Float32.Length);
         sizer.AddFloat64Array(Float64.Length);
         sizer.AddBoolArray(Bool.Length);
+        sizer.AddFloat16Array(Float16.Length);
 
         var writer = sizer.CreateWriter(bytes);
         writer.SetInt8Array(0, Int8.Span);
@@ -390,6 +411,7 @@ public readonly record struct ArraysFields
         writer.SetFloat32Array(8, Float32.Span);
         writer.SetFloat64Array(9, Float64.Span);
         writer.SetBoolArray(10, Bool.Span);
+        writer.SetFloat16Array(11, Float16.Span);
 
         return writer.ByteLength;
     }
@@ -1168,7 +1190,7 @@ public readonly ref struct Structs
     }
 
     /// <summary>A struct of every scalar type</summary>
-    public Packed Packed => new(_reader.GetStruct(_reader.RootOffset(0), 43));
+    public Packed Packed => new(_reader.GetStruct(_reader.RootOffset(0), 45));
 
     /// <summary>
     /// <para>
@@ -1214,7 +1236,7 @@ public readonly record struct StructsFields
     public byte[] Serialize()
     {
         var sizer = new global::Tafla.TableSizer(5, Structs.TableLayout);
-        sizer.AddStruct(size: 43);
+        sizer.AddStruct(size: 45);
         sizer.AddStructArray(Documented.Length, size: 7, alignment: 4);
         sizer.AddStruct(size: 16);
         sizer.AddStructArray(Segments.Length, size: 16, alignment: 4);
@@ -1222,7 +1244,7 @@ public readonly record struct StructsFields
         Path.AddTo(ref sizer);
 
         var writer = sizer.CreateWriter();
-        Packed.Write(writer.ReserveStruct(0, size: 43));
+        Packed.Write(writer.ReserveStruct(0, size: 45));
         var structs1 = Documented.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 7, alignment: 4);
         for (var index = 0; index < structs1.Length; index++)
@@ -1254,7 +1276,7 @@ public readonly record struct StructsFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(5, Structs.TableLayout);
-        sizer.AddStruct(size: 43);
+        sizer.AddStruct(size: 45);
         sizer.AddStructArray(Documented.Length, size: 7, alignment: 4);
         sizer.AddStruct(size: 16);
         sizer.AddStructArray(Segments.Length, size: 16, alignment: 4);
@@ -1262,7 +1284,7 @@ public readonly record struct StructsFields
         Path.AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        Packed.Write(writer.ReserveStruct(0, size: 43));
+        Packed.Write(writer.ReserveStruct(0, size: 45));
         var structs1 = Documented.Span;
         var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 7, alignment: 4);
         for (var index = 0; index < structs1.Length; index++)
@@ -1599,12 +1621,12 @@ public readonly ref struct PointArray
 
 /// <summary>
 /// A struct of every scalar type and a bool, at fixed offsets without
-/// padding
+/// padding, whose float16 lies at an odd one
 /// </summary>
 public readonly record struct Packed
 {
     /// <summary>The byte length of a <see cref="Packed"/>.</summary>
-    public const int Size = 43;
+    public const int Size = 45;
 
     /// <summary>The alignment of an array of <see cref="Packed"/>s: its largest scalar's size.</summary>
     public const int Alignment = 8;
@@ -1630,6 +1652,7 @@ public readonly record struct Packed
         Float32 = global::System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(bytes[30..]);
         Float64 = global::System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian(bytes[34..]);
         Bool = bytes[42] != 0;
+        Float16 = global::System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian(bytes[43..]);
     }
 
     public required sbyte Int8 { get; init; }
@@ -1653,6 +1676,8 @@ public readonly record struct Packed
     public required double Float64 { get; init; }
 
     public required bool Bool { get; init; }
+
+    public required global::System.Half Float16 { get; init; }
 
     /// <summary>Returns the bytes of <paramref name="structs"/> one after another, as an array of <see cref="Packed"/>s holds them.</summary>
     /// <exception cref="global::System.OverflowException">They take more bytes than an <see cref="int"/> counts.</exception>
@@ -1693,6 +1718,7 @@ public readonly record struct Packed
         global::System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(bytes[30..], Float32);
         global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[34..], Float64);
         bytes[42] = Bool ? (byte)1 : (byte)0;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteHalfLittleEndian(bytes[43..], Float16);
     }
 }
 

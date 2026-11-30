@@ -1,6 +1,7 @@
 import { expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import {
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -13,6 +14,7 @@ import {
     readUint64,
     utf8Length,
     viewOf,
+    writeFloat16,
     writeFloat32,
     writeFloat64,
     writeInt8,
@@ -85,6 +87,11 @@ const SCALARS: Readonly<Record<Setter, Scalar>> = {
         size: 8,
         values: fc.bigInt({ min: 0n, max: 2n ** 64n - 1n }),
         write: (view, position, value: bigint) => view.setBigUint64(position, value, true)
+    },
+    setFloat16: {
+        size: 2,
+        values: fc.double(),
+        write: (view, position, value: number) => view.setFloat16(position, value, true)
     },
     setFloat32: {
         size: 4,
@@ -200,6 +207,7 @@ const READS: ReadonlyArray<
     [readUint32, 4, (view, offset) => view.getUint32(offset, true)],
     [readInt64, 8, (view, offset) => view.getBigInt64(offset, true)],
     [readUint64, 8, (view, offset) => view.getBigUint64(offset, true)],
+    [readFloat16, 2, (view, offset) => view.getFloat16(offset, true)],
     [readFloat32, 4, (view, offset) => view.getFloat32(offset, true)],
     [readFloat64, 8, (view, offset) => view.getFloat64(offset, true)]
 ];
@@ -236,6 +244,7 @@ const WRITES: ReadonlyArray<[write: Write, scalar: Scalar]> = [
     [writeUint32, SCALARS.setUint32],
     [writeInt64, SCALARS.setInt64],
     [writeUint64, SCALARS.setUint64],
+    [writeFloat16, SCALARS.setFloat16],
     [writeFloat32, SCALARS.setFloat32],
     [writeFloat64, SCALARS.setFloat64]
 ];
@@ -275,6 +284,7 @@ it.each([0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53])(
         const bytes = new Uint8Array(8);
 
         expect(() => writeUint8(bytes, offset, 1)).toThrow(RangeError);
+        expect(() => writeFloat16(bytes, offset, 1)).toThrow(RangeError);
         expect(() => writeFloat32(bytes, offset, 1)).toThrow(RangeError);
         expect(() => writeUint64(bytes, offset, 1n)).toThrow(RangeError);
         expect(bytes).toStrictEqual(new Uint8Array(8));

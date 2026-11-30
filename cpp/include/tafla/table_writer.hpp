@@ -20,6 +20,7 @@
 #include "bytes.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "structs.hpp"
 #include "table_length.hpp"
@@ -312,6 +313,10 @@ public:
         add(8);
     }
 
+    TAFLA_ALWAYS_INLINE void add_float16() noexcept {
+        add(2);
+    }
+
     TAFLA_ALWAYS_INLINE void add_float32() noexcept {
         add(4);
     }
@@ -352,6 +357,10 @@ public:
 
     TAFLA_ALWAYS_INLINE void add_uint64_array(std::size_t count) noexcept {
         add_elements<std::uint64_t>(count);
+    }
+
+    TAFLA_ALWAYS_INLINE void add_float16_array(std::size_t count) noexcept {
+        add_elements<Float16>(count);
     }
 
     TAFLA_ALWAYS_INLINE void add_float32_array(std::size_t count) noexcept {
@@ -686,6 +695,12 @@ public:
         set_scalar(index, value);
     }
 
+    /// Writes float16 field `index`, `value` rounded to the nearest float16,
+    /// ties to even, as `Float16(value)` rounds it
+    TAFLA_ALWAYS_INLINE void set_float16(std::size_t index, float value) noexcept {
+        set_scalar(index, Float16(value));
+    }
+
     TAFLA_ALWAYS_INLINE void set_float32(std::size_t index, float value) noexcept {
         set_scalar(index, value);
     }
@@ -726,6 +741,26 @@ public:
 
     TAFLA_ALWAYS_INLINE void set_uint64_array(std::size_t index, std::span<const std::uint64_t> values) noexcept {
         set_elements(index, values);
+    }
+
+    /// Writes array field `index` of float16s, `Float16`s as their bits, or
+    /// floats each rounded as `Float16(value)` rounds it
+    TAFLA_ALWAYS_INLINE void set_float16_array(std::size_t index, std::span<const Float16> values) noexcept {
+        set_elements(index, values);
+    }
+
+    TAFLA_ALWAYS_INLINE void set_float16_array(std::size_t index, std::span<const float> values) noexcept {
+        start_array(index, values.size(), Alignment::two);
+
+        if (Checked && values.size() > room() / sizeof(Float16)) [[unlikely]] {
+            fail();
+            return;
+        }
+
+        for (const float value : values) {
+            detail::store(cursor_, Float16(value));
+            cursor_ += sizeof(Float16);
+        }
     }
 
     TAFLA_ALWAYS_INLINE void set_float32_array(std::size_t index, std::span<const float> values) noexcept {

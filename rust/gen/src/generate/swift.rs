@@ -394,9 +394,10 @@ impl Generator<'_> {
                 )
             }
             // An array of bools as its bytes in place, as a `uint8` array,
-            // since a byte other than 0 and 1 isn't a `Bool`
+            // since a byte other than 0 and 1 isn't a `Bool`, and of float16s
+            // as their bits, which `Float(_:)` widens
             FieldType::Array(scalar) => (
-                format!("ArrayView<{}>", swift_type(scalar.stored())),
+                format!("ArrayView<{}>", element_type(scalar)),
                 Read::Expression(format!(
                     "try _reader.{}Array(at: {position})",
                     scalar.stored().name()
@@ -465,6 +466,11 @@ impl Generator<'_> {
             ],
             FieldType::Array(Scalar::Bool) => vec![
                 "A byte for each bool, which is true where it isn't 0.".to_owned(),
+                String::new(),
+                "Throws a `DecodeError` if the field lies outside the bytes.".to_owned(),
+            ],
+            FieldType::Array(Scalar::Float16) => vec![
+                "The float16s in place, each of which `Float(_:)` widens.".to_owned(),
                 String::new(),
                 "Throws a `DecodeError` if the field lies outside the bytes.".to_owned(),
             ],
@@ -802,6 +808,10 @@ impl Generator<'_> {
                 FieldType::Scalar(Scalar::Bool) => {
                     (format!("UInt8(littleEndianBytes: bytes, at: {at}) != 0"), 1)
                 }
+                FieldType::Scalar(Scalar::Float16) => (
+                    format!("Float(Float16Bits(littleEndianBytes: bytes, at: {at}))"),
+                    2,
+                ),
                 FieldType::Scalar(scalar) => {
                     let integer =
                         format!("{}(littleEndianBytes: bytes, at: {at})", swift_type(scalar));
@@ -869,6 +879,9 @@ impl Generator<'_> {
                 FieldType::Scalar(Scalar::Int8) => {
                     format!("bytes.append(UInt8(bitPattern: {integer}))")
                 }
+                FieldType::Scalar(Scalar::Float16) => format!(
+                    "withUnsafeBytes(of: Float16Bits(self.{field_name}).bitPattern.littleEndian) {{ bytes.append(contentsOf: $0) }}"
+                ),
                 FieldType::Scalar(Scalar::Float32 | Scalar::Float64) => format!(
                     "withUnsafeBytes(of: self.{field_name}.bitPattern.littleEndian) {{ bytes.append(contentsOf: $0) }}"
                 ),
@@ -895,6 +908,9 @@ impl Generator<'_> {
             writer.line(match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
                     format!("writer.writeScalar(UInt8(self.{field_name} ? 1 : 0))")
+                }
+                FieldType::Scalar(Scalar::Float16) => {
+                    format!("writer.writeScalar(Float16Bits(self.{field_name}))")
                 }
                 FieldType::Scalar(_) => format!("writer.writeScalar({})", scalar_integer(field)),
                 FieldType::Struct(_) => format!("self.{field_name}.write(to: &writer)"),
@@ -1212,8 +1228,19 @@ const fn swift_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
-        Scalar::Float32 => "Float",
+        // A float16 is read and written as a `Float`, which holds every
+        // float16, since Swift's `Float16` isn't available on macOS on x86_64
+        Scalar::Float16 | Scalar::Float32 => "Float",
         Scalar::Float64 => "Double",
+    }
+}
+
+/// The element type of an array's view: a bool's byte, a float16's bits, or
+/// the scalar's own type
+const fn element_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Float16 => "Float16Bits",
+        scalar => swift_type(scalar.stored()),
     }
 }
 
@@ -1229,6 +1256,7 @@ const fn method(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => "Float16",
         Scalar::Float32 => "Float32",
         Scalar::Float64 => "Float64",
     }
@@ -1309,6 +1337,44 @@ mod tests {
             code.contains("writer.setBoolArray(0, self.flags)\n"),
             "{code}"
         );
+    }
+
+    /// A float16 is a `Float` in getters, fields structs and structs, which
+    /// read its bits and round to them, and an array of them reads its bits
+    /// in place
+    #[test]
+    fn test_float16s_are_floats_and_arrays_their_bits() {
+        let source = "message Half {\n    value: float16;\n    values: [float16];\n    pair: Pair;\n}\n\
+                      struct Pair {\n    flag: uint8;\n    value: float16;\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "half", "header", &Options::default())[0].contents;
+
+        let getters = [
+            "    public var value: Float {\n        \
+             get throws(DecodeError) { try _reader.float16(at: _reader.rootOffset(0)) }\n",
+            "    /// The float16s in place, each of which `Float(_:)` widens.\n",
+            "    public var values: ArrayView<Float16Bits> {\n        @_lifetime(copy self)\n        \
+             get throws(DecodeError) { try _reader.float16Array(at: _reader.rootOffset(1)) }\n",
+        ];
+        for getter in getters {
+            assert!(code.contains(getter), "{getter}\n{code}");
+        }
+
+        let lines = [
+            "    public var value: Float\n",
+            "    public var values: [Float]\n",
+            "sizer.addFloat16()\n",
+            "sizer.addFloat16Array(count: self.values.count)\n",
+            "writer.setFloat16(0, self.value)\n",
+            "writer.setFloat16Array(1, self.values)\n",
+            "self.value = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 1))\n",
+            "withUnsafeBytes(of: Float16Bits(self.value).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }\n",
+            "writer.writeScalar(Float16Bits(self.value))\n",
+            "public static let alignment: Alignment = .two\n",
+        ];
+        for line in lines {
+            assert!(code.contains(line), "{line}\n{code}");
+        }
     }
 
     #[test]

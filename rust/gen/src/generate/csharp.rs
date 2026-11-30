@@ -1837,6 +1837,7 @@ const fn method_name(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => "Float16",
         Scalar::Float32 => "Float32",
         Scalar::Float64 => "Float64",
     }
@@ -1852,6 +1853,7 @@ fn binary_name(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => "Half",
         Scalar::Float32 => "Single",
         Scalar::Float64 => "Double",
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => {
@@ -1860,7 +1862,8 @@ fn binary_name(scalar: Scalar) -> &'static str {
     }
 }
 
-/// C#'s type of a scalar, which has unsigned types of every width
+/// C#'s type of a scalar, which has unsigned types of every width, and
+/// `System.Half` for a float16, which the runtime reads and writes as its bits
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "bool",
@@ -1872,6 +1875,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "uint",
         Scalar::Int64 => "long",
         Scalar::Uint64 => "ulong",
+        Scalar::Float16 => "global::System.Half",
         Scalar::Float32 => "float",
         Scalar::Float64 => "double",
     }

@@ -8,6 +8,7 @@ export { StructWriter } from './struct-writer.ts';
 export { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 export type { OffsetSize, OffsetType } from './types.ts';
 export {
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -19,6 +20,7 @@ export {
     readUint32,
     readUint64,
     viewOf,
+    writeFloat16,
     writeFloat32,
     writeFloat64,
     writeInt8,

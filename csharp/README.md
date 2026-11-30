@@ -130,6 +130,11 @@ which covers the whole format, byte for byte.
   unsafe code makes of another byte too, and `GetBoolArray()` reads into a
   new `bool[]`, true where a byte isn't 0, since a .NET bool of a byte other
   than 1 or 0 misbehaves. `GetUInt8Array()` reads its bytes in place.
+- **float16s are Halfs.** A `float16` is .NET's `System.Half`, which
+  `GetFloat16()` returns and `GetFloat16Array()` reads in place as a
+  `ReadOnlySpan<Half>`, as other arrays are read. `SetFloat16()` and
+  `SetFloat16Array()` write a `Half` as its bits, or round a `float` to one,
+  as the section on conversions describes.
 - **Structs and vector items share the bytes too.** `GetStruct()` and
   `GetStructArray()` return a `ReadOnlySpan<byte>` of the structs, whose
   scalars `BinaryPrimitives` reads at their offsets. A `Vector` and its
@@ -362,8 +367,9 @@ throw the argument exceptions of .NET's own APIs:
 ## Conversions
 
 Each setter takes its field's own C# type, `sbyte`, `byte`, `short`,
-`ushort`, `int`, `uint`, `long`, `ulong`, `float` or `double`, so the caller
-converts a value to it, as C# converts:
+`ushort`, `int`, `uint`, `long`, `ulong`, `Half`, `float` or `double`, so the
+caller converts a value to it, as C# converts, but for a `float16`, whose
+setters take a `float` too, and convert it as every implementation does:
 
 | Value                                  | Written as                                                                                                     |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -372,8 +378,18 @@ converts a value to it, as C# converts:
 | A `double` too large for a `float`     | `(float)` makes it infinity of its sign, and rounds other values to the nearest `float`                        |
 | A lone surrogate in a string, or in a vector of strings | U+FFFD, as `Encoding.UTF8` writes it, which TypeScript and Java write too                     |
 | A bool of a byte other than 1 or 0     | Its byte, which readers read as true. C# makes every bool 1 or 0, which `SetBoolArray()` copies at once; only unsafe code or interop makes another |
+| A `float` for a `float16`              | Rounded to the nearest float16, ties to even, from 65,520 to infinity of its sign, and to subnormals and the zero of its sign below 2^-14, as [SPEC.md](../SPEC.md#float16) fixes it. A NaN is the quiet NaN `0x7e00`, or `0xfe00` with its sign bit set |
 
-Floats keep all their bits, a NaN's payload too, in both directions.
+Floats keep all their bits, a NaN's payload too, in both directions, but for
+a `float` written as a `float16`. A `Half` is written as its bits, so a NaN
+that `(Half)` converts keeps the top of its payload, such as `0x7f00` for the
+`float` `0x7fe00000`, where the `float` overloads write `0x7e00`. They're
+there so that a `float` is written as in every other language, as the format
+requires; C# picks them over the `Half` overloads for an argument that
+converts to both, such as an integer or an empty collection expression, since
+otherwise it finds such a call ambiguous. A `Half` widens to a `float` exactly,
+and `(Half)` rounds a `double` once, where `SetFloat16((float)value)` rounds
+it twice.
 
 ## Byte orders and 32-bit hosts
 
@@ -396,7 +412,8 @@ may any method that returns a float, such as `BitConverter.UInt32BitsToSingle()`
 in unoptimized code. A float passed to a method keeps every bit, so the
 setters write every bit of the floats that they're given, and the bytes and
 the spans of arrays keep them too: read a signalling NaN's bits with
-`GetUInt32()` or `GetUInt64()`, or from an array. The tests make their floats
+`GetUInt32()` or `GetUInt64()`, or from an array. `GetFloat16()` returns a `Half`,
+which holds its bits as an integer, so it keeps them. The tests make their floats
 from bits in memory, and accept a quieted signalling NaN only from the scalar
 getters, and only in a 32-bit x86 process.
 

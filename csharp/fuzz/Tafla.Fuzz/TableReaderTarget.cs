@@ -133,7 +133,7 @@ internal static class TableReaderTarget
         }
         catch (DecodeException) { }
 
-        _ = empty.GetInt16Array(0).Length + empty.GetUInt16Array(0).Length;
+        _ = empty.GetInt16Array(0).Length + empty.GetUInt16Array(0).Length + empty.GetFloat16Array(0).Length;
         _ = empty.GetInt32Array(0).Length + empty.GetUInt32Array(0).Length + empty.GetFloat32Array(0).Length;
         _ = empty.GetInt64Array(0).Length + empty.GetUInt64Array(0).Length + empty.GetFloat64Array(0).Length;
         _ = empty.GetBoolArray(0).Length + bools.GetBoolArray(0).Length;
@@ -269,7 +269,8 @@ internal static class TableReaderTarget
         CheckValue(bytes, reader, reader => (ulong)reader.GetInt64(position), ScalarAt(bytes, position, sizeof(long)));
         CheckValue(bytes, reader, reader => reader.GetUInt64(position), ScalarAt(bytes, position, sizeof(ulong)));
 
-        // By their bits, which keep a NaN's payload on the 64-bit hosts that fuzz
+        // By their bits, which keep a NaN's payload on the 64-bit hosts that fuzz, and always for a Half
+        CheckValue(bytes, reader, reader => (ulong)BitConverter.HalfToUInt16Bits(reader.GetFloat16(position)), ScalarAt(bytes, position, sizeof(ushort)));
         CheckValue(bytes, reader, reader => (ulong)BitConverter.SingleToUInt32Bits(reader.GetFloat32(position)), ScalarAt(bytes, position, sizeof(float)));
         CheckValue(bytes, reader, reader => BitConverter.DoubleToUInt64Bits(reader.GetFloat64(position)), ScalarAt(bytes, position, sizeof(double)));
     }
@@ -284,6 +285,7 @@ internal static class TableReaderTarget
         CheckArray(bytes, reader, position, reader => reader.GetUInt32Array(position));
         CheckArray(bytes, reader, position, reader => reader.GetInt64Array(position));
         CheckArray(bytes, reader, position, reader => reader.GetUInt64Array(position));
+        CheckArray(bytes, reader, position, reader => reader.GetFloat16Array(position));
         CheckArray(bytes, reader, position, reader => reader.GetFloat32Array(position));
         CheckArray(bytes, reader, position, reader => reader.GetFloat64Array(position));
         CheckBools(bytes, reader, position);
