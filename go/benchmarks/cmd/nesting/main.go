@@ -33,7 +33,7 @@ func main() {
 	rounds := flag.Int("rounds", 30, "the timed rounds of each benchmark")
 	warmup := flag.Int("warmup", 3, "the warm-up rounds of each benchmark")
 	sample := flag.Duration("sample", 20*time.Millisecond, "the time of a round of a variant")
-	quick := flag.Bool("quick", false, "runs every benchmark briefly, to check that it works")
+	quick := flag.Bool("quick", false, "runs each benchmark briefly, to check that it works, but the long shape only with -long")
 	flag.Parse()
 
 	options := harness.Options{Rounds: *rounds, WarmupRounds: *warmup, SampleTime: *sample}

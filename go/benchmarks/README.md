@@ -563,5 +563,6 @@ go run ./cmd/nesting -long
 go run ./cmd/nesting -long -run 'vector of'
 ```
 
-With the long shape, the run takes about 15 seconds; `-quick` runs every
-benchmark briefly, as CI does.
+With the long shape, the run takes about 15 seconds. `-quick` runs each
+benchmark briefly, as CI does, but skips the long shape unless `-long` is
+given too.
