@@ -1,9 +1,10 @@
 // Checks that every codec reads back exactly what it wrote on every workload,
 // every shape of strings and every list of strings, that the variants of
-// each shape of nested builders write the same bytes, which read back as the
-// shape, that the item access ways sum the items alike, and that the
-// generators make the TypeScript suites' values, which these were printed
-// from, so that the languages' benchmarks time the same work
+// each shape of nested builders write the same bytes, of the size that every
+// language's suite writes, which read back as the shape, that the item access
+// ways sum the items alike, and that the generators make the TypeScript
+// suites' values, which these were printed from, so that the languages'
+// benchmarks time the same work
 
 #include <gtest/gtest.h>
 
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "lists.hpp"
@@ -305,6 +307,43 @@ TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
             variant.loop(1);
         }
     }
+}
+
+/// Each shape writes a table of the size that every language's suite writes
+TEST(NestedBuilders, EveryShapeWritesTheOtherLanguagesSize) {
+    using namespace nested;
+
+    const auto shapes = nested_builder_shapes(true);
+    std::vector<std::pair<std::string, std::size_t>> sizes;
+    for (const auto& chain : shapes.chains) {
+        sizes.emplace_back(chain.name, chain_in_place(chain).size());
+    }
+    for (const auto& tree : shapes.trees) {
+        sizes.emplace_back(tree.name, tree_in_place(tree).size());
+    }
+    for (const auto& items : shapes.uint32_items) {
+        sizes.emplace_back(items.name, uint32_items_in_place(items).size());
+    }
+    for (const auto& items : shapes.string_items) {
+        sizes.emplace_back(items.name, string_items_in_place(items).size());
+    }
+    for (const auto& nesting : shapes.nestings) {
+        sizes.emplace_back(nesting.name, padded_nesting_in_place(nesting).size());
+    }
+
+    EXPECT_EQ(sizes, (std::vector<std::pair<std::string, std::size_t>>{
+                         {"chain of 10 tables", 1'228},
+                         {"chain of 200 tables", 22'508},
+                         {"chain of 400 tables", 44'908},
+                         {"deep tree (depth 12, fanout 2)", 294'888},
+                         {"wide tree (depth 4, fanout 10)", 542'216},
+                         {"vector of 100,000 tables of a uint32", 1'200'008},
+                         {"vector of 5,000 tables of a string", 1'600'008},
+                         {"padded nesting of depth 1", 104'080},
+                         {"padded nesting of depth 10", 104'224},
+                         {"padded nesting of depth 100", 105'664},
+                         {"padded nesting of depth 400", 110'464},
+                     }));
 }
 
 /// A run without `--long` leaves out the vector of 100,000 tables, the only

@@ -318,15 +318,27 @@ inline void expect(bool holds, const std::string& shape, const char* what) {
     }
 }
 
+/// Whether the table at `table` holds `fields` fields, from where its first
+/// field starts: right after the fields' offsets, for a first field that
+/// needs no padding, so that a table of another number of fields fails
+inline bool has_fields(std::size_t table, std::size_t fields, std::size_t first_field) {
+    return first_field - table == fields * TableLayout().offset_size();
+}
+
+/// Reads every level's string, and checks that each table has its own number
+/// of fields, so that the bytes of a longer chain fail too
 inline void read_back(const Chain& chain, std::span<const std::uint8_t> bytes) {
     const TableReader reader(bytes, TableLayout());
+    expect(has_fields(0, 2, reader.root_offset(0)), chain.name, "the root's fields");
     expect(reader.get_string(reader.root_offset(0)) == chain.value, chain.name, "the root's string");
 
     auto table = reader.root_offset(1);
     for (std::size_t level = 1; level < chain.length; ++level) {
+        expect(has_fields(table, 2, reader.field_offset(table, 0)), chain.name, "a level's fields");
         expect(reader.get_string(reader.field_offset(table, 0)) == chain.value, chain.name, "a level's string");
         table = reader.field_offset(table, 1);
     }
+    expect(has_fields(table, 1, reader.field_offset(table, 0)), chain.name, "the innermost table's fields");
     expect(reader.get_string(reader.field_offset(table, 0)) == chain.value, chain.name, "the innermost string");
 }
 
