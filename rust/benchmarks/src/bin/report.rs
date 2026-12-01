@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Deserialize;
+use tafla_benchmarks::results::criterion_directory;
 
 /// The results that Criterion keeps of a benchmark's last run
 const LAST_RUN: &str = "new";
@@ -80,7 +81,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         baselines.push(LAST_RUN.to_string());
     }
 
-    let directory = directory.unwrap_or_else(criterion_directory);
+    let directory = directory.unwrap_or_else(|| criterion_directory("criterion"));
     let groups = read_groups(&directory, &baselines)?;
     if groups.is_empty() {
         return Err(format!(
@@ -98,20 +99,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
-}
-
-/// Criterion's directory, as Criterion finds it
-fn criterion_directory() -> PathBuf {
-    if let Some(home) = env::var_os("CRITERION_HOME") {
-        return PathBuf::from(home);
-    }
-
-    env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-            PathBuf::from,
-        )
-        .join("criterion")
 }
 
 /// Reads every benchmark's results of the runs that `runs` names, grouped,

@@ -7,7 +7,9 @@ Criterion benchmarks. It runs the workloads of the TypeScript comparison in
 compare, and a comparison of how the crates write and read strings, which
 [Strings](#strings) describes. Its suite of
 [lists of strings](#lists-of-strings) times a vector of strings against a
-vector of tables of one string each. Run the commands below from `rust/`.
+vector of tables of one string each, and its suite of
+[nested builders](#nested-builders) times how `TableBuilder` writes tables
+nested in one another. Run the commands below from `rust/`.
 
 ## Workloads
 
@@ -926,3 +928,81 @@ deserialize groups, with a way that read each string with
 `StringVector::iter()`, which the suite doesn't keep: `to_vec()` read lists
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
+
+## Nested builders
+
+`cargo bench -p tafla-benchmarks --bench builders` times how
+`TableBuilder` writes tables nested in one another, in each of the ways that
+it offers to nest a table. Every language's suite writes the same shapes with
+the same values, those of the harnesses of the builder redesign's drafts,
+such as #378's. `src/builders/` holds them:
+
+- **chain of 10, 200 and 400**: a chain of _N_ tables of 2 fields, a string
+  of 100 bytes of ASCII and the table before it, around an innermost table
+  of the string alone, _N_ + 1 tables in all, of which the last is the root.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
+  a node of level _d_ > 0 has 2 fields, _d_ as a uint32 and a vector of
+  _fanout_ nodes of level _d_ − 1, and a leaf has 3, 1 as a uint32, 2.0 as a
+  float64 and a string of 20 bytes. The root is the node of level _depth_,
+  above 4,096 and 10,000 leaves.
+- **vector of 100,000 tables of a uint32**: a root of 1 field, a vector of
+  tables of 1 field each, the item's index as a uint32.
+- **vector of 5,000 tables of a string**: a root of 1 field, a vector of
+  tables of 2 fields each, 1 as a uint32 and a string of 300 bytes.
+- **padded nesting of depth 1, 10, 100 and 400**: a root of 1 field, the
+  level table of level _D_, where the level table of level _k_ has 2 fields,
+  1 as a uint8 and the level table of level _k_ − 1, or for level 0 the
+  innermost table. That has 501 fields: an array of four float64s and 500
+  arrays of 200 bytes. Its float64s need 8-byte alignment from its start,
+  and so does every level table around it, so each is padded after its
+  uint8.
+
+Each shape is written in each of these ways, all of which write the same
+bytes:
+
+- **builders**: each nested table from a builder of its own, which its
+  parent's builder takes with `set_table()` or `set_vector()`. A builder of
+  the parent's offset type and without a header is written straight into
+  the root's table when its `to_bytes()` writes it.
+- **builders, by reference**: the same builders, borrowed with
+  `set_table(&inner)` or `set_vector(items.iter())`, for the chain and the
+  vectors. The chain nests each level in a call of its own, so that every
+  builder lives until the root is written.
+- **in place**: each nested table recorded among the root builder's fields,
+  in its parent's `set_table_with()` or `set_vector_with()`, without a
+  builder of its own.
+
+Each group then times the builders' way again, as **builders A/A**: an A/A
+pair of the same code, which shows the harness's noise between two timings,
+so that two versions of the builder can be compared against it.
+
+Each way is a function of its own, which the group's loop calls through a
+function pointer. It writes the root with `to_bytes()` and returns its
+bytes, which Criterion drops within its loop. Before timing, every way must
+write the same bytes as the builders, which must read back as the shape: the
+chain's string at every level, the tree's leaves and their values, every item
+of the vectors, and every level of the nesting, with the innermost table's
+arrays and its float64s at a multiple of 8 bytes from the root's start.
+`cargo test -p tafla-benchmarks --test builders` checks every shape, the long
+one included.
+
+The vector of 100,000 tables is long, and is timed only with
+`BUILDERS_LONG=1`, so that the default run and the quick run leave it out.
+`BUILDERS_REVERSE=1` runs each group's ways in reverse order, so that rounds
+alternate it, as `STRINGS_REVERSE=1` does for the strings comparison. The
+suite times the shapes as the comparison does, with the same samples and
+warm-up, and its results go to `target/criterion-builders`:
+
+```sh
+uptime
+BUILDERS_LONG=1 cargo bench -p tafla-benchmarks --bench builders -- --save-baseline round-1
+BUILDERS_LONG=1 BUILDERS_REVERSE=1 cargo bench -p tafla-benchmarks --bench builders -- --save-baseline round-2
+cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --baseline round-2 target/criterion-builders
+```
+
+The report's ratios are to the builders' time. A round of the 27
+benchmarks before the A/A pairs, the long shape's included, took about 50
+seconds once it was built, so a round of all 38 should take about 70.
+`cargo test -p tafla-benchmarks --bench builders` writes every shape but the
+long one once, without optimizations, and the long one too with
+`BUILDERS_LONG=1`.
