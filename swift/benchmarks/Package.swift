@@ -45,7 +45,8 @@ let package = Package(
             dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")]
         ),
         // Each library's codec of the workloads, the reads of tafla's items,
-        // and tafla-gen's codecs of the lists of strings
+        // tafla-gen's codecs of the lists of strings, and the shapes of
+        // nested builders
         .target(
             name: "Codecs",
             dependencies: [
@@ -67,6 +68,7 @@ let package = Package(
         .target(name: "Reporting", dependencies: ["Harness", "Workloads"]),
         .executableTarget(name: "Comparison", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
         .executableTarget(name: "Lists", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
+        .executableTarget(name: "Builders", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
         .executableTarget(name: "Encoding", dependencies: ["Codecs", "Workloads"]),
         .testTarget(name: "CodecsTests", dependencies: ["Codecs", "Workloads"]),
     ]

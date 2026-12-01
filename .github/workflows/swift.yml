@@ -224,7 +224,7 @@ jobs:
       - name: Run formatting check
         run: |
           swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sources/Codecs \
-              Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Encoding \
+              Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Builders Sources/Encoding \
               Sources/GeneratedTafla Sources/GeneratedLists
 
       # The workloads' values and the lists' strings, and that every codec
