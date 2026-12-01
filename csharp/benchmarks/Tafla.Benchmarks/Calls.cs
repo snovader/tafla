@@ -285,3 +285,17 @@ internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
 
     public bool Check() => Bits.Same(Sink.Number, sum);
 }
+
+/// <summary>
+/// One way of writing one of the <see cref="NestedShapes"/>, whose result must be the bytes of the
+/// shape's first way, <paramref name="expected"/>, and read back as the shape.
+/// </summary>
+internal readonly struct WriteNested<TWrite>(TWrite write, byte[] expected) : ICall
+    where TWrite : struct, INestedWrite
+{
+    public string Name => "tafla";
+
+    public void Call() => Sink.Bytes = write.Write();
+
+    public bool Check() => Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && write.Reads(bytes);
+}

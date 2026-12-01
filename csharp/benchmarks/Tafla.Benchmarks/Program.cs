@@ -11,9 +11,10 @@ using Tafla.Benchmarks;
 // Times tafla's C# runtime and the libraries that it's compared with on every workload, interleaved,
 // and prints each benchmark's fastest call, its ratio to tafla's, the median call and what a call
 // allocates, or, with encoding, each codec's encoded sizes. With lists, it times the lists suite's
-// lists of strings instead. ../README.md describes the method.
+// lists of strings instead, and with builders, the builders suite's nested tables, of which --long
+// adds the long rows. ../README.md describes the method.
 //
-//   dotnet run -c Release -- [lists] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--tsv path] [--markdown path]
+//   dotnet run -c Release -- [lists | builders [--long]] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--tsv path] [--markdown path]
 //   dotnet run -c Release -- encoding
 
 var arguments = Arguments.Parse(args);
@@ -41,7 +42,10 @@ var options = arguments.Quick
     );
 
 var selected = new Regex(arguments.Run, RegexOptions.CultureInvariant);
-var suite = arguments.Lists ? StringLists.All() : Comparison.All();
+var suite =
+    arguments.Lists ? StringLists.All()
+    : arguments.Builders ? Builders.All(arguments.Long)
+    : Comparison.All();
 var benchmarks = suite.Where(benchmark => selected.IsMatch(benchmark.Name)).ToList();
 foreach (var benchmark in benchmarks)
 {
@@ -56,11 +60,13 @@ Console.WriteLine($"Start: {Machine.Uptime()}");
 var started = Stopwatch.GetTimestamp();
 
 var results = new List<Result>();
-foreach (var benchmark in benchmarks)
+foreach (var batch in Batch.Split(benchmarks))
 {
-    var measurements = Harness.Measure(benchmark.Variants, options);
-    results.Add(new Result(benchmark, measurements));
-    Console.Error.WriteLine($"{benchmark.Name}: {Report.Summary(measurements)}");
+    foreach (var result in Batch.Measure(batch, options))
+    {
+        results.Add(result);
+        Console.Error.WriteLine($"{result.Benchmark.Name}: {Report.Summary(result.Measurements)}");
+    }
 }
 
 Console.WriteLine($"End: {Machine.Uptime()}");
@@ -88,6 +94,8 @@ return 0;
 internal sealed record Arguments(
     bool Encoding,
     bool Lists,
+    bool Builders,
+    bool Long,
     string Run,
     int Rounds,
     int Warmup,
@@ -103,6 +111,8 @@ internal sealed record Arguments(
         var parsed = new Arguments(
             Encoding: false,
             Lists: false,
+            Builders: false,
+            Long: false,
             Run: "",
             Rounds: 30,
             Warmup: 3,
@@ -118,6 +128,8 @@ internal sealed record Arguments(
             {
                 "encoding" when index == 0 => parsed with { Encoding = true },
                 "lists" when index == 0 => parsed with { Lists = true },
+                "builders" when index == 0 => parsed with { Builders = true },
+                "--long" when parsed.Builders => parsed with { Long = true },
                 "--run" => parsed with { Run = args[++index] },
                 "--rounds" => parsed with { Rounds = int.Parse(args[++index], CultureInfo.InvariantCulture) },
                 "--warmup" => parsed with { Warmup = int.Parse(args[++index], CultureInfo.InvariantCulture) },
