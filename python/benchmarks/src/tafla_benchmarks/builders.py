@@ -238,7 +238,10 @@ def main() -> None:
     runner.argparser.add_argument(
         "--reverse",
         action="store_true",
-        help="run the groups in reverse order",
+        help=(
+            "run the groups in reverse order, rather than each group's variants, "
+            "as the other suites do, since each group has one"
+        ),
     )
     runner.argparser.add_argument(
         "--long",

@@ -144,7 +144,7 @@ class TestBuilderRows(unittest.TestCase):
             check_row(written_by(CHAIN_ROW, chain_with_another_string))
 
     def test_rejects_a_chain_a_table_shorter(self) -> None:
-        with self.assertRaises(RoundTripError):
+        with self.assertRaisesRegex(RoundTripError, "didn't decode as its shape"):
             check_row(written_by(CHAIN_ROW, chain_a_table_shorter))
 
     def test_rejects_a_chain_a_table_longer(self) -> None:
@@ -161,7 +161,7 @@ class TestBuilderRows(unittest.TestCase):
     def test_rejects_a_row_that_writes_other_bytes_than_its_builders(self) -> None:
         in_place = builder_rows()[1]
 
-        with self.assertRaises(RoundTripError):
+        with self.assertRaisesRegex(RoundTripError, "wrote other bytes"):
             check_row(replace(in_place, write=chain_and_a_byte))
 
     def test_prepares_every_benchmark_after_checking_it(self) -> None:
