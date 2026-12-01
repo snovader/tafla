@@ -6,8 +6,10 @@ TypeScript comparison in `typescript/benchmarks/`, with the same values, so
 that the languages' numbers compare. Build it from `cpp/` with
 `-DTAFLA_BUILD_BENCHMARKS=ON`, as [Running](#running) shows. `tafla_strings`
 compares how the same libraries write and read strings, as
-[Strings](#strings) describes, and `tafla_lists` times how tafla writes and
-reads lists of strings, as [Lists of strings](#lists-of-strings) describes.
+[Strings](#strings) describes, `tafla_lists` times how tafla writes and
+reads lists of strings, as [Lists of strings](#lists-of-strings) describes,
+and `tafla_builders` times how `TableBuilder` writes tables nested from
+builders and in place, as [Nested builders](#nested-builders) describes.
 
 ## Workloads
 
@@ -766,3 +768,59 @@ Fastest round in µs per call, and its ratio to the vector of strings':
 A vector of strings takes 4 bytes for each string beside its UTF-8, and a
 vector of tables 12: 208 bytes against 288 for 10 strings of 16
 characters, and 200,008 against 280,008 for 10,000.
+
+## Nested builders
+
+`tafla_builders` times how `TableBuilder` writes tables nested in other
+tables, from a builder of each table and in place. Every language's suite
+writes the same shapes with the same values, which `src/nested_builders.hpp`
+makes:
+
+- **chain of N tables**, for N of 10, 200 and 400: an innermost table of a
+  string of 100 `c`s, nested in N tables of the string and the table before
+  it, the last of which is the root.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
+  each node holds its level, as a uint32, and a vector of `fanout` nodes of
+  the level below, and each of the 4,096 or 10,000 leaves holds a uint32 of
+  1, a float64 of 2 and a string of 20 `d`s.
+- **vector of 100,000 tables of a uint32**, each the item's index, and
+  **vector of 5,000 tables of a string**, each a uint32 of 1 and a string of
+  300 `e`s, in a root of the vector.
+- **padded nesting of depth D**, for D of 1, 10, 100 and 400: a root of a
+  table of level D, where the table of level k holds a uint8 of 1 and the
+  table of level k − 1, and that of level 0 the innermost table, an array of
+  four float64 and 500 arrays of 200 bytes. The float64 array makes every
+  table around it start at a multiple of 8, so each is padded.
+
+Each shape is written two or three ways, the first of which the others'
+ratios compare with:
+
+- **builders**: a builder of each table, moved into its parent with
+  `set_table(std::move(builder))`, or into the vector of `NestedTable`s that
+  `set_vector()` takes.
+- **builders, by reference**: the same builders nested by `const` reference,
+  for the chains and the vectors. A chain's builder is nested in the next
+  and then replaced by it, and a vector's builders are kept in a
+  `std::vector<TableBuilder>` until the root is written.
+- **in place**: every table with `set_table(fields, fill)` and
+  `set_vector(count, fields, fill)`, from the root down.
+
+Every variant writes its table with `to_bytes()`. Before timing, each
+shape's variants must write the same bytes, which read back as the shape:
+every level of a chain and its string, every node's level and every leaf of
+a tree, every item of a vector, and every level of a padded nesting and the
+arrays of its innermost table, whose float64 array must start at a multiple
+of 8. `tests/benchmarks_test.cpp` checks every shape. The method is the
+comparison's, and the program takes its arguments.
+
+The vector of 100,000 tables of a uint32 is the suite's long shape, which
+every language leaves out of a default run. `--long` adds it.
+
+```sh
+cmake --build build --target tafla_builders
+uptime
+build/benchmarks/tafla_builders --long --markdown
+```
+
+The full run takes about 10 seconds with `--long`, and `--quick` under a
+second.
