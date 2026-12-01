@@ -1,8 +1,9 @@
 // Times how TableBuilder writes builders nested in builders: chains, trees,
-// vectors of many builders and padded nesting, each from a builder of each
-// table and in place, interleaved, and prints each shape's fastest call, its
-// ratio to the builders', the median call and what a call allocates, and
-// then the tables' sizes. README.md describes the suite.
+// vectors of many builders and padded nesting, and tables of arrays, strings
+// and scalars, each from a builder of each table and in place, interleaved,
+// and prints each shape's fastest call, its ratio to the builders', the
+// median call and what a call allocates, and then the tables' sizes, 0 for
+// the vector that the builder rejects. README.md describes the suite.
 //
 //     swift run -c release Builders [--long] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
 //
