@@ -7,6 +7,7 @@
  */
 import { bench, parseOptions, type Group } from 'benk';
 import { TableReader } from 'tafla';
+import { printer } from '../print.ts';
 import { SHAPES, type Shape } from './shapes.ts';
 
 /** The option that adds the long shape, which benk's options leave out */
@@ -76,24 +77,14 @@ function timedShapes(
     return filter ? shapes.filter(shape => filter.test(shape.name)) : shapes;
 }
 
-/**
- * Prints a line where benk prints its tables: to stdout, or to stderr when
- * `--json -` writes the results there
- */
-function printer(json: string | undefined): (line: string) => void {
-    return json === '-'
-        ? line => console.error(line)
-        : line => console.log(line);
-}
-
 const allArgs = process.argv.slice(2);
 const args = allArgs.filter(arg => arg !== LONG);
-const { filter, json } = parseOptions(args);
+const { filter } = parseOptions(args);
 const shapes = timedShapes(
     allArgs.includes(LONG) ? SHAPES : SHAPES.filter(shape => !shape.long),
     filter
 );
-const print = printer(json);
+const print = printer(args);
 
 checkShapes(shapes);
 await bench(groups(shapes), { args, print });

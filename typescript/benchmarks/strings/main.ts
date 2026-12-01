@@ -4,7 +4,8 @@
  * spends its time on their UTF-8, and the 16 empty strings time what a call
  * takes without any. `benchmarks/README.md` describes the suite.
  */
-import { bench, parseOptions, type Group } from 'benk';
+import { bench, type Group } from 'benk';
+import { printer } from '../print.ts';
 import { tafla, taflaGen, CODECS, type Codec } from './codecs.ts';
 import { COUNT, SHAPES } from './shapes.ts';
 
@@ -72,18 +73,6 @@ function printSizes(codecs: Codec[], print: (line: string) => void): void {
         );
         print(`  ${name.padEnd(26)}${sizes.join('')}`);
     }
-}
-
-/**
- * Prints a line where benk prints its tables: to stdout, or to stderr when
- * `--json -` writes the results there
- */
-function printer(args: readonly string[]): (line: string) => void {
-    const { json } = parseOptions(args);
-
-    return json === '-'
-        ? line => console.error(line)
-        : line => console.log(line);
 }
 
 const args = process.argv.slice(2);

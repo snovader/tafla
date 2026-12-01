@@ -1,4 +1,5 @@
-import { bench, parseOptions, type Group } from 'benk';
+import { bench, type Group } from 'benk';
+import { printer } from '../print.ts';
 import type { Codec, Workload } from './codecs/codec.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';
 import {
@@ -37,18 +38,6 @@ export async function runSuite(
     await bench(groups, { args, print });
     printSizes(codecs, documents, list, print);
     printTruncation(codecs, documents[documents.length - 1], print);
-}
-
-/**
- * Prints a line where benk prints its tables: to stdout, or to stderr when
- * `--json -` writes the results there
- */
-function printer(args: readonly string[]): (line: string) => void {
-    const { json } = parseOptions(args);
-
-    return json === '-'
-        ? line => console.error(line)
-        : line => console.log(line);
 }
 
 /**
