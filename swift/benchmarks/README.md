@@ -624,7 +624,9 @@ suite prints the tables' lengths after its report.
 
 The vector of 100,000 tables runs only with `--long`, as in the other
 languages' suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick`
-work as they do for the comparison.
+work as they do for the comparison, except that a `--run` that selects no
+benchmark, such as one of the long shape without `--long`, fails with a
+message rather than print empty tables.
 
 ```sh
 uptime

@@ -337,6 +337,8 @@ private func checkTree(_ reader: borrowing TableReader, depth: Int, fanout: Int,
     try expect(reader.uint32(at: reader.rootOffset(0)) == UInt32(depth), name, "the root's level")
 
     let nodes = try reader.vector(at: reader.rootOffset(1))
+    try expect(nodes.count == fanout, name, "the number of the root's children, \(nodes.count),")
+
     var leaves = 0
     for index in nodes.indices {
         let node = TableReader(try nodes.itemInPlace(at: index))

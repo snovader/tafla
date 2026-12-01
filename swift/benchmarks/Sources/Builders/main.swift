@@ -9,6 +9,7 @@
 // --long times the vector of 100,000 tables too.
 
 import Codecs
+import Foundation
 import Harness
 import Reporting
 import Workloads
@@ -24,6 +25,9 @@ do {
     }
 } catch {
     fail(error)
+}
+if let run = arguments.run, !benchmarks.contains(where: { $0.name.contains(run) }) {
+    failToSelect(run)
 }
 
 try run(benchmarks, arguments: arguments, reference: "builders")
@@ -44,6 +48,18 @@ func addShape(_ shape: BuilderShape, to benchmarks: inout [Benchmark]) throws {
             keep(try shape.inPlace())
         }
     }
+}
+
+/// Says on stderr that `--run` selected no benchmark, which the long shape
+/// needs `--long` for, and exits with a failure rather than print empty
+/// tables
+func failToSelect(_ run: Regex<AnyRegexOutput>) -> Never {
+    let message =
+        builderShapes.contains { $0.isLong && $0.name.contains(run) }
+        ? "--run selects only the long shape, which needs --long too"
+        : "--run selects no benchmark"
+    FileHandle.standardError.write("\(message)\n".data(using: .utf8)!)
+    exit(1)
 }
 
 /// Prints the bytes of each shape's table
