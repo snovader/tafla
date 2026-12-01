@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Text;
+
 namespace Tafla.Benchmarks.Tests;
 
 // The builders suite's rows are those of the other languages' suites of nested builders. Each way of
@@ -47,12 +50,58 @@ public class BuildersTests
     }
 
     [Fact]
-    public void ChecksReadEveryLeafOfTheTree()
+    public void WritesEachShapeInItsSize()
     {
-        var bytes = new TreeInPlace(4, 10).Write();
+        Assert.Equal(1_228, new ChainOfBuilders(10).Write().Length);
+        Assert.Equal(22_508, new ChainOfBuilders(200).Write().Length);
+        Assert.Equal(44_908, new ChainOfBuilders(400).Write().Length);
+        Assert.Equal(294_888, new TreeOfBuilders(12, 2).Write().Length);
+        Assert.Equal(542_216, new TreeOfBuilders(4, 10).Write().Length);
+        Assert.Equal(1_200_008, new UInt32Builders(100_000).Write().Length);
+        Assert.Equal(1_600_008, new StringBuilders(5_000).Write().Length);
+        Assert.Equal(104_080, new PaddedFromBuilders(1).Write().Length);
+        Assert.Equal(104_224, new PaddedFromBuilders(10).Write().Length);
+        Assert.Equal(105_664, new PaddedFromBuilders(100).Write().Length);
+        Assert.Equal(110_464, new PaddedFromBuilders(400).Write().Length);
+    }
 
-        Assert.True(new TreeInPlace(4, 10).Reads(bytes));
-        Assert.False(new TreeInPlace(4, 9).Reads(bytes));
-        Assert.False(new TreeInPlace(3, 10).Reads(bytes));
+    [Fact]
+    public void ChecksReadEveryNodeOfTheTree()
+    {
+        var tree = new TreeInPlace(4, 10);
+        Assert.True(tree.Reads(tree.Write()));
+
+        // The string of the last of the 10,000 leaves, which the check reads last
+        var lastLeaf = tree.Write();
+        var leaf = LastNode(lastLeaf, 4);
+        var text = leaf + lastLeaf.AsSpan(leaf).IndexOf(Encoding.UTF8.GetBytes(NestedShapes.LeafString));
+        lastLeaf[text + NestedShapes.LeafString.Length - 1] = (byte)'x';
+        Assert.False(tree.Reads(lastLeaf));
+
+        // The level of the last node of level 1, below the root's children and theirs
+        var interior = tree.Write();
+        var node = LastNode(interior, 3);
+        var level = node + new TableReader(interior.AsSpan(node)).FieldOffset(0, 0);
+        Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(interior.AsSpan(level)));
+        BinaryPrimitives.WriteUInt32LittleEndian(interior.AsSpan(level), 2);
+        Assert.False(tree.Reads(interior));
+    }
+
+    /// <summary>
+    /// The position in the bytes of a tree written in place of its last node <paramref name="levels"/>
+    /// below the root: the last item of the vector of the last item of the root's vector, and so on
+    /// </summary>
+    private static int LastNode(byte[] bytes, int levels)
+    {
+        ReadOnlySpan<byte> node = bytes;
+        for (var level = 0; level < levels; level++)
+        {
+            var reader = new TableReader(node);
+            var vector = reader.GetVector(reader.FieldOffset(0, 1));
+            node = vector.GetInPlace(vector.Count - 1);
+        }
+
+        // An item read in place spans the bytes from its start to their end
+        return bytes.Length - node.Length;
     }
 }
