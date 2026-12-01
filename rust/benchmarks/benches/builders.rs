@@ -4,8 +4,7 @@
 //! comparison's, and `cargo run --bin report -- target/criterion-builders`
 //! prints each benchmark's fastest sample.
 //!
-//! `BUILDERS_LONG=1` times the long shapes too: the chain of 2,000 tables,
-//! the vector of 100,000 tables, and the nesting of depth 1,000.
+//! `BUILDERS_LONG=1` times the long shape too, the vector of 100,000 tables.
 //! `BUILDERS_REVERSE=1` runs each group's ways in reverse order, so that
 //! rounds saved with `--save-baseline` alternate it.
 

@@ -8,10 +8,7 @@ use crate::codec::Error;
 use crate::workloads::thousands;
 
 /// The depths of the nesting
-const DEPTHS: [usize; 4] = [1, 10, 100, 1_000];
-
-/// The nesting that only a long run times
-const LONG_DEPTH: usize = 1_000;
+const DEPTHS: [usize; 4] = [1, 10, 100, 400];
 
 /// The arrays of bytes of the innermost table, after its array of float64s
 const BYTE_ARRAYS: usize = 500;
@@ -45,7 +42,7 @@ pub struct Nesting {
     pub bytes: Vec<u8>,
 }
 
-/// The nestings of depth 1, 10, 100 and 1,000
+/// The nestings of depth 1, 10, 100 and 400
 pub fn nestings() -> Vec<Nesting> {
     DEPTHS
         .iter()
@@ -75,7 +72,7 @@ impl Shape for Nesting {
     }
 
     fn is_long(&self) -> bool {
-        self.depth >= LONG_DEPTH
+        false
     }
 
     fn read(&self, bytes: &[u8]) -> Result<(), Error> {

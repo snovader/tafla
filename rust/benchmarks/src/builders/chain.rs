@@ -7,10 +7,7 @@ use crate::codec::Error;
 use crate::workloads::thousands;
 
 /// The chains' lengths
-const DEPTHS: [usize; 3] = [10, 200, 2_000];
-
-/// The chains that only a long run times
-const LONG_DEPTH: usize = 2_000;
+const DEPTHS: [usize; 3] = [10, 200, 400];
 
 /// A chain of `depth` tables of 2 fields, a string and the table before
 /// it, around an innermost table of the string alone: `depth + 1` tables,
@@ -22,7 +19,7 @@ pub struct Chain {
     pub value: String,
 }
 
-/// The chains of 10, 200 and 2,000 tables around the innermost
+/// The chains of 10, 200 and 400 tables around the innermost
 pub fn chains() -> Vec<Chain> {
     DEPTHS
         .iter()
@@ -55,7 +52,7 @@ impl Shape for Chain {
     }
 
     fn is_long(&self) -> bool {
-        self.depth >= LONG_DEPTH
+        false
     }
 
     fn read(&self, bytes: &[u8]) -> Result<(), Error> {

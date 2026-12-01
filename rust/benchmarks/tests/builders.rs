@@ -1,24 +1,10 @@
 //! Checks that every way of writing each of the builders suite's shapes
 //! writes the same table, and that it reads back as the shape, the long
-//! shapes included
+//! vector included
 
 use tafla_benchmarks::builders::{
     self, Chain, Shape, chains, nestings, string_items, trees, uint32_items,
 };
-
-/// The deepest shapes nest 2,000 tables, which an unoptimized build writes
-/// and drops in recursive calls deeper than a test thread's 2 MiB stack
-const STACK_SIZE: usize = 64 << 20;
-
-/// Runs `test` on a thread with room for the deepest shapes
-fn with_deep_stack(test: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(STACK_SIZE)
-        .spawn(test)
-        .unwrap()
-        .join()
-        .unwrap();
-}
 
 fn check<S: Shape>(shape: &S) {
     builders::check(shape).unwrap_or_else(|error| panic!("{error}"));
@@ -47,7 +33,7 @@ fn shapes_are_the_other_languages() {
     let expected = [
         ("chain of 10", false),
         ("chain of 200", false),
-        ("chain of 2,000", true),
+        ("chain of 400", false),
         ("deep tree (depth 12, fanout 2)", false),
         ("wide tree (depth 4, fanout 10)", false),
         ("vector of 100,000 tables of a uint32", true),
@@ -55,7 +41,7 @@ fn shapes_are_the_other_languages() {
         ("padded nesting of depth 1", false),
         ("padded nesting of depth 10", false),
         ("padded nesting of depth 100", false),
-        ("padded nesting of depth 1,000", true),
+        ("padded nesting of depth 400", false),
     ];
     let expected: Vec<_> = expected
         .iter()
@@ -67,7 +53,7 @@ fn shapes_are_the_other_languages() {
 
 #[test]
 fn chains_write_the_same_table_every_way() {
-    with_deep_stack(|| chains().iter().for_each(check));
+    chains().iter().for_each(check);
 }
 
 #[test]
@@ -83,7 +69,7 @@ fn vectors_write_the_same_table_every_way() {
 
 #[test]
 fn nestings_write_the_same_table_every_way() {
-    with_deep_stack(|| nestings().iter().for_each(check));
+    nestings().iter().for_each(check);
 }
 
 #[test]

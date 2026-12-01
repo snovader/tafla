@@ -937,7 +937,7 @@ it offers to nest a table. Every language's suite writes the same shapes with
 the same values, those of the harnesses of the builder redesign's drafts,
 such as #378's. `src/builders/` holds them:
 
-- **chain of 10, 200 and 2,000**: a chain of _N_ tables of 2 fields, a string
+- **chain of 10, 200 and 400**: a chain of _N_ tables of 2 fields, a string
   of 100 bytes of ASCII and the table before it, around an innermost table
   of the string alone, _N_ + 1 tables in all, of which the last is the root.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
@@ -949,7 +949,7 @@ such as #378's. `src/builders/` holds them:
   tables of 1 field each, the item's index as a uint32.
 - **vector of 5,000 tables of a string**: a root of 1 field, a vector of
   tables of 2 fields each, 1 as a uint32 and a string of 300 bytes.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a root of 1 field, the
+- **padded nesting of depth 1, 10, 100 and 400**: a root of 1 field, the
   level table of level _D_, where the level table of level _k_ has 2 fields,
   1 as a uint8 and the level table of level _k_ − 1, or for level 0 the
   innermost table. That has 501 fields: an array of four float64s and 500
@@ -980,15 +980,14 @@ chain's string at every level, the tree's leaves and their values, every item
 of the vectors, and every level of the nesting, with the innermost table's
 arrays and its float64s at a multiple of 8 bytes from the root's start.
 `cargo test -p tafla-benchmarks --test builders` checks every shape, the long
-ones included, on a thread with room for their recursion.
+one included.
 
-The chain of 2,000, the vector of 100,000 tables and the nesting of depth
-1,000 are long, and are timed only with `BUILDERS_LONG=1`, so that the
-default run and the quick run leave them out. `BUILDERS_REVERSE=1` runs each
-group's ways in reverse order, so that rounds alternate it, as
-`STRINGS_REVERSE=1` does for the strings comparison. The suite times them as
-the comparison does, with the same samples and warm-up, and its results go
-to `target/criterion-builders`:
+The vector of 100,000 tables is long, and is timed only with
+`BUILDERS_LONG=1`, so that the default run and the quick run leave it out.
+`BUILDERS_REVERSE=1` runs each group's ways in reverse order, so that rounds
+alternate it, as `STRINGS_REVERSE=1` does for the strings comparison. The
+suite times the shapes as the comparison does, with the same samples and
+warm-up, and its results go to `target/criterion-builders`:
 
 ```sh
 uptime
@@ -998,6 +997,6 @@ cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --ba
 ```
 
 The report's ratios are to the builders' time. A round of the 27
-benchmarks, the long ones included, takes about a minute once it's built.
+benchmarks, the long one included, takes about a minute once it's built.
 `cargo test -p tafla-benchmarks --bench builders` writes every shape once,
 without optimizations.
