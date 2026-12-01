@@ -652,10 +652,14 @@ a tree and the values of every leaf, the count of a vector and every item's
 values, and the uint8 of every level of the padded nesting, and its
 innermost table, at a multiple of 8 bytes, with every value of its arrays.
 `dotnet test` runs the same checks, and `BuildersTests` checks that the
-rows are the other languages'. The suite runs with the comparison's harness
-and method, interleaved, the fastest of 30 rounds after 3 warm-up rounds
-and 4 tiering passes, each row with its **A/A** copy, and each way of
-writing a shape is marked `NoInlining`.
+rows are the other languages', and the bytes that each shape takes. The
+suite runs with the comparison's harness and method, the fastest of 30
+rounds after 3 warm-up rounds and 4 tiering passes, each row with its
+**A/A** copy, and each way of writing a shape is marked `NoInlining`. The
+two rows of a shape are timed together: every round runs both ways and
+their A/A copies, in alternating order, so that load slows them alike.
+Each stays a row of its own in the report, with its A/A copy's ratio to
+it.
 
 The long rows, those of the vector of 100,000 tables of a uint32, run only
 with `--long`.

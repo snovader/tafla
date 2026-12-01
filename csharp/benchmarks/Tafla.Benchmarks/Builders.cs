@@ -5,9 +5,10 @@ namespace Tafla.Benchmarks;
 
 /// <summary>
 /// The builders suite's benchmarks: each of the <see cref="NestedShapes"/> written from a builder for
-/// each table and in place, each way a row of its own, with its A/A copy. The rows are those of the
-/// other languages' suites of nested builders. The long ones, of the vector of 100,000 tables of a
-/// uint32, run only when asked for.
+/// each table and in place, each way a row of its own, with its A/A copy. The two rows of a shape are
+/// a batch, timed together, so that the harness interleaves both ways and their copies in the same
+/// rounds. The rows are those of the other languages' suites of nested builders. The long ones, of the
+/// vector of 100,000 tables of a uint32, run only when asked for.
 /// </summary>
 internal static class Builders
 {
@@ -55,12 +56,12 @@ internal static class Builders
     {
         var builders = new ChainOfBuilders(length);
         var expected = builders.Write();
-        var tables = Count(length);
+        var chain = $"chain of {Count(length)}";
 
         return
         [
-            Row($"chain of {tables} builders", builders, expected),
-            Row($"chain of {tables} tables in place", new ChainInPlace(length), expected),
+            Row($"{chain} builders", chain, builders, expected),
+            Row($"{chain} tables in place", chain, new ChainInPlace(length), expected),
         ];
     }
 
@@ -70,19 +71,23 @@ internal static class Builders
         var expected = builders.Write();
         var tree = $"{kind} tree (depth {depth}, fanout {fanout})";
 
-        return [Row($"{tree} of builders", builders, expected), Row($"{tree} in place", new TreeInPlace(depth, fanout), expected)];
+        return
+        [
+            Row($"{tree} of builders", tree, builders, expected),
+            Row($"{tree} in place", tree, new TreeInPlace(depth, fanout), expected),
+        ];
     }
 
     private static Benchmark[] UInt32Vectors(int count)
     {
         var builders = new UInt32Builders(count);
         var expected = builders.Write();
-        var items = Count(count);
+        var vector = $"vector of {Count(count)}";
 
         return
         [
-            Row($"vector of {items} builders of a uint32", builders, expected),
-            Row($"vector of {items} tables of a uint32 in place", new UInt32sInPlace(count), expected),
+            Row($"{vector} builders of a uint32", vector, builders, expected),
+            Row($"{vector} tables of a uint32 in place", vector, new UInt32sInPlace(count), expected),
         ];
     }
 
@@ -90,12 +95,12 @@ internal static class Builders
     {
         var builders = new StringBuilders(count);
         var expected = builders.Write();
-        var items = Count(count);
+        var vector = $"vector of {Count(count)}";
 
         return
         [
-            Row($"vector of {items} builders of a string", builders, expected),
-            Row($"vector of {items} tables of a string in place", new StringsInPlace(count), expected),
+            Row($"{vector} builders of a string", vector, builders, expected),
+            Row($"{vector} tables of a string in place", vector, new StringsInPlace(count), expected),
         ];
     }
 
@@ -105,12 +110,19 @@ internal static class Builders
         var expected = builders.Write();
         var nesting = $"padded nesting of depth {Count(depth)}";
 
-        return [Row($"{nesting} from builders", builders, expected), Row($"{nesting} in place", new PaddedInPlace(depth), expected)];
+        return
+        [
+            Row($"{nesting} from builders", nesting, builders, expected),
+            Row($"{nesting} in place", nesting, new PaddedInPlace(depth), expected),
+        ];
     }
 
-    /// <summary>A row of one way of writing a shape, and its A/A copy, which must write <paramref name="expected"/>.</summary>
-    private static Benchmark Row<TWrite>(string name, TWrite write, byte[] expected)
-        where TWrite : struct, INestedWrite => new(Group, name, Loops.WithCopy(new WriteNested<TWrite>(write, expected)));
+    /// <summary>
+    /// A row of one way of writing a shape, and its A/A copy, which must write <paramref name="expected"/>,
+    /// timed in the batch of the shape's rows, <paramref name="shape"/>.
+    /// </summary>
+    private static Benchmark Row<TWrite>(string name, string shape, TWrite write, byte[] expected)
+        where TWrite : struct, INestedWrite => new(Group, name, Loops.WithCopy(new WriteNested<TWrite>(write, expected)), shape);
 
     /// <summary>A count with its thousands separated, as the other languages name their rows</summary>
     private static string Count(int count) => count.ToString("N0", CultureInfo.InvariantCulture);

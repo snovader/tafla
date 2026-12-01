@@ -60,11 +60,13 @@ Console.WriteLine($"Start: {Machine.Uptime()}");
 var started = Stopwatch.GetTimestamp();
 
 var results = new List<Result>();
-foreach (var benchmark in benchmarks)
+foreach (var batch in Harness.Batches(benchmarks))
 {
-    var measurements = Harness.Measure(benchmark.Variants, options);
-    results.Add(new Result(benchmark, measurements));
-    Console.Error.WriteLine($"{benchmark.Name}: {Report.Summary(measurements)}");
+    foreach (var result in Harness.Measure(batch, options))
+    {
+        results.Add(result);
+        Console.Error.WriteLine($"{result.Benchmark.Name}: {Report.Summary(result.Measurements)}");
+    }
 }
 
 Console.WriteLine($"End: {Machine.Uptime()}");

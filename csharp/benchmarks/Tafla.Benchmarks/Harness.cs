@@ -25,8 +25,9 @@ internal sealed record Measurement(string Name, double Fastest, double Median, d
 internal sealed record HarnessOptions(int Rounds, int WarmupRounds, TimeSpan SampleTime, int TieringPasses);
 
 /// <summary>
-/// Times variants of a benchmark interleaved, as the other languages' comparisons do: every round
-/// runs each variant once, in alternating order, and the fastest round counts. Load from other
+/// Times variants of a benchmark, or of a batch of benchmarks, interleaved, as the other languages'
+/// comparisons do: every round runs each variant once, in alternating order, and the fastest round
+/// counts. Load from other
 /// processes then slows every variant alike, and only for some rounds. Each variant's sample, in
 /// every round, starts after a full garbage collection, so that one variant's garbage doesn't slow
 /// another, and the collections that a variant's allocations cause within its sample count as its
@@ -42,6 +43,48 @@ internal static class Harness
     /// for before it counts calls, and than its background compilation
     /// </summary>
     private static readonly TimeSpan TieringPause = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// Splits <paramref name="benchmarks"/> into the batches that are timed together: each run of
+    /// adjacent benchmarks of the same <see cref="Benchmark.Batch"/>, and each benchmark of none alone.
+    /// </summary>
+    public static List<List<Benchmark>> Batches(IEnumerable<Benchmark> benchmarks)
+    {
+        var batches = new List<List<Benchmark>>();
+        foreach (var benchmark in benchmarks)
+        {
+            if (benchmark.Batch != null && batches.Count > 0 && batches[^1][0].Batch == benchmark.Batch)
+            {
+                batches[^1].Add(benchmark);
+            }
+            else
+            {
+                batches.Add([benchmark]);
+            }
+        }
+
+        return batches;
+    }
+
+    /// <summary>
+    /// Times the variants of every benchmark of <paramref name="batch"/>, interleaved in the same
+    /// rounds, and returns each benchmark's measurements, in its order.
+    /// </summary>
+    public static Result[] Measure(IReadOnlyList<Benchmark> batch, HarnessOptions options)
+    {
+        var measurements = Measure([.. batch.SelectMany(benchmark => benchmark.Variants)], options);
+
+        var results = new Result[batch.Count];
+        var start = 0;
+        for (var index = 0; index < batch.Count; index++)
+        {
+            var end = start + batch[index].Variants.Count;
+            results[index] = new Result(batch[index], measurements[start..end]);
+            start = end;
+        }
+
+        return results;
+    }
 
     public static Measurement[] Measure(IReadOnlyList<Variant> variants, HarnessOptions options)
     {

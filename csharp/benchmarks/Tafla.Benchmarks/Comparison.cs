@@ -7,8 +7,10 @@ namespace Tafla.Benchmarks;
 /// <summary>
 /// A row of the report: a workload's operation, and each codec's variant of it, the first of which the
 /// others' times are compared with. <paramref name="Group"/> is the report's table that it belongs to.
+/// Adjacent benchmarks of the same <paramref name="Batch"/> are timed together, with the variants of
+/// them all interleaved in the same rounds, and a benchmark of none is timed alone.
 /// </summary>
-internal sealed record Benchmark(string Group, string Name, IReadOnlyList<Variant> Variants);
+internal sealed record Benchmark(string Group, string Name, IReadOnlyList<Variant> Variants, string? Batch = null);
 
 /// <summary>
 /// The benchmarks: every codec's operations on every workload, and tafla's and tafla-gen's reads of
