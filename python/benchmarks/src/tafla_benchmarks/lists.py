@@ -10,21 +10,18 @@ A variant checks that it reads back every string that it wrote, and the last
 string, before it's timed, when its worker first times it.
 """
 
-import argparse
 import re
-import sysconfig
 from collections.abc import Buffer, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-import pyperf
-
 import tafla
 from tafla_benchmarks.check import RoundTripError
 from tafla_benchmarks.generated.lists.lists import NameList, StringList
 from tafla_benchmarks.list_shapes import LIST_SHAPES, ListShape
-from tafla_benchmarks.suite import Call, Group, Variant, time_variant
+from tafla_benchmarks.runner import run_suite
+from tafla_benchmarks.suite import Call, Group, Variant
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,68 +184,12 @@ def selected_list_groups(*, group: str = "", codec: str = "") -> list[Group]:
 
 
 def main() -> None:
-    runner = pyperf.Runner(
-        program_args=("-m", "tafla_benchmarks.lists"),
-        add_cmdline_args=_add_worker_options,
-        metadata={
-            "python_build": _python_build(),
-            "tafla_implementation": tafla.IMPLEMENTATION,
-        },
+    run_suite(
+        "tafla_benchmarks.lists",
+        lambda args: selected_list_groups(group=args.filter, codec=args.codec),
+        inherited_variable="TAFLA_PUREPYTHON",
+        metadata={"tafla_implementation": tafla.IMPLEMENTATION},
     )
-    runner.argparser.add_argument(
-        "--filter",
-        default="",
-        metavar="REGEX",
-        help="run only the groups whose name matches",
-    )
-    runner.argparser.add_argument(
-        "--codec",
-        default="",
-        metavar="REGEX",
-        help="run only the variants whose name matches",
-    )
-    runner.argparser.add_argument(
-        "--reverse",
-        action="store_true",
-        help="run each group's variants in reverse order",
-    )
-    args = runner.parse_args()
-    _inherit_implementation(args)
-
-    # A worker registers the same benchmarks in the same order, and runs the
-    # one whose index it was given
-    for group in selected_list_groups(group=args.filter, codec=args.codec):
-        variants = reversed(group.variants) if args.reverse else group.variants
-        for variant in variants:
-            runner.bench_time_func(
-                f"{variant.codec}: {group.name}",
-                time_variant,
-                variant.prepare,
-                metadata={"group": group.name, "codec": variant.codec},
-            )
-
-
-def _inherit_implementation(args: argparse.Namespace) -> None:
-    """Passes the variable that selects tafla's pure-Python classes on to the
-    workers, since pyperf passes them only some variables, so that they time
-    the classes that this process uses"""
-    inherited = args.inherit_environ or []
-    if _PURE_PYTHON_VARIABLE not in inherited:
-        args.inherit_environ = [*inherited, _PURE_PYTHON_VARIABLE]
-
-
-_PURE_PYTHON_VARIABLE = "TAFLA_PUREPYTHON"
-
-
-def _add_worker_options(command: list[str], args: argparse.Namespace) -> None:
-    command.extend(("--filter", args.filter, "--codec", args.codec))
-    if args.reverse:
-        command.append("--reverse")
-
-
-def _python_build() -> str:
-    """Whether the interpreter was built with the GIL or free-threaded"""
-    return "free-threaded" if sysconfig.get_config_var("Py_GIL_DISABLED") else "GIL"
 
 
 if __name__ == "__main__":

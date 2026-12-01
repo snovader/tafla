@@ -12,15 +12,11 @@ reads back the shape's values, and that it writes the bytes that the shape's
 builders write.
 """
 
-import argparse
 import re
-import sysconfig
 from collections.abc import Buffer, Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
-
-import pyperf
 
 import tafla
 from tafla import DecodeError
@@ -47,7 +43,8 @@ from tafla_benchmarks.builder_shapes import (
     uint32_tables_in_place,
 )
 from tafla_benchmarks.check import RoundTripError
-from tafla_benchmarks.suite import Call, Group, Variant, time_variant
+from tafla_benchmarks.runner import run_suite
+from tafla_benchmarks.suite import Call, Group, Variant
 
 NATIVE = "tafla"
 """The variant of each row with the native classes"""
@@ -215,81 +212,17 @@ def selected_builder_groups(
 
 
 def main() -> None:
-    runner = pyperf.Runner(
-        program_args=("-m", "tafla_benchmarks.builders"),
-        add_cmdline_args=_add_worker_options,
-        metadata={
-            "python_build": _python_build(),
-            "tafla_implementation": tafla.IMPLEMENTATION,
-        },
-    )
-    runner.argparser.add_argument(
-        "--filter",
-        default="",
-        metavar="REGEX",
-        help="run only the groups whose name matches",
-    )
-    runner.argparser.add_argument(
-        "--codec",
-        default="",
-        metavar="REGEX",
-        help="run only the variants whose name matches",
-    )
-    runner.argparser.add_argument(
-        "--reverse",
-        action="store_true",
-        help=(
-            "run the groups in reverse order, rather than each group's variants, "
-            "as the other suites do, since each group has one"
+    run_suite(
+        "tafla_benchmarks.builders",
+        lambda args: selected_builder_groups(
+            group=args.filter, codec=args.codec, long=args.long
         ),
+        inherited_variable="TAFLA_PUREPYTHON",
+        metadata={"tafla_implementation": tafla.IMPLEMENTATION},
+        # Reversing the groups spreads each row's workers over two runs
+        reverse="groups",
+        flags={"--long": "run the longest rows too"},
     )
-    runner.argparser.add_argument(
-        "--long",
-        action="store_true",
-        help="run the longest rows too",
-    )
-    args = runner.parse_args()
-    _inherit_implementation(args)
-
-    # A worker registers the same benchmarks in the same order, and runs the
-    # one whose index it was given. Each group has one variant, so --reverse
-    # reverses the groups, which spreads each row's workers over two runs.
-    groups = selected_builder_groups(
-        group=args.filter, codec=args.codec, long=args.long
-    )
-    for group in reversed(groups) if args.reverse else groups:
-        for variant in group.variants:
-            runner.bench_time_func(
-                f"{variant.codec}: {group.name}",
-                time_variant,
-                variant.prepare,
-                metadata={"group": group.name, "codec": variant.codec},
-            )
-
-
-def _inherit_implementation(args: argparse.Namespace) -> None:
-    """Passes the variable that selects tafla's pure-Python classes on to the
-    workers, since pyperf passes them only some variables, so that they time
-    the classes that this process uses"""
-    inherited = args.inherit_environ or []
-    if _PURE_PYTHON_VARIABLE not in inherited:
-        args.inherit_environ = [*inherited, _PURE_PYTHON_VARIABLE]
-
-
-_PURE_PYTHON_VARIABLE = "TAFLA_PUREPYTHON"
-
-
-def _add_worker_options(command: list[str], args: argparse.Namespace) -> None:
-    command.extend(("--filter", args.filter, "--codec", args.codec))
-    if args.reverse:
-        command.append("--reverse")
-    if args.long:
-        command.append("--long")
-
-
-def _python_build() -> str:
-    """Whether the interpreter was built with the GIL or free-threaded"""
-    return "free-threaded" if sysconfig.get_config_var("Py_GIL_DISABLED") else "GIL"
 
 
 if __name__ == "__main__":
