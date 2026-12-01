@@ -26,8 +26,8 @@ do {
 } catch {
     fail(error)
 }
-if let run = arguments.run, !benchmarks.contains(where: { $0.name.contains(run) }) {
-    failToSelect(run)
+if let run = arguments.run, !long, selectsOnlyLongShapes(run) {
+    failToSelectWithoutLong()
 }
 
 try run(benchmarks, arguments: arguments, reference: "builders")
@@ -50,15 +50,19 @@ func addShape(_ shape: BuilderShape, to benchmarks: inout [Benchmark]) throws {
     }
 }
 
-/// Says on stderr that `--run` selected no benchmark, which the long shape
-/// needs `--long` for, and exits with a failure rather than print empty
-/// tables
-func failToSelect(_ run: Regex<AnyRegexOutput>) -> Never {
-    let message =
-        builderShapes.contains { $0.isLong && $0.name.contains(run) }
-        ? "--run selects only the long shape, which needs --long too"
-        : "--run selects no benchmark"
-    FileHandle.standardError.write("\(message)\n".data(using: .utf8)!)
+/// Whether `--run` selects the long shape and no other, so that a run without
+/// `--long` would time nothing
+func selectsOnlyLongShapes(_ run: Regex<AnyRegexOutput>) -> Bool {
+    let selected = builderShapes.filter { $0.name.contains(run) }
+
+    return !selected.isEmpty && selected.allSatisfy(\.isLong)
+}
+
+/// Says on stderr that the long shape, which `--run` selects alone, needs
+/// `--long`, and exits with a failure, where the run itself would only say
+/// that `--run` selects no benchmark
+func failToSelectWithoutLong() -> Never {
+    FileHandle.standardError.write("--run selects only the long shape, which needs --long too\n".data(using: .utf8)!)
     exit(1)
 }
 

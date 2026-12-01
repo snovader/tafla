@@ -216,7 +216,8 @@ swift run -c release Encoding
 The full run takes about a minute and a half. `--run` takes a regular
 expression of the benchmarks to run, `--rounds`, `--warmup` and `--sample`,
 in milliseconds, change the method, and `--quick` runs every benchmark
-briefly, to check that it works.
+briefly, to check that it works. A `--run` that selects no benchmark fails
+with a message, in every suite.
 
 ```sh
 swift run -c release Comparison --run 'document of 100,000 rows'
@@ -624,9 +625,8 @@ suite prints the tables' lengths after its report.
 
 The vector of 100,000 tables runs only with `--long`, as in the other
 languages' suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick`
-work as they do for the comparison, except that a `--run` that selects no
-benchmark, such as one of the long shape without `--long`, fails with a
-message rather than print empty tables.
+work as they do for the comparison. A `--run` that selects the long shape
+alone fails without `--long`, with a message that says so.
 
 ```sh
 uptime

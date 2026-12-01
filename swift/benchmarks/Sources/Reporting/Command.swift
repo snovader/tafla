@@ -26,10 +26,14 @@ extension [Benchmark] {
 
 /// Times each benchmark that the arguments select, in order, and prints the
 /// report, whose ratios are to each benchmark's first variant, which
-/// `reference` names, with the machine's load when it started and ended
+/// `reference` names, with the machine's load when it started and ended. A
+/// `--run` that selects no benchmark fails, rather than print empty tables.
 public func run(_ benchmarks: [Benchmark], arguments: Arguments, reference: String) throws {
     let selected = benchmarks.filter { benchmark in
         arguments.run.map { benchmark.name.contains($0) } ?? true
+    }
+    guard !selected.isEmpty else {
+        fail(UsageError(description: "--run selects no benchmark"))
     }
 
     print("\(platform()), \(ProcessInfo.processInfo.activeProcessorCount) CPUs")
