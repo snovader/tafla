@@ -148,7 +148,7 @@ class TestBuilderRows(unittest.TestCase):
             check_row(written_by(CHAIN_ROW, chain_a_table_shorter))
 
     def test_rejects_a_chain_a_table_longer(self) -> None:
-        with self.assertRaises(RoundTripError):
+        with self.assertRaisesRegex(RoundTripError, "has more tables"):
             check_row(written_by(CHAIN_ROW, chain_a_table_longer))
 
     def test_rejects_trees_of_another_depth_or_fanout(self) -> None:

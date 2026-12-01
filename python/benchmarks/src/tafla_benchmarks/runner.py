@@ -18,7 +18,7 @@ def run_suite(
     *,
     inherited_variable: str,
     metadata: Mapping[str, str] | None = None,
-    variants: str = "variants",
+    variant_noun: str = "variants",
     reverse: Literal["variants", "groups"] = "variants",
     flags: Mapping[str, str] | None = None,
 ) -> None:
@@ -32,7 +32,7 @@ def run_suite(
     ``reverse="groups"`` the groups themselves, for a suite whose groups have
     one variant each. The workers inherit ``inherited_variable``, which pyperf
     doesn't pass on, so that they time what this process asked for. The help
-    calls the variants ``variants``.
+    calls the variants ``variant_noun``, as a suite of codecs calls them codecs.
     """
     flags = flags or {}
     runner = pyperf.Runner(
@@ -40,7 +40,7 @@ def run_suite(
         add_cmdline_args=partial(_add_worker_options, flags=flags),
         metadata={"python_build": _python_build(), **(metadata or {})},
     )
-    _add_options(runner.argparser, variants, reverse, flags)
+    _add_options(runner.argparser, variant_noun, reverse, flags)
     args = runner.parse_args()
     _inherit(args, inherited_variable)
 
@@ -61,7 +61,7 @@ def run_suite(
 
 def _add_options(
     parser: argparse.ArgumentParser,
-    variants: str,
+    variant_noun: str,
     reverse: Literal["variants", "groups"],
     flags: Mapping[str, str],
 ) -> None:
@@ -75,7 +75,7 @@ def _add_options(
         "--codec",
         default="",
         metavar="REGEX",
-        help=f"run only the {variants} whose name matches",
+        help=f"run only the {variant_noun} whose name matches",
     )
     parser.add_argument(
         "--reverse",
@@ -84,7 +84,7 @@ def _add_options(
             "run the groups in reverse order, since each has one variant, "
             "rather than each group's variants"
             if reverse == "groups"
-            else f"run each group's {variants} in reverse order"
+            else f"run each group's {variant_noun} in reverse order"
         ),
     )
     for flag, help in flags.items():

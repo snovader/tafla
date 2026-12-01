@@ -14,7 +14,7 @@ def main() -> None:
         "tafla_benchmarks",
         lambda args: selected_groups(group=args.filter, codec=args.codec),
         inherited_variable=IMPLEMENTATION_VARIABLE,
-        variants="codecs",
+        variant_noun="codecs",
     )
 
 
