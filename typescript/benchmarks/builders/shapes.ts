@@ -14,6 +14,8 @@ export interface Shape {
      * which the suite times only when asked to
      */
     readonly long: boolean;
+    /** The length in bytes of the table that each way writes */
+    readonly size: number;
     /** Writes the table with a builder for each nested table */
     readonly builders: () => Uint8Array;
     /** Writes the same table with each nested table recorded in place */
@@ -39,28 +41,33 @@ const PADDED_BYTES = new Uint8Array(200).fill(7);
 /** The uint8 arrays of the innermost table, after its float64 array */
 const PADDED_ARRAYS = 500;
 
+/**
+ * The shapes, each with the length of its table, which every language's
+ * suite checks
+ */
 export const SHAPES: readonly Shape[] = [
-    chainShape(10),
-    chainShape(200),
-    chainShape(400),
-    treeShape('deep', 12, 2),
-    treeShape('wide', 4, 10),
-    uint32VectorShape(100_000, true),
-    stringVectorShape(5000),
-    paddedShape(1),
-    paddedShape(10),
-    paddedShape(100),
-    paddedShape(400)
+    chainShape(10, 1228),
+    chainShape(200, 22_508),
+    chainShape(400, 44_908),
+    treeShape('deep', 12, 2, 294_888),
+    treeShape('wide', 4, 10, 542_216),
+    uint32VectorShape(100_000, 1_200_008, true),
+    stringVectorShape(5000, 1_600_008),
+    paddedShape(1, 104_080),
+    paddedShape(10, 104_224),
+    paddedShape(100, 105_664),
+    paddedShape(400, 110_464)
 ];
 
 /**
  * A chain of `length` tables, each of the string and the table before it,
  * around a table of the string alone. The last of them is the root.
  */
-function chainShape(length: number): Shape {
+function chainShape(length: number, size: number): Shape {
     return {
         name: `chain of ${thousands(length)} tables`,
         long: false,
+        size,
         builders: () => chainOfBuilders(length),
         inPlace: () => chainInPlace(length),
         check: reader => {
@@ -129,10 +136,16 @@ function checkChain(reader: TableReader, length: number): void {
  * `fanout` nodes of the level below, around leaves of a uint32, a float64
  * and a string. The root is the node of level `depth`.
  */
-function treeShape(kind: string, depth: number, fanout: number): Shape {
+function treeShape(
+    kind: string,
+    depth: number,
+    fanout: number,
+    size: number
+): Shape {
     return {
         name: `${kind} tree (depth ${depth}, fanout ${fanout})`,
         long: false,
+        size,
         builders: () => nodeBuilder(depth, fanout).bytes(),
         inPlace: () => treeInPlace(depth, fanout),
         check: reader => {
@@ -248,10 +261,11 @@ function checkLeaf(reader: TableReader, leaf: number): void {
 }
 
 /** A table of a vector of `count` tables, each of a uint32, its index */
-function uint32VectorShape(count: number, long = false): Shape {
+function uint32VectorShape(count: number, size: number, long = false): Shape {
     return {
         name: `vector of ${thousands(count)} tables of a uint32`,
         long,
+        size,
         builders: () => uint32Builders(count),
         inPlace: () => uint32sInPlace(count),
         check: reader => {
@@ -292,10 +306,11 @@ function setIndex(item: TableItem, index: number): void {
 }
 
 /** A table of a vector of `count` tables, each of a uint32 and a string */
-function stringVectorShape(count: number): Shape {
+function stringVectorShape(count: number, size: number): Shape {
     return {
         name: `vector of ${thousands(count)} tables of a string`,
         long: false,
+        size,
         builders: () => stringBuilders(count),
         inPlace: () => stringsInPlace(count),
         check: reader => {
@@ -359,10 +374,11 @@ function checkItems(
  * the innermost table, of a float64 array and 500 uint8 arrays. The float64
  * array makes every nested table need 8-byte alignment, so each is padded.
  */
-function paddedShape(depth: number): Shape {
+function paddedShape(depth: number, size: number): Shape {
     return {
         name: `padded nesting of depth ${thousands(depth)}`,
         long: false,
+        size,
         builders: () => paddedBuilders(depth),
         inPlace: () => paddedInPlace(depth),
         check: reader => {

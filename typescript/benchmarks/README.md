@@ -733,11 +733,14 @@ The shapes, in `builders/shapes.ts`:
 
 TypeScript's builders don't tell a borrowed nested builder from a moved
 one, which Rust's and C++'s suites time apart. Before timing, the suite
-checks that each shape's two ways write the same bytes, and reads the table
-back: the chain's strings and depth, the values and count of a tree's
-leaves, a vector's count and items, and the padded nesting's depth, the
-alignment of its `float64` array and the innermost table's arrays. It
-prints each table's size after the groups.
+checks that each shape's two ways write the same bytes, of the length that
+every language's suite writes, and reads the table back: the chain's
+strings and depth, the values and count of a tree's leaves, a vector's
+count and items, and the padded nesting's depth, the alignment of its
+`float64` array and the innermost table's arrays. It checks only the shapes
+that `--filter` selects, so that the others' callbacks don't reach the
+builder before the selected ones are timed. It prints each table's size
+after the groups.
 
 The vector of 100,000 tables is the long shape, which the suite times only
 when `--long` asks for it.
