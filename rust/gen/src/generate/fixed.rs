@@ -6,20 +6,7 @@
 //! them without the runtime's sizer and writer, as Go's, Rust's, C++'s and
 //! TypeScript's do.
 
-use crate::model::{FieldType, Kind, OffsetType, Schema};
-
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type
-pub const NESTED_OFFSET_SIZE: usize = 4;
-
-/// The width of an offset type's header slots, offsets and counts
-pub const fn offset_size(offset_type: OffsetType) -> usize {
-    match offset_type {
-        OffsetType::Uint8 => 1,
-        OffsetType::Uint16 => 2,
-        OffsetType::Uint32 => 4,
-    }
-}
+use crate::model::{FieldType, Kind, NESTED_OFFSET_SIZE, Schema};
 
 /// The byte length of each nested table whose fields' sizes the schema
 /// fixes, which generated code may write whole: its offsets and its fields

@@ -91,7 +91,24 @@ impl Layout {
         self.version
             .map(|version| (self.since.unwrap_or(version), version))
     }
+
+    /// The number of slots in the message's header, each of its offset
+    /// size: its length's, when it's sized, and its version's, when it has
+    /// one
+    pub fn header_slots(&self) -> usize {
+        usize::from(self.sized) + usize::from(self.version.is_some())
+    }
+
+    /// The byte length of the message's header, which its fields' offsets
+    /// follow
+    pub fn header_size(&self) -> usize {
+        self.header_slots() * self.offset_type.size()
+    }
 }
+
+/// The offset size of nested tables, which have `uint32` offsets, since the
+/// checker rejects tables nested in messages of a narrower offset type
+pub const NESTED_OFFSET_SIZE: usize = OffsetType::Uint32.size();
 
 /// The offset type of a message, which its `offset_type` attribute names
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +136,15 @@ impl OffsetType {
             Self::Uint8 => "uint8",
             Self::Uint16 => "uint16",
             Self::Uint32 => "uint32",
+        }
+    }
+
+    /// The width of the type's header slots, offsets and counts
+    pub const fn size(self) -> usize {
+        match self {
+            Self::Uint8 => 1,
+            Self::Uint16 => 2,
+            Self::Uint32 => 4,
         }
     }
 

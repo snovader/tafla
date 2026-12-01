@@ -26,12 +26,13 @@
 //! `Has<Field>` property tells whether the table holds the field. An optional
 //! field is nullable in its definition's fields, and left out when it's null.
 
-use super::fixed::{FixedSizes, NESTED_OFFSET_SIZE, offset_size};
+use super::fixed::FixedSizes;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::pascal_case;
 
@@ -815,8 +816,8 @@ impl Generator<'_> {
             return None;
         }
 
-        let width = offset_size(layout.offset_type);
-        let header = (usize::from(layout.sized) + usize::from(layout.version.is_some())) * width;
+        let width = layout.offset_type.size();
+        let header = layout.header_size();
         let last = definition.fields.len() - 1;
 
         let mut position = header + definition.fields.len() * width;
@@ -853,13 +854,13 @@ impl Generator<'_> {
         whole: &WholeMessage,
     ) {
         let name = &definition.name;
-        let width = offset_size(layout.offset_type);
+        let width = layout.offset_type.size();
         let slot = match layout.offset_type {
             OffsetType::Uint8 => Scalar::Uint8,
             OffsetType::Uint16 => Scalar::Uint16,
             OffsetType::Uint32 => Scalar::Uint32,
         };
-        let header = (usize::from(layout.sized) + usize::from(layout.version.is_some())) * width;
+        let header = layout.header_size();
 
         let mut length = whole.length.to_string();
         if let Some(string) = &whole.string {
@@ -2106,7 +2107,7 @@ fn since_condition(definition: &Definition, index: usize) -> Option<SinceConditi
             });
         }
         Some(layout) => {
-            let width = offset_size(layout.offset_type);
+            let width = layout.offset_type.size();
             let header = usize::from(layout.sized) * width;
             ("_reader.RootOffset(0)", header + (index + 1) * width)
         }

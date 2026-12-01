@@ -48,7 +48,8 @@ use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -1396,7 +1397,7 @@ fn since_condition(definition: &Definition, index: usize) -> Option<String> {
     let condition = match definition.layout() {
         Some(layout) if layout.version.is_some() => format!("_version >= {since}"),
         Some(layout) => {
-            let width = offset_size(layout.offset_type);
+            let width = layout.offset_type.size();
             let header = usize::from(layout.sized) * width;
             format!(
                 "try _reader.rootOffset(0) >= {}",
@@ -1448,22 +1449,6 @@ fn swift_literal(value: ScalarValue) -> String {
         ScalarValue::Bool(value) => value.to_string(),
         ScalarValue::Integer(value) => value.to_string(),
         ScalarValue::Float(value) => format!("{value:?}"),
-    }
-}
-
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type, as
-/// `fixed::NESTED_OFFSET_SIZE`, which a build of the `swift` feature alone
-/// doesn't compile
-const NESTED_OFFSET_SIZE: usize = 4;
-
-/// The width of an offset type's header slots, offsets and counts, as
-/// `fixed::offset_size()`
-const fn offset_size(offset_type: OffsetType) -> usize {
-    match offset_type {
-        OffsetType::Uint8 => 1,
-        OffsetType::Uint16 => 2,
-        OffsetType::Uint32 => 4,
     }
 }
 

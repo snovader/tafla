@@ -14,8 +14,8 @@ use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_sp
 use super::{GeneratedFile, JavaPackage, Options};
 use crate::check::{MAX_JAVA_PARAMETER_SLOTS, java_parameter_slots};
 use crate::model::{
-    Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
-    Schema,
+    Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Scalar, ScalarValue, Schema,
 };
 use crate::naming::camel_case;
 
@@ -1615,7 +1615,7 @@ fn since_condition(definition: &Definition, index: usize, field: &Field) -> Opti
             });
         }
         Some(layout) => {
-            let width = offset_size(layout.offset_type);
+            let width = layout.offset_type.size();
             let header = usize::from(layout.sized) * width;
             ("reader.rootOffset(0)", header + (index + 1) * width)
         }
@@ -1640,19 +1640,6 @@ fn checks_offset(definition: &Definition, field: &Field) -> bool {
         .is_some_and(|layout| layout.version.is_some());
 
     field.optional || (field.since.is_some() && !versioned)
-}
-
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type
-const NESTED_OFFSET_SIZE: usize = 4;
-
-/// The width of an offset type's header slots, offsets and counts
-const fn offset_size(offset_type: OffsetType) -> usize {
-    match offset_type {
-        OffsetType::Uint8 => 1,
-        OffsetType::Uint16 => 2,
-        OffsetType::Uint32 => 4,
-    }
 }
 
 /// A scalar's default as a Java literal of its getter's type: a `long`'s

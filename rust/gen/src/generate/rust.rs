@@ -13,13 +13,13 @@
 use std::collections::HashSet;
 use std::fmt::Display;
 
-use super::fixed::{self, FixedSizes, NESTED_OFFSET_SIZE};
+use super::fixed::FixedSizes;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
-    strongly_connected_components,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's crate, unless [`Options::runtime`] names another
@@ -817,8 +817,8 @@ impl Generator<'_> {
             return None;
         }
 
-        let width = fixed::offset_size(layout.offset_type);
-        let header = (usize::from(layout.sized) + usize::from(layout.version.is_some())) * width;
+        let width = layout.offset_type.size();
+        let header = layout.header_size();
 
         let (string, fixed) = match definition.fields.split_last() {
             Some((last, fixed)) if last.field_type == FieldType::String => (true, fixed),
@@ -1634,7 +1634,7 @@ impl Checks {
             .filter(|_| !versioned)
             .map(|_| match definition.layout() {
                 Some(layout) => {
-                    let width = fixed::offset_size(layout.offset_type);
+                    let width = layout.offset_type.size();
                     let header = usize::from(layout.sized) * width;
                     (
                         "reader.root_offset(0)?".to_owned(),

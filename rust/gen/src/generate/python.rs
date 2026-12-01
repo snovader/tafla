@@ -22,12 +22,12 @@
 
 use std::collections::HashSet;
 
-use super::fixed;
 use super::prose::article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema,
 };
 
 /// The runtime's package, unless [`Options::runtime`] names another
@@ -3470,13 +3470,13 @@ fn since_condition(definition: &Definition, index: usize, field: &Field) -> Opti
             });
         }
         Some(layout) => {
-            let width = fixed::offset_size(layout.offset_type);
+            let width = layout.offset_type.size();
             let header = usize::from(layout.sized) * width;
             ("self._reader.root_offset(0)", header + (index + 1) * width)
         }
         None => (
             "self._reader.field_offset(self._position, 0) - self._position",
-            (index + 1) * fixed::NESTED_OFFSET_SIZE,
+            (index + 1) * NESTED_OFFSET_SIZE,
         ),
     };
 

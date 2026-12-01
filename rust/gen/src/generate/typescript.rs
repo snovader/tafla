@@ -5,15 +5,15 @@
 //! generator works out: nested tables of them whole, and messages of them,
 //! and a string after them, without a sizer and a writer.
 
-use super::fixed::{self, FixedSizes, NESTED_OFFSET_SIZE};
+use super::fixed::FixedSizes;
 use super::prose::article;
 use super::writer::{
     CodeWriter, Expr, Style, call, comment_text, doc_comment, escape_outside_code_spans, text,
 };
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
-    strongly_connected_components,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema, strongly_connected_components,
 };
 use crate::naming::{camel_case, pascal_case};
 
@@ -868,8 +868,8 @@ impl Generator<'_> {
             return None;
         }
 
-        let width = fixed::offset_size(layout.offset_type);
-        let header = (usize::from(layout.sized) + usize::from(layout.version.is_some())) * width;
+        let width = layout.offset_type.size();
+        let header = layout.header_size();
         let (string, fixed_fields) = match definition.fields.split_last() {
             Some((last, fixed_fields)) if last.field_type == FieldType::String => {
                 (true, fixed_fields)
@@ -2844,13 +2844,13 @@ fn since_condition(definition: &Definition, index: usize, field: &Field) -> Opti
             });
         }
         Some(layout) => {
-            let width = fixed::offset_size(layout.offset_type);
+            let width = layout.offset_type.size();
             let header = usize::from(layout.sized) * width;
             ("this._reader.rootOffset(0)", header + (index + 1) * width)
         }
         None => (
             "this._reader.fieldOffset(this._position, 0) - this._position",
-            (index + 1) * fixed::NESTED_OFFSET_SIZE,
+            (index + 1) * NESTED_OFFSET_SIZE,
         ),
     };
 

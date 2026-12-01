@@ -47,13 +47,13 @@
 //! package. The generated code's own helpers are unexported methods, and
 //! each struct's `read<Struct>()`, which can't clash with them.
 
-use super::fixed::{FixedSizes, NESTED_OFFSET_SIZE, offset_size};
+use super::fixed::FixedSizes;
 use super::prose::indefinite_article;
 use super::writer::CodeWriter;
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue, Schema,
-    strongly_connected_components,
+    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's module, unless [`Options::runtime`] names another. The
@@ -281,8 +281,8 @@ impl<'a> Generator<'a> {
     fn plan(&self, definition: &Definition) -> Plan {
         let (header, width, max_length) = match definition.kind {
             Kind::Message(layout) => {
-                let width = offset_size(layout.offset_type);
-                let slots = usize::from(layout.sized) + usize::from(layout.version.is_some());
+                let width = layout.offset_type.size();
+                let slots = layout.header_slots();
                 (slots * width, width, layout.offset_type.max_value())
             }
             Kind::Table | Kind::Struct(_) => {
@@ -1627,7 +1627,7 @@ fn field_offset(layout: Option<Layout>, index: usize) -> String {
             format!("tafla.Uint32FieldOffset({READER}.bytes, {READER}.position, {slot})")
         }
         Some(layout) if layout.offset_type == OffsetType::Uint32 => {
-            let slots = usize::from(layout.sized) + usize::from(layout.version.is_some());
+            let slots = layout.header_slots();
             let slot = (slots + index) * NESTED_OFFSET_SIZE;
             format!("tafla.Uint32FieldOffset({READER}.bytes, 0, {slot})")
         }
@@ -1913,7 +1913,7 @@ fn missing_checks(
         // a message, and from a nested table's start
         let (first, end) = match layout {
             Some(layout) => {
-                let width = offset_size(layout.offset_type);
+                let width = layout.offset_type.size();
                 let header = usize::from(layout.sized) * width;
                 ("first".to_owned(), header + (index + 1) * width)
             }
