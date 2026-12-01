@@ -210,6 +210,10 @@ public final class BuilderShapes {
         return nodes;
     }
 
+    /**
+     * {@return the tree of depth {@code depth}, at least 2, as the shapes' trees are, so that the
+     * root's nodes are nodes of 2 fields rather than leaves}
+     */
     private static byte[] treeInPlace(int depth, int fanout, String leafString) {
         var builder = new TableBuilder(2);
         builder.setUint32(depth);
