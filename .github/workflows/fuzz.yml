@@ -177,10 +177,15 @@ jobs:
           key: fuzz-cpp-corpus-${{ matrix.target }}-${{ github.run_id }}
           restore-keys: fuzz-cpp-corpus-${{ matrix.target }}-
 
+      # The C++ workflow's runs on main save them
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       - name: Build the fuzz target
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ \
-              -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined
+              -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ steps.dependencies.outputs.options }}
           cmake --build build --target fuzz_${{ matrix.target }}
 
       # libFuzzer writes an input that fails to the working directory
