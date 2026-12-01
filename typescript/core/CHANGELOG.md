@@ -14,6 +14,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableLayout.maxLength()`, the longest table that the layout's offset type
+  addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out
+  once, and the checks of a table's header and length, and
+  `TableBuilder`'s constructor, read it rather than working it out again.
+  Writes took as long as before in Node 24, 26 and 27.
 - `TableBuilder.setAbsent()` and `TableWriter.setAbsent()`, which leave a
   field out of a table with the offset 0 and no value, for a format that
   lets it be absent, as

@@ -17,7 +17,6 @@ import {
     assertAlignment,
     assertCount,
     headerLength,
-    maxLength,
     padding,
     TableLayout
 } from './layout.ts';
@@ -1166,7 +1165,7 @@ function newTableBytes(
  * @throws {RangeError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
  */
 function assertAddressable(length: number, layout: TableLayout): void {
-    if (!(length <= maxLength(layout.offsetSize()))) {
+    if (!(length <= layout.maxLength())) {
         throw tableLengthError(length, layout);
     }
 }
@@ -1226,7 +1225,7 @@ function assertWritable(
 ): void {
     headerLength(fields, layout);
 
-    if (!(bytes.length <= maxLength(layout.offsetSize()))) {
+    if (!(bytes.length <= layout.maxLength())) {
         throw new RangeError(
             `A table of ${bytes.length} bytes is too long for ${layout.offsetType()} offsets`
         );

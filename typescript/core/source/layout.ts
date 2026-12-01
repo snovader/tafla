@@ -48,6 +48,7 @@ export class TableLayout {
     declare private readonly _offsetType: OffsetType;
     declare private readonly _offsetSize: OffsetSize;
     declare private readonly _headerSize: number;
+    declare private readonly _maxLength: number;
 
     private constructor(
         sized: boolean,
@@ -61,6 +62,7 @@ export class TableLayout {
         this._headerSize =
             ((sized ? 1 : 0) + (version === undefined ? 0 : 1)) *
             this._offsetSize;
+        this._maxLength = maxLength(this._offsetSize);
     }
 
     /**
@@ -139,6 +141,14 @@ export class TableLayout {
     headerSize(): number {
         return this._headerSize;
     }
+
+    /**
+     * The longest table that the offset type addresses, in bytes, which is
+     * also the largest number that it holds: 255, 65,535 or 4,294,967,295
+     */
+    maxLength(): number {
+        return this._maxLength;
+    }
 }
 
 /**
@@ -154,10 +164,9 @@ export class TableLayout {
  * header alone is longer than the layout addresses.
  */
 export function headerLength(fields: number, layout: TableLayout): number {
-    const size = layout.offsetSize();
-    const length = layout.headerSize() + fields * size;
+    const length = layout.headerSize() + fields * layout.offsetSize();
 
-    if (!(isCount(fields) && length <= maxLength(size))) {
+    if (!(isCount(fields) && length <= layout.maxLength())) {
         throw headerError(fields, layout);
     }
 
@@ -198,10 +207,8 @@ function fittedHeaderLength(
     fields: number,
     layout: TableLayout
 ): number {
-    const size = layout.offsetSize();
-
-    const length = slots + fields * size;
-    if (!(length <= maxLength(size))) {
+    const length = slots + fields * layout.offsetSize();
+    if (!(length <= layout.maxLength())) {
         throw headerLengthError(fields, layout);
     }
 

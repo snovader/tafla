@@ -4,7 +4,6 @@ import {
     assertAlignment,
     assertCount,
     headerLength,
-    maxLength,
     nestedHeaderLength,
     padding,
     TableLayout
@@ -170,11 +169,9 @@ export class TableBuilder {
      * header alone is longer than the layout addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
-        const size = layout.offsetSize();
-
         this._layout = layout;
-        this._size = size;
-        this._maxLength = maxLength(size);
+        this._size = layout.offsetSize();
+        this._maxLength = layout.maxLength();
         this._fields = fields;
         this._offset = headerLength(fields, layout);
 
