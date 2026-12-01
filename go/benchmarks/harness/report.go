@@ -24,7 +24,7 @@ func Report(results []Result) {
 		return
 	}
 
-	fmt.Printf("Fastest call in µs, and its ratio to %s's:\n", columns[0])
+	fmt.Printf("Fastest call in µs, and its ratio to %s:\n", possessive(columns[0]))
 	fmt.Println()
 	table(results, columns, func(measurement, first Measurement) string {
 		ratio := ""
@@ -47,6 +47,16 @@ func Report(results []Result) {
 	table(results, columns, func(measurement, _ Measurement) string {
 		return fmt.Sprintf("%s (%s)", Thousands(int(measurement.Bytes+0.5)), trimmed(measurement.Allocations))
 	})
+}
+
+// possessive returns a variant's name in the possessive: tafla's, or
+// builders'
+func possessive(name string) string {
+	if strings.HasSuffix(name, "s") {
+		return name + "'"
+	}
+
+	return name + "'s"
 }
 
 // columnsOf returns the variants' names, in their first order, of the

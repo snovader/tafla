@@ -8,7 +8,9 @@ numbers compare. It's a module of its own, which requires the runtime from
 `..`, so that the runtime's module needs none of the libraries. Run the
 commands below from this directory. `go run ./cmd/lists` times how
 tafla-gen's code writes and reads lists of strings, which
-[Lists of strings](#lists-of-strings) describes.
+[Lists of strings](#lists-of-strings) describes, and `go run ./cmd/nesting`
+how `TableBuilder` writes tables nested in one another, which
+[Nested tables](#nested-tables) describes.
 
 ## Workloads
 
@@ -513,3 +515,54 @@ beside its UTF-8, and the vector of tables 12.
 | 10,000 × 16 chars of ASCII | 200,008 | 280,008 | 200,008 |
 | 10,000 × 256 chars of ASCII | 2,600,008 | 2,680,008 | 2,600,008 |
 | 10,000 × 8 chars of 3 bytes | 280,008 | 360,008 | 280,008 |
+
+## Nested tables
+
+`go run ./cmd/nesting` times how tafla's `TableBuilder` writes tables nested
+in one another, in two ways: from **builders**, a builder for every table,
+which its parent's builder nests with `SetTable()` or `SetVector()`, and
+**in place**, with the root's builder alone, which records each nested table
+among its own fields with `SetTableFunc()` or `SetVectorFunc()`. Both ways
+write the same bytes. Every language's suite of nested builders writes these
+shapes, with the same values, which `nesting/` holds:
+
+- **chain of 10, 200 and 400 tables**: each of a string of 100 characters
+  of ASCII and then the table before it, the first around an innermost table
+  of the string alone. The last is the root.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**,
+  of 4,096 and 10,000 leaves: a node holds its level as a uint32 and then a
+  vector of `fanout` nodes of the level below it, and a leaf, of level 0, a
+  uint32 of 1, a float64 of 2 and a string of 20 characters. The root is the
+  node of level `depth`.
+- **vector of 100,000 tables of a uint32**: a root of a vector of tables,
+  each of its index as a uint32.
+- **vector of 5,000 tables of a string**: a root of a vector of tables, each
+  of a uint32 of 1 and a string of 300 characters.
+- **padded nesting of depth 1, 10, 100 and 400**: a root of a table of
+  level `depth`, of which each holds a uint8 of 1 and then the table of the
+  level below it, or for level 0 an innermost table of an array of four
+  float64s and 500 arrays of 200 bytes. The float64s make every table around
+  them need padding to a multiple of 8.
+
+Go's builders don't distinguish nesting a builder by reference from moving
+it, so the rows of other languages' suites that write builders by reference
+have no counterpart here. Before timing, both ways must write the same bytes
+of each shape, which must read back with `TableReader` as the shape: how deep
+its tables nest, the items of each vector, the fields of each table and every
+value. The method is the comparison's, with its harness and its options, and
+the report is the comparison's tables, with the in-place way's ratio to the
+builders'.
+
+The vector of 100,000 tables of a uint32 takes longest, and runs only with
+`-long`:
+
+```sh
+uptime
+go run ./cmd/nesting
+go run ./cmd/nesting -long
+go run ./cmd/nesting -long -run 'vector of'
+```
+
+With the long shape, the run takes about 15 seconds. `-quick` runs each
+benchmark briefly, as CI does, but skips the long shape unless `-long` is
+given too.
