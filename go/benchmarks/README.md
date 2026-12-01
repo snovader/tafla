@@ -544,14 +544,42 @@ shapes, with the same values, which `nesting/` holds:
   float64s and 500 arrays of 200 bytes. The float64s make every table around
   them need padding to a multiple of 8.
 
+The shapes after them, in `nesting/table_shapes.go` and
+`nesting/vector_shapes.go`, are the ones that later changes to
+`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
+root of one field, but for the padded document, and is written in the same
+two ways:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes
+  of 9, at the sizes where a builder could switch between copying a value
+  and keeping it.
+- **table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **table of 100 float64 arrays of 1,000**: a uint8 of 1, then the arrays,
+  each element its index + 0.5, so that the first is padded.
+- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
+- **padded document of 1,000 rows**: a root of a uint8 array of one byte
+  and a document of a uint32, its count of rows, an int32 column and a
+  float64 column, which the array before it leaves unaligned, so it's
+  padded.
+- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 bytes.
+- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
+  float32 array of 124 elements.
+- **table of 20,000 uint32s**: each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
+  whose vector's items, each a uint8 array of 996 bytes, make it far too long.
+  Each way checks that the builder rejects it with `TooLong`, for the root's
+  field at 2,004,004 bytes, and writes no bytes.
+
 Go's builders don't distinguish nesting a builder by reference from moving
 it, so the rows of other languages' suites that write builders by reference
 have no counterpart here. Before timing, both ways must write the same bytes
 of each shape, which must read back with `TableReader` as the shape: how deep
-its tables nest, the items of each vector, the fields of each table and every
-value. The method is the comparison's, with its harness and its options, and
-the report is the comparison's tables, with the in-place way's ratio to the
-builders'.
+its tables nest, the items of each vector, the fields of each table, the
+alignment of its float64 arrays and every value. The method is the
+comparison's, with its harness and its options, and the report is the
+comparison's tables, with the in-place way's ratio to the builders'.
 
 The vector of 100,000 tables of a uint32 takes longest, and runs only with
 `-long`:
@@ -563,6 +591,7 @@ go run ./cmd/nesting -long
 go run ./cmd/nesting -long -run 'vector of'
 ```
 
-With the long shape, the run takes about 15 seconds. `-quick` runs each
-benchmark briefly, as CI does, but skips the long shape unless `-long` is
-given too.
+With the long shape, the run took about 15 seconds before the shapes that
+later changes to `TableBuilder` must hold were added, which make it longer.
+`-quick` runs each benchmark briefly, as CI does, but skips the long shape
+unless `-long` is given too.

@@ -732,13 +732,53 @@ The shapes, in `builders/shapes.ts`:
   The `float64` array makes every table around it need 8-byte alignment, so
   each of them is padded.
 
+The shapes of `builders/table-shapes.ts` are the ones that later changes to
+`TableBuilder` must hold, where a builder that wrote each field when it was
+set was slower than one that records them. Each nests one table, or a vector
+of tables, in a root of one field, but for the padded document, and is written
+in the same two ways:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes
+  of 9, at the sizes where a builder could switch between copying a value
+  and keeping it.
+- **table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **table of 100 float64 arrays of 1,000**: a `uint8`, 1, then the arrays,
+  each element its index + 0.5, so that the first is padded.
+- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
+- **padded document of 1,000 rows**: a root of a `uint8` array of one byte
+  and a document of a `uint32`, its count of rows, an `int32` column and a
+  `float64` column, which the array before it leaves unaligned, so it's
+  padded.
+- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **vector of 5,000 tables of 32 B**: each item a `uint32`, its index, and
+  a string of 16 bytes.
+- **vector of 1,000 tables of 512 B**: each item a `uint32`, its index, and
+  a `float32` array of 124 elements.
+- **table of 20,000 uint32s**: each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of `uint16`
+  offsets, whose vector's items, each a `uint8` array of 996 bytes, make it
+  about 2 MB, far too long. Each way checks that the builder rejects it, for
+  the root's field at 2,004,004 bytes.
+
+Three are TypeScript's own, for what V8 makes of the builder's state:
+
+- **vector of 8 records, interleaved**: the builders set each field of all
+  8 records, alive at once, before the next field. Each record is a
+  `uint8`, a `uint16`, a `uint32`, an `int32`, a `float64` and a string of
+  16 bytes.
+- **record after an abandoned builder**: before each way writes the record,
+  a builder of another is dropped with half its fields set.
+- **table of 100 int32s held as doubles**: values that are integers, from
+  an array whose elements V8 holds as doubles.
+
 TypeScript's builders don't tell a borrowed nested builder from a moved
 one, which Rust's and C++'s suites time apart. Before timing, the suite
 checks that each shape's two ways write the same bytes, of the length that
 every language's suite writes, and reads the table back: the chain's
 strings and depth, the values and count of a tree's leaves, a vector's
 count and items, and the padded nesting's depth, the alignment of its
-`float64` array and the innermost table's arrays. It checks only the shapes
+`float64` array and the innermost table's arrays, and the values and
+alignment of the other shapes' fields. It checks only the shapes
 that `--filter` selects, so that the others' callbacks don't reach the
 builder before the selected ones are timed. It prints each table's size
 after the groups.

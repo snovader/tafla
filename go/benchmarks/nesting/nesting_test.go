@@ -31,6 +31,23 @@ var lengths = map[string]int{
 	"padded nesting of depth 10":           104_224,
 	"padded nesting of depth 100":          105_664,
 	"padded nesting of depth 400":          110_464,
+
+	"table of 1,000 uint8 arrays of 63 B":        71_004,
+	"table of 1,000 uint8 arrays of 255 B":       263_004,
+	"table of 100 int16 arrays of 1,000":         200_804,
+	"table of 100 float64 arrays of 1,000":       801_216,
+	"table of 2,000 strings of 63 B":             142_004,
+	"table of 2,000 strings of 64 B":             144_004,
+	"table of 2,000 strings of 255 B":            526_004,
+	"table of 2,000 strings of 256 B":            528_004,
+	"padded document of 1,000 rows":              12_040,
+	"table of 16 strings of 8 B":                 260,
+	"table of 100 strings of 8 B":                1_604,
+	"table of 20,000 strings of 8 B":             320_004,
+	"vector of 5,000 tables of 32 B":             180_008,
+	"vector of 1,000 tables of 512 B":            516_008,
+	"table of 20,000 uint32s":                    160_004,
+	"rejected vector of 2,000 tables of 1,000 B": 0,
 }
 
 func TestEachShapeWritesItsLength(t *testing.T) {
@@ -54,9 +71,14 @@ func TestEachShapeWritesItsLength(t *testing.T) {
 }
 
 // The table of each shape ends with the last value of its innermost table,
-// a leaf or the last item, which Read checks
+// a leaf or the last item, which Read checks. A rejected shape writes no
+// table.
 func TestReadRejectsAChangedLastValue(t *testing.T) {
 	for _, shape := range nesting.Shapes {
+		if shape.Rejected {
+			continue
+		}
+
 		written, err := shape.Ways[0].Write()
 		if err != nil {
 			t.Fatal(err)

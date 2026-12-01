@@ -66,6 +66,22 @@ func (t table) alignedTo(alignment int) error {
 	return nil
 }
 
+// elementsAlignedTo checks that the elements of the array in field index of
+// a table, after its uint32 length, start at a multiple of alignment bytes
+// from the bytes' start
+func (t table) elementsAlignedTo(index, alignment int) error {
+	position, err := t.offset(index)
+	if err != nil {
+		return err
+	}
+	if (position+4)%alignment != 0 {
+		return fmt.Errorf("the elements of field %d of the table at %d aren't padded to a multiple of %d",
+			index, t.position, alignment)
+	}
+
+	return nil
+}
+
 // field reads field index of a table with a getter of TableReader
 func field[T any](t table, index int, get func(tafla.TableReader, int) (T, error)) (T, error) {
 	position, err := t.offset(index)
@@ -102,6 +118,41 @@ func expectFloat64(t table, index int, value float64) error {
 	}
 
 	return nil
+}
+
+// expectArray checks that field index of a table reads as an array of
+// values, each compared by its bits
+func expectArray[T tafla.Element](t table, index int, get func(tafla.TableReader, int) (tafla.ArrayView[T], error), values []T) error {
+	array, err := field(t, index, get)
+	if err != nil {
+		return err
+	}
+	if array.Len() != len(values) {
+		return fmt.Errorf("the array in field %d of the table at %d holds %d elements, rather than %d",
+			index, t.position, array.Len(), len(values))
+	}
+
+	for element, value := range array.All() {
+		if !sameBits(value, values[element]) {
+			return fmt.Errorf("element %d of the array in field %d of the table at %d is %v, rather than %v",
+				element, index, t.position, value, values[element])
+		}
+	}
+
+	return nil
+}
+
+// sameBits says whether two elements have the same bits, which tells -0
+// from 0 and compares NaNs, as == doesn't
+func sameBits[T tafla.Element](a, b T) bool {
+	switch a := any(a).(type) {
+	case float32:
+		return math.Float32bits(a) == math.Float32bits(any(b).(float32))
+	case float64:
+		return math.Float64bits(a) == math.Float64bits(any(b).(float64))
+	default:
+		return a == any(b)
+	}
 }
 
 // vectorOf reads the vector in field index of a table, and checks that it

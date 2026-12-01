@@ -3,11 +3,17 @@
 //! write, and that it reads back as the shape, the long vector included
 
 use tafla_benchmarks::builders::{
-    self, Chain, Shape, chains, nestings, string_items, trees, uint32_items,
+    self, Chain, RejectedVector, Shape, chains, float64_arrays, int16_arrays, large_items,
+    nestings, padded_document, rejected_vector, short_string_fields, small_items, string_fields,
+    string_items, trees, uint8_arrays, uint32_fields, uint32_items,
 };
 
 fn check<S: Shape>(shape: &S) {
     builders::check(shape).unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn name_and_length<S: Shape>(shape: &S) -> (String, bool) {
+    (shape.name().to_owned(), shape.is_long())
 }
 
 /// The shapes' names, in the order that the suite times them, and whether
@@ -24,6 +30,17 @@ fn names_and_lengths() -> Vec<(String, bool)> {
             .iter()
             .map(|s| (s.name().to_owned(), s.is_long())),
     );
+
+    shapes.extend(uint8_arrays().iter().map(name_and_length));
+    shapes.push(name_and_length(&int16_arrays()));
+    shapes.push(name_and_length(&float64_arrays()));
+    shapes.extend(string_fields().iter().map(name_and_length));
+    shapes.push(name_and_length(&padded_document()));
+    shapes.extend(short_string_fields().iter().map(name_and_length));
+    shapes.push(name_and_length(&small_items()));
+    shapes.push(name_and_length(&large_items()));
+    shapes.push(name_and_length(&uint32_fields()));
+    shapes.push(name_and_length(&rejected_vector()));
 
     shapes
 }
@@ -42,6 +59,22 @@ fn shapes_are_the_other_languages() {
         ("padded nesting of depth 10", false),
         ("padded nesting of depth 100", false),
         ("padded nesting of depth 400", false),
+        ("table of 1,000 uint8 arrays of 63 B", false),
+        ("table of 1,000 uint8 arrays of 255 B", false),
+        ("table of 100 int16 arrays of 1,000", false),
+        ("table of 100 float64 arrays of 1,000", false),
+        ("table of 2,000 strings of 63 B", false),
+        ("table of 2,000 strings of 64 B", false),
+        ("table of 2,000 strings of 255 B", false),
+        ("table of 2,000 strings of 256 B", false),
+        ("padded document of 1,000 rows", false),
+        ("table of 16 strings of 8 B", false),
+        ("table of 100 strings of 8 B", false),
+        ("table of 20,000 strings of 8 B", false),
+        ("vector of 5,000 tables of 32 B", false),
+        ("vector of 1,000 tables of 512 B", false),
+        ("table of 20,000 uint32s", false),
+        ("rejected vector of 2,000 tables of 1,000 B", false),
     ];
     let expected: Vec<_> = expected
         .iter()
@@ -52,7 +85,8 @@ fn shapes_are_the_other_languages() {
 }
 
 /// The byte length of the table that `shape`'s first way writes, which
-/// every way writes, as the tests below check
+/// every way writes, as the tests below check, or 0 for the rejected vector,
+/// whose ways return no bytes
 fn size<S: Shape>(shape: &S) -> (String, usize) {
     let bytes = (S::VARIANTS[0].write)(shape).unwrap();
 
@@ -67,6 +101,16 @@ fn shapes_write_the_other_languages_sizes() {
     sizes.push(size(&uint32_items()));
     sizes.push(size(&string_items()));
     sizes.extend(nestings().iter().map(size));
+    sizes.extend(uint8_arrays().iter().map(size));
+    sizes.push(size(&int16_arrays()));
+    sizes.push(size(&float64_arrays()));
+    sizes.extend(string_fields().iter().map(size));
+    sizes.push(size(&padded_document()));
+    sizes.extend(short_string_fields().iter().map(size));
+    sizes.push(size(&small_items()));
+    sizes.push(size(&large_items()));
+    sizes.push(size(&uint32_fields()));
+    sizes.push(size(&rejected_vector()));
 
     let expected = [
         ("chain of 10", 1_228),
@@ -80,6 +124,22 @@ fn shapes_write_the_other_languages_sizes() {
         ("padded nesting of depth 10", 104_224),
         ("padded nesting of depth 100", 105_664),
         ("padded nesting of depth 400", 110_464),
+        ("table of 1,000 uint8 arrays of 63 B", 71_004),
+        ("table of 1,000 uint8 arrays of 255 B", 263_004),
+        ("table of 100 int16 arrays of 1,000", 200_804),
+        ("table of 100 float64 arrays of 1,000", 801_216),
+        ("table of 2,000 strings of 63 B", 142_004),
+        ("table of 2,000 strings of 64 B", 144_004),
+        ("table of 2,000 strings of 255 B", 526_004),
+        ("table of 2,000 strings of 256 B", 528_004),
+        ("padded document of 1,000 rows", 12_040),
+        ("table of 16 strings of 8 B", 260),
+        ("table of 100 strings of 8 B", 1_604),
+        ("table of 20,000 strings of 8 B", 320_004),
+        ("vector of 5,000 tables of 32 B", 180_008),
+        ("vector of 1,000 tables of 512 B", 516_008),
+        ("table of 20,000 uint32s", 160_004),
+        ("rejected vector of 2,000 tables of 1,000 B", 0),
     ];
     let expected: Vec<_> = expected
         .iter()
@@ -108,6 +168,38 @@ fn vectors_write_the_same_table_every_way() {
 #[test]
 fn nestings_write_the_same_table_every_way() {
     nestings().iter().for_each(check);
+}
+
+#[test]
+fn tables_write_the_same_table_every_way() {
+    uint8_arrays().iter().for_each(check);
+    check(&int16_arrays());
+    check(&float64_arrays());
+    string_fields().iter().for_each(check);
+    check(&padded_document());
+    short_string_fields().iter().for_each(check);
+    check(&small_items());
+    check(&large_items());
+    check(&uint32_fields());
+}
+
+#[test]
+fn every_way_of_the_rejected_vector_gets_the_builders_error() {
+    check(&rejected_vector());
+}
+
+#[test]
+fn the_rejected_vector_fails_its_check_where_the_builder_writes_it() {
+    // 65 items make a table of 65,134 bytes, which uint16 offsets reach,
+    // and 66 one of 66,136, which they don't
+    let rejected = |count| RejectedVector {
+        name: format!("rejected vector of {count} tables of 1,000 B"),
+        count,
+        bytes: rejected_vector().bytes,
+    };
+
+    assert!(builders::check(&rejected(65)).is_err());
+    check(&rejected(66));
 }
 
 #[test]

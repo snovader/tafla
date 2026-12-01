@@ -8,8 +8,9 @@ import java.util.function.*;
 /**
  * Tables nested in one another by {@link TableBuilder}, which the builder benchmarks time: chains
  * and trees of nested tables, vectors of many small tables, and chains of padded tables around a
- * large one. Each shape is written in two ways, from a builder of each nested
- * table and in place, with {@link TableBuilder#setTable(int, Consumer)} and
+ * large one, and then the tables of arrays, strings, scalars and small tables of
+ * {@code TableShapes}. Each shape is written in two ways, from a builder of each nested table and
+ * in place, with {@link TableBuilder#setTable(int, Consumer)} and
  * {@link TableBuilder#setVector(int, int, ObjIntConsumer)}, which write the same bytes.
  *
  * <p>The shapes and their values are those of every language's builder benchmarks. Each variant
@@ -70,8 +71,8 @@ public final class BuilderShapes {
         }
     }
 
-    /** Every shape, in the order of the benchmarks' rows */
-    public static final List<Shape> ALL = List.of(
+    /** Every shape, in the order of the benchmarks' rows, and then those of {@code TableShapes} */
+    public static final List<Shape> ALL = withTableShapes(
         chain(10),
         chain(200),
         chain(400),
@@ -86,6 +87,14 @@ public final class BuilderShapes {
     );
 
     private BuilderShapes() {}
+
+    private static List<Shape> withTableShapes(Shape... shapes) {
+        var all = new ArrayList<Shape>(shapes.length + TableShapes.ALL.size());
+        Collections.addAll(all, shapes);
+        all.addAll(TableShapes.ALL);
+
+        return List.copyOf(all);
+    }
 
     /**
      * {@return the variant of that name}
@@ -474,20 +483,20 @@ public final class BuilderShapes {
         expectEqual((long) fields * OFFSET_SIZE, firstField - table, "the offsets' bytes of the table at " + table);
     }
 
-    private static void expectString(TableReader reader, int position, String expected) {
+    static void expectString(TableReader reader, int position, String expected) {
         var string = reader.getString(position);
         if (!string.equals(expected)) {
             throw new IllegalStateException("The string at " + position + " is " + string + ", not " + expected);
         }
     }
 
-    private static void expectEqual(long expected, long actual, String what) {
+    static void expectEqual(long expected, long actual, String what) {
         if (actual != expected) {
             throw new IllegalStateException(what + " is " + actual + ", not " + expected);
         }
     }
 
-    private static void expectEqual(double expected, double actual, String what) {
+    static void expectEqual(double expected, double actual, String what) {
         if (Double.doubleToRawLongBits(actual) != Double.doubleToRawLongBits(expected)) {
             throw new IllegalStateException(what + " is " + actual + ", not " + expected);
         }

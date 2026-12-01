@@ -18,7 +18,11 @@ type Shape struct {
 	// Long says that the shape takes long to time, so that cmd/nesting times
 	// it only when it's asked to.
 	Long bool
-	Ways []Way
+	// Rejected says that the builder rejects the shape's table, as too long
+	// for its offsets: each way checks that it's rejected, and writes no
+	// bytes, which Read expects.
+	Rejected bool
+	Ways     []Way
 	// read reads a table of the shape and checks its structure and values
 	read func(bytes []byte) error
 }
@@ -48,6 +52,24 @@ var Shapes = []Shape{
 	padded(10),
 	padded(100),
 	padded(400),
+
+	// The shapes that later changes to TableBuilder must hold
+	uint8Arrays(1_000, 63),
+	uint8Arrays(1_000, 255),
+	int16Arrays(100),
+	float64Arrays(100),
+	longStrings(2_000, 63),
+	longStrings(2_000, 64),
+	longStrings(2_000, 255),
+	longStrings(2_000, 256),
+	paddedDocument(),
+	shortStrings(16),
+	shortStrings(100),
+	shortStrings(20_000),
+	smallTables(5_000),
+	largeTables(1_000),
+	uint32s(20_000),
+	rejectedVector(),
 }
 
 // long marks a shape as one that takes long to time

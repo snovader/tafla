@@ -612,16 +612,45 @@ writes here:
   array of four 1.5s and 500 uint8 arrays of 200 7s. The float64 array makes
   every table around it need 8-byte alignment, so each is padded.
 
+The shapes of `Sources/Codecs/TableShapes.swift` are the ones that later
+changes to `TableBuilder` must hold, as TypeScript's `table-shapes.ts` writes
+them, apart from three of TypeScript's own. Each nests one table, or a vector
+of tables, in a root of one field, but for the padded document, and is
+written in the same two ways:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of 9s, at
+  the lengths where a builder could switch between copying a value and
+  keeping it.
+- **table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **table of 100 float64 arrays of 1,000**: a uint8 1, then the arrays, each
+  element its index + 0.5, so that the first is padded.
+- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII `s`s.
+- **padded document of 1,000 rows**: a root of a uint8 array of one byte and
+  a document of a uint32, its count of rows, an int32 column and a float64
+  column, which the array before it leaves unaligned, so it's padded.
+- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 `r`s.
+- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
+  float32 array of 124 elements, each its index + 0.25.
+- **table of 20,000 uint32s**: each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
+  whose vector's items, each a uint8 array of 996 bytes, make it far too long.
+  Each way checks that the builder rejects it with
+  `BuildError.tooLong(index:length:offsetType:)` for uint16 offsets, for the
+  root's field at 2,004,004 bytes, and writes no bytes: its length is 0.
+
 A builder is a value, and `setTable(_:alignment:)` and `setVector(_:)`
 take its `NestedTable` by value, so Swift has no rows of builders nested by
 reference, as Rust and C++ have. Each row's ratio is to the builders'.
 Before timing, both ways must write the same bytes, which must read back as
 the shape: each table of a chain and its string, each node of a tree and the
-values of its leaves, each item of a vector, and each table of a padded
-nesting and the innermost one's arrays, with the float64 array aligned in
-place. `swift test -c release` checks the same, and each shape's length. The
-variants are timed as [Method](#method) describes, interleaved, and the
-suite prints the tables' lengths after its report.
+values of its leaves, each item of a vector, each table of a padded nesting
+and the innermost one's arrays, with the float64 array aligned in place, and
+the values and alignment of the other shapes' fields. `swift test -c release`
+checks the same, and each shape's length. The variants are timed as
+[Method](#method) describes, interleaved, and the suite prints the tables'
+lengths after its report.
 
 The vector of 100,000 tables runs only with `--long`, as in the other
 languages' suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick`
