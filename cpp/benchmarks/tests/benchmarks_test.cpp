@@ -310,8 +310,9 @@ TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
 /// A run without `--long` leaves out the vector of 100,000 tables, the only
 /// long shape
 TEST(NestedBuilders, LeavesOutTheLongShapeUnlessAsked) {
+    const auto shapes = nested_builder_shapes(false);
     std::vector<std::string> names;
-    for (const auto& benchmark : nested_builder_benchmarks(nested_builder_shapes(false))) {
+    for (const auto& benchmark : nested_builder_benchmarks(shapes)) {
         names.push_back(benchmark.name);
     }
 
