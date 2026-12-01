@@ -1,4 +1,4 @@
-from collections.abc import Buffer, Callable, Collection, Iterable, Sequence
+from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Sequence
 from typing import Any
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
@@ -19,6 +19,24 @@ type _Write = Callable[..., object]
 # A field as the builder records it: the TableWriter setter that writes it,
 # the alignment that it's padded to, and its value
 type _Record = tuple[_Write, ElementSize, Any]
+
+# A table nested in a vector: a builder, bytes, or the records of a table
+# nested in place
+type _Nested = TableBuilder | Buffer | list[_Record]
+
+# A level that TableBuilder.__write_deep() is within, outside the table
+# whose fields it's writing, by its kind:
+# - _TABLE: a table, as an iterator at the next of its records, that field's
+#   index, and the parent's start that end_table() takes, or None for the
+#   table that the loop started with, or that a writer of its own writes
+# - _ITEMS: a vector, as an iterator at the next of its items, the vector's
+#   position, and the index of the item that's written
+# - _WRITER: a builder that a writer of its own writes, the writer that
+#   copies it once written, and that writer's offset size
+type _Level = tuple[int, Any, Any, Any]
+_TABLE = 0
+_ITEMS = 1
+_WRITER = 2
 
 # The writer's setters of the fields that take more than their index and
 # value, which __write_fields() tells apart from the others by identity
@@ -667,16 +685,21 @@ class TableBuilder:
         self.__assert_complete()
 
         writer = _checked_writer(self.__fields, self.__layout)
-        self.__write_fields(writer, self.__records)
+        try:
+            self.__write_fields(writer, self.__records)
+        except RecursionError:
+            # Nested too deep to recurse: the loop writes it all again, with
+            # a writer of its own
+            writer = _checked_writer(self.__fields, self.__layout)
+            self.__write_deep(writer, self.__records)
+
+        # __finish(), inlined: the call took 1% of the time to write the record
         data = writer.bytes()
 
         # The writer writes each offset as it reaches its field, so a buffer
         # whose length changed since it was set shows in the table's length
         if len(data) != self.__offset:
-            raise ValueError(
-                f"The fields wrote {len(data)} bytes rather than the "
-                f"{self.__offset} they counted when they were set"
-            )
+            raise self.__length_changed_error(len(data))
 
         # Release the values, which may be large arrays
         self.__records = []
@@ -684,10 +707,52 @@ class TableBuilder:
 
         return data
 
-    # The loops below count their index rather than enumerate(), whose
-    # iteration Python 3.14 doesn't specialize: building the record took 3%
-    # less time, and the vector of 100 nested tables 4.5% less.
+    def __finish(self, writer: TableWriter) -> memoryview[int]:
+        """Takes the table's bytes from the writer that wrote its fields, and
+        releases the values, as ``__write()`` does"""
+        data = writer.bytes()
+        if len(data) != self.__offset:
+            raise self.__length_changed_error(len(data))
 
+        self.__records = []
+        self.__written = data
+
+        return data
+
+    def __length_changed_error(self, length: int) -> ValueError:
+        return ValueError(
+            f"The fields wrote {length} bytes rather than the "
+            f"{self.__offset} they counted when they were set"
+        )
+
+    def __writes_in_place(self, size: OffsetSize) -> bool:
+        """Whether a writer of offsets of ``size`` writes this builder, nested
+        in its table, in place: unless it was written already, or its layout
+        has a header or another offset size, which a nested table doesn't"""
+        return (
+            self.__written is None
+            and self.__size == size
+            and not self.__layout.header_size()
+        )
+
+    # __write_fields() writes the tables nested in this one by recursion, one
+    # to three Python frames per level, which is CPython's cheapest stack: a
+    # loop with a list of levels, as C++'s write_fields() has, took 5% to 15%
+    # longer to write the benchmarks' nested tables, since each level appended
+    # and popped one, and counting the levels to switch to the loop below a
+    # depth still took 1% to 4% longer. So __write() catches the
+    # RecursionError of a table nested too deep for the stack, under
+    # CPython's default limit about 330 to 1,000 levels, and __write_deep()
+    # writes it again in that loop. Those tables cost the time of the
+    # recursion that failed, in place of the error that they raised.
+    # Nothing that the recursion changes is kept but the bytes of builders
+    # that it finished, which the loop copies, so it fails cleanly.
+    #
+    # The loops over a table's fields count their index rather than
+    # enumerate(), whose iteration Python 3.14 doesn't specialize: building
+    # the record took 3% less time, and the vector of 100 nested tables 4.5%
+    # less.
+    #
     # A table nested in place is a list of its fields' records, which isn't
     # a buffer, so a list that a caller nests is rejected when it's set.
     # Writing its records here rather than through __write_table(), whose
@@ -746,7 +811,10 @@ class TableBuilder:
         """Writes a builder straight into the writer, between ``start_table()``
         and ``end_table()``, unless it was finalized already or its layout has
         a header or another offset type, which a table nested in the writer's
-        doesn't. Those tables, and bytes, are copied."""
+        doesn't. Those tables, and bytes, are copied, and a builder that
+        wasn't written is written first, by a writer of its own, without
+        catching the RecursionError that the outermost ``__write()`` catches.
+        """
         if not isinstance(table, TableBuilder):
             writer._copy_table(table)
         elif (
@@ -757,8 +825,149 @@ class TableBuilder:
             parent = writer.start_table(table.__fields)
             table.__write_fields(writer, table.__records)
             writer.end_table(parent)
+        elif table.__written is None:
+            own = _checked_writer(table.__fields, table.__layout)
+            table.__write_fields(own, table.__records)
+            writer._copy_table(table.__finish(own))
         else:
             writer._copy_table(table.bytes())
+
+    def __write_deep(self, writer: TableWriter, records: list[_Record]) -> None:
+        """Writes the fields of this table, from its records, as
+        ``__write_fields()`` writes them, with the tables nested in them, in a
+        loop rather than by recursion, so that it writes a nesting of any
+        depth. Tables nested as bytes, and builders that
+        were written already, are copied. Builders that weren't, but that
+        ``__writes_in_place()`` excludes, are written by a writer of their
+        own, and then copied.
+
+        ``levels`` holds the tables, vectors and writers that the loop is
+        within, outside the table whose fields it's writing, as ``_Level``
+        describes them. A nested table's level is pushed when it starts, and
+        popped to go on where it left off once the table ends."""
+        levels: list[_Level] = []
+        size = self.__size
+        # The table whose fields are written: an iterator at the next of its
+        # records, that field's index, and what end_table() takes once they
+        # end, or None for the table that the loop started with, or that a
+        # writer of its own writes
+        fields: Iterator[_Record] = iter(records)
+        index = 0
+        parent: int | None = None
+        # A vector whose items are to be written, if the last field started
+        # one or the last item ended: an iterator at the next item, the
+        # vector's position, and that item's index
+        items: Iterator[_Nested] | None = None
+        vector = item = 0
+        # A builder to write with a writer of its own
+        own: TableBuilder | None = None
+
+        while True:
+            if own is not None:
+                levels.append((_WRITER, own, writer, size))
+                writer = _checked_writer(own.__fields, own.__layout)
+                size = own.__size
+                fields = iter(own.__records)
+                index = 0
+                parent = None
+                own = None
+            elif items is not None:
+                # Items given as bytes, or as builders written already, are
+                # copied, up to the next one that's written here
+                for table in items:
+                    if isinstance(table, list):
+                        records = table
+                    elif not isinstance(table, TableBuilder):
+                        writer._copy_table(table)
+                        writer.set_item_end(vector, item)
+                        item += 1
+                        continue
+                    elif table.__writes_in_place(size):
+                        records = table.__records
+                    elif table.__written is not None:
+                        writer._copy_table(table.bytes())
+                        writer.set_item_end(vector, item)
+                        item += 1
+                        continue
+                    else:
+                        levels.append((_ITEMS, items, vector, item))
+                        own = table
+                        break
+
+                    levels.append((_ITEMS, items, vector, item))
+                    parent = writer.start_table(len(records))
+                    fields = iter(records)
+                    index = 0
+                    break
+                else:
+                    # The vector ended, in the table that holds it
+                    _, fields, index, parent = levels.pop()
+
+                items = None
+                if own is not None:
+                    continue
+
+            for write, alignment, value in fields:
+                if write is _SET_TABLE:
+                    writer.set_table(index, alignment)
+                    index += 1
+
+                    if isinstance(value, list):
+                        records = value
+                    elif not isinstance(value, TableBuilder):
+                        writer._copy_table(value)
+                        continue
+                    elif value.__writes_in_place(size):
+                        records = value.__records
+                    elif value.__written is not None:
+                        writer._copy_table(value.bytes())
+                        continue
+                    else:
+                        levels.append((_TABLE, fields, index, parent))
+                        own = value
+                        break
+
+                    levels.append((_TABLE, fields, index, parent))
+                    parent = writer.start_table(len(records))
+                    fields = iter(records)
+                    index = 0
+                    break
+                elif write is _SET_VECTOR:
+                    vector = writer.set_vector(index, len(value))
+                    index += 1
+                    levels.append((_TABLE, fields, index, parent))
+                    items = iter(value)
+                    item = 0
+                    break
+                elif write is _SET_STRUCT_ARRAY:
+                    data, struct_size = value
+                    writer.set_struct_array(index, data, struct_size, alignment)
+                else:
+                    write(writer, index, value)
+
+                index += 1
+            else:
+                # The table's fields are written. A nested table ends, and a
+                # builder with a writer of its own is finished and copied.
+                if parent is not None:
+                    writer.end_table(parent)
+                elif levels:
+                    _, table, outer, size = levels.pop()
+                    data = table.__finish(writer)
+                    writer = outer
+                    writer._copy_table(data)
+                else:
+                    return
+
+                # Then the loop goes on in the level that held the table:
+                # after its field, or after the end of the item that it was
+                kind, state, position, next_index = levels.pop()
+                if kind == _TABLE:
+                    fields, index, parent = state, position, next_index
+                else:
+                    items, vector, item = state, position, next_index
+                    writer.set_item_end(vector, item)
+                    item += 1
 
 
 def _set_absent(writer: TableWriter, index: int, _value: None) -> None:

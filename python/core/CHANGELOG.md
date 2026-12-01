@@ -143,5 +143,12 @@ repository's first commits, for code built from its source before the release.
   `set_fields()`, `write_table()`, `set_vector_tables()` and `write_fields()`.
   The native ones raised the value's error as it was, where the pure-Python
   ones, which can't tell it from `struct`'s, raised `ValueError`.
+- `TableBuilder` writes tables nested at any depth, with either
+  implementation. It wrote them by recursion, one to five Python frames per
+  level, so under CPython's default recursion limit, writing a chain of 200
+  to 1,000 nested tables, by how they were nested, raised `RecursionError`:
+  nested from builders, copied from builders whose layout has a header, or
+  recorded in place, as tables or as vectors' items. It still recurses, which is CPython's fastest way to write them,
+  and writes a table nested too deep for that again in a loop.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/python

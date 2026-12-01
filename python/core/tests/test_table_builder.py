@@ -1,3 +1,4 @@
+import sys
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
@@ -789,6 +790,175 @@ class TestTablesInPlace(unittest.TestCase):
             builder.set_vector_in_place([1], fill, fields=0)
 
         self.assertEqual(filled, [])
+
+
+# Deeper than Python's default recursion limit of 1,000 frames, which a
+# builder that wrote nested tables by recursion exceeded
+DEPTH = 3_000
+
+type Nest = Callable[[TableBuilder, TableBuilder | bytes], None]
+
+
+def chain(
+    nest: Nest, layout: TableLayout = TableLayout.DEFAULT, *, as_bytes: bool = False
+) -> TableBuilder:
+    """A chain of ``DEPTH`` + 1 tables, each of a uint16 of its depth and, but
+    for the last, the next one, which ``nest`` nests from its builder, or from
+    its bytes, which writes each table before its parent nests it"""
+    table = TableBuilder(1, layout)
+    table.set_uint16(DEPTH)
+
+    for depth in reversed(range(DEPTH)):
+        parent = TableBuilder(2, layout)
+        parent.set_uint16(depth)
+        nest(parent, bytes(table.bytes()) if as_bytes else table)
+        table = parent
+
+    return table
+
+
+def nest_table(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_table(table, 1)
+
+
+def nest_vector(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_vector([table])
+
+
+def chain_in_place(fill: Callable[[TableBuilder, int], None]) -> TableBuilder:
+    """The chain that ``chain()`` builds, with each nested table recorded in
+    place by ``fill``, which recurses as it records them, and so runs with a
+    recursion limit that allows it"""
+    root = TableBuilder(2)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(limit + 3 * DEPTH)
+    try:
+        fill(root, 0)
+    finally:
+        sys.setrecursionlimit(limit)
+
+    return root
+
+
+def fill_table(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_table_in_place(fill_table, depth + 1, fields=fields_after(depth))
+
+
+def fill_item(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_vector_in_place([depth + 1], fill_item, fields=fields_after(depth))
+
+
+def fields_after(depth: int) -> int:
+    """The fields of the table nested in that of ``depth``"""
+    return 2 if depth + 1 < DEPTH else 1
+
+
+def nested_in_chain(table: TableBuilder | bytes) -> bytes:
+    """The bytes of a chain of 1,000 tables, more than recursion could nest
+    under CPython's default limit, each of the next one, around a table of
+    ``table``, nested at an alignment of 8, and a vector of it"""
+    innermost = TableBuilder(2)
+    innermost.set_table(table, 8)
+    innermost.set_vector([table])
+
+    parent = innermost
+    for _ in range(1_000):
+        parent = TableBuilder(1)
+        parent.set_table(innermost, 8)
+        innermost = parent
+
+    return bytes(parent.bytes())
+
+
+def finalized(builder: TableBuilder) -> TableBuilder:
+    builder.finalize()
+    return builder
+
+
+class TestDeepChains(unittest.TestCase):
+    @given(tables())
+    def test_writes_any_table_nested_deeper_than_recursion_could_as_its_bytes(
+        self, table: Description
+    ) -> None:
+        own = nested_in_chain(bytes(build_table(table).bytes()))
+
+        for build in (build_table, build_table_in_place):
+            with self.subTest(build=build.__name__):
+                self.assertEqual(nested_in_chain(build(table)), own)
+                self.assertEqual(nested_in_chain(finalized(build(table))), own)
+
+    def test_writes_a_chain_of_nested_builders_deeper_than_the_recursion_limit(
+        self,
+    ) -> None:
+        reader = chain(nest_table).finalize()
+
+        depths = [reader.get_uint16(reader.root_offset(0))]
+        table = reader.root_offset(1)
+        while len(depths) < DEPTH:
+            depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+            table = reader.field_offset(table, 1)
+        depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+
+        self.assertEqual(depths, list(range(DEPTH + 1)))
+
+    def test_writes_deep_chains_as_the_bytes_of_each_table_nested_in_turn(
+        self,
+    ) -> None:
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest).bytes(), chain(nest, as_bytes=True).bytes()
+                )
+
+    def test_writes_deep_chains_of_builders_that_it_copies(self) -> None:
+        """Builders whose layout has a header are written by writers of their
+        own, and copied"""
+        sized = TableLayout(sized=True)
+
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest, sized).bytes(),
+                    chain(nest, sized, as_bytes=True).bytes(),
+                )
+
+    def test_copies_the_builders_that_recursion_wrote_before_a_deep_table(
+        self,
+    ) -> None:
+        """Recursion writes a builder whose layout has a header with a writer
+        of its own, before it reaches a table nested too deep for it, and the
+        loop that then writes the whole table copies that builder's bytes"""
+
+        def copied() -> TableBuilder:
+            table = TableBuilder(1, TableLayout(sized=True))
+            table.set_uint32(7)
+            return table
+
+        def root(first: TableBuilder | bytes, deep: TableBuilder | bytes) -> bytes:
+            table = TableBuilder(3)
+            table.set_table(first, 8)
+            table.set_vector([first])
+            table.set_table(deep, 1)
+            return bytes(table.bytes())
+
+        first = copied()
+        written = root(first, chain(nest_table))
+
+        self.assertEqual(first.bytes(), copied().bytes())
+        self.assertEqual(
+            written, root(bytes(copied().bytes()), bytes(chain(nest_table).bytes()))
+        )
+
+    def test_writes_deep_chains_of_tables_nested_in_place(self) -> None:
+        for fill, nest in ((fill_table, nest_table), (fill_item, nest_vector)):
+            with self.subTest(fill=fill.__name__):
+                self.assertEqual(
+                    chain_in_place(fill).bytes(), chain(nest, as_bytes=True).bytes()
+                )
 
 
 if __name__ == "__main__":
