@@ -12,7 +12,6 @@
 
 use std::env;
 use std::hint::black_box;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -20,6 +19,7 @@ use tafla_benchmarks::builders::{
     self, BUILDERS, Shape, Variant, chains, nestings, string_items, trees, uint32_items,
 };
 use tafla_benchmarks::codec::Error;
+use tafla_benchmarks::results::criterion_directory;
 
 criterion_group! {
     name = benches;
@@ -33,7 +33,7 @@ criterion_group! {
         .measurement_time(Duration::from_secs(1))
         .sample_size(50)
         .nresamples(1000)
-        .output_directory(&output_directory());
+        .output_directory(&criterion_directory("criterion-builders"));
     targets = shapes
 }
 
@@ -108,22 +108,6 @@ fn time<S: Shape>(criterion: &mut Criterion, shape: &S, options: Options) {
 /// Whether the environment variable `name` is `1`
 fn is_set(name: &str) -> bool {
     env::var_os(name).is_some_and(|value| value == "1")
-}
-
-/// Where Criterion writes the suite's results: `$CRITERION_HOME`, as it
-/// writes the comparison's, or else `criterion-builders` in the target
-/// directory, so that the report reads them apart from the comparison's
-fn output_directory() -> PathBuf {
-    if let Some(home) = env::var_os("CRITERION_HOME") {
-        return PathBuf::from(home);
-    }
-
-    env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-            PathBuf::from,
-        )
-        .join("criterion-builders")
 }
 
 /// Stops the benchmarks before timing a shape that failed its check

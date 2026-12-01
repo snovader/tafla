@@ -5,9 +5,7 @@
 //! `cargo run --bin report -- target/criterion-lists` prints each
 //! benchmark's fastest sample.
 
-use std::env;
 use std::hint::black_box;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use criterion::measurement::WallTime;
@@ -15,6 +13,7 @@ use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::codec::Error;
 use tafla_benchmarks::for_each_list_codec;
 use tafla_benchmarks::lists::{self, ListCodec, list_shapes};
+use tafla_benchmarks::results::criterion_directory;
 
 type Group<'a> = BenchmarkGroup<'a, WallTime>;
 
@@ -27,7 +26,7 @@ criterion_group! {
         .measurement_time(Duration::from_secs(1))
         .sample_size(50)
         .nresamples(1000)
-        .output_directory(&output_directory());
+        .output_directory(&criterion_directory("criterion-lists"));
     targets = lists
 }
 
@@ -80,22 +79,6 @@ fn group(criterion: &mut Criterion, name: &str, add: impl FnOnce(&mut Group<'_>)
     let mut group = criterion.benchmark_group(name);
     add(&mut group);
     group.finish();
-}
-
-/// Where Criterion writes the suite's results: `$CRITERION_HOME`, as it
-/// writes the comparison's, or else `criterion-lists` in the target
-/// directory, so that the report reads them apart from the comparison's
-fn output_directory() -> PathBuf {
-    if let Some(home) = env::var_os("CRITERION_HOME") {
-        return PathBuf::from(home);
-    }
-
-    env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-            PathBuf::from,
-        )
-        .join("criterion-lists")
 }
 
 /// Stops the benchmarks before timing a codec that failed its check
