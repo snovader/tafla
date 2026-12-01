@@ -429,6 +429,18 @@ public:
     template <detail::Temporary Range>
     void set_struct_array(Range&& bytes, std::size_t size, Alignment alignment) = delete;
 
+    /// Sets the next field as absent: the offset 0 and no value. A reader
+    /// finds it by comparing the field's offset, from
+    /// `TableReader::root_offset()`, with 0, or one from `field_offset()` with
+    /// the nested table's position, before it reads the field, so only a
+    /// format whose readers make that check for the field can leave it out.
+    ///
+    /// Throws a `BuildError` if the table holds all its fields already.
+    void set_absent() {
+        const auto length = check_field(0);
+        commit({Kind::absent, 0, Alignment::one, 0, 0, 0, nullptr}, length);
+    }
+
     /// Sets a vector of strings, from their UTF-8 bytes, after the end of
     /// each, which lets readers find any string without reading the others.
     /// It takes no more bytes for each string than its end, where a vector of
@@ -541,6 +553,8 @@ private:
         table_bytes,
         /// A vector, whose items follow it
         vector,
+        /// A field left out, which takes the offset 0 and no bytes
+        absent,
         /// A vector of strings, from the `std::string_view`s of its strings
         string_vector,
     };
@@ -1371,6 +1385,10 @@ public:
     template <detail::Temporary Range>
     void set_struct_array(Range&& bytes, std::size_t size, Alignment alignment) = delete;
 
+    void set_absent() {
+        builder_->set_absent();
+    }
+
     void set_string_vector(std::span<const std::string_view> strings) {
         builder_->set_string_vector(strings);
     }
@@ -1707,12 +1725,15 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t i
             writer.set_table(index, field.alignment);
             writer.copy_table({static_cast<const std::uint8_t*>(field.data), field.count});
             return;
+        case Kind::string_vector:
+            writer.set_string_vector(index, {static_cast<const std::string_view*>(field.data), field.count});
+            return;
+        case Kind::absent:
+            writer.set_absent(index);
+            return;
         case Kind::table:
         case Kind::vector:
             // `write_fields()` writes them, with the tables they nest
-            return;
-        case Kind::string_vector:
-            writer.set_string_vector(index, {static_cast<const std::string_view*>(field.data), field.count});
             return;
     }
 }

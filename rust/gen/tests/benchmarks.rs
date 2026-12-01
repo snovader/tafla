@@ -2,14 +2,16 @@
 //! matches the files checked in under the suite, as `BENCHMARK_SCHEMAS` in
 //! `tests/common/mod.rs` lists them, and the suites' schemas are the same.
 //! So do the code generated from each strings suite's schema and the
-//! schemas, which `STRINGS_SCHEMAS` lists, and from each lists suite's,
-//! which `LISTS_SCHEMAS` lists. `TAFLA_GEN_UPDATE=1` rewrites the files.
+//! schemas, which `STRINGS_SCHEMAS` lists, from each lists suite's, which
+//! `LISTS_SCHEMAS` lists, and the code generated from the TypeScript suite
+//! of optional fields, which `PRESENCE_SCHEMAS` lists. `TAFLA_GEN_UPDATE=1`
+//! rewrites the files.
 
 mod common;
 
 use common::{
-    BENCHMARK_SCHEMAS, BenchmarkSchema, LISTS_SCHEMAS, STRINGS_SCHEMAS, assert_no_differences,
-    compare_tree,
+    BENCHMARK_SCHEMAS, BenchmarkSchema, LISTS_SCHEMAS, PRESENCE_SCHEMAS, STRINGS_SCHEMAS,
+    assert_no_differences, compare_tree,
 };
 use tafla_gen::{Target, compile};
 
@@ -20,7 +22,8 @@ fn generated_code_matches_the_suites_files() {
     let suites = BENCHMARK_SCHEMAS
         .iter()
         .chain(&STRINGS_SCHEMAS)
-        .chain(LISTS_SCHEMAS);
+        .chain(LISTS_SCHEMAS)
+        .chain(&PRESENCE_SCHEMAS);
     for suite in suites {
         let Some(target) = Target::from_name(suite.target) else {
             continue; // A build without the target's feature

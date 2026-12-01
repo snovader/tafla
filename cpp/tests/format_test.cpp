@@ -57,6 +57,8 @@ std::optional<Value> value_of(const Field& field) {
                 return Value{false, 1, 0, field.scalar_bytes()};
             } else if constexpr (std::is_same_v<T, Bool>) {
                 return Value{false, 1, 0, {static_cast<std::uint8_t>(value.value ? 1 : 0)}};
+            } else if constexpr (std::is_same_v<T, Absent>) {
+                return Value{false, 1, 0, {}};
             } else if constexpr (std::is_same_v<T, Bools>) {
                 // A byte of 1 or 0 for each bool, unpadded
                 Value array{true, 1, value.size(), {}};

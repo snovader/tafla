@@ -44,6 +44,7 @@ jobs:
           filters: |
             cpp:
               - ".github/actions/ccache/action.yml"
+              - ".github/actions/fetchcontent/action.yml"
               - ".github/workflows/cpp.yml"
               - "conformance/**"
               - "cpp/**"
@@ -130,11 +131,21 @@ jobs:
         with:
           name: ${{ matrix.name }}
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       # With warnings as errors, which tafla's own targets compile with
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ matrix.options }}
+          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ matrix.options }} ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
         run: cmake --build build
@@ -184,6 +195,10 @@ jobs:
         with:
           name: big-endian
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       # Statically linked, so that QEMU runs the tests without s390x's shared
       # libraries
       - name: Configure
@@ -191,7 +206,13 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Linux
           -DCMAKE_SYSTEM_PROCESSOR=s390x -DCMAKE_CXX_COMPILER=s390x-linux-gnu-g++
           -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-s390x
-          -DTAFLA_WARNINGS_AS_ERRORS=ON
+          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
         run: cmake --build build
@@ -233,10 +254,20 @@ jobs:
         with:
           name: fuzz
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++
-          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined
+          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build the fuzz targets
         run: cmake --build build --target fuzz_table_reader fuzz_conformance
@@ -286,10 +317,21 @@ jobs:
         with:
           name: benchmark
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
           -DCMAKE_PREFIX_PATH=/home/linuxbrew/.linuxbrew -DTAFLA_BUILD_BENCHMARKS=ON -DTAFLA_WARNINGS_AS_ERRORS=ON
+          ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
         run: >

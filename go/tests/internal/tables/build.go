@@ -91,6 +91,7 @@ type Target interface {
 	SetBoolArray(values []bool) error
 	SetString(value string) error
 	SetStringVector(values []string) error
+	SetAbsent() error
 	SetStruct(bytes []byte) error
 	SetStructArray(bytes []byte, size int, alignment tafla.Alignment) error
 	SetTable(table tafla.NestedTable) error
@@ -167,6 +168,8 @@ func set(target Target, field Field, inPlace func(Nested) bool) error {
 		return target.SetString(string(value))
 	case StringVector:
 		return target.SetStringVector(value)
+	case Absent:
+		return target.SetAbsent()
 	case Struct:
 		return target.SetStruct(StructBytes(value))
 	case StructArray:

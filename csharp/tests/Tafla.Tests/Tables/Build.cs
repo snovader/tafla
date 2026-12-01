@@ -90,6 +90,10 @@ public static class Build
                 target.SetStringVector(value.Values.ToArray());
                 break;
 
+            case Absent:
+                target.SetAbsent();
+                break;
+
             case StructField value:
                 target.SetStruct(Scalars.StructBytes(value.Scalars));
                 break;

@@ -70,6 +70,7 @@ public class GeneratedMessageTests
         .. StringVectorsTests.Messages,
         .. LayoutsTests.Messages,
         .. FixedFieldsTests.Messages,
+        .. PresenceTests.Messages,
     ];
 
     public static TheoryData<string> Names => [.. Messages.Select(message => message.Name)];

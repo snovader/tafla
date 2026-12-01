@@ -78,8 +78,37 @@ pub struct StructLayout {
 pub struct Layout {
     pub sized: bool,
     pub version: Option<u32>,
+    /// The first version that the message's reader reads, which its `since`
+    /// attribute names, when it reads more versions than its own
+    pub since: Option<u32>,
     pub offset_type: OffsetType,
 }
+
+impl Layout {
+    /// The versions that the message's reader reads, from the first to its
+    /// own, when it has a version
+    pub fn versions(&self) -> Option<(u32, u32)> {
+        self.version
+            .map(|version| (self.since.unwrap_or(version), version))
+    }
+
+    /// The number of slots in the message's header, each of its offset
+    /// size: its length's, when it's sized, and its version's, when it has
+    /// one
+    pub fn header_slots(&self) -> usize {
+        usize::from(self.sized) + usize::from(self.version.is_some())
+    }
+
+    /// The byte length of the message's header, which its fields' offsets
+    /// follow
+    pub fn header_size(&self) -> usize {
+        self.header_slots() * self.offset_type.size()
+    }
+}
+
+/// The offset size of nested tables, which have `uint32` offsets, since the
+/// checker rejects tables nested in messages of a narrower offset type
+pub const NESTED_OFFSET_SIZE: usize = OffsetType::Uint32.size();
 
 /// The offset type of a message, which its `offset_type` attribute names
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +139,15 @@ impl OffsetType {
         }
     }
 
+    /// The width of the type's header slots, offsets and counts
+    pub const fn size(self) -> usize {
+        match self {
+            Self::Uint8 => 1,
+            Self::Uint16 => 2,
+            Self::Uint32 => 4,
+        }
+    }
+
     pub const fn max_value(self) -> u64 {
         match self {
             Self::Uint8 => 0xff,
@@ -126,11 +164,71 @@ pub struct Field {
     pub name: String,
     pub docs: Vec<String>,
     pub field_type: FieldType,
+    /// Whether a writer may leave the field out, with an offset of 0, which
+    /// its reader checks for
+    pub optional: bool,
+    /// The version of its message, or the revision of its table, that added
+    /// the field: a reader finds it missing from a table written before
+    pub since: Option<u32>,
+    /// The value that the getter of a scalar that may be missing returns
+    /// when the table lacks it, which the schema gives after `=`, or zero,
+    /// or false, and `None` for every other field
+    pub default: Option<ScalarValue>,
     /// The enum that names the values of a scalar or of an array's elements,
     /// by its index in [`Schema::enums`]. The field's type is the enum's
     /// underlying integer, so code that doesn't name the enum reads and
     /// writes the field as it is.
     pub enumeration: Option<usize>,
+}
+
+/// A scalar's value, as a default: an integer of any scalar integer type, a
+/// float, which a `float32`'s default holds as the `float32` nearest to it,
+/// or a bool
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScalarValue {
+    Integer(i128),
+    Float(f64),
+    Bool(bool),
+}
+
+impl Field {
+    /// Whether the field's getter returns the target's missing value for a
+    /// table that doesn't hold it: an optional field left out, or a field
+    /// that a later version or revision added
+    pub const fn may_be_missing(&self) -> bool {
+        self.optional || self.since.is_some()
+    }
+}
+
+/// How a reader finds whether a table holds a field, as `SPEC.md` describes:
+/// the checks that it makes before it reads the field, each of which finds
+/// it missing. A required field has none: every table holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Presence {
+    /// How the reader tells a table from before the version or revision
+    /// that added the field, when a later one did
+    pub added: Option<Added>,
+    /// Whether the reader compares the field's offset with an absent
+    /// field's, which is 0 from the table's start: for an optional field,
+    /// and for a field that a later revision added, whose offset may lie in
+    /// the padding before an aligned first value, which reads as 0
+    pub checks_offset: bool,
+}
+
+/// How a reader tells a table from before the version or revision that
+/// added a field, which doesn't hold it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// A message with a version holds the field from this version, which
+    /// its reader reads from the header, and without reading the field's
+    /// offset
+    Version(u32),
+    /// Any other table holds the field's offset when its offsets end, at
+    /// `end` bytes from the table's start, no later than its first value
+    /// starts, which its first field's offset gives, counted from the
+    /// table's start too. A table of an earlier revision has fewer offsets,
+    /// and its first value starts sooner.
+    Revision { end: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,6 +472,52 @@ fn alignment_within(definitions: &[Definition], index: usize, alignments: &mut [
 }
 
 impl Definition {
+    /// Whether any field may be missing from a table, so that the table's
+    /// length and what its reader reads depend on which fields it holds
+    pub fn has_missing_fields(&self) -> bool {
+        self.fields.iter().any(Field::may_be_missing)
+    }
+
+    /// How a reader finds whether a table holds field `index`, which every
+    /// target's generated code checks in its own syntax
+    pub fn presence(&self, index: usize) -> Presence {
+        let field = &self.fields[index];
+        let added = field.since.map(|since| self.added(index, since));
+        let by_revision = matches!(added, Some(Added::Revision { .. }));
+
+        Presence {
+            added,
+            checks_offset: field.optional || by_revision,
+        }
+    }
+
+    /// Whether a message's reader holds the version that it read after its
+    /// constructor checks it: exactly when the getter of a field that a
+    /// later version added compares it, as [`Definition::presence()`] finds.
+    /// A message that reads several versions, but whose fields every one of
+    /// them holds, needs only the check.
+    pub fn holds_version(&self) -> bool {
+        (0..self.fields.len())
+            .any(|index| matches!(self.presence(index).added, Some(Added::Version(_))))
+    }
+
+    /// How a reader tells a table from before version or revision `since`,
+    /// which added field `index`: by a message's version, when it has one,
+    /// and otherwise by where the field's offset ends, after a message's
+    /// header or from a nested table's start
+    fn added(&self, index: usize, since: u32) -> Added {
+        match self.kind {
+            Kind::Message(layout) if layout.version.is_some() => Added::Version(since),
+            Kind::Message(layout) => Added::Revision {
+                end: layout.header_size() + (index + 1) * layout.offset_type.size(),
+            },
+            Kind::Table => Added::Revision {
+                end: (index + 1) * NESTED_OFFSET_SIZE,
+            },
+            Kind::Struct(_) => unreachable!("the checker gives a struct's fields no `since`"),
+        }
+    }
+
     pub const fn layout(&self) -> Option<Layout> {
         match self.kind {
             Kind::Message(layout) => Some(layout),
@@ -480,4 +624,199 @@ where
     }
 
     components
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field of type `int32`, optional or added `since` a version or
+    /// revision
+    fn field(optional: bool, since: Option<u32>) -> Field {
+        Field {
+            name: "field".to_owned(),
+            docs: Vec::new(),
+            field_type: FieldType::Scalar(Scalar::Int32),
+            optional,
+            since,
+            default: None,
+            enumeration: None,
+        }
+    }
+
+    /// A definition of `kind` with a required first field and `field` after
+    /// two more, at index 3
+    fn with_fourth(kind: Kind, fourth: Field) -> Definition {
+        Definition {
+            name: "Table".to_owned(),
+            docs: Vec::new(),
+            kind,
+            fields: vec![
+                field(false, None),
+                field(false, None),
+                field(false, None),
+                fourth,
+            ],
+        }
+    }
+
+    const fn message(sized: bool, version: Option<u32>, offset_type: OffsetType) -> Kind {
+        Kind::Message(Layout {
+            sized,
+            version,
+            since: None,
+            offset_type,
+        })
+    }
+
+    #[test]
+    fn a_required_field_has_no_checks() {
+        let definition = with_fourth(
+            message(true, Some(3), OffsetType::Uint32),
+            field(false, None),
+        );
+        assert_eq!(definition.presence(3), Presence::default());
+
+        let definition = with_fourth(Kind::Table, field(false, None));
+        assert_eq!(definition.presence(0), Presence::default());
+    }
+
+    #[test]
+    fn an_optional_field_compares_its_offset() {
+        let expected = Presence {
+            added: None,
+            checks_offset: true,
+        };
+        for kind in [
+            message(false, None, OffsetType::Uint8),
+            message(true, Some(2), OffsetType::Uint16),
+            Kind::Table,
+        ] {
+            assert_eq!(
+                with_fourth(kind, field(true, None)).presence(3),
+                expected,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_versioned_message_finds_a_later_field_by_its_version() {
+        for sized in [false, true] {
+            for offset_type in [OffsetType::Uint8, OffsetType::Uint16, OffsetType::Uint32] {
+                let kind = message(sized, Some(5), offset_type);
+
+                let added = with_fourth(kind, field(false, Some(4))).presence(3);
+                assert_eq!(
+                    added,
+                    Presence {
+                        added: Some(Added::Version(4)),
+                        checks_offset: false,
+                    },
+                    "{kind:?}"
+                );
+
+                let optional = with_fourth(kind, field(true, Some(4))).presence(3);
+                assert_eq!(
+                    optional,
+                    Presence {
+                        added: Some(Added::Version(4)),
+                        checks_offset: true,
+                    },
+                    "{kind:?}"
+                );
+            }
+        }
+    }
+
+    /// The offsets of fields 0 to 3 end after the header, of the length
+    /// when the message is sized, at 4 offsets of the offset size
+    #[test]
+    fn a_message_without_a_version_finds_a_later_field_by_its_offsets_end() {
+        let cases = [
+            (false, OffsetType::Uint8, 4),
+            (true, OffsetType::Uint8, 5),
+            (false, OffsetType::Uint16, 8),
+            (true, OffsetType::Uint16, 10),
+            (false, OffsetType::Uint32, 16),
+            (true, OffsetType::Uint32, 20),
+        ];
+
+        for (sized, offset_type, end) in cases {
+            for optional in [false, true] {
+                let kind = message(sized, None, offset_type);
+                let presence = with_fourth(kind, field(optional, Some(2))).presence(3);
+                assert_eq!(
+                    presence,
+                    Presence {
+                        added: Some(Added::Revision { end }),
+                        checks_offset: true,
+                    },
+                    "{kind:?}, optional: {optional}"
+                );
+            }
+        }
+    }
+
+    /// A nested table has no header, and `uint32` offsets from its start
+    #[test]
+    fn a_nested_table_finds_a_later_field_by_its_offsets_end() {
+        for optional in [false, true] {
+            let presence = with_fourth(Kind::Table, field(optional, Some(2))).presence(3);
+            assert_eq!(
+                presence,
+                Presence {
+                    added: Some(Added::Revision { end: 16 }),
+                    checks_offset: true,
+                },
+                "optional: {optional}"
+            );
+        }
+
+        let second = Definition {
+            fields: vec![field(false, None), field(false, Some(2))],
+            ..with_fourth(Kind::Table, field(false, None))
+        };
+        assert_eq!(second.presence(1).added, Some(Added::Revision { end: 8 }));
+    }
+
+    #[test]
+    fn a_message_holds_its_version_for_the_fields_that_later_versions_added() {
+        let ranged = message(true, Some(2), OffsetType::Uint16);
+        assert!(with_fourth(ranged, field(false, Some(2))).holds_version());
+        assert!(with_fourth(ranged, field(true, Some(2))).holds_version());
+
+        // It reads versions 1 and 2, but every field is in both
+        assert!(!with_fourth(ranged, field(false, None)).holds_version());
+        assert!(!with_fourth(ranged, field(true, None)).holds_version());
+
+        // A revision is found from the offsets, without a version
+        let unversioned = message(true, None, OffsetType::Uint16);
+        assert!(!with_fourth(unversioned, field(false, Some(2))).holds_version());
+        assert!(!with_fourth(Kind::Table, field(false, Some(2))).holds_version());
+    }
+
+    #[test]
+    fn layouts_measure_their_headers() {
+        let cases = [
+            (false, None, OffsetType::Uint8, 0, 0),
+            (true, None, OffsetType::Uint8, 1, 1),
+            (false, Some(1), OffsetType::Uint16, 1, 2),
+            (true, Some(1), OffsetType::Uint16, 2, 4),
+            (true, None, OffsetType::Uint32, 1, 4),
+            (true, Some(1), OffsetType::Uint32, 2, 8),
+        ];
+
+        for (sized, version, offset_type, slots, size) in cases {
+            let layout = Layout {
+                sized,
+                version,
+                since: None,
+                offset_type,
+            };
+            assert_eq!(layout.header_slots(), slots, "{layout:?}");
+            assert_eq!(layout.header_size(), size, "{layout:?}");
+        }
+        assert_eq!(NESTED_OFFSET_SIZE, 4);
+    }
 }

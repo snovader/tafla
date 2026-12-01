@@ -159,8 +159,8 @@ public class FormatTest {
 
     /**
      * {@return the bytes of a scalar, bool, array, array of bools, string, struct, array of structs
-     * or vector of strings, as the JDK writes them little-endian}, or nothing for a nested table or
-     * vector
+     * or vector of strings, as the JDK writes them little-endian}, or nothing for a nested table, a
+     * vector or an absent field
      */
     private static Optional<byte[]> littleEndian(FieldDescription field, int width) {
         return switch (field) {
@@ -174,6 +174,7 @@ public class FormatTest {
             case TableField ignored -> Optional.empty();
             case VectorField ignored -> Optional.empty();
             case StringVectorField vector -> Optional.of(littleEndian(vector, width));
+            case AbsentField ignored -> Optional.empty();
         };
     }
 
