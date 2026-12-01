@@ -39,7 +39,7 @@ const (
 var Shapes = []Shape{
 	chain(10),
 	chain(200),
-	long(chain(2_000)),
+	chain(400),
 	tree("deep tree", 12, 2),
 	tree("wide tree", 4, 10),
 	long(uint32Vector(100_000)),
@@ -47,7 +47,7 @@ var Shapes = []Shape{
 	padded(1),
 	padded(10),
 	padded(100),
-	long(padded(1_000)),
+	padded(400),
 }
 
 // long marks a shape as one that takes long to time

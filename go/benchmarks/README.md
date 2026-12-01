@@ -526,7 +526,7 @@ among its own fields with `SetTableFunc()` or `SetVectorFunc()`. Both ways
 write the same bytes. Every language's suite of nested builders writes these
 shapes, with the same values, which `nesting/` holds:
 
-- **chain of 10, 200 and 2,000 tables**: each of a string of 100 characters
+- **chain of 10, 200 and 400 tables**: each of a string of 100 characters
   of ASCII and then the table before it, the first around an innermost table
   of the string alone. The last is the root.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**,
@@ -538,7 +538,7 @@ shapes, with the same values, which `nesting/` holds:
   each of its index as a uint32.
 - **vector of 5,000 tables of a string**: a root of a vector of tables, each
   of a uint32 of 1 and a string of 300 characters.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a root of a table of
+- **padded nesting of depth 1, 10, 100 and 400**: a root of a table of
   level `depth`, of which each holds a uint8 of 1 and then the table of the
   level below it, or for level 0 an innermost table of an array of four
   float64s and 500 arrays of 200 bytes. The float64s make every table around
@@ -553,8 +553,8 @@ value. The method is the comparison's, with its harness and its options, and
 the report is the comparison's tables, with the in-place way's ratio to the
 builders'.
 
-The chain of 2,000 tables, the vector of 100,000 and the nesting of depth
-1,000 take longest, and run only with `-long`:
+The vector of 100,000 tables of a uint32 takes longest, and runs only with
+`-long`:
 
 ```sh
 uptime
@@ -563,5 +563,5 @@ go run ./cmd/nesting -long
 go run ./cmd/nesting -long -run 'vector of'
 ```
 
-With the long shapes, the run takes about 20 seconds; `-quick` runs every
+With the long shape, the run takes about 15 seconds; `-quick` runs every
 benchmark briefly, as CI does.

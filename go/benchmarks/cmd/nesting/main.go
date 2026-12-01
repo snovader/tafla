@@ -1,8 +1,9 @@
 // Command nesting times how tafla's TableBuilder writes tables nested in
 // one another, from a builder for every table and in place, interleaved, and
 // prints each benchmark's fastest call, its ratio to the builders', the
-// median call and what a call allocates. The long shapes run only with
-// -long. README.md describes the suite.
+// median call and what a call allocates. The long shape, the vector of
+// 100,000 tables of a uint32, runs only with -long. README.md describes the
+// suite.
 //
 //	go run ./cmd/nesting [-run regexp] [-long] [-rounds n] [-warmup n] [-sample duration] [-quick]
 package main
@@ -28,7 +29,7 @@ var (
 
 func main() {
 	run := flag.String("run", "", "a regular expression of the benchmarks to run")
-	long := flag.Bool("long", false, "runs the long shapes too: the chain of 2,000 tables, the vector of 100,000 and the nesting of depth 1,000")
+	long := flag.Bool("long", false, "runs the long shape too: the vector of 100,000 tables of a uint32")
 	rounds := flag.Int("rounds", 30, "the timed rounds of each benchmark")
 	warmup := flag.Int("warmup", 3, "the warm-up rounds of each benchmark")
 	sample := flag.Duration("sample", 20*time.Millisecond, "the time of a round of a variant")
