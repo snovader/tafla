@@ -470,7 +470,10 @@ RC_GTEST_PROP(GeneratedPresence, AWideMessageComparesVersionsPastTheLargestInt32
     const auto label = *values::strings();
     const auto count = *values::integers<std::uint32_t>();
 
-    const auto earlier = presence::WideV1Fields{.id = id}.serialize();
+    // A copy, whose size GCC doesn't follow into the reader. For s390x, GCC
+    // 15's -Warray-bounds otherwise sees the read of `count`, which the
+    // earlier version's getter skips, past the earlier version's 12 bytes.
+    const auto earlier = presence::WideV1Fields{.id = id}.serialize().to_vector();
     const auto later = presence::WideFields{.id = id, .label = label, .count = count}.serialize();
 
     RC_ASSERT(presence::Wide::version_of(earlier) == 2'147'483'647U);
