@@ -54,7 +54,7 @@ impl Workload<RecordShape> for Tafla {
         builder.set_i64(input.id)?;
         builder.set_str(input.name.as_ref())?;
 
-        Ok(builder.to_bytes()?)
+        Ok(builder.into_bytes()?)
     }
 
     fn deserialize(self, bytes: &[u8]) -> Result<Record<'_>, Error> {
@@ -84,7 +84,7 @@ impl Workload<DocumentShape> for Tafla {
             columns.set_f32_array(input.b.as_ref())
         })?;
 
-        Ok(document.to_bytes()?)
+        Ok(document.into_bytes()?)
     }
 
     fn deserialize(self, bytes: &[u8]) -> Result<Document<'_>, Error> {
@@ -127,7 +127,7 @@ impl Workload<ListShape> for Tafla {
         let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
         builder.set_vector_with(items.len(), 2, |index, item| set_item(item, &items[index]))?;
 
-        Ok(builder.to_bytes()?)
+        Ok(builder.into_bytes()?)
     }
 
     fn deserialize(self, bytes: &[u8]) -> Result<List, Error> {
@@ -158,7 +158,7 @@ impl Workload<StructsShape> for Tafla {
         let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
         builder.set_struct_array(structs, ITEM_SIZE, ITEM_ALIGNMENT)?;
 
-        Ok(builder.to_bytes()?)
+        Ok(builder.into_bytes()?)
     }
 
     fn deserialize(self, bytes: &[u8]) -> Result<List, Error> {
@@ -204,7 +204,7 @@ impl Workload<StringsShape> for Tafla {
             builder.set_str(string.as_ref())?;
         }
 
-        Ok(builder.to_bytes()?)
+        Ok(builder.into_bytes()?)
     }
 
     fn deserialize(self, bytes: &[u8]) -> Result<Strings<'_>, Error> {
