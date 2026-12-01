@@ -2,7 +2,8 @@
 to tafla's, as a Markdown table, after the machine and load they were measured
 with. Run it with ``python -m tafla_benchmarks.report results.json``, and with
 ``--lists`` for the lists suite's results, whose ratios are to the vector of
-strings'."""
+strings', or ``--builders`` for the builders suite's, whose ratios are to the
+native classes'."""
 
 import argparse
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from statistics import fmean, median
 
 import pyperf
 
+from tafla_benchmarks.builders import NATIVE, PURE_PYTHON, builder_groups
 from tafla_benchmarks.codecs import CODEC_NAMES, STRUCT, TAFLA
 from tafla_benchmarks.item_access import ACCESSES
 from tafla_benchmarks.lists import LIST_CODECS, STRINGS, list_groups
@@ -36,6 +38,11 @@ def main() -> None:
     parser.add_argument(
         "--lists", action="store_true", help="report the lists suite's results"
     )
+    parser.add_argument(
+        "--builders",
+        action="store_true",
+        help="report the builders suite's results",
+    )
     args = parser.parse_args()
 
     suite = pyperf.BenchmarkSuite.load(args.results)
@@ -46,6 +53,9 @@ def main() -> None:
     if args.lists:
         codecs = [codec.name for codec in LIST_CODECS]
         _print_table(timings, list_groups(), codecs, STRINGS.name)
+    elif args.builders:
+        rows = builder_groups(long=True)
+        _print_table(timings, rows, [NATIVE, PURE_PYTHON], NATIVE)
     else:
         _print_table(timings, groups(), _CODEC_NAMES, TAFLA.name)
     print()

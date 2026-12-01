@@ -5,7 +5,9 @@ that encode small tables and numeric columns, in pyperf benchmarks. It runs the
 workloads of the TypeScript comparison in `typescript/benchmarks/`, with the
 same values, so that the languages' numbers compare.
 `python -m tafla_benchmarks.lists` times how tafla-gen's code writes and reads
-lists of strings, as [Lists of strings](#lists-of-strings) describes. Run the
+lists of strings, as [Lists of strings](#lists-of-strings) describes, and
+`python -m tafla_benchmarks.builders` how `TableBuilder` writes tables nested
+in tables, as [Nested builders](#nested-builders) describes. Run the
 commands below from `python/`.
 
 ## Workloads
@@ -662,3 +664,75 @@ The pure-Python classes weren't timed in a full run: in shorter runs, their
 `get_string_vector()`, which decodes a list of ASCII as one run, read the
 lists in 0.45–0.73 times the time of reading each string for ASCII, and in
 0.63–0.82 times for strings of 3 bytes.
+
+## Nested builders
+
+`python -m tafla_benchmarks.builders` times how `TableBuilder` writes tables
+nested in tables, in the shapes and with the values of every language's
+suite of nested builders, which `builder_shapes.py` writes. Each shape is
+written in two ways: from a builder per table, each nested in the next with
+`set_table()` or `set_vector()`, and in place, with `set_table_in_place()`
+or `set_vector_in_place()` and a fill for each table. Both ways write the
+same bytes, and each row ends with the root's `bytes()`.
+
+- **Chain of 10, 200 and 400 builders**: a table of a string of 100 `c`s,
+  and that many tables each of the string and the table before, the last of
+  which is the root.
+- **Deep tree (depth 12, fanout 2) and wide tree (depth 4, fanout 10)**: a
+  node of level d holds d, as a uint32, and a vector of its children, nodes
+  of level d − 1, and a leaf, at level 0, holds a uint32 of 1, a float64 of
+  2.0 and a string of 20 `d`s: 4,096 and 10,000 leaves.
+- **Vector of 100,000 builders of a uint32**: a root of a vector of tables,
+  each of its index as a uint32.
+- **Vector of 5,000 builders of a string**: a root of a vector of tables, each
+  of a uint32 of 1 and a string of 300 `e`s.
+- **Padded nesting of depth 1, 10, 100 and 400**: a root of a table of
+  each level, from the depth down to 0, each of a uint8 of 1 and the table of
+  the level below, around a table of an array of four float64s of 1.5 and 500
+  arrays of 200 bytes of 7. The float64s make every table around them need
+  8-byte alignment, so each is padded.
+
+Python has one way of nesting a builder, where Rust and C++ also nest one by
+reference, so it has no rows by reference. `TableBuilder` is the same
+pure-Python class with either implementation, which writes through the
+native or the pure-Python `TableWriter`.
+
+Before timing, each row checks that it reads back its shape's values with
+`TableReader`: each table of a chain and its string, each node's level and
+children and each leaf's values, each item of a vector, and each level of
+the nesting and the innermost arrays, with the float64s aligned. Each row
+written in place checks that it writes the bytes of the shape's builders
+too. `tests/test_builders.py` checks every row, the longest included.
+
+`TableBuilder` writes nested builders in `bytes()`, and records tables in
+place through their fills, recursively, in two Python frames per level, so
+under CPython's default recursion limit of 1,000 a chain reaches 497 tables,
+and padded nesting a depth of 494, before raising `RecursionError`. The
+deepest rows, of 400, run at the default limit.
+
+The suite runs as the comparison does, as [Method](#method) describes, with
+the options of the lists suite, and a row's variant is named after the
+classes it times: `tafla` for the native ones and `tafla (pure)` with
+`TAFLA_PUREPYTHON` set, which the suite passes on to its workers. A run of
+each, appended to one file, gives both variants of every row. The longest
+rows, the vectors of 100,000 tables, run only with `--long`. Each row has
+one variant, so `--reverse` runs the rows themselves in reverse order, where
+the comparison's and the lists suite's reverse each group's codecs:
+
+```sh
+uptime
+for order in "" --reverse; do
+    uv run --python 3.14+gil python -m tafla_benchmarks.builders --long --processes 5 --append builders.json $order
+    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.builders --long --processes 5 --append builders.json $order
+done
+uv run --python 3.14+gil python -m tafla_benchmarks.report --builders builders.json
+```
+
+The report gives each row's fastest value, and the pure-Python classes'
+ratio to the native ones'. The full run takes about 7 minutes. A quick run
+of one worker per row, without the longest rows, checks that every row works
+in a few seconds, which CI runs too:
+
+```sh
+uv run python -m tafla_benchmarks.builders --debug-single-value --quiet
+```
