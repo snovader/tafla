@@ -222,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzTableReader, FuzzConformance]
+        target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7

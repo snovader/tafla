@@ -106,10 +106,11 @@ var (
 	_ Target = tafla.Item{}
 )
 
-// Set sets a field on builder, which keeps its value, or the bytes of
-// structs.
-func Set(builder *tafla.TableBuilder, field Field) error {
-	return set(builder, field, nil)
+// Set sets a field on a builder, or an item of a table that one records in
+// place, which keeps its value, or the bytes of structs, with the tables
+// nested in it from their builders or their bytes.
+func Set(target Target, field Field) error {
+	return set(target, field, nil)
 }
 
 // set sets a field on target, as Set does, and records the tables nested in
