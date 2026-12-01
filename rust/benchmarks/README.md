@@ -972,6 +972,10 @@ bytes:
   in its parent's `set_table_with()` or `set_vector_with()`, without a
   builder of its own.
 
+Each group then times the builders' way again, as **builders A/A**: an A/A
+pair of the same code, which shows the harness's noise between two timings,
+so that two versions of the builder can be compared against it.
+
 Each way is a function of its own, which the group's loop calls through a
 function pointer. It writes the root with `to_bytes()` and returns its
 bytes, which Criterion drops within its loop. Before timing, every way must
@@ -997,6 +1001,8 @@ cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --ba
 ```
 
 The report's ratios are to the builders' time. A round of the 27
-benchmarks, the long one included, takes about a minute once it's built.
-`cargo test -p tafla-benchmarks --bench builders` writes every shape once,
-without optimizations.
+benchmarks before the A/A pairs, the long shape's included, took about 50
+seconds once it was built, so a round of all 38 should take about 70.
+`cargo test -p tafla-benchmarks --bench builders` writes every shape but the
+long one once, without optimizations, and the long one too with
+`BUILDERS_LONG=1`.

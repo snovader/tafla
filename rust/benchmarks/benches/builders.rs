@@ -4,9 +4,11 @@
 //! comparison's, and `cargo run --bin report -- target/criterion-builders`
 //! prints each benchmark's fastest sample.
 //!
-//! `BUILDERS_LONG=1` times the long shape too, the vector of 100,000 tables.
-//! `BUILDERS_REVERSE=1` runs each group's ways in reverse order, so that
-//! rounds saved with `--save-baseline` alternate it.
+//! Each group times every way of writing its shape, and then the builders'
+//! way again, as an A/A pair of the same code. `BUILDERS_LONG=1` times the
+//! long shape too, the vector of 100,000 tables. `BUILDERS_REVERSE=1` runs
+//! each group's ways in reverse order, so that rounds saved with
+//! `--save-baseline` alternate it.
 
 use std::env;
 use std::hint::black_box;
@@ -15,14 +17,17 @@ use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::builders::{
-    self, Shape, chains, nestings, string_items, trees, uint32_items,
+    self, BUILDERS, Shape, Variant, chains, nestings, string_items, trees, uint32_items,
 };
 use tafla_benchmarks::codec::Error;
 
 criterion_group! {
     name = benches;
-    // As the comparison's: 50 samples over a second, which grow linearly
-    // from about a millisecond, after a warm-up of half a second
+    // As the comparison's: 50 samples over a second, after a warm-up of
+    // half a second. Criterion's automatic sampling grows the samples
+    // linearly where a call is short enough, and gives every sample the
+    // same number of calls where it isn't, as for the long shape's calls of
+    // several milliseconds, whose samples can take longer than a second
     config = Criterion::default()
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(1))
@@ -61,15 +66,32 @@ fn shapes(criterion: &mut Criterion) {
     }
 }
 
-/// Times each way of writing `shape`, after checking that they all write
-/// the same table, unless it's long and the run isn't
+/// The builders' way, timed again: an A/A pair that shows the harness's
+/// noise between two timings of the same code. Every way runs in the same
+/// loop, through a function pointer, so the pair doesn't show what a loop's
+/// address adds to a time.
+const BUILDERS_AA: &str = "builders A/A";
+
+/// Times each way of writing `shape`, and the builders' way again, after
+/// checking that they all write the same table, unless it's long and the
+/// run isn't
 fn time<S: Shape>(criterion: &mut Criterion, shape: &S, options: Options) {
     if shape.is_long() && !options.long {
         return;
     }
     checked(builders::check(shape));
 
+    let builders = S::VARIANTS
+        .iter()
+        .find(|variant| variant.name == BUILDERS)
+        .expect("Every shape is written with builders");
+    let again = Variant {
+        name: BUILDERS_AA,
+        write: builders.write,
+    };
+
     let mut variants: Vec<_> = S::VARIANTS.iter().collect();
+    variants.push(&again);
     if options.reverse {
         variants.reverse();
     }
