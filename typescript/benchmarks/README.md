@@ -3,8 +3,9 @@
 `yarn bench` times `tafla`'s getters and setters of every element type
 on their own, `yarn bench:compare` compares the package with other
 JavaScript libraries, `yarn bench:strings` compares how they write and read
-strings, and `yarn bench:lists` and `yarn bench:list-layouts` how they write
-and read lists of strings. Run them from `typescript/`.
+strings, `yarn bench:lists` and `yarn bench:list-layouts` how they write
+and read lists of strings, and `yarn bench:builders` times `TableBuilder`
+writing tables of nested tables. Run them from `typescript/`.
 
 ## Getters and setters
 
@@ -695,3 +696,61 @@ Layouts, read the last string:
   string. The heap bytes aren't counted here.
 - msgpackr packs into a buffer that its `Packr` reuses, as in the suite of
   strings.
+
+## Nested builders
+
+`yarn bench:builders` times `TableBuilder` writing tables of nested
+tables, in the shapes that every language's suite of nested builders
+writes, with the same values. Each shape is written in two ways, which
+write the same bytes:
+
+- **builders**: a `TableBuilder` for each nested table, nested in the next
+  with `setTable()` or `setVector()`.
+- **in place**: each nested table recorded among its parent's fields with
+  `setTableInPlace()` or `setVectorInPlace()`, by a `fill` that records the
+  tables in it in the same way.
+
+The shapes, in `builders/shapes.ts`:
+
+- **chain of 10, 200 and 400 tables**: a table of a string of 100 bytes of
+  ASCII, then that many tables, each of the same string and the table
+  before it. The last of them is the root.
+- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
+  10)**: each node above the leaves holds a `uint32`, its level, and a
+  vector of `fanout` nodes of the level below, and each leaf a `uint32`, 1,
+  a `float64`, 2.0, and a string of 20 bytes. The root is the node of level
+  `depth`, above 4,096 and 10,000 leaves.
+- **vector of 100,000 tables of a uint32**: a root of one field, a vector of
+  tables of one `uint32` each, the item's index.
+- **vector of 5,000 tables of a string**: a root of one field, a vector of
+  tables each of a `uint32`, 1, and a string of 300 bytes.
+- **padded nesting of depth 1, 10, 100 and 400**: a root of one field, the
+  table of level `depth`. Each level's table holds a `uint8`, 1, and the
+  table of the level below, and level 0's the innermost table, of a
+  `float64` array of four 1.5s and 500 `uint8` arrays of 200 bytes of 7.
+  The `float64` array makes every table around it need 8-byte alignment, so
+  each of them is padded.
+
+TypeScript's builders don't tell a borrowed nested builder from a moved
+one, which Rust's and C++'s suites time apart. Before timing, the suite
+checks that each shape's two ways write the same bytes, of the length that
+every language's suite writes, and reads the table back: the chain's
+strings and depth, the values and count of a tree's leaves, a vector's
+count and items, and the padded nesting's depth, the alignment of its
+`float64` array and the innermost table's arrays. It checks only the shapes
+that `--filter` selects, so that the others' callbacks don't reach the
+builder before the selected ones are timed. It prints each table's size
+after the groups.
+
+The vector of 100,000 tables is the long shape, which the suite times only
+when `--long` asks for it.
+
+benk times the groups as it times the comparison, and adds an A/A copy of
+**builders** to each. The suite takes the comparison's options, which
+[Running](#running) lists, and `--long`.
+
+```sh
+uptime
+yarn bench:builders --rounds 41
+yarn bench:builders --long --rounds 41
+```

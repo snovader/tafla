@@ -4,7 +4,8 @@
  * their times differ only by the layout. `benchmarks/README.md` describes
  * the suite.
  */
-import { bench, parseOptions, type Group } from 'benk';
+import { bench, type Group } from 'benk';
+import { printer } from '../../print.ts';
 import { LAYOUTS, type Layout } from './layouts.ts';
 import { LIST_SHAPES } from './shapes.ts';
 
@@ -88,18 +89,6 @@ function printSizes(layouts: Layout[], print: (line: string) => void): void {
         );
         print(`  ${name.padEnd(34)}${sizes.join('')}`);
     }
-}
-
-/**
- * Prints a line where benk prints its tables: to stdout, or to stderr when
- * `--json -` writes the results there
- */
-function printer(args: readonly string[]): (line: string) => void {
-    const { json } = parseOptions(args);
-
-    return json === '-'
-        ? line => console.error(line)
-        : line => console.log(line);
 }
 
 const args = process.argv.slice(2);
