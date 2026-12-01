@@ -776,7 +776,7 @@ tables, from a builder of each table and in place. Every language's suite
 writes the same shapes with the same values, which `src/nested_builders.hpp`
 makes:
 
-- **chain of N tables**, for N of 10, 200 and 2,000: an innermost table of a
+- **chain of N tables**, for N of 10, 200 and 400: an innermost table of a
   string of 100 `c`s, nested in N tables of the string and the table before
   it, the last of which is the root.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
@@ -786,7 +786,7 @@ makes:
 - **vector of 100,000 tables of a uint32**, each the item's index, and
   **vector of 5,000 tables of a string**, each a uint32 of 1 and a string of
   300 `e`s, in a root of the vector.
-- **padded nesting of depth D**, for D of 1, 10, 100 and 1,000: a root of a
+- **padded nesting of depth D**, for D of 1, 10, 100 and 400: a root of a
   table of level D, where the table of level k holds a uint8 of 1 and the
   table of level k − 1, and that of level 0 the innermost table, an array of
   four float64 and 500 arrays of 200 bytes. The float64 array makes every
@@ -813,9 +813,8 @@ arrays of its innermost table, whose float64 array must start at a multiple
 of 8. `tests/benchmarks_test.cpp` checks every shape. The method is the
 comparison's, and the program takes its arguments.
 
-The chain of 2,000 tables, the vector of 100,000 tables and the padded
-nesting of depth 1,000 are the suite's long shapes, which every language
-leaves out of a default run. `--long` adds them.
+The vector of 100,000 tables of a uint32 is the suite's long shape, which
+every language leaves out of a default run. `--long` adds it.
 
 ```sh
 cmake --build build --target tafla_builders

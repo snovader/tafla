@@ -288,7 +288,7 @@ TEST(Lists, GeneratesTheTypeScriptListsOfStrings) {
     }
 }
 
-/// Builds every benchmark of the suite of nested builders, the long shapes
+/// Builds every benchmark of the suite of nested builders, the long shape
 /// too, which checks that each shape's variants write the same bytes, which
 /// read back as the shape, and runs each variant once. Each has the builders
 /// moved into their parents and the tables in place, and the builders nested
@@ -307,9 +307,9 @@ TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
     }
 }
 
-/// A run without `--long` leaves out the chain of 2,000 tables, the vector of
-/// 100,000 tables and the padded nesting of depth 1,000
-TEST(NestedBuilders, LeavesOutTheLongShapesUnlessAsked) {
+/// A run without `--long` leaves out the vector of 100,000 tables, the only
+/// long shape
+TEST(NestedBuilders, LeavesOutTheLongShapeUnlessAsked) {
     std::vector<std::string> names;
     for (const auto& benchmark : nested_builder_benchmarks(nested_builder_shapes(false))) {
         names.push_back(benchmark.name);
@@ -318,12 +318,14 @@ TEST(NestedBuilders, LeavesOutTheLongShapesUnlessAsked) {
     EXPECT_EQ(names, (std::vector<std::string>{
                          "chain of 10 tables",
                          "chain of 200 tables",
+                         "chain of 400 tables",
                          "deep tree (depth 12, fanout 2)",
                          "wide tree (depth 4, fanout 10)",
                          "vector of 5,000 tables of a string",
                          "padded nesting of depth 1",
                          "padded nesting of depth 10",
                          "padded nesting of depth 100",
+                         "padded nesting of depth 400",
                      }));
 }
 

@@ -73,8 +73,8 @@ struct PaddedNesting {
     std::vector<std::uint8_t> small = std::vector<std::uint8_t>(200, 7);
 };
 
-/// Every shape. The long ones, which every language's suite leaves out of a
-/// default run, are made only when they're asked for.
+/// Every shape. The long one, which every language's suite leaves out of a
+/// default run, is made only when it's asked for.
 struct NestedBuilderShapes {
     std::vector<Chain> chains;
     std::vector<Tree> trees;
@@ -85,18 +85,17 @@ struct NestedBuilderShapes {
 
 inline NestedBuilderShapes nested_builder_shapes(bool long_rows) {
     NestedBuilderShapes shapes{
-        .chains = {{"chain of 10 tables", 10}, {"chain of 200 tables", 200}},
+        .chains = {{"chain of 10 tables", 10}, {"chain of 200 tables", 200}, {"chain of 400 tables", 400}},
         .trees = {{"deep tree (depth 12, fanout 2)", 12, 2}, {"wide tree (depth 4, fanout 10)", 4, 10}},
         .uint32_items = {},
         .string_items = {{"vector of 5,000 tables of a string", 5'000}},
         .nestings = {{"padded nesting of depth 1", 1},
                      {"padded nesting of depth 10", 10},
-                     {"padded nesting of depth 100", 100}},
+                     {"padded nesting of depth 100", 100},
+                     {"padded nesting of depth 400", 400}},
     };
     if (long_rows) {
-        shapes.chains.push_back({"chain of 2,000 tables", 2'000});
         shapes.uint32_items.push_back({"vector of 100,000 tables of a uint32", 100'000});
-        shapes.nestings.push_back({"padded nesting of depth 1,000", 1'000});
     }
     return shapes;
 }

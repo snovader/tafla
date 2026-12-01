@@ -1,7 +1,7 @@
 // Times every benchmark of the suite of nested builders, its variants
 // interleaved, and prints each one's fastest round per call and its ratio to
 // the builders moved into their parents, and the median round. It takes the
-// comparison's arguments, and `--long`, which adds the long shapes. See
+// comparison's arguments, and `--long`, which adds the long shape. See
 // README.md for the suite.
 
 #include <string_view>
