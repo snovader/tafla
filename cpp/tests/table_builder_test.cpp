@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -539,6 +540,25 @@ TEST(TableBuilder, AMovedFromBuilderIsLeftWithoutFields) {
     }
 }
 
+/// A builder that was moved from, after any of its fields were set, writes
+/// the table that a new builder writes once its fields are set again, from
+/// the first, whether or not the move took them
+RC_GTEST_PROP(TableBuilder, ABuilderMovedFromWritesWhatANewOneWrites, ()) {
+    const auto table = *strategy::table();
+    const auto set = *rc::gen::inRange<std::size_t>(0, table.fields.size() + 1);
+
+    auto from = builder_of(table);
+    for (std::size_t index = 0; index < set; ++index) {
+        set_field(table.fields[index], from);
+    }
+    const TableBuilder moved(std::move(from));
+
+    for (const auto& field : table.fields) {
+        set_field(field, from);  // NOLINT(bugprone-use-after-move): the state after it is the point
+    }
+    RC_ASSERT(from.to_bytes() == to_bytes(table));
+}
+
 TEST(TableBuilder, RejectsAFieldThatMakesTheTableTooLong) {
     for (const auto offset_type : {OffsetType::uint8, OffsetType::uint16}) {
         const auto layout = TableLayout().with_offset_type(offset_type);
@@ -631,6 +651,33 @@ TEST(TableBuilder, RejectsATableOf32BitOffsetsPast4GiBBeforeWritingIt) {
     EXPECT_GT(error.length(), std::uint64_t{1} << 32);
 
     builder.set_vector(items(63));
+}
+
+// Tables recorded in place whose borrowed arrays add up past 4 GiB, more than
+// a 32-bit host addresses, are rejected as too long for their parent, which
+// a 32-bit host checks in 64 bits too: a vector's 65 items of 64 MiB each,
+// and a table of 33 such items after a vector of as many
+TEST(TableBuilder, RejectsTablesRecordedInPlaceThatMakeTheirParentLongerThan4GiB) {
+    const std::vector<std::uint8_t> bytes(std::size_t{1} << 26, 0);
+    const auto items = [&bytes](TableBuilder::Item& table, std::size_t count) {
+        table.set_vector(count, 1, [&bytes](std::size_t, TableBuilder::Item& item) { item.set_uint8_array(bytes); });
+    };
+
+    TableBuilder vector(1, TableLayout());
+    const auto in_vector = build_error_of([&] {
+        vector.set_vector(65, 1, [&bytes](std::size_t, TableBuilder::Item& item) { item.set_uint8_array(bytes); });
+    });
+    EXPECT_EQ(in_vector.kind(), BuildError::Kind::too_long);
+    EXPECT_EQ(in_vector.index(), 0U);
+    EXPECT_GT(in_vector.length(), std::uint64_t{1} << 32);
+
+    TableBuilder table(2, TableLayout());
+    table.set_table(1, [&](TableBuilder::Item& first) { items(first, 33); });
+    const auto in_table =
+        build_error_of([&] { table.set_table(1, [&](TableBuilder::Item& second) { items(second, 33); }); });
+    EXPECT_EQ(in_table.kind(), BuildError::Kind::too_long);
+    EXPECT_EQ(in_table.index(), 1U);
+    EXPECT_GT(in_table.length(), std::uint64_t{1} << 32);
 }
 
 TEST(TableBuilder, RejectsAVersionTooLargeForItsSlot) {
@@ -777,6 +824,26 @@ TEST(TableBuilder, RejectsFloat16sTooLongForTheTable) {
     TableBuilder builder(1, TableLayout().with_offset_type(OffsetType::uint8));
     const auto error = build_error_of([&] { builder.set_float16_array(std::vector<float>(200)); });
     EXPECT_TRUE(same_error(error, BuildError::Kind::too_long, OffsetType::uint8, 0, 402));
+}
+
+/// Long structs, borrowed or owned, read back as they were set
+TEST(TableBuilder, WritesLongStructs) {
+    std::vector<std::uint8_t> borrowed(300);
+    for (std::size_t index = 0; index < borrowed.size(); ++index) {
+        borrowed[index] = static_cast<std::uint8_t>(index);
+    }
+    const std::vector<std::uint8_t> reversed(borrowed.rbegin(), borrowed.rend());
+
+    TableBuilder builder(3, TableLayout());
+    builder.set_struct(borrowed);
+    builder.set_struct(std::vector<std::uint8_t>(reversed));
+    builder.set_uint8(7);
+
+    const auto bytes = builder.to_bytes();
+    const TableReader buffer(bytes, TableLayout());
+    EXPECT_TRUE(std::ranges::equal(buffer.get_struct(buffer.root_offset(0), 300), borrowed));
+    EXPECT_TRUE(std::ranges::equal(buffer.get_struct(buffer.root_offset(1), 300), reversed));
+    EXPECT_EQ(buffer.get_uint8(buffer.root_offset(2)), 7);
 }
 
 TEST(TableBuilder, WritesAnEmptyArrayOfStructsOfAnySize) {
