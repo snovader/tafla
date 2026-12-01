@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -301,6 +303,57 @@ TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
         FAIL() << "Recording and writing the table allocated more than " << allowed << " bytes in all";
     }
     EXPECT_EQ(written, length);
+}
+
+/// Items that make a vector too long throw once every item is recorded, with
+/// the vector's whole length, or what an item throws later, without the
+/// builder keeping their fields: here 30,000 items of 30 strings of 200 bytes,
+/// which make 184 MB in a table of `uint16` offsets. The first item makes it
+/// too long on its own, or, when its strings are empty, fits, and the items
+/// after it make the vector too long.
+TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
+    constexpr std::size_t count = 30'000;
+    constexpr std::size_t fields = 30;
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+    const std::string value(200, 'a');
+
+    for (const bool first_empty : {false, true}) {
+        const auto fill = [&value, first_empty](std::size_t throwing) {
+            return [&value, first_empty, throwing](std::size_t index, TableBuilder::Item& item) {
+                if (index == throwing) {
+                    throw std::runtime_error("The caller's");
+                }
+                const auto string = first_empty && index == 0 ? std::string_view() : std::string_view(value);
+                for (std::size_t field = 0; field < fields; ++field) {
+                    item.set_string(string);
+                }
+            };
+        };
+
+        TableBuilder builder(1, layout);
+        std::optional<BuildError> error;
+        try {
+            const AllocationBudget budget(std::size_t{1} << 20U);
+            builder.set_vector(count, fields, fill(count));
+        } catch (const BuildError& thrown) {
+            error = thrown;
+        } catch (const std::bad_alloc&) {
+            FAIL() << "Recording the items allocated more than 1 MiB in all, first empty: " << first_empty;
+        }
+
+        // The offset, the count and the ends, then the items of 30 offsets
+        // and 30 strings of a count and 200 bytes, or none in the first
+        const std::uint64_t length =
+            2 + 2 + (count * 2) + (count * fields * (2 + 2 + 200)) - (first_empty ? fields * 200 : 0);
+        ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
+        EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
+        EXPECT_EQ(error->index(), 0U) << "first empty: " << first_empty;
+        EXPECT_EQ(error->length(), length) << "first empty: " << first_empty;
+
+        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), std::runtime_error);
+        builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
+        EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
+    }
 }
 
 }  // namespace

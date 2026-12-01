@@ -441,11 +441,14 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 //
 // It fails with TooLong before recording any item if the vector's count and
 // the ends of its items alone make the table too long, with the length that
-// they make it, or after recording them if the items do. It fails otherwise
-// as SetTableFunc does, for each item, and returns what fill returns, leaving
-// the builder as it was in each case. It panics if count or fields is
-// negative. If fill panics, the builder is left recording the item, and
-// mustn't be used again.
+// they make it, or once fill has set every item if the items do, with the
+// length that they make it. The builder stops keeping the items' fields once
+// they make the table too long, so however long such a vector is, it
+// allocates no more than the longest table that fits would. It fails
+// otherwise as SetTableFunc does, for each item, and returns what fill
+// returns, leaving the builder as it was in each case. It panics if count or
+// fields is negative. If fill panics, the builder is left recording the
+// item, and mustn't be used again.
 func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, item Item) error) error {
 	if count < 0 {
 		panic("tafla: a vector can't hold " + strconv.Itoa(count) + " items")
@@ -471,11 +474,38 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		return err
 	}
 
+	limit := b.maxLength()
 	parent := b.counters()
 	start := len(b.values)
 	b.values = append(b.values, field{length: count, bits: uint64(fields), kind: vectorInPlaceField})
 
-	for index := range count {
+	// The first item reserves room for the others, once it shows what an item
+	// records, unless it makes the vector too long, as each after it may.
+	// Such a vector fails once every item is counted, so it keeps none of
+	// their fields. The first item is recorded apart from the others, which
+	// leaves them the one comparison that each made before they were checked
+	// against the limit: with a second, to tell the first, the vector of
+	// 100,000 tables of a uint32 took 3-5% longer. A function that recorded
+	// an item, called in both places, would be too large to inline.
+	if count > 0 {
+		b.startInPlace(fields, header)
+		err := fill(0, Item{builder: b})
+		if err == nil {
+			err = b.checkComplete()
+		}
+		if err != nil {
+			b.rollBack(parent, start)
+			return err
+		}
+
+		length += uint64(b.length)
+		if length > limit {
+			b.truncate(start + 1)
+		} else {
+			b.reserveItems(count-1, len(b.values)-start-1, length)
+		}
+	}
+	for index := 1; index < count; index++ {
 		b.startInPlace(fields, header)
 		err := fill(index, Item{builder: b})
 		if err == nil {
@@ -487,9 +517,8 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		}
 
 		length += uint64(b.length)
-		// Room for the other items, once the first shows what one records
-		if index == 0 {
-			b.reserveItems(count-1, len(b.values)-start-1, length)
+		if length > limit {
+			b.truncate(start + 1)
 		}
 	}
 
@@ -577,11 +606,17 @@ func (b *TableBuilder) set() int {
 // checkLength checks that the table's length with field index fits in its
 // offset type, and in an int
 func (b *TableBuilder) checkLength(index int, length uint64) error {
-	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
+	if length > b.maxLength() {
 		return b.tooLong(index, length)
 	}
 
 	return nil
+}
+
+// maxLength returns the longest table that the builder writes: as long as
+// its offset type holds, and an int
+func (b *TableBuilder) maxLength() uint64 {
+	return min(uint64(b.layout.offsetType.MaxValue()), math.MaxInt)
 }
 
 func (b *TableBuilder) tooManyFields() error {
@@ -640,10 +675,20 @@ func (b *TableBuilder) inPlace(start int, length uint64, alignment Alignment) {
 // rollBack removes what was recorded from start, and counts the fields of
 // the table of counters again, leaving the builder as it was
 func (b *TableBuilder) rollBack(counters counters, start int) {
+	b.truncate(start)
+	b.restore(counters)
+}
+
+// truncate removes the values recorded from start. It isn't inlined, so that
+// in SetVectorFunc, an item that fits the table branches straight back to
+// the loop's start, rather than past the truncation, as the loop's first
+// item did before its items were checked against the limit.
+//
+//go:noinline
+func (b *TableBuilder) truncate(start int) {
 	// Cleared, so that the builder doesn't keep their values
 	clear(b.values[start:])
 	b.values = b.values[:start]
-	b.restore(counters)
 }
 
 // setAt returns the number of the table's fields that were set when it had
@@ -662,7 +707,7 @@ func (b *TableBuilder) setAt(start int) int {
 // fits in its offset type records.
 func (b *TableBuilder) reserveItems(count, values int, length uint64) {
 	width := uint64(b.layout.offsetType.Size())
-	room := (min(uint64(b.layout.offsetType.MaxValue()), math.MaxInt) - length) / width
+	room := (b.maxLength() - length) / width
 	b.values = slices.Grow(b.values, int(min(uint64(count)*uint64(values), room)))
 }
 
