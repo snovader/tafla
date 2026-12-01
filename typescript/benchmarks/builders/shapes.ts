@@ -14,7 +14,12 @@ export interface Shape {
      * which the suite times only when asked to
      */
     readonly long: boolean;
-    /** The length in bytes of the table that each way writes */
+    /**
+     * Whether the builder rejects the table, as too long for its offsets:
+     * then each way checks that it's rejected, and returns an empty array
+     */
+    readonly rejected?: boolean;
+    /** The length in bytes of the table that each way writes, or 0 */
     readonly size: number;
     /** Writes the table with a builder for each nested table */
     readonly builders: () => Uint8Array;
@@ -458,12 +463,16 @@ function checkPadded(reader: TableReader, depth: number): void {
 }
 
 /** `value` with thousands separated by commas, as the suites name sizes */
-function thousands(value: number): string {
+export function thousands(value: number): string {
     return value.toLocaleString('en-US');
 }
 
 /** Throws unless `actual` is `expected`, compared with `Object.is` */
-function assertRead(actual: unknown, expected: unknown, what: string): void {
+export function assertRead(
+    actual: unknown,
+    expected: unknown,
+    what: string
+): void {
     if (!Object.is(actual, expected)) {
         throw new Error(
             `Read ${String(actual)} as the ${what}, rather than ${String(expected)}`
@@ -471,7 +480,7 @@ function assertRead(actual: unknown, expected: unknown, what: string): void {
     }
 }
 
-function assertArray(
+export function assertArray(
     actual: ArrayLike<number>,
     expected: ArrayLike<number>,
     what: string

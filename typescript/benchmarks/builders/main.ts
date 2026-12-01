@@ -9,6 +9,7 @@ import { bench, parseOptions, type Group } from 'benk';
 import { TableReader } from 'tafla';
 import { printer } from '../print.ts';
 import { SHAPES, type Shape } from './shapes.ts';
+import { TABLE_SHAPES } from './table-shapes.ts';
 
 /** The option that adds the long shape, which benk's options leave out */
 const LONG = '--long';
@@ -18,7 +19,7 @@ const LONG = '--long';
  * length, and that they read back as the shape's values
  */
 function checkShapes(shapes: readonly Shape[]): void {
-    for (const { name, size, builders, inPlace, check } of shapes) {
+    for (const { name, size, rejected, builders, inPlace, check } of shapes) {
         const built = builders();
         const recorded = inPlace();
 
@@ -38,7 +39,9 @@ function checkShapes(shapes: readonly Shape[]): void {
             );
         }
 
-        check(new TableReader(built));
+        if (!rejected) {
+            check(new TableReader(built));
+        }
     }
 }
 
@@ -60,7 +63,7 @@ function printSizes(
 
     for (const { name, builders } of shapes) {
         print(
-            `  ${name.padEnd(40)}${builders().length.toLocaleString('en-US').padStart(12)}`
+            `  ${name.padEnd(44)}${builders().length.toLocaleString('en-US').padStart(12)}`
         );
     }
 }
@@ -77,11 +80,15 @@ function timedShapes(
     return filter ? shapes.filter(shape => filter.test(shape.name)) : shapes;
 }
 
+const ALL_SHAPES = [...SHAPES, ...TABLE_SHAPES];
+
 const allArgs = process.argv.slice(2);
 const args = allArgs.filter(arg => arg !== LONG);
 const { filter } = parseOptions(args);
 const shapes = timedShapes(
-    allArgs.includes(LONG) ? SHAPES : SHAPES.filter(shape => !shape.long),
+    allArgs.includes(LONG)
+        ? ALL_SHAPES
+        : ALL_SHAPES.filter(shape => !shape.long),
     filter
 );
 const print = printer(args);
