@@ -11,7 +11,10 @@ from tafla import TableBuilder
 from tafla_benchmarks.builder_shapes import (
     CHAIN_STRING,
     Chain,
+    Nesting,
+    StringVector,
     Tree,
+    Vector,
     chain_in_place,
     chain_of_builders,
     tree_in_place,
@@ -49,6 +52,21 @@ ROWS = [
     ("padded nesting of depth 400 from builders", False),
     ("padded nesting of depth 400 in place", False),
 ]
+
+# The length of each shape's table, which every language's suite writes
+LENGTHS = {
+    Chain(10): 1_228,
+    Chain(200): 22_508,
+    Chain(400): 44_908,
+    Tree(12, 2): 294_888,
+    Tree(4, 10): 542_216,
+    Vector(100_000): 1_200_008,
+    StringVector(5_000): 1_600_008,
+    Nesting(1): 104_080,
+    Nesting(10): 104_224,
+    Nesting(100): 105_664,
+    Nesting(400): 110_464,
+}
 
 
 def chain_with_another_string(chain: Chain) -> Buffer:
@@ -88,6 +106,10 @@ def chain_a_table_shorter(chain: Chain) -> Buffer:
     return chain_of_builders(Chain(chain.depth - 1))
 
 
+def chain_a_table_longer(chain: Chain) -> Buffer:
+    return chain_of_builders(Chain(chain.depth + 1))
+
+
 def tree_in_place_of(other: Tree, _: Tree) -> Buffer:
     """Another tree than the row's"""
     return tree_in_place(other)
@@ -109,6 +131,14 @@ class TestBuilderRows(unittest.TestCase):
             with self.subTest(row.name):
                 check_row(row)
 
+    def test_writes_each_shapes_length(self) -> None:
+        rows = builder_rows(long=True)
+
+        self.assertEqual({row.shape for row in rows}, LENGTHS.keys())
+        for row in rows:
+            with self.subTest(row.name):
+                self.assertEqual(len(bytes(row.write(row.shape))), LENGTHS[row.shape])
+
     def test_rejects_a_chain_of_another_string(self) -> None:
         with self.assertRaises(RoundTripError):
             check_row(written_by(CHAIN_ROW, chain_with_another_string))
@@ -116,6 +146,10 @@ class TestBuilderRows(unittest.TestCase):
     def test_rejects_a_chain_a_table_shorter(self) -> None:
         with self.assertRaises(RoundTripError):
             check_row(written_by(CHAIN_ROW, chain_a_table_shorter))
+
+    def test_rejects_a_chain_a_table_longer(self) -> None:
+        with self.assertRaises(RoundTripError):
+            check_row(written_by(CHAIN_ROW, chain_a_table_longer))
 
     def test_rejects_trees_of_another_depth_or_fanout(self) -> None:
         tree: Tree = TREE_ROW.shape

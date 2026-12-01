@@ -33,7 +33,8 @@ _SMALL_ARRAYS = 500
 _SMALL = bytes([7] * 200)
 _INNERMOST_FIELDS = 1 + _SMALL_ARRAYS
 
-# The count before an array's elements, of the default layout's offset type
+# The width of the default layout's offsets, and of the count before an
+# array's elements
 _OFFSET_SIZE = TableLayout.DEFAULT.offset_size()
 
 # Chains: a table of the string, and ``depth`` tables of the string and the
@@ -78,7 +79,8 @@ def _chain_fields(depth: int) -> int:
 
 
 def check_chain(data: Buffer, chain: Chain) -> None:
-    """Checks the chain's depth, and every table's string"""
+    """Checks the chain's depth, every table's string, and that the innermost
+    table has one field, so that a longer chain fails"""
     reader = TableReader(data)
 
     strings = [reader.get_string(reader.root_offset(0))]
@@ -88,6 +90,11 @@ def check_chain(data: Buffer, chain: Chain) -> None:
             strings.append(reader.get_string(reader.field_offset(position, 0)))
             if inner:
                 position = reader.field_offset(position, 1)
+
+        # The string, which needs no padding, follows the table's offsets:
+        # one in the innermost table, and two in a table that nests another
+        if reader.field_offset(position, 0) != position + _OFFSET_SIZE:
+            raise RoundTripError(f"The chain of {chain.depth} has more tables")
 
     if strings != [CHAIN_STRING] * (chain.depth + 1):
         raise RoundTripError(f"The chain of {chain.depth} didn't read back")
