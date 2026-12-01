@@ -692,6 +692,33 @@ same bytes, and each row ends with the root's `bytes()`.
   arrays of 200 bytes of 7. The float64s make every table around them need
   8-byte alignment, so each is padded.
 
+The shapes of `table_shapes.py` are the ones that later changes to
+`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
+root, written in the same two ways, and each row's name ends in "from
+builders" or "in place":
+
+- **Table of 1,000 uint8 arrays of 63 B and of 255 B**: arrays of bytes of 9,
+  at the sizes where a builder could switch between copying a value and
+  keeping it.
+- **Table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **Table of 100 float64 arrays of 1,000**: a uint8 of 1, then the arrays,
+  each element its index + 0.5, so that the first is padded.
+- **Table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII `s`s.
+- **Padded document of 1,000 rows**: a root of a uint8 array of one byte and
+  a document of a uint32, its count of rows, an int32 column and a float64
+  column, which the array before it leaves unaligned, so it's padded.
+- **Table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **Vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 `r`s.
+- **Vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
+  float32 array of 124 elements, each its index + 0.25.
+- **Table of 20,000 uint32s**: each its index.
+- **Rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
+  and items of them, each of a uint8 array of 996 bytes of 9, which make
+  the table too long for its offsets. Each way checks that the builder
+  rejects the vector with its `ValueError` of a table too long for uint16
+  offsets, for the root's field at 2,004,004 bytes, and returns no bytes.
+
 Python has one way of nesting a builder, where Rust and C++ also nest one by
 reference, so it has no rows by reference. `TableBuilder` is the same
 pure-Python class with either implementation, which writes through the
@@ -699,10 +726,12 @@ native or the pure-Python `TableWriter`.
 
 Before timing, each row checks that it reads back its shape's values with
 `TableReader`: each table of a chain and its string, each node's level and
-children and each leaf's values, each item of a vector, and each level of
-the nesting and the innermost arrays, with the float64s aligned. Each row
-written in place checks that it writes the bytes of the shape's builders
-too. `tests/test_builders.py` checks every row, the longest included.
+children and each leaf's values, each item of a vector, each level of the
+nesting and the innermost arrays, with the float64s aligned, and the values
+of the other shapes' fields, with their float64s and the padded document
+aligned. Each row written in place checks that it writes the bytes of the
+shape's builders too. `tests/test_builders.py` checks every row, the longest
+included.
 
 `TableBuilder` writes nested builders in `bytes()`, and records tables in
 place through their fills, recursively, in two Python frames per level, so
@@ -729,9 +758,10 @@ uv run --python 3.14+gil python -m tafla_benchmarks.report --builders builders.j
 ```
 
 The report gives each row's fastest value, and the pure-Python classes'
-ratio to the native ones'. The full run takes about 7 minutes. A quick run
-of one worker per row, without the longest rows, checks that every row works
-in a few seconds, which CI runs too:
+ratio to the native ones'. The full run took about 7 minutes before the
+shapes that later changes to `TableBuilder` must hold were added, which make
+it longer. A quick run of one worker per row, without the longest rows,
+checks that every row works in a few seconds, which CI runs too:
 
 ```sh
 uv run python -m tafla_benchmarks.builders --debug-single-value --quiet
