@@ -230,13 +230,14 @@ A quick run of one fork, with one warm-up and one measured iteration of
 the strings in another 100, the 81 of the lists of strings in another 60,
 and the 20 of the [nested builders](#nested-builders) in another 10. It
 leaves out the nested builders' longest table, `LongBuilderBenchmark`, with
-`-e LongBuilder`.
-CI runs it after the round-trip test, on Java 25,
-with three of the strings' shapes, `-p shape=empty,15-one-4-byte,1024-ascii`,
-since the round-trip test checks every shape. Its numbers mean little.
+`-e LongBuilder`, which a quick run of its own checks in a few seconds. CI
+runs both after the round-trip test, on Java 25, the first with three of the
+strings' shapes, `-p shape=empty,15-one-4-byte,1024-ascii`, since the
+round-trip test checks every shape. Their numbers mean little.
 
 ```sh
 ./gradlew :benchmarks:jmh --jmhArgs="-f 1 -wi 1 -w 100ms -i 1 -r 100ms -e LongBuilder"
+./gradlew :benchmarks:jmh --jmhArgs="LongBuilder -f 1 -wi 1 -w 100ms -i 1 -r 100ms"
 ```
 
 ## Code checks
@@ -1003,7 +1004,7 @@ variants write the same bytes. JMH times the suite as it times the others,
 as Method describes.
 
 `LongBuilderBenchmark` holds the longest table, the vector of 100,000
-builders, which the quick run leaves out.
+builders, which the quick run leaves out and a quick run of its own checks.
 
 ```sh
 uptime
