@@ -148,6 +148,7 @@ final class Descriptions {
             case StringVectorField vector -> width + vector.values().stream()
                 .mapToLong(string -> width + (long) string.getBytes(StandardCharsets.UTF_8).length)
                 .sum();
+            case AbsentField ignored -> 0;
         };
     }
 

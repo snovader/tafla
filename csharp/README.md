@@ -93,9 +93,15 @@ and then the fields in the order they were set:
   `StringVector`'s indexer finds any string from two ends too. It takes each
   string's end, where a vector of tables of one string each takes the
   string's count and the table's offset too.
+- An absent field, which `TableBuilder.SetAbsent()` and
+  `TableWriter.SetAbsent()` leave out, has the offset 0 and no bytes, for a
+  format that lets it be absent. Its reader compares the offset from
+  `RootOffset()` with 0, or the position from `FieldOffset()` with the nested
+  table's, before it reads the field.
 
 `ConformanceTests` reads and rebuilds the repository's conformance suite,
-which covers the whole format, byte for byte.
+which covers the whole format, byte for byte, and its cases of absent fields
+and of tables that a later revision of their format reads.
 
 ## Copying and sharing
 
@@ -250,7 +256,9 @@ its table. A nested table's fields follow its parent's `AddTable()` and
 `SetTable()`, between `StartTable()` and `EndTable()`, and a vector's items
 follow its `AddVector()` and `SetVector()` the same way, each followed by the
 writer's `SetItemEnd()`. `ReserveStruct()` and `ReserveStructArray()` return
-the bytes of structs for the caller to write in place.
+the bytes of structs for the caller to write in place. An absent field isn't
+added to the sizer at all, and the writer's `SetAbsent()` writes its offset,
+0, even into reused bytes that aren't zero.
 
 A table whose fields' sizes are fixed, of scalars, structs and such tables,
 has a fixed length, and code that lays it out itself, as tafla-gen's does,
@@ -519,7 +527,16 @@ The tests in `tests/Tafla.Tests` are:
 - `ConformanceTests`: the conformance suite in `conformance/`: valid tables
   read back their values and rebuild byte for byte, equivalent tables read
   their valid case's values, and invalid tables fail with a
-  `DecodeException` at their field.
+  `DecodeException` at their field. The cases of presence, in
+  `conformance/presence/`, are read and rebuilt alike: their absent fields
+  must have the offset 0, and a table that a later revision reads must lack
+  the fields that its description counts as missing.
+- `AbsentFieldsTests`: properties of tables with absent fields, from the
+  conformance suite's descriptions with fields left out at every depth: they
+  read back, their absent fields' offsets are 0, a sizer and a writer write
+  what the builder writes, in reused bytes too, a reader of a later revision
+  finds the fields after a table's own missing, and corrupted bytes read as
+  values or a `DecodeException` within the bytes.
 - `RoundTripTests`, `FormatTests`, `DecodeExceptionTests`,
   `TableBuilderTests`, `TableWriterTests` and `StringVectorTests`:
   properties of tables built, and sized and written, from the conformance
@@ -536,7 +553,9 @@ The tests in `tests/Tafla.Tests` are:
   values or a `DecodeException`, and writes and reads the cases of
   `conformance/generated` byte for byte, as every language's does.
   `NamesTests` runs the code of `tests/names.tafla`, of names that would
-  clash in C#.
+  clash in C#, and `PresenceTests` the code of `schemas/presence.tafla`, of
+  optional fields and fields added by later versions and revisions, which its
+  readers find missing from older tables.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.
@@ -631,6 +650,20 @@ off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
 of `tests/names.tafla`, which `rust/gen/tests/csharp_schemas.rs` keeps.
+
+A field that may be missing from a table, optional or added `since` a
+version, reads as `null` where the table lacks it when it's a string or a
+struct, and as its default when it's a scalar. Spans, views and nested
+tables' readers are `ref struct`s, which can't be nullable, so they read as
+empty, or as the default reader, whose reads throw a `DecodeException`, as
+every other field reads as a property. A `Has<Field>` property beside a
+scalar or a `ref struct` tells whether the table holds it. In the fields that
+write a table, an optional field is nullable, and null leaves it out: a
+`ReadOnlyMemory<T>?` that holds an empty array writes an empty one, so a
+`null` array, which converts to empty memory, isn't left out. A message whose
+`since` names its first version reads every version from its `FirstVersion`
+to its `FormatVersion`. A message or table with an optional field is written
+field by field, through the sizer and the writer, rather than whole.
 
 Not yet part of the runtime: the writer's reservation of a table's leading
 fields of fixed sizes among its others, as Go's `ReserveFields()` does, which

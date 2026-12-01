@@ -36,6 +36,7 @@ set(TAFLA_TESTS
     layout_test
     macros_test
     nesting_test
+    presence_test
     round_trip_test
     string_vector_test
     table_builder_test

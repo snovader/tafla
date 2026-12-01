@@ -22,10 +22,20 @@ enum Field: Sendable {
     case vectorInPlace(count: Int, length: UInt64)
     /// A vector of strings, whose UTF-8 is `utf8Count` bytes in all
     case stringVector([String], utf8Count: UInt64)
+    /// A field left out, whose offset is 0, and which takes no bytes
+    case absent
 
     /// What a slot of `Fields` without a field holds, which is never
     /// written: a scalar of no size, which stops the program if it is
     static var unset: Field { .scalar(bits: 0, size: 0) }
+
+    /// Whether the field was left out, so that its offset is 0
+    var isAbsent: Bool {
+        if case .absent = self {
+            return true
+        }
+        return false
+    }
 
     /// The alignment that the field needs from the table's start
     var alignment: Alignment {
@@ -34,7 +44,7 @@ enum Field: Sendable {
         case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
             .sharedTable(_, _, let alignment):
             alignment
-        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector: .one
+        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
         }
     }
 
@@ -45,7 +55,7 @@ enum Field: Sendable {
         switch self {
         case .array, .structArray: alignment.padding(at: offset + width)
         case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
-        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector: 0
+        case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
         }
     }
 
@@ -81,6 +91,8 @@ enum Field: Sendable {
             // The count, and the end of each string
             let slots = saturating(width, plus: Tafla.length(of: strings.count, size: Int(width)))
             return saturating(slots, plus: utf8Count)
+        case .absent:
+            return 0
         }
     }
 
@@ -121,6 +133,8 @@ enum Field: Sendable {
             writeVector(count: count, following: fields, from: &next, to: &writer, offsetType: offsetType)
         case .stringVector(let strings, _):
             writer.writeStringVector(strings, offsetType: offsetType)
+        case .absent:
+            break
         }
     }
 
@@ -200,7 +214,10 @@ extension TableHeader {
 
             let offset = UInt64(writer.position - start)
             writer.writeZeros(Int(field.padding(at: offset, width: UInt64(width))))
-            writer.writeSlot(UInt32(writer.position - start), at: slot, offsetType: offsetType)
+            // An absent field's offset is 0, rather than where its value
+            // would be
+            let position = field.isAbsent ? 0 : UInt32(writer.position - start)
+            writer.writeSlot(position, at: slot, offsetType: offsetType)
             field.write(to: &writer, offsetType: offsetType, following: fields, from: &next)
             slot += width
         }

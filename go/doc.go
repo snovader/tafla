@@ -52,6 +52,10 @@
 //     as its items, one after another without padding. [StringVector.Get]
 //     finds any string from two ends, and [StringVector.Strings] reads every
 //     string. Each string must be valid UTF-8 on its own.
+//   - A field that the format lets be absent is left out with
+//     [TableBuilder.SetAbsent]: its offset is 0, and it takes no bytes. Its
+//     reader compares its offset with 0, or a nested table's with the
+//     table's position, before it reads it.
 //
 // SPEC.md, at the root of the repository, describes the format in full.
 //

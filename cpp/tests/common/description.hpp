@@ -78,6 +78,10 @@ struct Table {
     /// The version in the header, present only when the layout is versioned
     std::optional<std::uint32_t> version;
     std::vector<Field> fields;
+    /// How many fields a reader of a later revision of the table knows after
+    /// `fields`, each of which it must find missing from the table. Only the
+    /// cases of presence have it.
+    std::optional<std::size_t> missing = std::nullopt;
 
     /// The alignment that `set_table()` pads the table to when given its
     /// builder: the largest alignment of its arrays, of scalars and of
@@ -133,6 +137,10 @@ struct StringVectorField {
     }
 };
 
+/// A field left out of its table, whose offset is 0. Only the cases of
+/// presence have it.
+struct Absent {};
+
 /// A field of each type that a table holds, with its value. Equal fields
 /// hold floats of the same bits, so that NaN equals itself and -0 doesn't
 /// equal 0. An array of bools holds `Bools`, which the builder borrows as a
@@ -147,7 +155,7 @@ struct Field {
                      std::vector<std::int16_t>, std::vector<std::uint16_t>, std::vector<std::int32_t>,
                      std::vector<std::uint32_t>, std::vector<std::int64_t>, std::vector<std::uint64_t>,
                      std::vector<Float16>, std::vector<float>, std::vector<double>, Bools, std::string, Struct,
-                     StructArray, TableField, VectorField, StringVectorField>;
+                     StructArray, TableField, VectorField, StringVectorField, Absent>;
 
     Value value;
 

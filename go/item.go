@@ -103,6 +103,10 @@ func (i Item) SetString(value string) error { return i.builder.SetString(value) 
 // [TableBuilder.SetStringVector] does.
 func (i Item) SetStringVector(values []string) error { return i.builder.SetStringVector(values) }
 
+// SetAbsent sets the next field as absent, as [TableBuilder.SetAbsent]
+// does.
+func (i Item) SetAbsent() error { return i.builder.SetAbsent() }
+
 // SetStruct sets a struct field from its bytes, as [TableBuilder.SetStruct]
 // does.
 func (i Item) SetStruct(bytes []byte) error { return i.builder.SetStruct(bytes) }

@@ -298,6 +298,15 @@ pub const LISTS_SCHEMAS: &[BenchmarkSchema] = &[
     },
 ];
 
+/// The schema of the TypeScript suite of optional fields and versions,
+/// whose suite only TypeScript has
+pub const PRESENCE_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
+    target: "typescript",
+    schema: "typescript/benchmarks/presence/presence.tafla",
+    directory: "typescript/benchmarks/presence/generated/tafla",
+    package: None,
+}];
+
 impl BenchmarkSchema {
     pub fn source(&self) -> String {
         read(&Path::new(REPOSITORY).join(self.schema))
