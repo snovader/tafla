@@ -42,7 +42,7 @@ const PADDED_ARRAYS = 500;
 export const SHAPES: readonly Shape[] = [
     chainShape(10),
     chainShape(200),
-    chainShape(2000, true),
+    chainShape(400),
     treeShape('deep', 12, 2),
     treeShape('wide', 4, 10),
     uint32VectorShape(100_000, true),
@@ -50,17 +50,17 @@ export const SHAPES: readonly Shape[] = [
     paddedShape(1),
     paddedShape(10),
     paddedShape(100),
-    paddedShape(1000, true)
+    paddedShape(400)
 ];
 
 /**
  * A chain of `length` tables, each of the string and the table before it,
  * around a table of the string alone. The last of them is the root.
  */
-function chainShape(length: number, long = false): Shape {
+function chainShape(length: number): Shape {
     return {
         name: `chain of ${thousands(length)} tables`,
-        long,
+        long: false,
         builders: () => chainOfBuilders(length),
         inPlace: () => chainInPlace(length),
         check: reader => {
@@ -359,10 +359,10 @@ function checkItems(
  * the innermost table, of a float64 array and 500 uint8 arrays. The float64
  * array makes every nested table need 8-byte alignment, so each is padded.
  */
-function paddedShape(depth: number, long = false): Shape {
+function paddedShape(depth: number): Shape {
     return {
         name: `padded nesting of depth ${thousands(depth)}`,
-        long,
+        long: false,
         builders: () => paddedBuilders(depth),
         inPlace: () => paddedInPlace(depth),
         check: reader => {

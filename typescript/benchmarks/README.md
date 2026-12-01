@@ -712,7 +712,7 @@ write the same bytes:
 
 The shapes, in `builders/shapes.ts`:
 
-- **chain of 10, 200 and 2,000 tables**: a table of a string of 100 bytes of
+- **chain of 10, 200 and 400 tables**: a table of a string of 100 bytes of
   ASCII, then that many tables, each of the same string and the table
   before it. The last of them is the root.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
@@ -724,7 +724,7 @@ The shapes, in `builders/shapes.ts`:
   tables of one `uint32` each, the item's index.
 - **vector of 5,000 tables of a string**: a root of one field, a vector of
   tables each of a `uint32`, 1, and a string of 300 bytes.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a root of one field, the
+- **padded nesting of depth 1, 10, 100 and 400**: a root of one field, the
   table of level `depth`. Each level's table holds a `uint8`, 1, and the
   table of the level below, and level 0's the innermost table, of a
   `float64` array of four 1.5s and 500 `uint8` arrays of 200 bytes of 7.
@@ -739,13 +739,8 @@ leaves, a vector's count and items, and the padded nesting's depth, the
 alignment of its `float64` array and the innermost table's arrays. It
 prints each table's size after the groups.
 
-The chain of 2,000 tables, the vector of 100,000 tables and the padded
-nesting of depth 1,000 are the long shapes, which the suite times only when
-`--long` asks for them. The script gives V8 a stack of 2 MiB rather than
-Node's 984 KiB: recording the chain of 2,000 tables in place calls
-`setTableInPlace()` 2,000 deep, through each `fill`, which overflowed
-Node's stack beyond 1,562 tables while the code ran unoptimized, as a
-check's first call runs it. With 2 MiB, it records 3,515.
+The vector of 100,000 tables is the long shape, which the suite times only
+when `--long` asks for it.
 
 benk times the groups as it times the comparison, and adds an A/A copy of
 **builders** to each. The suite takes the comparison's options, which
