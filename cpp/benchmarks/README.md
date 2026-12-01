@@ -792,6 +792,35 @@ makes:
   four float64 and 500 arrays of 200 bytes. The float64 array makes every
   table around it start at a multiple of 8, so each is padded.
 
+The table shapes follow, which `src/table_shapes.hpp` makes: the shapes that
+later changes to `TableBuilder` must hold, where a builder could switch
+between copying and keeping a value. Each is a table nested in a root of
+one field, but for the padded document and the vectors:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: every array the
+  same bytes of 9.
+- **table of 100 int16 arrays of 1,000**, each element its index − 500, and
+  **table of 100 float64 arrays of 1,000**, each element its index + 0.5,
+  after a uint8 of 1, so that every array is padded to a multiple of 8.
+- **table of 2,000 strings of 63 B**, **64 B**, **255 B** and **256 B**, each
+  of `s`s.
+- **padded document of 1,000 rows**: a root of a uint8 array of one byte and
+  a document of a uint32 of 1,000, an int32 column of each row's index and a
+  float64 column of each row's index + 0.5, which is padded to a multiple of
+  8.
+- **table of 16 strings of 8 B**, **of 100** and **of 20,000**, each of 8
+  `h`s.
+- **vector of 5,000 tables of 32 B**, each a uint32 of its index and a
+  string of 16 `r`s, and **vector of 1,000 tables of 512 B**, each a uint32
+  of its index and a float32 array of 124 elements, each its index + 0.25.
+- **table of 20,000 uint32s**, each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of `uint16` offsets
+  and a vector of tables of `uint16` offsets, each a uint8 array of 996
+  bytes, which make it far too long for its offsets, so the builder
+  rejects it. Each way must throw the `BuildError` of a table too long for
+  `uint16` offsets, for the root's field at 2,004,004 bytes, and nothing
+  else.
+
 Each shape is written two or three ways, the first of which the others'
 ratios compare with:
 
@@ -799,9 +828,9 @@ ratios compare with:
   `set_table(std::move(builder))`, or into the vector of `NestedTable`s that
   `set_vector()` takes.
 - **builders, by reference**: the same builders nested by `const` reference,
-  for the chains and the vectors. A chain's builder is nested in the next
-  and then replaced by it, and a vector's builders are kept in a
-  `std::vector<TableBuilder>` until the root is written.
+  for every shape but the trees and the padded nestings. A chain's builder
+  is nested in the next and then replaced by it, and a vector's builders are
+  kept in a `std::vector<TableBuilder>` until the root is written.
 - **in place**: every table with `set_table(fields, fill)` and
   `set_vector(count, fields, fill)`, from the root down.
 
@@ -810,8 +839,10 @@ shape's variants must write the same bytes, which read back as the shape:
 every level of a chain and its string, every node's level and every leaf of
 a tree, every item of a vector, and every level of a padded nesting and the
 arrays of its innermost table, whose float64 array must start at a multiple
-of 8. `tests/benchmarks_test.cpp` checks every shape. The method is the
-comparison's, and the program takes its arguments.
+of 8, and every value of a table shape, whose float64 arrays must start at
+a multiple of 8 too. `tests/benchmarks_test.cpp` checks every shape, and
+the size of its table. The method is the comparison's, and the program
+takes its arguments.
 
 The vector of 100,000 tables of a uint32 is the suite's long shape, which
 every language leaves out of a default run. `--long` adds it.
@@ -822,5 +853,6 @@ uptime
 build/benchmarks/tafla_builders --long --markdown
 ```
 
-The full run takes about 10 seconds with `--long`, and `--quick` under a
-second.
+The full run took about 10 seconds with `--long`, and `--quick` under a
+second, before the shapes that later changes to `TableBuilder` must hold
+were added, which make both longer.

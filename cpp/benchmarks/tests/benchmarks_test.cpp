@@ -1,13 +1,15 @@
 // Checks that every codec reads back exactly what it wrote on every workload,
 // every shape of strings and every list of strings, that the variants of
-// each shape of nested builders write the same bytes, of the size that every
-// language's suite writes, which read back as the shape, that the item access
+// each shape of nested builders and each table shape write the same bytes,
+// of the size that every language's suite writes, which read back as the
+// shape, or are rejected alike, that the item access
 // ways sum the items alike, and that the generators make the TypeScript
 // suites' values, which these were printed from, so that the languages'
 // benchmarks time the same work
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iterator>
@@ -20,6 +22,7 @@
 #include "lists.hpp"
 #include "nested_builders.hpp"
 #include "suite.hpp"
+#include "table_shapes.hpp"
 
 namespace tafla::benchmarks {
 namespace {
@@ -291,17 +294,22 @@ TEST(Lists, GeneratesTheTypeScriptListsOfStrings) {
 }
 
 /// Builds every benchmark of the suite of nested builders, the long shape
-/// too, which checks that each shape's variants write the same bytes, which
-/// read back as the shape, and runs each variant once. Each has the builders
-/// moved into their parents and the tables in place, and the builders nested
-/// by reference where the shape has them.
+/// and the table shapes too, which checks that each shape's variants write
+/// the same bytes, which read back as the shape, or that each is rejected,
+/// and runs each variant once. Each has the builders moved into their
+/// parents and the tables in place, and the builders nested by reference
+/// where the shape has them: every shape but the trees and the padded
+/// nestings.
 TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
     const auto shapes = nested_builder_shapes(true);
-    const auto all = nested_builder_benchmarks(shapes);
-    ASSERT_EQ(all.size(), 11U);
+    const auto tables = table_shapes();
+    auto all = nested_builder_benchmarks(shapes);
+    std::ranges::move(table_shape_benchmarks(tables), std::back_inserter(all));
+    ASSERT_EQ(all.size(), 27U);
 
     for (const auto& benchmark : all) {
-        const auto by_reference = benchmark.name.starts_with("chain") || benchmark.name.starts_with("vector");
+        const auto tree = benchmark.name.find(" tree (") != std::string::npos;
+        const auto by_reference = !tree && !benchmark.name.starts_with("padded nesting");
         EXPECT_EQ(benchmark.variants.size(), by_reference ? 3U : 2U) << benchmark.name;
         for (const auto& variant : benchmark.variants) {
             variant.loop(1);
@@ -309,11 +317,13 @@ TEST(NestedBuilders, EveryVariantWritesTheSameTableAndEveryBenchmarkRuns) {
     }
 }
 
-/// Each shape writes a table of the size that every language's suite writes
+/// Each shape writes a table of the size that every language's suite writes,
+/// and the rejected vector none
 TEST(NestedBuilders, EveryShapeWritesTheOtherLanguagesSize) {
     using namespace nested;
 
     const auto shapes = nested_builder_shapes(true);
+    const auto tables = table_shapes();
     std::vector<std::pair<std::string, std::size_t>> sizes;
     for (const auto& chain : shapes.chains) {
         sizes.emplace_back(chain.name, chain_in_place(chain).size());
@@ -331,6 +341,27 @@ TEST(NestedBuilders, EveryShapeWritesTheOtherLanguagesSize) {
         sizes.emplace_back(nesting.name, padded_nesting_in_place(nesting).size());
     }
 
+    const auto add_table = [&sizes](const auto& input) {
+        sizes.emplace_back(input.name, tables::table_in_place(input).size());
+    };
+    const auto add_items = [&sizes](const auto& input) {
+        sizes.emplace_back(input.name, tables::items_in_place(input).size());
+    };
+    std::ranges::for_each(tables.uint8_arrays, add_table);
+    std::ranges::for_each(tables.int16_arrays, add_table);
+    std::ranges::for_each(tables.float64_arrays, add_table);
+    std::ranges::for_each(tables.strings, add_table);
+    for (const auto& document : tables.documents) {
+        sizes.emplace_back(document.name, tables::document_in_place(document).size());
+    }
+    std::ranges::for_each(tables.short_strings, add_table);
+    std::ranges::for_each(tables.small_tables, add_items);
+    std::ranges::for_each(tables.large_tables, add_items);
+    std::ranges::for_each(tables.uint32s, add_table);
+    for (const auto& vector : tables.rejected_vectors) {
+        sizes.emplace_back(vector.name, tables::rejected_vector_in_place(vector).size());
+    }
+
     EXPECT_EQ(sizes, (std::vector<std::pair<std::string, std::size_t>>{
                          {"chain of 10 tables", 1'228},
                          {"chain of 200 tables", 22'508},
@@ -343,6 +374,22 @@ TEST(NestedBuilders, EveryShapeWritesTheOtherLanguagesSize) {
                          {"padded nesting of depth 10", 104'224},
                          {"padded nesting of depth 100", 105'664},
                          {"padded nesting of depth 400", 110'464},
+                         {"table of 1,000 uint8 arrays of 63 B", 71'004},
+                         {"table of 1,000 uint8 arrays of 255 B", 263'004},
+                         {"table of 100 int16 arrays of 1,000", 200'804},
+                         {"table of 100 float64 arrays of 1,000", 801'216},
+                         {"table of 2,000 strings of 63 B", 142'004},
+                         {"table of 2,000 strings of 64 B", 144'004},
+                         {"table of 2,000 strings of 255 B", 526'004},
+                         {"table of 2,000 strings of 256 B", 528'004},
+                         {"padded document of 1,000 rows", 12'040},
+                         {"table of 16 strings of 8 B", 260},
+                         {"table of 100 strings of 8 B", 1'604},
+                         {"table of 20,000 strings of 8 B", 320'004},
+                         {"vector of 5,000 tables of 32 B", 180'008},
+                         {"vector of 1,000 tables of 512 B", 516'008},
+                         {"table of 20,000 uint32s", 160'004},
+                         {"rejected vector of 2,000 tables of 1,000 B", 0},
                      }));
 }
 

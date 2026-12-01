@@ -204,10 +204,11 @@ inline Bytes tree_in_place(const Tree& tree) {
 // Vectors of tables
 
 /// A root of a vector of the items' builders, each moved into the vector, or
-/// kept in a vector of builders and nested by `const` reference.
-/// `set_item(builder, index)` sets an item's fields.
+/// kept in a vector of builders and nested by `const` reference, the root and
+/// every item in `layout`. `set_item(builder, index)` sets an item's fields.
 template <Nesting How, class SetItem>
-Bytes vector_of_builders(std::size_t count, std::size_t fields, SetItem set_item) {
+Bytes vector_of_builders(std::size_t count, std::size_t fields, SetItem set_item,
+                         TableLayout<> layout = TableLayout()) {
     std::vector<TableBuilder> builders;
     std::vector<NestedTable> items;
     items.reserve(count);
@@ -216,7 +217,7 @@ Bytes vector_of_builders(std::size_t count, std::size_t fields, SetItem set_item
     }
 
     for (std::size_t index = 0; index < count; ++index) {
-        TableBuilder item(fields, TableLayout());
+        TableBuilder item(fields, layout);
         set_item(item, index);
         if constexpr (How == Nesting::moved) {
             items.emplace_back(std::move(item));
@@ -226,7 +227,7 @@ Bytes vector_of_builders(std::size_t count, std::size_t fields, SetItem set_item
         }
     }
 
-    TableBuilder root(1, TableLayout());
+    TableBuilder root(1, layout);
     root.set_vector(std::move(items));
     return root.to_bytes();
 }
