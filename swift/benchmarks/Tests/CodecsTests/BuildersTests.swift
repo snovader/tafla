@@ -13,7 +13,7 @@ import Testing
     arguments: [
         ("chain of 10 tables", 1_228),
         ("chain of 200 tables", 22_508),
-        ("chain of 2,000 tables", 224_108),
+        ("chain of 400 tables", 44_908),
         ("deep tree (depth 12, fanout 2)", 294_888),
         ("wide tree (depth 4, fanout 10)", 542_216),
         ("vector of 100,000 tables of a uint32", 1_200_008),
@@ -21,7 +21,7 @@ import Testing
         ("padded nesting of depth 1", 104_080),
         ("padded nesting of depth 10", 104_224),
         ("padded nesting of depth 100", 105_664),
-        ("padded nesting of depth 1,000", 120_064),
+        ("padded nesting of depth 400", 110_464),
     ] as [(String, Int)]
 )
 func writesTheSameBytesFromBuildersAndInPlace(name: String, length: Int) async throws {
@@ -39,14 +39,17 @@ func writesTheSameBytesFromBuildersAndInPlace(name: String, length: Int) async t
 
 @Test func keepsTheLongShapesOutOfTheDefaultRun() {
     let long = builderShapes.filter(\.isLong).map(\.name)
-    #expect(long == ["chain of 2,000 tables", "vector of 100,000 tables of a uint32", "padded nesting of depth 1,000"])
+    #expect(long == ["vector of 100,000 tables of a uint32"])
 }
 
 /// Returns what `body` returns on a thread of its own with 8 MiB of stack,
 /// as the suite's main thread has. Each table nested in place is a call of
-/// its fill closure within its parent's, so the chain of 2,000 tables and
-/// the padded nesting of depth 1,000 take more than the 512 KiB of the
-/// threads that run tests.
+/// its fill closure within its parent's. On the 512 KiB of the threads that
+/// run tests, a debug build overflows writing in place a chain of 200
+/// tables, where 150 fit, and a padded nesting of depth 200, where 100 fit,
+/// and writing from builders from about 400. A release build writes both in
+/// place 500 deep and overflows at 1,000, so the shapes of 400 would fit
+/// there, but not in a debug build's tests.
 func onMainThreadsStack<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
         let thread = Thread {

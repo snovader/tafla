@@ -58,23 +58,19 @@ public struct BuilderShape: Sendable {
     }
 }
 
-/// The shapes, in the order of the report. The chain of 2,000 tables, the
-/// vector of 100,000 tables and the padded nesting of depth 1,000 are long.
+/// The shapes, in the order of the report. The vector of 100,000 tables is
+/// long.
 public let builderShapes: [BuilderShape] =
-    [10, 200, 2_000].map { depth in
-        BuilderShape(name: "chain of \(thousands(depth)) tables", kind: .chain(depth: depth), isLong: depth == 2_000)
+    [10, 200, 400].map { depth in
+        BuilderShape(name: "chain of \(thousands(depth)) tables", kind: .chain(depth: depth), isLong: false)
     } + [
         BuilderShape(name: "deep tree (depth 12, fanout 2)", kind: .tree(depth: 12, fanout: 2), isLong: false),
         BuilderShape(name: "wide tree (depth 4, fanout 10)", kind: .tree(depth: 4, fanout: 10), isLong: false),
         BuilderShape(name: "vector of 100,000 tables of a uint32", kind: .uint32Vector(count: 100_000), isLong: true),
         BuilderShape(name: "vector of 5,000 tables of a string", kind: .stringVector(count: 5_000), isLong: false),
     ]
-    + [1, 10, 100, 1_000].map { depth in
-        BuilderShape(
-            name: "padded nesting of depth \(thousands(depth))",
-            kind: .padded(depth: depth),
-            isLong: depth == 1_000
-        )
+    + [1, 10, 100, 400].map { depth in
+        BuilderShape(name: "padded nesting of depth \(thousands(depth))", kind: .padded(depth: depth), isLong: false)
     }
 
 /// The string of each table of a chain

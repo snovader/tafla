@@ -6,8 +6,7 @@
 //
 //     swift run -c release Builders [--long] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
 //
-// --long times the chain of 2,000 tables, the vector of 100,000 tables and
-// the padded nesting of depth 1,000 too.
+// --long times the vector of 100,000 tables too.
 
 import Codecs
 import Harness

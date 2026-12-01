@@ -596,7 +596,7 @@ write the same bytes. Every language's builders suite writes the same
 shapes, with the same values, which `Sources/Codecs/BuilderShapes.swift`
 writes here:
 
-- **chain of 10, 200 and 2,000 tables**: a table of a string of 100 `c`s
+- **chain of 10, 200 and 400 tables**: a table of a string of 100 `c`s
   and the table before it, as deep as the chain, around a table of the
   string alone.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
@@ -606,7 +606,7 @@ writes here:
 - **vector of 100,000 tables of a uint32**, each the item's index, and
   **vector of 5,000 tables of a string**, each a uint32 1 and a string of
   300 `e`s.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a table of a uint8 1 and
+- **padded nesting of depth 1, 10, 100 and 400**: a table of a uint8 1 and
   the next, `depth + 1` deep, nested in the root, around a table of a float64
   array of four 1.5s and 500 uint8 arrays of 200 7s. The float64 array makes
   every table around it need 8-byte alignment, so each is padded.
@@ -622,20 +622,19 @@ place. `swift test -c release` checks the same, and each shape's length. The
 variants are timed as [Method](#method) describes, interleaved, and the
 suite prints the tables' lengths after its report.
 
-The chain of 2,000 tables, the vector of 100,000 tables and the padded
-nesting of depth 1,000 run only with `--long`, as in the other languages'
-suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick` work as
-they do for the comparison.
+The vector of 100,000 tables runs only with `--long`, as in the other
+languages' suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick`
+work as they do for the comparison.
 
 ```sh
 uptime
 swift run -c release Builders
 swift run -c release Builders --long
-swift run -c release Builders --long --run 'padded'
+swift run -c release Builders --run 'padded'
 ```
 
 A table nested in place is set within a call of its fill closure, inside its
-parent's, so the chain of 2,000 tables and the padded nesting of depth 1,000
-need more stack than the 512 KiB of a secondary thread, such as those that
-run tests; the tests check them on a thread of 8 MiB, as the main thread
-has.
+parent's. On the 512 KiB of a secondary thread, such as those that run
+tests, a release build nests in place 500 deep, but a debug build overflows
+from 200 deep, so the tests check the shapes on a thread of 8 MiB, as the
+main thread has.
