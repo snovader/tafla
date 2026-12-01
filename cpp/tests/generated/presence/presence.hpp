@@ -39,6 +39,8 @@ class DetailV1;
 class MeasuredV1;
 class Wide;
 class WideV1;
+class Interval;
+class IntervalV1;
 struct PointFields;
 struct RecordFields;
 struct PointV1Fields;
@@ -54,6 +56,8 @@ struct DetailV1Fields;
 struct MeasuredV1Fields;
 struct WideFields;
 struct WideV1Fields;
+struct IntervalFields;
+struct IntervalV1Fields;
 
 struct Extent {
     float width{};
@@ -1207,6 +1211,116 @@ struct WideV1Fields {
     /**
      * Writes a `WideV1` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+/**
+ * A message in its second version, which reads the first too, and whose
+ * fields both versions hold, so that its reader checks the version that it
+ * reads without holding it
+ */
+class Interval {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 2;
+
+    /**
+     * The first version of the format that the constructor reads, whose getters return `std::nullopt`, or a scalar's
+     * default, for the fields that later versions added
+     */
+    static constexpr std::uint32_t FIRST_VERSION = 1;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads an `Interval` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in a format version
+     * before `FIRST_VERSION` or after `FORMAT_VERSION`
+     */
+    explicit Interval(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::int32_t start() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::int32_t stop() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of an `Interval`, to write */
+struct IntervalFields {
+    std::int32_t start{};
+    std::int32_t stop{};
+
+    /**
+     * Writes an `Interval` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes an `Interval` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+/** The first version of an interval, with the same fields */
+class IntervalV1 {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 1;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads an `IntervalV1` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format
+     * version
+     */
+    explicit IntervalV1(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::int32_t start() const;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::int32_t stop() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of an `IntervalV1`, to write */
+struct IntervalV1Fields {
+    std::int32_t start{};
+    std::int32_t stop{};
+
+    /**
+     * Writes an `IntervalV1` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes an `IntervalV1` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
@@ -3002,6 +3116,102 @@ inline std::size_t WideV1Fields::serialize_into(std::span<std::uint8_t> given_) 
     ::tafla::store_le(bytes_ + 8, id);
 
     return 12;
+}
+
+inline Interval::Interval(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
+    const auto version = version_of(bytes);
+    if (version < FIRST_VERSION || version > FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version, FIRST_VERSION, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t Interval::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::int32_t Interval::start() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_int32(position);
+}
+
+inline std::int32_t Interval::stop() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_int32(position);
+}
+
+inline ::tafla::Bytes IntervalFields::serialize() const {
+    auto table_ = ::tafla::Bytes::for_overwrite(20);
+    std::uint8_t* const bytes_ = table_.data();
+
+    ::tafla::store_le(bytes_, std::uint32_t{2});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{12});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{16});
+    ::tafla::store_le(bytes_ + 12, start);
+    ::tafla::store_le(bytes_ + 16, stop);
+
+    return table_;
+}
+
+inline std::size_t IntervalFields::serialize_into(std::span<std::uint8_t> given_) const {
+    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 20);
+
+    ::tafla::store_le(bytes_, std::uint32_t{2});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{12});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{16});
+    ::tafla::store_le(bytes_ + 12, start);
+    ::tafla::store_le(bytes_ + 16, stop);
+
+    return 20;
+}
+
+inline IntervalV1::IntervalV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
+    const auto version = version_of(bytes);
+    if (version != FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t IntervalV1::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::int32_t IntervalV1::start() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_int32(position);
+}
+
+inline std::int32_t IntervalV1::stop() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_int32(position);
+}
+
+inline ::tafla::Bytes IntervalV1Fields::serialize() const {
+    auto table_ = ::tafla::Bytes::for_overwrite(20);
+    std::uint8_t* const bytes_ = table_.data();
+
+    ::tafla::store_le(bytes_, std::uint32_t{1});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{12});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{16});
+    ::tafla::store_le(bytes_ + 12, start);
+    ::tafla::store_le(bytes_ + 16, stop);
+
+    return table_;
+}
+
+inline std::size_t IntervalV1Fields::serialize_into(std::span<std::uint8_t> given_) const {
+    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 20);
+
+    ::tafla::store_le(bytes_, std::uint32_t{1});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{12});
+    ::tafla::store_le(bytes_ + 8, std::uint32_t{16});
+    ::tafla::store_le(bytes_ + 12, start);
+    ::tafla::store_le(bytes_ + 16, stop);
+
+    return 20;
 }
 
 }  // namespace presence

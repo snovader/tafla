@@ -1677,3 +1677,225 @@ class WideV1Fields(TypedDict):
 
 
 type WideV1FieldValues = tuple[int]
+
+
+class Interval:
+    """A message in its second version, which reads the first too, and whose
+    fields both versions hold, so that its reader checks the version that it
+    reads without holding it
+    """
+
+    __slots__ = ("_reader",)
+
+    FORMAT_VERSION: Final = 2
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    FIRST_VERSION: Final = 1
+    """The first version of the format that the constructor reads. The getters of
+    the fields that later versions added return ``None``, or a scalar's default,
+    for the tables of earlier versions
+    """
+
+    _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
+    _FIXED_FIELDS: Final = FixedFields(2, "i", "i", layout=_LAYOUT)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in a format version before ``FIRST_VERSION`` or after
+        ``FORMAT_VERSION``.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Interval, got {version}"
+            )
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[IntervalFields]) -> bytes:
+        """Writes an ``Interval`` with every field, in one call, into bytes of its own"""
+        return TableWriter.write_fields(
+            cls._FIXED_FIELDS, (fields["start"], fields["stop"])
+        )
+
+    @classmethod
+    def serialize_values(cls, start: int, stop: int, /) -> bytes:
+        """Writes an ``Interval`` from every field's value, in their order, as
+        ``field_values()`` returns them
+        """
+        return TableWriter.write_fields(cls._FIXED_FIELDS, (start, stop))
+
+    def start(self) -> int:
+        return self._reader.get_int32(self._reader.root_offset(0))
+
+    def stop(self) -> int:
+        return self._reader.get_int32(self._reader.root_offset(1))
+
+    def fields(self) -> IntervalFields:
+        """Reads every field at once, as ``serialize()`` takes them.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(0, self._FIXED_FIELDS)
+        if values is None:
+            return {"start": self.start(), "stop": self.stop()}
+
+        return {"start": values[0], "stop": values[1]}
+
+    def field_values(self) -> IntervalFieldValues:
+        """Reads every field's value at once into a tuple, in the fields' order, as
+        ``serialize_values()`` takes them, as ``fields()`` reads them into a dict.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(0, self._FIXED_FIELDS)
+        if values is None:
+            return (self.start(), self.stop())
+
+        return values
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> IntervalFieldValues:
+        """Reads every field's value from ``data`` at once, as ``field_values()``
+        reads them, without creating an ``Interval``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read or of a version that it doesn't read.
+        """
+        values = TableReader.read_fields(data, cls._FIXED_FIELDS, cls.FORMAT_VERSION)
+        if values is None:
+            return cls(data).field_values()
+
+        return values
+
+
+class IntervalFields(TypedDict):
+    """The fields of an ``Interval``, to write"""
+
+    start: int
+    stop: int
+
+
+type IntervalFieldValues = tuple[int, int]
+
+
+class IntervalV1:
+    """The first version of an interval, with the same fields"""
+
+    __slots__ = ("_reader",)
+
+    FORMAT_VERSION: Final = 1
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
+    _FIXED_FIELDS: Final = FixedFields(2, "i", "i", layout=_LAYOUT)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in another format version.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if version != self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format version {self.FORMAT_VERSION} of IntervalV1, got {version}"
+            )
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[IntervalV1Fields]) -> bytes:
+        """Writes an ``IntervalV1`` with every field, in one call, into bytes of its own"""
+        return TableWriter.write_fields(
+            cls._FIXED_FIELDS, (fields["start"], fields["stop"])
+        )
+
+    @classmethod
+    def serialize_values(cls, start: int, stop: int, /) -> bytes:
+        """Writes an ``IntervalV1`` from every field's value, in their order, as
+        ``field_values()`` returns them
+        """
+        return TableWriter.write_fields(cls._FIXED_FIELDS, (start, stop))
+
+    def start(self) -> int:
+        return self._reader.get_int32(self._reader.root_offset(0))
+
+    def stop(self) -> int:
+        return self._reader.get_int32(self._reader.root_offset(1))
+
+    def fields(self) -> IntervalV1Fields:
+        """Reads every field at once, as ``serialize()`` takes them.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(0, self._FIXED_FIELDS)
+        if values is None:
+            return {"start": self.start(), "stop": self.stop()}
+
+        return {"start": values[0], "stop": values[1]}
+
+    def field_values(self) -> IntervalV1FieldValues:
+        """Reads every field's value at once into a tuple, in the fields' order, as
+        ``serialize_values()`` takes them, as ``fields()`` reads them into a dict.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(0, self._FIXED_FIELDS)
+        if values is None:
+            return (self.start(), self.stop())
+
+        return values
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> IntervalV1FieldValues:
+        """Reads every field's value from ``data`` at once, as ``field_values()``
+        reads them, without creating an ``IntervalV1``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read or of another format version.
+        """
+        values = TableReader.read_fields(data, cls._FIXED_FIELDS, cls.FORMAT_VERSION)
+        if values is None:
+            return cls(data).field_values()
+
+        return values
+
+
+class IntervalV1Fields(TypedDict):
+    """The fields of an ``IntervalV1``, to write"""
+
+    start: int
+    stop: int
+
+
+type IntervalV1FieldValues = tuple[int, int]

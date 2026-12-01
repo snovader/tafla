@@ -546,6 +546,43 @@ func TestAWideMessageComparesVersionsPastTheLargestInt32(t *testing.T) {
 	})
 }
 
+// A message whose fields both of its versions hold reads either, which its
+// reader checks without holding the version
+func TestAnIntervalReadsEitherVersionAndRejectsEveryOther(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		start := rapid.Int32().Draw(t, "start")
+		stop := rapid.Int32().Draw(t, "stop")
+
+		first := must(presence.NewInterval(must(presence.IntervalV1Fields{Start: start, Stop: stop}.MarshalBinary())))
+		if read, err := first.Start(); read != start || err != nil {
+			t.Fatalf("read the start %d, %v", read, err)
+		}
+		if read, err := first.Stop(); read != stop || err != nil {
+			t.Fatalf("read the stop %d, %v", read, err)
+		}
+
+		for _, version := range []uint32{0, 1, 2, 3, math.MaxUint32} {
+			written := must(presence.IntervalFields{Start: start, Stop: stop}.MarshalBinary())
+			binary.LittleEndian.PutUint32(written, version)
+
+			interval, err := presence.NewInterval(written)
+			if version != 1 && version != 2 {
+				expected := tafla.NewUnsupportedVersionError(version, presence.IntervalFormatVersion)
+				if !sameError(err, expected) {
+					t.Fatalf("%v rather than %v", err, expected)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("rejected version %d: %v", version, err)
+			}
+			if read, err := interval.Stop(); read != stop || err != nil {
+				t.Fatalf("read the stop %d, %v of version %d", read, err, version)
+			}
+		}
+	})
+}
+
 // Overwritten and cut bytes read as values, missing fields and defaults, or
 // fail with the decode error, through every getter, and never panic
 func TestACorruptedRecordReadsAsValuesMissingFieldsOrDecodeErrors(t *testing.T) {

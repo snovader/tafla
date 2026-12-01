@@ -2346,3 +2346,191 @@ impl WideV1Fields {
         Ok(bytes)
     }
 }
+
+/// A message in its second version, which reads the first too, and whose
+/// fields both versions hold, so that its reader checks the version that it
+/// reads without holding it
+#[derive(Clone, Copy, Debug)]
+pub struct Interval<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Interval<'a> {
+    /// The version of the format, which the header carries and [`Self::new`] checks
+    pub const FORMAT_VERSION: u32 = 2;
+
+    /// The first version of the format that [`Self::new`] reads, whose tables lack
+    /// the fields that later versions added
+    pub const FIRST_VERSION: u32 = 1;
+
+    const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
+
+    /// Reads an [`Interval`] from `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are in a format version before
+    /// [`Self::FIRST_VERSION`] or after [`Self::FORMAT_VERSION`].
+    pub fn new(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        let reader = TableReader::new(bytes, Self::LAYOUT);
+
+        let version = reader.version()?;
+        if !(Self::FIRST_VERSION..=Self::FORMAT_VERSION).contains(&version) {
+            return Err(DecodeError::VersionOutsideRange {
+                version,
+                first: Self::FIRST_VERSION,
+                last: Self::FORMAT_VERSION,
+            });
+        }
+
+        Ok(Self { bytes })
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking
+    /// it, so that an application can choose the reader of that version
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the header doesn't fit in `bytes`.
+    pub fn version_of(bytes: &[u8]) -> Result<u32, DecodeError> {
+        TableReader::new(bytes, Self::LAYOUT).version()
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn start(&self) -> Result<i32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        reader.get_i32(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn stop(&self) -> Result<i32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(1)?;
+        reader.get_i32(position)
+    }
+}
+
+/// The fields of an [`Interval`], to write
+#[derive(Clone, Debug)]
+pub struct IntervalFields {
+    pub start: i32,
+    pub stop: i32,
+}
+
+impl IntervalFields {
+    /// Writes an [`Interval`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut bytes = TableWriter::table_bytes(2, Interval::LAYOUT, 20)?;
+
+        let mut fixed = [0; 16];
+        fixed[0..4].copy_from_slice(&12_u32.to_le_bytes());
+        fixed[4..8].copy_from_slice(&16_u32.to_le_bytes());
+        fixed[8..12].copy_from_slice(&self.start.to_le_bytes());
+        fixed[12..16].copy_from_slice(&self.stop.to_le_bytes());
+        bytes.extend_from_slice(&fixed);
+
+        Ok(bytes)
+    }
+}
+
+/// The first version of an interval, with the same fields
+#[derive(Clone, Copy, Debug)]
+pub struct IntervalV1<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> IntervalV1<'a> {
+    /// The version of the format, which the header carries and [`Self::new`] checks
+    pub const FORMAT_VERSION: u32 = 1;
+
+    const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
+
+    /// Reads an [`IntervalV1`] from `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are in another format version.
+    pub fn new(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        let reader = TableReader::new(bytes, Self::LAYOUT);
+
+        let version = reader.version()?;
+        if version != Self::FORMAT_VERSION {
+            return Err(DecodeError::UnsupportedVersion {
+                version,
+                supported: Self::FORMAT_VERSION,
+            });
+        }
+
+        Ok(Self { bytes })
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking
+    /// it, so that an application can choose the reader of that version
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the header doesn't fit in `bytes`.
+    pub fn version_of(bytes: &[u8]) -> Result<u32, DecodeError> {
+        TableReader::new(bytes, Self::LAYOUT).version()
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn start(&self) -> Result<i32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        reader.get_i32(position)
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn stop(&self) -> Result<i32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(1)?;
+        reader.get_i32(position)
+    }
+}
+
+/// The fields of an [`IntervalV1`], to write
+#[derive(Clone, Debug)]
+pub struct IntervalV1Fields {
+    pub start: i32,
+    pub stop: i32,
+}
+
+impl IntervalV1Fields {
+    /// Writes an [`IntervalV1`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut bytes = TableWriter::table_bytes(2, IntervalV1::LAYOUT, 20)?;
+
+        let mut fixed = [0; 16];
+        fixed[0..4].copy_from_slice(&12_u32.to_le_bytes());
+        fixed[4..8].copy_from_slice(&16_u32.to_le_bytes());
+        fixed[8..12].copy_from_slice(&self.start.to_le_bytes());
+        fixed[12..16].copy_from_slice(&self.stop.to_le_bytes());
+        bytes.extend_from_slice(&fixed);
+
+        Ok(bytes)
+    }
+}

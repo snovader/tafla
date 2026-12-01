@@ -489,7 +489,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
     writer.blank();
     writer.line("private final TableReader reader;");
     // Held for the getters of the fields that later versions added
-    let holds_version = holds_version(definition);
+    let holds_version = definition.holds_version();
     if holds_version {
         writer.lines(&javadoc(&[
             "The version of the bytes, from `FIRST_VERSION` to `FORMAT_VERSION`".to_owned(),
@@ -555,16 +555,6 @@ fn version_literal(version: u32) -> String {
     } else {
         format!("{version}L")
     }
-}
-
-/// Whether a message holds the version that its constructor read, for the
-/// getters of fields that a later version than its first added
-fn holds_version(definition: &Definition) -> bool {
-    let versions = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some() && layout.since.is_some());
-
-    versions && definition.fields.iter().any(|field| field.since.is_some())
 }
 
 /// A message's constructor, which checks a versioned message's version: that

@@ -34,6 +34,7 @@ function optional<T>(values: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> {
 
 const UINT16S = fc.integer({ min: 0, max: 0xffff });
 const UINT32S = fc.integer({ min: 0, max: 0xffff_ffff });
+const INT32S = fc.integer({ min: -0x8000_0000, max: 0x7fff_ffff });
 const FLOAT32S = fc.float();
 
 const POINT_FIELDS = fc.record({
@@ -526,6 +527,26 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 expect(new presence.Wide(later).label()).toBe(label);
                 expect(new presence.Wide(later).count()).toBe(count);
                 expect(new presence.Wide(later).hasCount()).toBe(true);
+            }
+        );
+
+        it.prop([INT32S, INT32S])(
+            'should read an Interval of either version, whose fields both hold, and reject every other version',
+            (start, stop) => {
+                const first = new presence.Interval(presence.IntervalV1.serialize({ start, stop }));
+                expect(first.start()).toBe(start);
+                expect(first.stop()).toBe(stop);
+
+                for (const version of [0, 1, 2, 3, 0xffff_ffff]) {
+                    const bytes = presence.Interval.serialize({ start, stop });
+                    new DataView(bytes.buffer, bytes.byteOffset).setUint32(0, version, true);
+
+                    if (version === 1 || version === 2) {
+                        expect(new presence.Interval(bytes).stop()).toBe(stop);
+                    } else {
+                        expect(() => new presence.Interval(bytes)).toThrow(DecodeError);
+                    }
+                }
             }
         );
     });

@@ -291,7 +291,7 @@ impl Generator<'_> {
         let name = &definition.name;
         let versioned = layout.version.is_some();
         let generics = if versioned { "<true>" } else { "" };
-        let holds_version = holds_version(definition);
+        let holds_version = definition.holds_version();
 
         rust_doc(writer, &definition.docs);
         writer.line("#[derive(Clone, Copy, Debug)]");
@@ -1587,16 +1587,6 @@ fn option_of(field: &Field, value: &str) -> String {
         FieldType::Table(_) => format!("&{value}"),
         _ => value.to_owned(),
     }
-}
-
-/// Whether a message reads more than one version and has fields that later
-/// versions added, whose getters compare the version that it read with
-/// theirs, which it then holds
-fn holds_version(definition: &Definition) -> bool {
-    let versioned = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some());
-    versioned && definition.fields.iter().any(|field| field.since.is_some())
 }
 
 /// The checks before the read of a field that may be missing, which find

@@ -421,9 +421,9 @@ impl<'a> Generator<'a> {
         writer.blank();
         writer.lines(&go_doc(&definition.docs));
         writer.open(format!("type {name} struct {{"));
-        // A message that reads several versions holds the one that it read,
-        // which the getters of the fields that later versions added compare
-        if layout.since.is_some() {
+        // A message holds the version that it read for the getters of the
+        // fields that later versions added, which compare it
+        if definition.holds_version() {
             writer.line("bytes   []byte");
             writer.line("version uint32");
         } else {
@@ -449,7 +449,7 @@ impl<'a> Generator<'a> {
                 writer.line(format!("const {name}FirstVersion uint32 = {since}"));
             }
 
-            constructor(writer, name, layout.since);
+            constructor(writer, name, layout.since, definition.holds_version());
 
             writer.blank();
             writer.lines(&prose(&[
@@ -1768,8 +1768,8 @@ fn lies_in_place(schema: &Schema, index: usize) -> bool {
 
 /// A versioned message's `New<Message>`, which reads its version and
 /// checks it: that it's the message's own, or from its first version,
-/// `since`, to its own, which it then holds
-fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>) {
+/// `since`, to its own, which it then holds when `holds_version`
+fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>, holds_version: bool) {
     let mut docs = vec![
         format!(
             "New{name} reads {} from bytes, which it keeps rather",
@@ -1805,7 +1805,7 @@ fn constructor(writer: &mut CodeWriter, name: &str, since: Option<u32>) {
     ));
     writer.close("}");
     writer.blank();
-    if since.is_some() {
+    if holds_version {
         writer.line(format!(
             "return {name}{{bytes: bytes, version: version}}, nil"
         ));

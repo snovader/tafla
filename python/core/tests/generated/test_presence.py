@@ -27,6 +27,8 @@ from tests.generated.expectations import (
 )
 from tests.generated.presence.presence import (
     Entry,
+    Interval,
+    IntervalV1,
     Measured,
     MeasuredFields,
     MeasuredV1,
@@ -64,6 +66,7 @@ from tests.tables import build_table
 
 _UINT16S = integers(0, 0xFFFF)
 _UINT32S = integers(0, 0xFFFF_FFFF)
+_INT32S = integers(-0x8000_0000, 0x7FFF_FFFF)
 
 # The position of a Record's version in its header, after its length
 _VERSION_SLOT = 4
@@ -241,6 +244,25 @@ class TestVersions(unittest.TestCase):
         self.assertEqual(later.label(), label)
         self.assertEqual(later.count(), count)
         self.assertTrue(later.has_count())
+
+    @SETTINGS
+    @given(_INT32S, _INT32S)
+    def test_reads_an_interval_of_either_version_whose_fields_both_hold_and_rejects_every_other(
+        self, start: int, stop: int
+    ) -> None:
+        first = Interval(IntervalV1.serialize(start=start, stop=stop))
+        self.assertEqual(first.start(), start)
+        self.assertEqual(first.stop(), stop)
+
+        for version in (0, 1, 2, 3, 0xFFFF_FFFF):
+            data = bytearray(Interval.serialize(start=start, stop=stop))
+            pack_into("<I", data, 0, version)
+
+            if version in (1, 2):
+                self.assertEqual(Interval(data).stop(), stop)
+            else:
+                with self.assertRaises(DecodeError):
+                    Interval(data)
 
 
 class TestUntrustedBytes(unittest.TestCase):

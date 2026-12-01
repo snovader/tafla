@@ -2214,3 +2214,158 @@ public struct WideV1Fields: Hashable, Sendable {
         }
     }
 }
+
+/// A message in its second version, which reads the first too, and whose
+/// fields both versions hold, so that its reader checks the version that it
+/// reads without holding it
+@frozen
+public struct Interval: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 2
+
+    /// The first version of the format that the initializer reads. The getters of the fields that
+    /// later versions added return `nil`, or a scalar's default, for a table of an earlier version.
+    public static let firstVersion: UInt32 = 1
+
+    /// The layout that an `Interval` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads an `Interval` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in a format version before `firstVersion` or after `formatVersion`.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        let supported = Self.firstVersion...Self.formatVersion
+        guard supported.contains(version) else {
+            throw .versionOutsideRange(version: version, supported: supported)
+        }
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var start: Int32 {
+        get throws(DecodeError) { try _reader.int32(at: _reader.rootOffset(0)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var stop: Int32 {
+        get throws(DecodeError) { try _reader.int32(at: _reader.rootOffset(1)) }
+    }
+}
+
+/// The fields of an `Interval`, to write
+public struct IntervalFields: Hashable, Sendable {
+    public var start: Int32
+    public var stop: Int32
+
+    public init(start: Int32, stop: Int32) {
+        self.start = start
+        self.stop = stop
+    }
+
+    /// Writes an `Interval` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 2, layout: Interval.layout)
+        sizer.addInt32()
+        sizer.addInt32()
+
+        return try sizer.bytes { writer in
+            writer.setInt32(0, self.start)
+            writer.setInt32(1, self.stop)
+        }
+    }
+}
+
+/// The first version of an interval, with the same fields
+@frozen
+public struct IntervalV1: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 1
+
+    /// The layout that an `IntervalV1` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads an `IntervalV1` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in another format version.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        guard version == Self.formatVersion else {
+            throw .unsupportedVersion(version: version, supported: Self.formatVersion)
+        }
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var start: Int32 {
+        get throws(DecodeError) { try _reader.int32(at: _reader.rootOffset(0)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var stop: Int32 {
+        get throws(DecodeError) { try _reader.int32(at: _reader.rootOffset(1)) }
+    }
+}
+
+/// The fields of an `IntervalV1`, to write
+public struct IntervalV1Fields: Hashable, Sendable {
+    public var start: Int32
+    public var stop: Int32
+
+    public init(start: Int32, stop: Int32) {
+        self.start = start
+        self.stop = stop
+    }
+
+    /// Writes an `IntervalV1` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 2, layout: IntervalV1.layout)
+        sizer.addInt32()
+        sizer.addInt32()
+
+        return try sizer.bytes { writer in
+            writer.setInt32(0, self.start)
+            writer.setInt32(1, self.stop)
+        }
+    }
+}

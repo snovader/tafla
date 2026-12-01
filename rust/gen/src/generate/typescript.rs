@@ -659,12 +659,13 @@ impl Generator<'_> {
         );
         writer.blank();
         self.private_field(writer, "reader", "TableReader");
-        if layout.since.is_some() {
+        let holds_version = definition.holds_version();
+        if holds_version {
             self.private_field(writer, "version", "number");
         }
         writer.blank();
 
-        self.constructor(writer, name, layout);
+        self.constructor(writer, name, layout, holds_version);
         writer.blank();
 
         if layout.version.is_some() {
@@ -686,9 +687,15 @@ impl Generator<'_> {
 
     /// A message's constructor, which checks a versioned message's version:
     /// that it's the message's own, or within the versions that it reads
-    /// when it has a first version, which it then holds for the getters of
-    /// the fields that later versions added
-    fn constructor(&self, writer: &mut CodeWriter, name: &str, layout: Layout) {
+    /// when it has a first version, which it then holds when the getters of
+    /// the fields that later versions added need it
+    fn constructor(
+        &self,
+        writer: &mut CodeWriter,
+        name: &str,
+        layout: Layout,
+        holds_version: bool,
+    ) {
         let mut tags = vec!["@param {Uint8Array} bytes".to_owned()];
         if layout.since.is_some() {
             tags.push("@throws {DecodeError} If `bytes` are in a format version before".to_owned());
@@ -738,7 +745,9 @@ impl Generator<'_> {
                 ";",
             );
             writer.close("}");
-            writer.line("this._version = version;");
+            if holds_version {
+                writer.line("this._version = version;");
+            }
         } else if layout.version.is_some() {
             writer.blank();
             writer.line("const version = this._reader.getVersion();");

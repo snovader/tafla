@@ -313,12 +313,13 @@ impl Generator<'_> {
             "private readonly {} _reader;",
             self.runtime_type("TableReader")
         ));
-        if layout.since.is_some() {
+        let holds_version = definition.holds_version();
+        if holds_version {
             writer.line("private readonly uint _version;");
         }
         writer.blank();
 
-        self.constructor(writer, name, layout);
+        self.constructor(writer, name, layout, holds_version);
 
         if layout.version.is_some() {
             writer.blank();
@@ -348,9 +349,15 @@ impl Generator<'_> {
 
     /// A message's constructor, which checks a versioned message's version:
     /// that it's the message's own, or within the versions that it reads
-    /// when it has a first version, which it then holds for the getters of
-    /// the fields that later versions added
-    fn constructor(&self, writer: &mut CodeWriter, name: &str, layout: Layout) {
+    /// when it has a first version, which it then holds when the getters of
+    /// the fields that later versions added need it
+    fn constructor(
+        &self,
+        writer: &mut CodeWriter,
+        name: &str,
+        layout: Layout,
+        holds_version: bool,
+    ) {
         let decode_exception = self.runtime_type("DecodeException");
 
         summary(
@@ -397,7 +404,7 @@ impl Generator<'_> {
             ));
             writer.close("}");
         }
-        if layout.since.is_some() {
+        if holds_version {
             writer.blank();
             writer.line("_version = version;");
         }

@@ -491,6 +491,16 @@ impl Definition {
         }
     }
 
+    /// Whether a message's reader holds the version that it read after its
+    /// constructor checks it: exactly when the getter of a field that a
+    /// later version added compares it, as [`Definition::presence()`] finds.
+    /// A message that reads several versions, but whose fields every one of
+    /// them holds, needs only the check.
+    pub fn holds_version(&self) -> bool {
+        (0..self.fields.len())
+            .any(|index| matches!(self.presence(index).added, Some(Added::Version(_))))
+    }
+
     /// How a reader tells a table from before version or revision `since`,
     /// which added field `index`: by a message's version, when it has one,
     /// and otherwise by where the field's offset ends, after a message's
@@ -768,6 +778,22 @@ mod tests {
             ..with_fourth(Kind::Table, field(false, None))
         };
         assert_eq!(second.presence(1).added, Some(Added::Revision { end: 8 }));
+    }
+
+    #[test]
+    fn a_message_holds_its_version_for_the_fields_that_later_versions_added() {
+        let ranged = message(true, Some(2), OffsetType::Uint16);
+        assert!(with_fourth(ranged, field(false, Some(2))).holds_version());
+        assert!(with_fourth(ranged, field(true, Some(2))).holds_version());
+
+        // It reads versions 1 and 2, but every field is in both
+        assert!(!with_fourth(ranged, field(false, None)).holds_version());
+        assert!(!with_fourth(ranged, field(true, None)).holds_version());
+
+        // A revision is found from the offsets, without a version
+        let unversioned = message(true, None, OffsetType::Uint16);
+        assert!(!with_fourth(unversioned, field(false, Some(2))).holds_version());
+        assert!(!with_fourth(Kind::Table, field(false, Some(2))).holds_version());
     }
 
     #[test]

@@ -2502,3 +2502,237 @@ func (f WideV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
 
 	return bytes, nil
 }
+
+// A message in its second version, which reads the first too, and whose
+// fields both versions hold, so that its reader checks the version that it
+// reads without holding it
+type Interval struct {
+	bytes []byte
+}
+
+// IntervalFormatVersion is the version of the format, which the header carries
+// and [NewInterval] checks.
+const IntervalFormatVersion uint32 = 2
+
+// IntervalFirstVersion is the first version of the format that [NewInterval]
+// reads, whose getters find the fields that later versions added missing.
+const IntervalFirstVersion uint32 = 1
+
+// NewInterval reads an [Interval] from bytes, which it keeps rather than
+// copying them. It fails with a [*tafla.DecodeError] if bytes are in a format
+// version before [IntervalFirstVersion] or after [IntervalFormatVersion].
+func NewInterval(bytes []byte) (Interval, error) {
+	version, err := IntervalVersionOf(bytes)
+	if err != nil {
+		return Interval{}, err
+	}
+	if version < IntervalFirstVersion || version > IntervalFormatVersion {
+		return Interval{}, tafla.NewUnsupportedVersionError(version, IntervalFormatVersion)
+	}
+
+	return Interval{bytes: bytes}, nil
+}
+
+// IntervalVersionOf returns the format version in the header of bytes, without
+// checking it, so that an application can choose the reader of that version. It
+// fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
+func IntervalVersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, Interval{}.layout()).Version()
+}
+
+// layout returns the layout of an [Interval], which its getters read it in
+func (Interval) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithVersion(IntervalFormatVersion)
+}
+
+// Start fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Interval) Start() (int32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetInt32(position)
+}
+
+// Stop fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Interval) Stop() (int32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetInt32(position)
+}
+
+// Fields reads every field of an [Interval] at once, into the [IntervalFields]
+// that it's written from, as its getters read them, and its nested tables and
+// the items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Interval) Fields() (IntervalFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	var fields IntervalFields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return IntervalFields{}, err
+	}
+	if fields.Start, err = reader.GetInt32(position); err != nil {
+		return IntervalFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return IntervalFields{}, err
+	}
+	if fields.Stop, err = reader.GetInt32(position); err != nil {
+		return IntervalFields{}, err
+	}
+
+	return fields, nil
+}
+
+// IntervalFields are the fields of an [Interval], to write.
+type IntervalFields struct {
+	Start int32
+	Stop  int32
+}
+
+// MarshalBinary writes an [Interval] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f IntervalFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends an [Interval] with every field to bytes, as
+// [IntervalFields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f IntervalFields) AppendBinary(bytes []byte) ([]byte, error) {
+	bytes, table, err := tafla.AppendTable(bytes, 2, Interval{}.layout(), 20)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = table[19]
+	binary.LittleEndian.PutUint32(table[4:], 12)
+	binary.LittleEndian.PutUint32(table[8:], 16)
+	binary.LittleEndian.PutUint32(table[12:], uint32(f.Start))
+	binary.LittleEndian.PutUint32(table[16:], uint32(f.Stop))
+
+	return bytes, nil
+}
+
+// The first version of an interval, with the same fields
+type IntervalV1 struct {
+	bytes []byte
+}
+
+// IntervalV1FormatVersion is the version of the format, which the header
+// carries and [NewIntervalV1] checks.
+const IntervalV1FormatVersion uint32 = 1
+
+// NewIntervalV1 reads an [IntervalV1] from bytes, which it keeps rather than
+// copying them. It fails with a [*tafla.DecodeError] if bytes are in another
+// format version.
+func NewIntervalV1(bytes []byte) (IntervalV1, error) {
+	version, err := IntervalV1VersionOf(bytes)
+	if err != nil {
+		return IntervalV1{}, err
+	}
+	if version != IntervalV1FormatVersion {
+		return IntervalV1{}, tafla.NewUnsupportedVersionError(version, IntervalV1FormatVersion)
+	}
+
+	return IntervalV1{bytes: bytes}, nil
+}
+
+// IntervalV1VersionOf returns the format version in the header of bytes,
+// without checking it, so that an application can choose the reader of that
+// version. It fails with a [*tafla.DecodeError] if the header doesn't fit in
+// bytes.
+func IntervalV1VersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, IntervalV1{}.layout()).Version()
+}
+
+// layout returns the layout of an [IntervalV1], which its getters read it in
+func (IntervalV1) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithVersion(IntervalV1FormatVersion)
+}
+
+// Start fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t IntervalV1) Start() (int32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetInt32(position)
+}
+
+// Stop fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t IntervalV1) Stop() (int32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetInt32(position)
+}
+
+// Fields reads every field of an [IntervalV1] at once, into the
+// [IntervalV1Fields] that it's written from, as its getters read them, and its
+// nested tables and the items of its vectors as their Fields() reads them. Its
+// strings, and its arrays and arrays of structs as their Slice() returns them,
+// share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
+// the bytes.
+func (t IntervalV1) Fields() (IntervalV1Fields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	var fields IntervalV1Fields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return IntervalV1Fields{}, err
+	}
+	if fields.Start, err = reader.GetInt32(position); err != nil {
+		return IntervalV1Fields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return IntervalV1Fields{}, err
+	}
+	if fields.Stop, err = reader.GetInt32(position); err != nil {
+		return IntervalV1Fields{}, err
+	}
+
+	return fields, nil
+}
+
+// IntervalV1Fields are the fields of an [IntervalV1], to write.
+type IntervalV1Fields struct {
+	Start int32
+	Stop  int32
+}
+
+// MarshalBinary writes an [IntervalV1] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f IntervalV1Fields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends an [IntervalV1] with every field to bytes, as
+// [IntervalV1Fields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f IntervalV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
+	bytes, table, err := tafla.AppendTable(bytes, 2, IntervalV1{}.layout(), 20)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = table[19]
+	binary.LittleEndian.PutUint32(table[4:], 12)
+	binary.LittleEndian.PutUint32(table[8:], 16)
+	binary.LittleEndian.PutUint32(table[12:], uint32(f.Start))
+	binary.LittleEndian.PutUint32(table[16:], uint32(f.Stop))
+
+	return bytes, nil
+}

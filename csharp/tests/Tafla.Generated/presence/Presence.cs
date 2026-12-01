@@ -2774,3 +2774,174 @@ public readonly record struct WideV1Fields
         return writer.ByteLength;
     }
 }
+
+/// <summary>
+/// A message in its second version, which reads the first too, and whose
+/// fields both versions hold, so that its reader checks the version that it
+/// reads without holding it
+/// </summary>
+public readonly ref struct Interval
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 2;
+
+    /// <summary>
+    /// The first version of the format that the constructor reads, whose tables lack the fields that later
+    /// versions added.
+    /// </summary>
+    public const uint FirstVersion = 1;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads an <see cref="Interval"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">
+    /// The bytes don't hold the header, or are in a format version before <see cref="FirstVersion"/> or after
+    /// <see cref="FormatVersion"/>.
+    /// </exception>
+    public Interval(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version < FirstVersion || version > FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public int Start => _reader.GetInt32(_reader.RootOffset(0));
+
+    public int Stop => _reader.GetInt32(_reader.RootOffset(1));
+}
+
+/// <summary>The fields of an <see cref="Interval"/>, to write.</summary>
+public readonly record struct IntervalFields
+{
+    public required int Start { get; init; }
+
+    public required int Stop { get; init; }
+
+    /// <summary>Writes an <see cref="Interval"/> with every field into new bytes of its length.</summary>
+    public byte[] Serialize()
+    {
+        var table = global::Tafla.TableWriter.CreateTableBytes(2, Interval.TableLayout, 20);
+        global::System.Span<byte> bytes = table;
+
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 12);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[12..], Start);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
+
+        return table;
+    }
+
+    /// <summary>
+    /// Writes an <see cref="Interval"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(2, Interval.TableLayout);
+        sizer.AddInt32();
+        sizer.AddInt32();
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetInt32(0, Start);
+        writer.SetInt32(1, Stop);
+
+        return writer.ByteLength;
+    }
+}
+
+/// <summary>The first version of an interval, with the same fields</summary>
+public readonly ref struct IntervalV1
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 1;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads an <see cref="IntervalV1"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header, or are in another format version.</exception>
+    public IntervalV1(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version != FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public int Start => _reader.GetInt32(_reader.RootOffset(0));
+
+    public int Stop => _reader.GetInt32(_reader.RootOffset(1));
+}
+
+/// <summary>The fields of an <see cref="IntervalV1"/>, to write.</summary>
+public readonly record struct IntervalV1Fields
+{
+    public required int Start { get; init; }
+
+    public required int Stop { get; init; }
+
+    /// <summary>Writes an <see cref="IntervalV1"/> with every field into new bytes of its length.</summary>
+    public byte[] Serialize()
+    {
+        var table = global::Tafla.TableWriter.CreateTableBytes(2, IntervalV1.TableLayout, 20);
+        global::System.Span<byte> bytes = table;
+
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 12);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 16);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[12..], Start);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], Stop);
+
+        return table;
+    }
+
+    /// <summary>
+    /// Writes an <see cref="IntervalV1"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(2, IntervalV1.TableLayout);
+        sizer.AddInt32();
+        sizer.AddInt32();
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetInt32(0, Start);
+        writer.SetInt32(1, Stop);
+
+        return writer.ByteLength;
+    }
+}

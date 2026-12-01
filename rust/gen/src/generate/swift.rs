@@ -244,7 +244,8 @@ impl Generator<'_> {
         writer.blank();
         writer.line("@usableFromInline");
         writer.line("let _reader: TableReader");
-        if layout.since.is_some() {
+        let holds_version = definition.holds_version();
+        if holds_version {
             swift_doc(
                 writer,
                 &["The version that the header carries, from `firstVersion` to `formatVersion`"],
@@ -255,7 +256,7 @@ impl Generator<'_> {
         writer.blank();
 
         if layout.version.is_some() {
-            versioned_initializer(writer, name, layout);
+            versioned_initializer(writer, name, layout, holds_version);
             writer.blank();
 
             swift_doc(
@@ -1164,9 +1165,9 @@ fn enumeration_struct(writer: &mut CodeWriter, enumeration: &Enum) {
 
 /// A versioned message's initializer, which checks that the version is
 /// the message's own, or within the versions that it reads when it has a
-/// first version, which it then holds for the getters of the fields that
-/// later versions added
-fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout) {
+/// first version, which it then holds when the getters of the fields that
+/// later versions added need it
+fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
     let throws = if layout.since.is_some() {
         "Throws a `DecodeError` if `bytes` are in a format version before `firstVersion` or after `formatVersion`."
     } else {
@@ -1194,7 +1195,9 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout) {
         writer.open("guard supported.contains(version) else {");
         writer.line("throw .versionOutsideRange(version: version, supported: supported)");
         writer.close("}");
-        writer.line("_version = version");
+        if holds_version {
+            writer.line("_version = version");
+        }
     } else {
         writer.open("guard version == Self.formatVersion else {");
         writer.line("throw .unsupportedVersion(version: version, supported: Self.formatVersion)");

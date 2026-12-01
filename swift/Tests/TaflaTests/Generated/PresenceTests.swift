@@ -660,6 +660,37 @@ struct PresenceTests {
         }
     }
 
+    // A message whose fields both of its versions hold reads either, which
+    // its reader checks without holding the version
+    @Test func readsAnIntervalOfEitherVersionAndRejectsEveryOther() async {
+        await checkDrawn { draw in
+            (start: draw.integer() as Int32, stop: draw.integer() as Int32)
+        } _: { drawn in
+            let first = try IntervalV1Fields(start: drawn.start, stop: drawn.stop).serialize()
+            try withSpan(of: first) { bytes throws in
+                let interval = try Interval(bytes)
+                #expect(try interval.start == drawn.start)
+                #expect(try interval.stop == drawn.stop)
+            }
+
+            var bytes = try IntervalFields(start: drawn.start, stop: drawn.stop).serialize()
+            for version: UInt32 in [0, 1, 2, 3, .max] {
+                // The header's only slot
+                bytes.replaceSubrange(0..<4, with: littleEndianBytes(version))
+
+                try withSpan(of: bytes) { bytes throws in
+                    if version == 1 || version == 2 {
+                        #expect(try Interval(bytes).stop == drawn.stop)
+                    } else {
+                        #expect(throws: DecodeError.versionOutsideRange(version: version, supported: 1...2)) {
+                            _ = try Interval(bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Through every getter and `has<Field>`, in the nested tables and vector
     // items too, whose first offsets, which decide whether they hold a later
     // revision's fields, can be overwritten or cut as well

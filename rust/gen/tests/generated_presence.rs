@@ -19,9 +19,9 @@ mod tables;
 
 use presence::{
     Detail, DetailFields, DetailV1Fields, Entry, EntryFields, EntryV1, EntryV1Fields, Extent,
-    Measured, MeasuredFields, MeasuredV1, MeasuredV1Fields, Point, PointFields, PointV1,
-    PointV1Fields, Record, RecordFields, RecordV1, RecordV1Fields, Sample, SampleFields, SampleV1,
-    SampleV1Fields, Wide, WideFields, WideV1Fields,
+    Interval, IntervalFields, IntervalV1Fields, Measured, MeasuredFields, MeasuredV1,
+    MeasuredV1Fields, Point, PointFields, PointV1, PointV1Fields, Record, RecordFields, RecordV1,
+    RecordV1Fields, Sample, SampleFields, SampleV1, SampleV1Fields, Wide, WideFields, WideV1Fields,
 };
 use proptest::collection::vec;
 use proptest::option;
@@ -618,6 +618,32 @@ proptest! {
         prop_assert_eq!(wide.label(), Ok(Some(label.as_str())));
         prop_assert_eq!(wide.count(), Ok(count));
         prop_assert_eq!(wide.has_count(), Ok(true));
+    }
+
+    /// A message whose fields both of its versions hold reads either, which
+    /// its reader checks without holding the version
+    #[test]
+    fn an_interval_reads_either_version_and_rejects_every_other(
+        start in any::<i32>(),
+        stop in any::<i32>(),
+    ) {
+        let first = IntervalV1Fields { start, stop }.serialize()?;
+        let interval = Interval::new(&first)?;
+        prop_assert_eq!(interval.start(), Ok(start));
+        prop_assert_eq!(interval.stop(), Ok(stop));
+
+        for version in [0, 1, 2, 3, u32::MAX] {
+            let mut bytes = IntervalFields { start, stop }.serialize()?;
+            bytes[..4].copy_from_slice(&version.to_le_bytes());
+
+            let read = Interval::new(&bytes);
+            if version == 1 || version == 2 {
+                prop_assert_eq!(read?.stop(), Ok(stop));
+            } else {
+                let error = DecodeError::VersionOutsideRange { version, first: 1, last: 2 };
+                prop_assert_eq!(read.map(|_| ()), Err(error));
+            }
+        }
     }
 
     /// Overwritten and cut bytes read as values, `None`, defaults or decode

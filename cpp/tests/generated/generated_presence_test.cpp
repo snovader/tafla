@@ -485,6 +485,40 @@ RC_GTEST_PROP(GeneratedPresence, AWideMessageComparesVersionsPastTheLargestInt32
     RC_ASSERT(presence::Wide(later).has_count());
 }
 
+/// A message whose fields both of its versions hold reads either, which its
+/// reader checks without holding the version
+RC_GTEST_PROP(GeneratedPresence, AnIntervalReadsEitherVersionAndRejectsEveryOther, ()) {
+    const auto start = *values::integers<std::int32_t>();
+    const auto stop = *values::integers<std::int32_t>();
+
+    const auto first = presence::IntervalV1Fields{.start = start, .stop = stop}.serialize();
+    RC_ASSERT(presence::Interval(first).start() == start);
+    RC_ASSERT(presence::Interval(first).stop() == stop);
+
+    for (const std::uint32_t version : {0U, 1U, 2U, 3U, 0xffff'ffffU}) {
+        // The version is the header's only slot, which `at()` shows GCC,
+        // whose warnings otherwise see a write into no bytes
+        auto bytes = presence::IntervalFields{.start = start, .stop = stop}.serialize().to_vector();
+        for (std::size_t byte = 0; byte < 4; ++byte) {
+            bytes.at(byte) = static_cast<std::uint8_t>(version >> (8 * byte));
+        }
+
+        if (version == 1U || version == 2U) {
+            RC_ASSERT(presence::Interval(bytes).stop() == stop);
+            continue;
+        }
+        try {
+            static_cast<void>(presence::Interval(bytes));
+            RC_FAIL("An interval of a version that its reader doesn't read was read");
+        } catch (const DecodeError& error) {
+            RC_ASSERT(error.kind() == DecodeError::Kind::unsupported_version);
+            RC_ASSERT(error.version() == version);
+            RC_ASSERT(error.first_supported() == 1U);
+            RC_ASSERT(error.supported() == 2U);
+        }
+    }
+}
+
 TEST(GeneratedPresence, AnEmptyTableReadsAsDecodeErrorsAsItsGettersCheckWhetherItHoldsAField) {
     EXPECT_THROW(static_cast<void>(presence::Point().z()), DecodeError);
     EXPECT_THROW(static_cast<void>(presence::Point().has_z()), DecodeError);

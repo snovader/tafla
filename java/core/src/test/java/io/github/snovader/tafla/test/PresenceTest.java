@@ -203,6 +203,27 @@ public class PresenceTest {
         assertTrue(new Wide(later).hasCount());
     }
 
+    @Property
+    void an_interval_whose_fields_both_versions_hold_reads_either_version_and_rejects_every_other(
+        @ForAll int start,
+        @ForAll int stop
+    ) {
+        var first = new Interval(IntervalV1.serialize(new IntervalV1.Fields(start, stop)));
+        assertEquals(start, first.start());
+        assertEquals(stop, first.stop());
+
+        for (long version : new long[] {0, 1, 2, 3, 0xffff_ffffL}) {
+            var bytes = Interval.serialize(new Interval.Fields(start, stop));
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(0, (int) version);
+
+            if (version == 1 || version == 2) {
+                assertEquals(stop, new Interval(bytes).stop());
+            } else {
+                assertThrows(DecodeException.class, () -> new Interval(bytes));
+            }
+        }
+    }
+
     // Untrusted bytes
 
     @Property

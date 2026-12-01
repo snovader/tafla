@@ -4,6 +4,7 @@ import {
     readFloat32,
     writeFloat32,
     writeFloat64,
+    writeInt32,
     writeUint8,
     writeUint16,
     writeUint32,
@@ -2389,4 +2390,232 @@ export class WideV1 {
 /** The fields of a `WideV1`, to write */
 export interface WideV1Fields {
     id: number;
+}
+
+/**
+ * A message in its second version, which reads the first too, and whose
+ * fields both versions hold, so that its reader checks the version that it
+ * reads without holding it
+ */
+export class Interval {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static readonly FORMAT_VERSION = 2;
+
+    /**
+     * The first version of the format that the constructor reads, which
+     * returns `undefined` for the fields that later versions added
+     */
+    static readonly FIRST_VERSION = 1;
+
+    static readonly #LAYOUT = TableLayout.create({
+        version: Interval.FORMAT_VERSION
+    });
+
+    declare private readonly _reader: TableReader;
+
+    /**
+     * @throws {DecodeError} If `bytes` are in a format version before
+     * `FIRST_VERSION` or after `FORMAT_VERSION`.
+     */
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Interval.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (
+            version < Interval.FIRST_VERSION ||
+            version > Interval.FORMAT_VERSION
+        ) {
+            throw new DecodeError(
+                `Expected format versions ${Interval.FIRST_VERSION} to ${Interval.FORMAT_VERSION} of Interval, got ${version}`
+            );
+        }
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes: Uint8Array): number {
+        return new TableReader(bytes, Interval.#LAYOUT).getVersion();
+    }
+
+    /** Writes an `Interval` with every field */
+    static serialize(fields: IntervalFields): Uint8Array {
+        const table = TableWriter.tableBytes(2, Interval.#LAYOUT, 20);
+
+        table[4] = 12;
+        table[8] = 16;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return table;
+    }
+
+    /**
+     * Writes an `Interval` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: IntervalFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const table = TableWriter.tableBytes(2, Interval.#LAYOUT, 20, bytes);
+
+        table[4] = 12;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 16;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return table;
+    }
+
+    start(): number {
+        return this._reader.getInt32(this._reader.rootOffset(0));
+    }
+
+    stop(): number {
+        return this._reader.getInt32(this._reader.rootOffset(1));
+    }
+
+    /**
+     * Reads every field into the `IntervalFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): IntervalFields {
+        return {
+            start: this._reader.getInt32(this._reader.rootOffset(0)),
+            stop: this._reader.getInt32(this._reader.rootOffset(1))
+        };
+    }
+}
+
+/** The fields of an `Interval`, to write */
+export interface IntervalFields {
+    start: number;
+    stop: number;
+}
+
+/** The first version of an interval, with the same fields */
+export class IntervalV1 {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static readonly FORMAT_VERSION = 1;
+
+    static readonly #LAYOUT = TableLayout.create({
+        version: IntervalV1.FORMAT_VERSION
+    });
+
+    declare private readonly _reader: TableReader;
+
+    /** @throws {DecodeError} If `bytes` are in another format version. */
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, IntervalV1.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (version !== IntervalV1.FORMAT_VERSION) {
+            throw new DecodeError(
+                `Expected format version ${IntervalV1.FORMAT_VERSION} of IntervalV1, got ${version}`
+            );
+        }
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes: Uint8Array): number {
+        return new TableReader(bytes, IntervalV1.#LAYOUT).getVersion();
+    }
+
+    /** Writes an `IntervalV1` with every field */
+    static serialize(fields: IntervalV1Fields): Uint8Array {
+        const table = TableWriter.tableBytes(2, IntervalV1.#LAYOUT, 20);
+
+        table[4] = 12;
+        table[8] = 16;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return table;
+    }
+
+    /**
+     * Writes an `IntervalV1` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: IntervalV1Fields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const table = TableWriter.tableBytes(2, IntervalV1.#LAYOUT, 20, bytes);
+
+        table[4] = 12;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 16;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return table;
+    }
+
+    start(): number {
+        return this._reader.getInt32(this._reader.rootOffset(0));
+    }
+
+    stop(): number {
+        return this._reader.getInt32(this._reader.rootOffset(1));
+    }
+
+    /**
+     * Reads every field into the `IntervalV1Fields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): IntervalV1Fields {
+        return {
+            start: this._reader.getInt32(this._reader.rootOffset(0)),
+            stop: this._reader.getInt32(this._reader.rootOffset(1))
+        };
+    }
+}
+
+/** The fields of an `IntervalV1`, to write */
+export interface IntervalV1Fields {
+    start: number;
+    stop: number;
 }

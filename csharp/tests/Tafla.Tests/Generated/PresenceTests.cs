@@ -338,6 +338,34 @@ public class PresenceTests
         });
 
     /// <summary>
+    /// A message whose fields both of its versions hold reads either, which its reader checks without
+    /// holding the version
+    /// </summary>
+    [Fact]
+    public void AnIntervalReadsEitherVersionAndRejectsEveryOther() =>
+        Gen.Select(Gen.Int, Gen.Int).Check(sample =>
+        {
+            var (start, stop) = sample;
+            var first = new IntervalV1Fields { Start = start, Stop = stop }.Serialize();
+            Assert.Equal((start, stop), (new Interval(first).Start, new Interval(first).Stop));
+
+            foreach (var version in new uint[] { 0, 1, 2, 3, uint.MaxValue })
+            {
+                var bytes = new IntervalFields { Start = start, Stop = stop }.Serialize();
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, version);
+
+                if (version is 1 or 2)
+                {
+                    Assert.Equal(stop, new Interval(bytes).Stop);
+                    continue;
+                }
+
+                var exception = Assert.Throws<DecodeException>(() => new Interval(bytes));
+                Assert.Equal((DecodeErrorKind.UnsupportedVersion, version, Interval.FormatVersion), (exception.Kind, exception.Version, exception.SupportedVersion));
+            }
+        });
+
+    /// <summary>
     /// The vector of strings and the float16 that the second version added, and the fields that the
     /// second revision of the detail appended, are missing from the first version's bytes, wherever
     /// they lie, which the first version's reader reads back

@@ -143,3 +143,17 @@ message Wide (version: 4294967295, since: 1) {
 message WideV1 (version: 2147483647) {
     id: uint32;
 }
+
+/// A message in its second version, which reads the first too, and whose
+/// fields both versions hold, so that its reader checks the version that it
+/// reads without holding it
+message Interval (version: 2, since: 1) {
+    start: int32;
+    stop: int32;
+}
+
+/// The first version of an interval, with the same fields
+message IntervalV1 (version: 1) {
+    start: int32;
+    stop: int32;
+}

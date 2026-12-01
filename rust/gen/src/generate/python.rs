@@ -328,9 +328,10 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
     writer.open(format!("class {name}:"));
     docstring(writer, &definition.docs);
     writer.blank();
-    // A message that reads several versions holds the one that it read, for
-    // the getters of the fields that later versions added
-    if layout.since.is_some() {
+    // A message holds the version that it read for the getters of the
+    // fields that later versions added
+    let holds_version = definition.holds_version();
+    if holds_version {
         writer.line("__slots__ = (\"_reader\", \"_version\")");
     } else {
         writer.line("__slots__ = (\"_reader\",)");
@@ -371,7 +372,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
     }
     writer.blank();
 
-    constructor(writer, name, layout);
+    constructor(writer, name, layout, holds_version);
     writer.blank();
 
     if layout.version.is_some() {
@@ -402,9 +403,9 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
 
 /// A message's constructor, which checks a versioned message's version:
 /// that it's the message's own, or within the versions that it reads when
-/// it has a first version, which it then holds for the getters of the
-/// fields that later versions added
-fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout) {
+/// it has a first version, which it then holds when the getters of the
+/// fields that later versions added need it
+fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
     writer.open("def __init__(self, data: Buffer) -> None:");
     if layout.since.is_some() {
         docstring(
@@ -434,7 +435,7 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout) {
         writer.blank();
         writer.line("version = self._reader.get_version()");
         version_check(writer, name, layout, "self");
-        if layout.since.is_some() {
+        if holds_version {
             writer.line("self._version = version");
         }
     }
