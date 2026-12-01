@@ -1495,3 +1495,185 @@ class DetailV1Fields(TypedDict):
 
 
 type DetailV1FieldValues = tuple[int]
+
+
+class Wide:
+    """A message whose versions lie past the largest 32-bit signed integer, in
+    the largest version it holds, which reads every version from the first,
+    and whose fields after ``id`` were added by version 2,147,483,648
+    """
+
+    __slots__ = ("_reader", "_version")
+
+    FORMAT_VERSION: Final = 4294967295
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    FIRST_VERSION: Final = 1
+    """The first version of the format that the constructor reads. The getters of
+    the fields that later versions added return ``None``, or a scalar's default,
+    for the tables of earlier versions
+    """
+
+    _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
+    _FIXED_FIELDS: Final = FixedFields(3, "I", string=True, layout=_LAYOUT)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in a format version before ``FIRST_VERSION`` or after
+        ``FORMAT_VERSION``.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Wide, got {version}"
+            )
+        self._version = version
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[WideFields]) -> memoryview:
+        """Writes a ``Wide`` with every field"""
+        writer = TableWriter(3, cls._LAYOUT)
+        writer.set_fields(cls._FIXED_FIELDS, (fields["id"],), fields["label"])
+        writer.set_uint32(2, fields["count"])
+
+        return writer.bytes()
+
+    def id(self) -> int:
+        return self._reader.get_uint32(self._reader.root_offset(0))
+
+    def label(self) -> str | None:
+        """Added by version 2,147,483,648"""
+        if self._version < 2147483648:
+            return None
+
+        return self._reader.get_string(self._reader.root_offset(1))
+
+    def count(self) -> int:
+        """``7`` when the table doesn't hold it, as ``has_count()`` tells"""
+        if self._version < 2147483648:
+            return 7
+
+        return self._reader.get_uint32(self._reader.root_offset(2))
+
+    def has_count(self) -> bool:
+        """Whether the table holds ``count``"""
+        return self._version >= 2147483648
+
+
+class WideFields(TypedDict):
+    """The fields of a ``Wide``, to write"""
+
+    id: int
+    label: str
+    """Added by version 2,147,483,648"""
+    count: int
+
+
+class WideV1:
+    """The last version of a wide message before ``label`` and ``count``"""
+
+    __slots__ = ("_reader",)
+
+    FORMAT_VERSION: Final = 2147483647
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    _LAYOUT: Final = TableLayout(version=FORMAT_VERSION)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in another format version.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if version != self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format version {self.FORMAT_VERSION} of WideV1, got {version}"
+            )
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[WideV1Fields]) -> memoryview:
+        """Writes a ``WideV1`` with every field"""
+        writer = TableWriter(1, cls._LAYOUT)
+        writer.set_uint32(0, fields["id"])
+
+        return writer.bytes()
+
+    @classmethod
+    def serialize_values(cls, id: int, /) -> memoryview:
+        """Writes a ``WideV1`` from every field's value, in their order, as
+        ``field_values()`` returns them
+        """
+        writer = TableWriter(1, cls._LAYOUT)
+        writer.set_uint32(0, id)
+
+        return writer.bytes()
+
+    def id(self) -> int:
+        return self._reader.get_uint32(self._reader.root_offset(0))
+
+    def fields(self) -> WideV1Fields:
+        """Reads every field at once, as ``serialize()`` takes them.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {"id": reader.get_uint32(reader.root_offset(0))}
+
+    def field_values(self) -> WideV1FieldValues:
+        """Reads every field's value at once into a tuple, in the fields' order, as
+        ``serialize_values()`` takes them, as ``fields()`` reads them into a dict.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (reader.get_uint32(reader.root_offset(0)),)
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> WideV1FieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``WideV1``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read or of another format version.
+        """
+        reader = TableReader(data, cls._LAYOUT)
+        version = reader.get_version()
+        if version != cls.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format version {cls.FORMAT_VERSION} of WideV1, got {version}"
+            )
+        return (reader.get_uint32(reader.root_offset(0)),)
+
+
+class WideV1Fields(TypedDict):
+    """The fields of a ``WideV1``, to write"""
+
+    id: int
+
+
+type WideV1FieldValues = tuple[int]

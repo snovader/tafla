@@ -10,7 +10,7 @@ from functools import partial
 from struct import pack_into
 
 from hypothesis import given
-from hypothesis.strategies import binary, integers, lists
+from hypothesis.strategies import binary, integers, lists, text
 
 from tafla import DecodeError, TableReader
 from tests.generated import SETTINGS
@@ -36,6 +36,8 @@ from tests.generated.presence.presence import (
     RecordV1,
     Sample,
     SampleV1,
+    Wide,
+    WideV1,
 )
 from tests.generated.presence_tables import (
     COUNT_DEFAULT,
@@ -218,6 +220,27 @@ class TestVersions(unittest.TestCase):
         self.assertTrue(Sample(second).has_count())
         # A reader of the first revision reads its fields of a later one
         self.assertEqual(SampleV1(second).key(), key)
+
+    @SETTINGS
+    @given(_UINT32S, text(), _UINT32S)
+    def test_compares_versions_past_the_largest_32_bit_signed_integer_to_find_the_fields_that_a_later_version_added(
+        self, id: int, label: str, count: int
+    ) -> None:
+        earlier_data = WideV1.serialize(id=id)
+        later_data = Wide.serialize(id=id, label=label, count=count)
+        earlier = Wide(earlier_data)
+        later = Wide(later_data)
+
+        self.assertEqual(Wide.version_of(earlier_data), 2_147_483_647)
+        self.assertEqual(earlier.id(), id)
+        self.assertIsNone(earlier.label())
+        self.assertEqual(earlier.count(), 7)
+        self.assertFalse(earlier.has_count())
+
+        self.assertEqual(Wide.version_of(later_data), 4_294_967_295)
+        self.assertEqual(later.label(), label)
+        self.assertEqual(later.count(), count)
+        self.assertTrue(later.has_count())
 
 
 class TestUntrustedBytes(unittest.TestCase):

@@ -2563,3 +2563,214 @@ public readonly record struct DetailV1Fields
         bytes[4] = Count;
     }
 }
+
+/// <summary>
+/// A message whose versions lie past the largest 32-bit signed integer, in
+/// the largest version it holds, which reads every version from the first,
+/// and whose fields after <c>id</c> were added by version 2,147,483,648
+/// </summary>
+public readonly ref struct Wide
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 4294967295;
+
+    /// <summary>
+    /// The first version of the format that the constructor reads, whose tables lack the fields that later
+    /// versions added.
+    /// </summary>
+    public const uint FirstVersion = 1;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly uint _version;
+
+    /// <summary>Reads a <see cref="Wide"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">
+    /// The bytes don't hold the header, or are in a format version before <see cref="FirstVersion"/> or after
+    /// <see cref="FormatVersion"/>.
+    /// </exception>
+    public Wide(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version < FirstVersion || version > FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+
+        _version = version;
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
+
+    /// <summary>
+    /// <para>
+    /// Added by version 2,147,483,648
+    /// </para>
+    /// <para>
+    /// Null when the table doesn't hold it.
+    /// </para>
+    /// </summary>
+    public string? Label
+    {
+        get
+        {
+            if (_version < 2147483648)
+            {
+                return null;
+            }
+
+            return _reader.GetString(_reader.RootOffset(1));
+        }
+    }
+
+    /// <summary><c>7</c> when the table doesn't hold it, as <see cref="HasCount"/> tells.</summary>
+    public uint Count
+    {
+        get
+        {
+            if (_version < 2147483648)
+            {
+                return 7;
+            }
+
+            return _reader.GetUInt32(_reader.RootOffset(2));
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Count"/>.</summary>
+    public bool HasCount => _version >= 2147483648;
+}
+
+/// <summary>The fields of a <see cref="Wide"/>, to write.</summary>
+public readonly record struct WideFields
+{
+    public required uint Id { get; init; }
+
+    /// <summary>Added by version 2,147,483,648</summary>
+    public required string Label { get; init; }
+
+    public required uint Count { get; init; }
+
+    /// <summary>Writes a <see cref="Wide"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Label);
+        sizer.AddUInt32();
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Label);
+        writer.SetUInt32(2, Count);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Wide"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Label);
+        sizer.AddUInt32();
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Label);
+        writer.SetUInt32(2, Count);
+
+        return writer.ByteLength;
+    }
+}
+
+/// <summary>The last version of a wide message before <c>label</c> and <c>count</c></summary>
+public readonly ref struct WideV1
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 2147483647;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="WideV1"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header, or are in another format version.</exception>
+    public WideV1(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version != FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
+}
+
+/// <summary>The fields of a <see cref="WideV1"/>, to write.</summary>
+public readonly record struct WideV1Fields
+{
+    public required uint Id { get; init; }
+
+    /// <summary>Writes a <see cref="WideV1"/> with every field into new bytes of its length.</summary>
+    public byte[] Serialize()
+    {
+        var table = global::Tafla.TableWriter.CreateTableBytes(1, WideV1.TableLayout, 12);
+        global::System.Span<byte> bytes = table;
+
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], Id);
+
+        return table;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="WideV1"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(1, WideV1.TableLayout);
+        sizer.AddUInt32();
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetUInt32(0, Id);
+
+        return writer.ByteLength;
+    }
+}

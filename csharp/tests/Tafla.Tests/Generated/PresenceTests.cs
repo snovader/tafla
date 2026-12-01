@@ -319,6 +319,25 @@ public class PresenceTests
         });
 
     /// <summary>
+    /// A message whose versions lie past the largest 32-bit signed integer compares them to find the
+    /// fields that a later version added
+    /// </summary>
+    [Fact]
+    public void AWideMessageComparesVersionsPastTheLargestIntToFindTheFieldsThatALaterVersionAdded() =>
+        Gen.Select(UInt32s, Strings, UInt32s).Check(sample =>
+        {
+            var (id, label, count) = sample;
+            var earlier = new WideV1Fields { Id = id }.Serialize();
+            var later = new WideFields { Id = id, Label = label, Count = count }.Serialize();
+
+            Assert.Equal(2_147_483_647u, Wide.VersionOf(earlier));
+            Assert.Equal((id, null, 7u, false), (new Wide(earlier).Id, new Wide(earlier).Label, new Wide(earlier).Count, new Wide(earlier).HasCount));
+
+            Assert.Equal(4_294_967_295u, Wide.VersionOf(later));
+            Assert.Equal((label, count, true), (new Wide(later).Label, new Wide(later).Count, new Wide(later).HasCount));
+        });
+
+    /// <summary>
     /// The vector of strings and the float16 that the second version added, and the fields that the
     /// second revision of the detail appended, are missing from the first version's bytes, wherever
     /// they lie, which the first version's reader reads back

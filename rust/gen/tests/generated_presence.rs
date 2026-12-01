@@ -21,7 +21,7 @@ use presence::{
     Detail, DetailFields, DetailV1Fields, Entry, EntryFields, EntryV1, EntryV1Fields, Extent,
     Measured, MeasuredFields, MeasuredV1, MeasuredV1Fields, Point, PointFields, PointV1,
     PointV1Fields, Record, RecordFields, RecordV1, RecordV1Fields, Sample, SampleFields, SampleV1,
-    SampleV1Fields,
+    SampleV1Fields, Wide, WideFields, WideV1Fields,
 };
 use proptest::collection::vec;
 use proptest::option;
@@ -593,6 +593,31 @@ proptest! {
         prop_assert_eq!(sample.count(), Ok(count));
         prop_assert_eq!(sample.has_count(), Ok(true));
         prop_assert_eq!(SampleV1::new(&second).key(), Ok(key));
+    }
+
+    /// A message whose versions lie past the largest 32-bit signed integer
+    /// compares them to find the fields that a later version added
+    #[test]
+    fn a_wide_message_compares_versions_past_the_largest_i32(
+        id in integers(0, u32::MAX),
+        label in any::<String>(),
+        count in integers(0, u32::MAX),
+    ) {
+        let earlier = WideV1Fields { id }.serialize()?;
+        let later = WideFields { id, label: &label, count }.serialize()?;
+
+        prop_assert_eq!(Wide::version_of(&earlier), Ok(2_147_483_647));
+        let wide = Wide::new(&earlier)?;
+        prop_assert_eq!(wide.id(), Ok(id));
+        prop_assert_eq!(wide.label(), Ok(None));
+        prop_assert_eq!(wide.count(), Ok(7));
+        prop_assert_eq!(wide.has_count(), Ok(false));
+
+        prop_assert_eq!(Wide::version_of(&later), Ok(4_294_967_295));
+        let wide = Wide::new(&later)?;
+        prop_assert_eq!(wide.label(), Ok(Some(label.as_str())));
+        prop_assert_eq!(wide.count(), Ok(count));
+        prop_assert_eq!(wide.has_count(), Ok(true));
     }
 
     /// Overwritten and cut bytes read as values, `None`, defaults or decode

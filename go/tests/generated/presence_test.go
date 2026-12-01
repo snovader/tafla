@@ -503,6 +503,49 @@ func TestASampleOfTheFirstRevisionReadsTheFieldThatTheSecondAppendedAsItsDefault
 	})
 }
 
+// A message whose versions lie past the largest 32-bit signed integer
+// compares them to find the fields that a later version added
+func TestAWideMessageComparesVersionsPastTheLargestInt32(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		id := rapid.Uint32().Draw(t, "id")
+		label := rapid.String().Draw(t, "label")
+		count := rapid.Uint32().Draw(t, "count")
+
+		earlierBytes := must(presence.WideV1Fields{Id: id}.MarshalBinary())
+		if version, err := presence.WideVersionOf(earlierBytes); version != 2_147_483_647 || err != nil {
+			t.Fatalf("read the version %d, %v", version, err)
+		}
+		earlier := must(presence.NewWide(earlierBytes))
+		if read, err := earlier.Id(); read != id || err != nil {
+			t.Fatalf("read the id %d, %v", read, err)
+		}
+		if read, ok, err := earlier.Label(); ok || err != nil {
+			t.Fatalf("the earlier version holds the label %q, %v", read, err)
+		}
+		if read, err := earlier.Count(); read != 7 || err != nil {
+			t.Fatalf("read the count %d, %v of the earlier version", read, err)
+		}
+		if has, err := earlier.HasCount(); has || err != nil {
+			t.Fatalf("the earlier version holds the count: %v, %v", has, err)
+		}
+
+		laterBytes := must(presence.WideFields{Id: id, Label: label, Count: count}.MarshalBinary())
+		if version, err := presence.WideVersionOf(laterBytes); version != 4_294_967_295 || err != nil {
+			t.Fatalf("read the version %d, %v", version, err)
+		}
+		later := must(presence.NewWide(laterBytes))
+		if read, ok, err := later.Label(); read != label || !ok || err != nil {
+			t.Fatalf("read the label %q, %v, %v", read, ok, err)
+		}
+		if read, err := later.Count(); read != count || err != nil {
+			t.Fatalf("read the count %d, %v", read, err)
+		}
+		if has, err := later.HasCount(); !has || err != nil {
+			t.Fatalf("the later version holds the count: %v, %v", has, err)
+		}
+	})
+}
+
 // Overwritten and cut bytes read as values, missing fields and defaults, or
 // fail with the decode error, through every getter, and never panic
 func TestACorruptedRecordReadsAsValuesMissingFieldsOrDecodeErrors(t *testing.T) {

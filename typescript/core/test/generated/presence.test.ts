@@ -509,6 +509,25 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 expect(new presence.SampleV1(second).key()).toBe(key);
             }
         );
+
+        it.prop([UINT32S, fc.string(), UINT32S])(
+            'should compare versions past the largest 32-bit signed integer to find the fields that a later version added',
+            (id, label, count) => {
+                const earlier = presence.WideV1.serialize({ id });
+                const later = presence.Wide.serialize({ id, label, count });
+
+                expect(presence.Wide.versionOf(earlier)).toBe(2_147_483_647);
+                expect(new presence.Wide(earlier).id()).toBe(id);
+                expect(new presence.Wide(earlier).label()).toBeUndefined();
+                expect(new presence.Wide(earlier).count()).toBe(7);
+                expect(new presence.Wide(earlier).hasCount()).toBe(false);
+
+                expect(presence.Wide.versionOf(later)).toBe(4_294_967_295);
+                expect(new presence.Wide(later).label()).toBe(label);
+                expect(new presence.Wide(later).count()).toBe(count);
+                expect(new presence.Wide(later).hasCount()).toBe(true);
+            }
+        );
     });
 
     describe('untrusted bytes', () => {

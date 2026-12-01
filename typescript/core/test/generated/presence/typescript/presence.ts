@@ -2174,3 +2174,219 @@ export interface MeasuredV1Fields {
     names?: readonly string[] | undefined;
     detail?: DetailV1Fields | undefined;
 }
+
+/**
+ * A message whose versions lie past the largest 32-bit signed integer, in
+ * the largest version it holds, which reads every version from the first,
+ * and whose fields after `id` were added by version 2,147,483,648
+ */
+export class Wide {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static readonly FORMAT_VERSION = 4294967295;
+
+    /**
+     * The first version of the format that the constructor reads, which
+     * returns `undefined` for the fields that later versions added
+     */
+    static readonly FIRST_VERSION = 1;
+
+    static readonly #LAYOUT = TableLayout.create({
+        version: Wide.FORMAT_VERSION
+    });
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _version: number;
+
+    /**
+     * @throws {DecodeError} If `bytes` are in a format version before
+     * `FIRST_VERSION` or after `FORMAT_VERSION`.
+     */
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Wide.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (version < Wide.FIRST_VERSION || version > Wide.FORMAT_VERSION) {
+            throw new DecodeError(
+                `Expected format versions ${Wide.FIRST_VERSION} to ${Wide.FORMAT_VERSION} of Wide, got ${version}`
+            );
+        }
+        this._version = version;
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes: Uint8Array): number {
+        return new TableReader(bytes, Wide.#LAYOUT).getVersion();
+    }
+
+    /** Writes a `Wide` with every field */
+    static serialize(fields: WideFields): Uint8Array {
+        const sizer = new TableSizer(3, Wide.#LAYOUT);
+        sizer.addUint32();
+        sizer.addString(fields.label);
+        sizer.addUint32();
+
+        const writer = sizer.writer();
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.label);
+        writer.setUint32(2, fields.count);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Wide` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: WideFields, bytes: Uint8Array): Uint8Array {
+        const sizer = new TableSizer(3, Wide.#LAYOUT);
+        sizer.addUint32();
+        sizer.addString(fields.label);
+        sizer.addUint32();
+
+        const writer = sizer.writer(bytes);
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.label);
+        writer.setUint32(2, fields.count);
+
+        return writer.bytes();
+    }
+
+    id(): number {
+        return this._reader.getUint32(this._reader.rootOffset(0));
+    }
+
+    /** Added by version 2,147,483,648 */
+    label(): string | undefined {
+        if (this._version < 2147483648) {
+            return undefined;
+        }
+
+        return this._reader.getString(this._reader.rootOffset(1));
+    }
+
+    /** `7` when the table doesn't hold it, as `hasCount()` tells */
+    count(): number {
+        if (this._version < 2147483648) {
+            return 7;
+        }
+
+        return this._reader.getUint32(this._reader.rootOffset(2));
+    }
+
+    /** Whether the table holds `count` */
+    hasCount(): boolean {
+        return this._version >= 2147483648;
+    }
+}
+
+/** The fields of a `Wide`, to write */
+export interface WideFields {
+    id: number;
+    /** Added by version 2,147,483,648 */
+    label: string;
+    count: number;
+}
+
+/** The last version of a wide message before `label` and `count` */
+export class WideV1 {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static readonly FORMAT_VERSION = 2147483647;
+
+    static readonly #LAYOUT = TableLayout.create({
+        version: WideV1.FORMAT_VERSION
+    });
+
+    declare private readonly _reader: TableReader;
+
+    /** @throws {DecodeError} If `bytes` are in another format version. */
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, WideV1.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (version !== WideV1.FORMAT_VERSION) {
+            throw new DecodeError(
+                `Expected format version ${WideV1.FORMAT_VERSION} of WideV1, got ${version}`
+            );
+        }
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes: Uint8Array): number {
+        return new TableReader(bytes, WideV1.#LAYOUT).getVersion();
+    }
+
+    /** Writes a `WideV1` with every field */
+    static serialize(fields: WideV1Fields): Uint8Array {
+        const table = TableWriter.tableBytes(1, WideV1.#LAYOUT, 12);
+
+        table[4] = 8;
+
+        writeUint32(table, 8, fields.id);
+
+        return table;
+    }
+
+    /**
+     * Writes a `WideV1` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: WideV1Fields, bytes: Uint8Array): Uint8Array {
+        const table = TableWriter.tableBytes(1, WideV1.#LAYOUT, 12, bytes);
+
+        table[4] = 8;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+
+        writeUint32(table, 8, fields.id);
+
+        return table;
+    }
+
+    id(): number {
+        return this._reader.getUint32(this._reader.rootOffset(0));
+    }
+
+    /**
+     * Reads every field into the `WideV1Fields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): WideV1Fields {
+        return {
+            id: this._reader.getUint32(this._reader.rootOffset(0))
+        };
+    }
+}
+
+/** The fields of a `WideV1`, to write */
+export interface WideV1Fields {
+    id: number;
+}

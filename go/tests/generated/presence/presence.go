@@ -2277,3 +2277,228 @@ func (f *DetailV1Fields) put(bytes []byte) {
 	binary.LittleEndian.PutUint32(bytes, 4)
 	bytes[4] = f.Count
 }
+
+// A message whose versions lie past the largest 32-bit signed integer, in
+// the largest version it holds, which reads every version from the first,
+// and whose fields after `id` were added by version 2,147,483,648
+type Wide struct {
+	bytes   []byte
+	version uint32
+}
+
+// WideFormatVersion is the version of the format, which the header carries and
+// [NewWide] checks.
+const WideFormatVersion uint32 = 4294967295
+
+// WideFirstVersion is the first version of the format that [NewWide] reads,
+// whose getters find the fields that later versions added missing.
+const WideFirstVersion uint32 = 1
+
+// NewWide reads a [Wide] from bytes, which it keeps rather than copying them.
+// It fails with a [*tafla.DecodeError] if bytes are in a format version before
+// [WideFirstVersion] or after [WideFormatVersion].
+func NewWide(bytes []byte) (Wide, error) {
+	version, err := WideVersionOf(bytes)
+	if err != nil {
+		return Wide{}, err
+	}
+	if version < WideFirstVersion || version > WideFormatVersion {
+		return Wide{}, tafla.NewUnsupportedVersionError(version, WideFormatVersion)
+	}
+
+	return Wide{bytes: bytes, version: version}, nil
+}
+
+// WideVersionOf returns the format version in the header of bytes, without
+// checking it, so that an application can choose the reader of that version. It
+// fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
+func WideVersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, Wide{}.layout()).Version()
+}
+
+// layout returns the layout of a [Wide], which its getters read it in
+func (Wide) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithVersion(WideFormatVersion)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Wide) Id() (uint32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// Added by version 2,147,483,648
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Wide) Label() (string, bool, error) {
+	if t.version < 2147483648 {
+		return "", false, nil
+	}
+
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return "", false, err
+	}
+	value, err := reader.GetString(position)
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
+}
+
+// Count returns 7 when the table doesn't hold it, as [Wide.HasCount] tells. It
+// fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Wide) Count() (uint32, error) {
+	if t.version < 2147483648 {
+		return 7, nil
+	}
+
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// HasCount returns whether the table holds [Wide.Count], which a table of a
+// version before 2147483648 doesn't. It never fails.
+func (t Wide) HasCount() (bool, error) {
+	return t.version >= 2147483648, nil
+}
+
+// WideFields are the fields of a [Wide], to write.
+type WideFields struct {
+	Id uint32
+	// Added by version 2,147,483,648
+	Label string
+	Count uint32
+}
+
+// MarshalBinary writes a [Wide] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f WideFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Wide] with every field to bytes, as
+// [WideFields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f WideFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(3, Wide{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddUint32()
+	sizer.AddString(f.Label)
+	sizer.AddUint32()
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetUint32(0, f.Id)
+	writer.SetString(1, f.Label)
+	writer.SetUint32(2, f.Count)
+
+	return writer.Bytes()
+}
+
+// The last version of a wide message before `label` and `count`
+type WideV1 struct {
+	bytes []byte
+}
+
+// WideV1FormatVersion is the version of the format, which the header carries
+// and [NewWideV1] checks.
+const WideV1FormatVersion uint32 = 2147483647
+
+// NewWideV1 reads a [WideV1] from bytes, which it keeps rather than copying
+// them. It fails with a [*tafla.DecodeError] if bytes are in another format
+// version.
+func NewWideV1(bytes []byte) (WideV1, error) {
+	version, err := WideV1VersionOf(bytes)
+	if err != nil {
+		return WideV1{}, err
+	}
+	if version != WideV1FormatVersion {
+		return WideV1{}, tafla.NewUnsupportedVersionError(version, WideV1FormatVersion)
+	}
+
+	return WideV1{bytes: bytes}, nil
+}
+
+// WideV1VersionOf returns the format version in the header of bytes, without
+// checking it, so that an application can choose the reader of that version. It
+// fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
+func WideV1VersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, WideV1{}.layout()).Version()
+}
+
+// layout returns the layout of a [WideV1], which its getters read it in
+func (WideV1) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithVersion(WideV1FormatVersion)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t WideV1) Id() (uint32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// Fields reads every field of a [WideV1] at once, into the [WideV1Fields] that
+// it's written from, as its getters read them, and its nested tables and the
+// items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t WideV1) Fields() (WideV1Fields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	var fields WideV1Fields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return WideV1Fields{}, err
+	}
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return WideV1Fields{}, err
+	}
+
+	return fields, nil
+}
+
+// WideV1Fields are the fields of a [WideV1], to write.
+type WideV1Fields struct {
+	Id uint32
+}
+
+// MarshalBinary writes a [WideV1] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f WideV1Fields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [WideV1] with every field to bytes, as
+// [WideV1Fields.MarshalBinary] writes it, and returns the extended bytes, into
+// their capacity when they have room. It fails as MarshalBinary does.
+func (f WideV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
+	bytes, table, err := tafla.AppendTable(bytes, 1, WideV1{}.layout(), 12)
+	if err != nil {
+		return nil, err
+	}
+
+	_ = table[11]
+	binary.LittleEndian.PutUint32(table[4:], 8)
+	binary.LittleEndian.PutUint32(table[8:], f.Id)
+
+	return bytes, nil
+}

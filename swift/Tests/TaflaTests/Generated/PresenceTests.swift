@@ -7,7 +7,7 @@ import Testing
 // later version of a message or a later revision of a table appends, which
 // its readers find missing from the tables that don't hold them, as `nil`,
 // or as a scalar's default, which `has<Field>` tells apart. The messages and
-// tables named `V1` are the first version or revision of the others.
+// tables named `V1` are an earlier version or revision of the others.
 // GeneratedTests.swift checks the properties that every message has.
 
 let presenceMessages = [
@@ -629,6 +629,33 @@ struct PresenceTests {
                 #expect(try sample.count == drawn.count)
                 #expect(try sample.hasCount)
                 #expect(try SampleV1(bytes).key == drawn.key)
+            }
+        }
+    }
+
+    // A message whose versions lie past the largest 32-bit signed integer
+    // compares them to find the fields that a later version added
+    @Test func comparesVersionsPastTheLargestInt32ToFindTheFieldsThatALaterVersionAdded() async {
+        await checkDrawn { draw in
+            (id: draw.integer() as UInt32, label: draw.string(most: 8), count: draw.integer() as UInt32)
+        } _: { drawn in
+            let earlier = try WideV1Fields(id: drawn.id).serialize()
+            let later = try WideFields(id: drawn.id, label: drawn.label, count: drawn.count).serialize()
+
+            try withSpan(of: earlier) { bytes throws in
+                #expect(try Wide.version(of: bytes) == 2_147_483_647)
+                let wide = try Wide(bytes)
+                #expect(try wide.id == drawn.id)
+                #expect(try wide.label == nil)
+                #expect(try wide.count == 7)
+                #expect(try wide.hasCount == false)
+            }
+            try withSpan(of: later) { bytes throws in
+                #expect(try Wide.version(of: bytes) == 4_294_967_295)
+                let wide = try Wide(bytes)
+                #expect(try wide.label == drawn.label)
+                #expect(try wide.count == drawn.count)
+                #expect(try wide.hasCount)
             }
         }
     }

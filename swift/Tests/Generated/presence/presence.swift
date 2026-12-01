@@ -2032,3 +2032,185 @@ public struct DetailV1Fields: Hashable, Sendable {
         writer.endTable(parent)
     }
 }
+
+/// A message whose versions lie past the largest 32-bit signed integer, in
+/// the largest version it holds, which reads every version from the first,
+/// and whose fields after `id` were added by version 2,147,483,648
+@frozen
+public struct Wide: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 4294967295
+
+    /// The first version of the format that the initializer reads. The getters of the fields that
+    /// later versions added return `nil`, or a scalar's default, for a table of an earlier version.
+    public static let firstVersion: UInt32 = 1
+
+    /// The layout that a `Wide` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+    /// The version that the header carries, from `firstVersion` to `formatVersion`
+    @usableFromInline
+    let _version: UInt32
+
+    /// Reads a `Wide` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in a format version before `firstVersion` or after `formatVersion`.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        let supported = Self.firstVersion...Self.formatVersion
+        guard supported.contains(version) else {
+            throw .versionOutsideRange(version: version, supported: supported)
+        }
+        _version = version
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var id: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
+    }
+
+    /// Added by version 2,147,483,648
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var label: String? {
+        get throws(DecodeError) {
+            guard _version >= 2147483648 else {
+                return nil
+            }
+
+            return try _reader.string(at: _reader.rootOffset(1))
+        }
+    }
+
+    /// `7` when the table doesn't hold it, as `hasCount` tells.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var count: UInt32 {
+        get throws(DecodeError) {
+            guard _version >= 2147483648 else {
+                return 7
+            }
+
+            return try _reader.uint32(at: _reader.rootOffset(2))
+        }
+    }
+
+    /// Whether the table holds `count`
+    @inlinable
+    public var hasCount: Bool {
+        get throws(DecodeError) { _version >= 2147483648 }
+    }
+}
+
+/// The fields of a `Wide`, to write
+public struct WideFields: Hashable, Sendable {
+    public var id: UInt32
+    /// Added by version 2,147,483,648
+    public var label: String
+    public var count: UInt32
+
+    public init(id: UInt32, label: String, count: UInt32) {
+        self.id = id
+        self.label = label
+        self.count = count
+    }
+
+    /// Writes a `Wide` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 3, layout: Wide.layout)
+        sizer.addUInt32()
+        sizer.addString(self.label)
+        sizer.addUInt32()
+
+        return try sizer.bytes { writer in
+            writer.setUInt32(0, self.id)
+            writer.setString(1, self.label)
+            writer.setUInt32(2, self.count)
+        }
+    }
+}
+
+/// The last version of a wide message before `label` and `count`
+@frozen
+public struct WideV1: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 2147483647
+
+    /// The layout that a `WideV1` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads a `WideV1` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in another format version.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        guard version == Self.formatVersion else {
+            throw .unsupportedVersion(version: version, supported: Self.formatVersion)
+        }
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var id: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
+    }
+}
+
+/// The fields of a `WideV1`, to write
+public struct WideV1Fields: Hashable, Sendable {
+    public var id: UInt32
+
+    public init(id: UInt32) {
+        self.id = id
+    }
+
+    /// Writes a `WideV1` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 1, layout: WideV1.layout)
+        sizer.addUInt32()
+
+        return try sizer.bytes { writer in
+            writer.setUInt32(0, self.id)
+        }
+    }
+}

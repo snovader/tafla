@@ -2134,3 +2134,215 @@ impl DetailV1Fields {
         bytes
     }
 }
+
+/// A message whose versions lie past the largest 32-bit signed integer, in
+/// the largest version it holds, which reads every version from the first,
+/// and whose fields after `id` were added by version 2,147,483,648
+#[derive(Clone, Copy, Debug)]
+pub struct Wide<'a> {
+    bytes: &'a [u8],
+    /// The version that [`Self::new`] read, which tells the fields it holds
+    version: u32,
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> Wide<'a> {
+    /// The version of the format, which the header carries and [`Self::new`] checks
+    pub const FORMAT_VERSION: u32 = 4_294_967_295;
+
+    /// The first version of the format that [`Self::new`] reads, whose tables lack
+    /// the fields that later versions added
+    pub const FIRST_VERSION: u32 = 1;
+
+    const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
+
+    /// Reads a [`Wide`] from `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are in a format version before
+    /// [`Self::FIRST_VERSION`] or after [`Self::FORMAT_VERSION`].
+    pub fn new(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        let reader = TableReader::new(bytes, Self::LAYOUT);
+
+        let version = reader.version()?;
+        if !(Self::FIRST_VERSION..=Self::FORMAT_VERSION).contains(&version) {
+            return Err(DecodeError::VersionOutsideRange {
+                version,
+                first: Self::FIRST_VERSION,
+                last: Self::FORMAT_VERSION,
+            });
+        }
+
+        Ok(Self { bytes, version })
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking
+    /// it, so that an application can choose the reader of that version
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the header doesn't fit in `bytes`.
+    pub fn version_of(bytes: &[u8]) -> Result<u32, DecodeError> {
+        TableReader::new(bytes, Self::LAYOUT).version()
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn id(&self) -> Result<u32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        reader.get_u32(position)
+    }
+
+    /// Added by version 2,147,483,648
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn label(&self) -> Result<Option<&'a str>, DecodeError> {
+        if self.version < 2_147_483_648 {
+            return Ok(None);
+        }
+
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(1)?;
+        reader.get_str(position).map(Some)
+    }
+
+    /// `7` when the table doesn't hold it, as [`Self::has_count`] tells
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn count(&self) -> Result<u32, DecodeError> {
+        if self.version < 2_147_483_648 {
+            return Ok(7);
+        }
+
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(2)?;
+        reader.get_u32(position)
+    }
+
+    /// Whether the table holds `count`
+    ///
+    /// # Errors
+    ///
+    /// None: the version that [`Self::new`] read tells.
+    #[allow(clippy::unnecessary_wraps)]
+    pub const fn has_count(&self) -> Result<bool, DecodeError> {
+        Ok(self.version >= 2_147_483_648)
+    }
+}
+
+/// The fields of a [`Wide`], to write
+#[derive(Clone, Debug)]
+pub struct WideFields<'a> {
+    pub id: u32,
+    /// Added by version 2,147,483,648
+    pub label: &'a str,
+    pub count: u32,
+}
+
+impl WideFields<'_> {
+    /// Writes a [`Wide`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut sizer = TableSizer::new(3, Wide::LAYOUT)?;
+        sizer.add_u32();
+        sizer.add_str(self.label);
+        sizer.add_u32();
+
+        let mut writer = sizer.writer()?;
+        writer.set_u32(0, self.id);
+        writer.set_str(1, self.label);
+        writer.set_u32(2, self.count);
+
+        writer.into_bytes()
+    }
+}
+
+/// The last version of a wide message before `label` and `count`
+#[derive(Clone, Copy, Debug)]
+pub struct WideV1<'a> {
+    bytes: &'a [u8],
+}
+
+#[allow(clippy::inline_always)]
+impl<'a> WideV1<'a> {
+    /// The version of the format, which the header carries and [`Self::new`] checks
+    pub const FORMAT_VERSION: u32 = 2_147_483_647;
+
+    const LAYOUT: TableLayout<true> = TableLayout::DEFAULT.with_version(Self::FORMAT_VERSION);
+
+    /// Reads a [`WideV1`] from `bytes`
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if `bytes` are in another format version.
+    pub fn new(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+        let reader = TableReader::new(bytes, Self::LAYOUT);
+
+        let version = reader.version()?;
+        if version != Self::FORMAT_VERSION {
+            return Err(DecodeError::UnsupportedVersion {
+                version,
+                supported: Self::FORMAT_VERSION,
+            });
+        }
+
+        Ok(Self { bytes })
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking
+    /// it, so that an application can choose the reader of that version
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the header doesn't fit in `bytes`.
+    pub fn version_of(bytes: &[u8]) -> Result<u32, DecodeError> {
+        TableReader::new(bytes, Self::LAYOUT).version()
+    }
+
+    /// # Errors
+    ///
+    /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
+    pub fn id(&self) -> Result<u32, DecodeError> {
+        let reader = TableReader::new(self.bytes, Self::LAYOUT);
+        let position = reader.root_offset(0)?;
+        reader.get_u32(position)
+    }
+}
+
+/// The fields of a [`WideV1`], to write
+#[derive(Clone, Debug)]
+pub struct WideV1Fields {
+    pub id: u32,
+}
+
+impl WideV1Fields {
+    /// Writes a [`WideV1`] with every field
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let mut bytes = TableWriter::table_bytes(1, WideV1::LAYOUT, 12)?;
+
+        let mut fixed = [0; 8];
+        fixed[0..4].copy_from_slice(&8_u32.to_le_bytes());
+        fixed[4..8].copy_from_slice(&self.id.to_le_bytes());
+        bytes.extend_from_slice(&fixed);
+
+        Ok(bytes)
+    }
+}

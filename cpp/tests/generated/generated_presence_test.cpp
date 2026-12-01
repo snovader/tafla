@@ -4,7 +4,7 @@
 // a table appends, which its readers find missing from the tables that don't
 // hold them. A getter returns `std::nullopt` for a missing field, or a
 // scalar's default, which `has_<field>()` tells apart. The messages and
-// tables named `V1` are the first version or revision of the others, whose
+// tables named `V1` are an earlier version or revision of the others, whose
 // bytes the tests read with them.
 
 #include <gtest/gtest.h>
@@ -461,6 +461,28 @@ RC_GTEST_PROP(GeneratedPresence, ASampleOfTheFirstRevisionReadsTheDefaultOfTheFi
 
     // A reader of the first revision reads its fields of a later one
     RC_ASSERT(presence::SampleV1(second).key() == key);
+}
+
+/// A message whose versions lie past the largest 32-bit signed integer
+/// compares them to find the fields that a later version added
+RC_GTEST_PROP(GeneratedPresence, AWideMessageComparesVersionsPastTheLargestInt32, ()) {
+    const auto id = *values::integers<std::uint32_t>();
+    const auto label = *values::strings();
+    const auto count = *values::integers<std::uint32_t>();
+
+    const auto earlier = presence::WideV1Fields{.id = id}.serialize();
+    const auto later = presence::WideFields{.id = id, .label = label, .count = count}.serialize();
+
+    RC_ASSERT(presence::Wide::version_of(earlier) == 2'147'483'647U);
+    RC_ASSERT(presence::Wide(earlier).id() == id);
+    RC_ASSERT(!presence::Wide(earlier).label().has_value());
+    RC_ASSERT(presence::Wide(earlier).count() == 7U);
+    RC_ASSERT(!presence::Wide(earlier).has_count());
+
+    RC_ASSERT(presence::Wide::version_of(later) == 4'294'967'295U);
+    RC_ASSERT(presence::Wide(later).label() == std::optional<std::string_view>(label));
+    RC_ASSERT(presence::Wide(later).count() == count);
+    RC_ASSERT(presence::Wide(later).has_count());
 }
 
 TEST(GeneratedPresence, AnEmptyTableReadsAsDecodeErrorsAsItsGettersCheckWhetherItHoldsAField) {

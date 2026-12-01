@@ -1608,6 +1608,7 @@ fn since_condition(definition: &Definition, index: usize, field: &Field) -> Opti
 
     let (first, end) = match definition.layout() {
         Some(layout) if layout.version.is_some() => {
+            let since = version_literal(since);
             return Some(SinceCondition {
                 missing: format!("version < {since}"),
                 present: format!("version >= {since}"),

@@ -182,6 +182,27 @@ public class PresenceTest {
         assertEquals(key, new SampleV1(second).key());
     }
 
+    @Property
+    void a_wide_message_compares_versions_past_the_largest_int_to_find_the_fields_that_a_later_version_added(
+        @ForAll("uint32s") long id,
+        @ForAll String label,
+        @ForAll("uint32s") long count
+    ) {
+        var earlier = WideV1.serialize(new WideV1.Fields(id));
+        var later = Wide.serialize(new Wide.Fields(id, label, count));
+
+        assertEquals(2_147_483_647L, Wide.versionOf(earlier));
+        assertEquals(id, new Wide(earlier).id());
+        assertNull(new Wide(earlier).label());
+        assertEquals(7, new Wide(earlier).count());
+        assertFalse(new Wide(earlier).hasCount());
+
+        assertEquals(4_294_967_295L, Wide.versionOf(later));
+        assertEquals(label, new Wide(later).label());
+        assertEquals(count, new Wide(later).count());
+        assertTrue(new Wide(later).hasCount());
+    }
+
     // Untrusted bytes
 
     @Property

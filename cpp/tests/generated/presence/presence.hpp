@@ -37,6 +37,8 @@ class Detail;
 class Measured;
 class DetailV1;
 class MeasuredV1;
+class Wide;
+class WideV1;
 struct PointFields;
 struct RecordFields;
 struct PointV1Fields;
@@ -50,6 +52,8 @@ struct DetailFields;
 struct MeasuredFields;
 struct DetailV1Fields;
 struct MeasuredV1Fields;
+struct WideFields;
+struct WideV1Fields;
 
 struct Extent {
     float width{};
@@ -1076,6 +1080,133 @@ struct MeasuredV1Fields {
     /**
      * Writes a `MeasuredV1` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
      * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+/**
+ * A message whose versions lie past the largest 32-bit signed integer, in
+ * the largest version it holds, which reads every version from the first,
+ * and whose fields after `id` were added by version 2,147,483,648
+ */
+class Wide {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 4294967295;
+
+    /**
+     * The first version of the format that the constructor reads, whose getters return `std::nullopt`, or a scalar's
+     * default, for the fields that later versions added
+     */
+    static constexpr std::uint32_t FIRST_VERSION = 1;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads a `Wide` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in a format version
+     * before `FIRST_VERSION` or after `FORMAT_VERSION`
+     */
+    explicit Wide(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint32_t id() const;
+
+    /**
+     * Added by version 2,147,483,648
+     *
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::string_view> label() const;
+
+    /**
+     * `7U` when the table doesn't hold the field, as `has_count()` tells. Throws a `tafla::DecodeError` if the field
+     * lies outside the bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint32_t count() const;
+
+    /** Whether the table holds `count`, which throws a `tafla::DecodeError` as `count()` does */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE bool has_count() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+    /**
+     * The version that the constructor read, from which the getters of the fields that later versions added find them
+     * missing
+     */
+    std::uint32_t version_;
+};
+
+/** The fields of a `Wide`, to write */
+struct WideFields {
+    std::uint32_t id{};
+    /** Added by version 2,147,483,648 */
+    std::string_view label{};
+    std::uint32_t count{};
+
+    /**
+     * Writes a `Wide` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
+     * addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Wide` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
+     * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
+     * if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+/** The last version of a wide message before `label` and `count` */
+class WideV1 {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 2147483647;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads a `WideV1` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format
+     * version
+     */
+    explicit WideV1(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint32_t id() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `WideV1`, to write */
+struct WideV1Fields {
+    std::uint32_t id{};
+
+    /**
+     * Writes a `WideV1` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `WideV1` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
+     * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
@@ -2765,6 +2896,112 @@ inline std::size_t MeasuredV1Fields::serialize_into(std::span<std::uint8_t> byte
     }
 
     return writer_.finish_into();
+}
+
+inline Wide::Wide(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
+    if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t Wide::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::uint32_t Wide::id() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
+}
+
+inline std::optional<std::string_view> Wide::label() const {
+    if (version_ < 2147483648) {
+        return std::nullopt;
+    }
+
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
+}
+
+inline std::uint32_t Wide::count() const {
+    if (version_ < 2147483648) {
+        return 7U;
+    }
+
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint32(position);
+}
+
+inline bool Wide::has_count() const {
+    return version_ >= 2147483648;
+}
+
+inline ::tafla::Bytes WideFields::serialize() const {
+    ::tafla::TableSizer sizer_(3, Wide::LAYOUT);
+    sizer_.add_uint32();
+    sizer_.add_string(label);
+    sizer_.add_uint32();
+
+    auto writer_ = sizer_.writer();
+    writer_.set_uint32(0, id);
+    writer_.set_string(1, label);
+    writer_.set_uint32(2, count);
+
+    return writer_.finish();
+}
+
+inline std::size_t WideFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(3, Wide::LAYOUT);
+    sizer_.add_uint32();
+    sizer_.add_string(label);
+    sizer_.add_uint32();
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_uint32(0, id);
+    writer_.set_string(1, label);
+    writer_.set_uint32(2, count);
+
+    return writer_.finish_into();
+}
+
+inline WideV1::WideV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
+    const auto version = version_of(bytes);
+    if (version != FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t WideV1::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::uint32_t WideV1::id() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
+}
+
+inline ::tafla::Bytes WideV1Fields::serialize() const {
+    auto table_ = ::tafla::Bytes::for_overwrite(12);
+    std::uint8_t* const bytes_ = table_.data();
+
+    ::tafla::store_le(bytes_, std::uint32_t{2147483647});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{8});
+    ::tafla::store_le(bytes_ + 8, id);
+
+    return table_;
+}
+
+inline std::size_t WideV1Fields::serialize_into(std::span<std::uint8_t> given_) const {
+    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 12);
+
+    ::tafla::store_le(bytes_, std::uint32_t{2147483647});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{8});
+    ::tafla::store_le(bytes_ + 8, id);
+
+    return 12;
 }
 
 }  // namespace presence
