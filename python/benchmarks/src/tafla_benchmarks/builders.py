@@ -30,7 +30,6 @@ from tafla_benchmarks.builder_shapes import (
     StringVector,
     Tree,
     Vector,
-    allow_deep_nesting,
     chain_in_place,
     chain_of_builders,
     check_chain,
@@ -76,27 +75,26 @@ class BuilderRow[S]:
     """Whether the row is one of the longest, which only ``--long`` runs"""
 
 
-# The shapes' sizes, and whether their rows are among the longest
-_CHAINS = ((10, False), (200, False), (2_000, True))
+# The shapes' sizes. Only the vectors of 100,000 tables are among the longest
+_CHAINS = (10, 200, 400)
 _TREES = (("deep", 12, 2), ("wide", 4, 10))
 _UINT32_ITEMS = 100_000
 _STRING_ITEMS = 5_000
-_NESTINGS = ((1, False), (10, False), (100, False), (1_000, True))
+_NESTINGS = (1, 10, 100, 400)
 
 
 def builder_rows(*, long: bool = False) -> list[BuilderRow[Any]]:
     """Every row, in every language's order, without the longest unless
-    ``long``: the chain of 2,000, the vectors of 100,000 tables, and padded
-    nesting of depth 1,000"""
+    ``long``: the vectors of 100,000 tables"""
     rows: list[BuilderRow[Any]] = []
 
-    for depth, is_long in _CHAINS:
+    for depth in _CHAINS:
         rows += _pair(
             Chain(depth),
             check_chain,
             builders=(f"chain of {depth:,} builders", chain_of_builders),
             in_place=(f"chain of {depth:,} tables in place", chain_in_place),
-            long=is_long,
+            long=False,
         )
 
     for kind, depth, fanout in _TREES:
@@ -127,14 +125,14 @@ def builder_rows(*, long: bool = False) -> list[BuilderRow[Any]]:
         long=False,
     )
 
-    for depth, is_long in _NESTINGS:
+    for depth in _NESTINGS:
         nesting = f"padded nesting of depth {depth:,}"
         rows += _pair(
             Nesting(depth),
             check_nesting,
             builders=(f"{nesting} from builders", nesting_from_builders),
             in_place=(f"{nesting} in place", nesting_in_place),
-            long=is_long,
+            long=False,
         )
 
     return [row for row in rows if long or not row.long]
@@ -181,14 +179,11 @@ def _prepare(row: BuilderRow[Any]) -> Call[Any]:
 
 def check_row(row: BuilderRow[Any]) -> None:
     """Checks that the row reads back the shape's values, and writes the bytes
-    of the shape's builders, after raising the recursion limit that the
-    deepest shapes need.
+    of the shape's builders.
 
     Raises ``RoundTripError`` if it doesn't, or its bytes don't decode as
     the shape's tables.
     """
-    allow_deep_nesting()
-
     data = row.write(row.shape)
     try:
         row.check(data, row.shape)

@@ -675,7 +675,7 @@ written in two ways: from a builder per table, each nested in the next with
 or `set_vector_in_place()` and a fill for each table. Both ways write the
 same bytes, and each row ends with the root's `bytes()`.
 
-- **Chain of 10, 200 and 2,000 builders**: a table of a string of 100 `c`s,
+- **Chain of 10, 200 and 400 builders**: a table of a string of 100 `c`s,
   and that many tables each of the string and the table before, the last of
   which is the root.
 - **Deep tree (depth 12, fanout 2) and wide tree (depth 4, fanout 10)**: a
@@ -686,7 +686,7 @@ same bytes, and each row ends with the root's `bytes()`.
   each of its index as a uint32.
 - **Vector of 5,000 builders of a string**: a root of a vector of tables, each
   of a uint32 of 1 and a string of 300 `e`s.
-- **Padded nesting of depth 1, 10, 100 and 1,000**: a root of a table of
+- **Padded nesting of depth 1, 10, 100 and 400**: a root of a table of
   each level, from the depth down to 0, each of a uint8 of 1 and the table of
   the level below, around a table of an array of four float64s of 1.5 and 500
   arrays of 200 bytes of 7. The float64s make every table around them need
@@ -706,19 +706,17 @@ too. `tests/test_builders.py` checks every row, the longest included.
 
 `TableBuilder` writes nested builders in `bytes()`, and records tables in
 place through their fills, recursively, in two Python frames per level, so
-the chain of 2,000 and padded nesting of depth 1,000 raise `RecursionError`
-under CPython's default recursion limit of 1,000. The suite raises the limit
-to 10,000 before checking a row, so that those rows time the same code as the
-others.
+under CPython's default recursion limit of 1,000 a chain reaches 497 tables,
+and padded nesting a depth of 494, before raising `RecursionError`. The
+deepest rows, of 400, run at the default limit.
 
 The suite runs as the comparison does, as [Method](#method) describes, with
 the options of the lists suite, and a row's variant is named after the
 classes it times: `tafla` for the native ones and `tafla (pure)` with
 `TAFLA_PUREPYTHON` set, which the suite passes on to its workers. A run of
 each, appended to one file, gives both variants of every row. The longest
-rows, the chain of 2,000, the vectors of 100,000 tables and padded nesting of
-depth 1,000, run only with `--long`, and `--reverse` runs the rows in reverse
-order:
+rows, the vectors of 100,000 tables, run only with `--long`, and `--reverse`
+runs the rows in reverse order:
 
 ```sh
 uptime

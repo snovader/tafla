@@ -8,7 +8,6 @@ same bytes, which the checks read back with ``TableReader``.
 Every write returns the root table's bytes, from ``TableBuilder.bytes()``.
 """
 
-import sys
 from array import array
 from collections.abc import Buffer
 from dataclasses import dataclass
@@ -36,20 +35,6 @@ _INNERMOST_FIELDS = 1 + _SMALL_ARRAYS
 
 # The count before an array's elements, of the default layout's offset type
 _OFFSET_SIZE = TableLayout.DEFAULT.offset_size()
-
-RECURSION_LIMIT = 10_000
-"""The recursion limit that the deep shapes need. ``TableBuilder`` writes
-nested builders in ``bytes()``, and records tables in place with their fills,
-in two Python frames per level, so the chain of 2,000 needs about 4,000,
-where CPython's default limit is 1,000."""
-
-
-def allow_deep_nesting() -> None:
-    """Raises the process's recursion limit to ``RECURSION_LIMIT``, which the
-    chain of 2,000 and padded nesting of depth 1,000 need. CPython calls
-    Python functions from Python without growing the C stack, since 3.11."""
-    sys.setrecursionlimit(max(sys.getrecursionlimit(), RECURSION_LIMIT))
-
 
 # Chains: a table of the string, and ``depth`` tables of the string and the
 # table before, the last of which is the root

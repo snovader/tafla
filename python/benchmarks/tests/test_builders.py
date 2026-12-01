@@ -30,8 +30,8 @@ ROWS = [
     ("chain of 10 tables in place", False),
     ("chain of 200 builders", False),
     ("chain of 200 tables in place", False),
-    ("chain of 2,000 builders", True),
-    ("chain of 2,000 tables in place", True),
+    ("chain of 400 builders", False),
+    ("chain of 400 tables in place", False),
     ("deep tree (depth 12, fanout 2) of builders", False),
     ("deep tree (depth 12, fanout 2) in place", False),
     ("wide tree (depth 4, fanout 10) of builders", False),
@@ -46,8 +46,8 @@ ROWS = [
     ("padded nesting of depth 10 in place", False),
     ("padded nesting of depth 100 from builders", False),
     ("padded nesting of depth 100 in place", False),
-    ("padded nesting of depth 1,000 from builders", True),
-    ("padded nesting of depth 1,000 in place", True),
+    ("padded nesting of depth 400 from builders", False),
+    ("padded nesting of depth 400 in place", False),
 ]
 
 
