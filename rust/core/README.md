@@ -24,7 +24,7 @@ let mut builder = TableBuilder::new(3, LAYOUT)?;
 builder.set_f64(59.3293)?;
 builder.set_str("Europe/Stockholm")?;
 builder.set_table(series)?; // written straight into the table
-let bytes = builder.to_bytes()?;
+let bytes = builder.into_bytes()?;
 
 let reader = TableReader::new(&bytes, LAYOUT);
 let version = reader.version()?;
@@ -148,6 +148,11 @@ repository's conformance suite, which covers the whole format.
   until the table is written, and a `Vec` is owned. `set_str()` takes a
   `&str` or a `String` the same way. The borrow checker keeps borrowed values
   from changing before the table is written.
+- **Write a table with `into_bytes()` once the builder is done.** It writes
+  the table and frees the builder, and frees the builder's records of its
+  fields as a whole when none of them owns its values, rather than dropping
+  each one. `to_bytes()` writes the same bytes and keeps the builder, to
+  write or nest again.
 - **Nest builders rather than bytes.** `set_table()` and `set_vector()` take
   a `TableBuilder`, owned or borrowed, and write it straight into its parent,
   so the outermost table allocates and writes all the bytes once. A table
@@ -179,7 +184,7 @@ repository's conformance suite, which covers the whole format.
           nested.set_f32(pair[1])
       })
   })?;
-  let bytes = builder.to_bytes()?;
+  let bytes = builder.into_bytes()?;
   # Ok::<(), BuildError>(())
   ```
 - **Arrays are read in place.** `TableReader`'s array getters return an
@@ -300,8 +305,8 @@ than panicking, since WebAssembly builds abort on panic:
 - A setter returns an error for a field beyond the number the table was
   created with, or one that would make the table too long for its offset
   type, and leaves the builder as it was, as `set_struct_array()`
-  does for bytes that aren't a whole number of structs. `to_bytes()`, and
-  nesting a builder, return an error while fields are left to set. A version
+  does for bytes that aren't a whole number of structs. `into_bytes()`,
+  `to_bytes()` and nesting a builder return an error while fields are left to set. A version
   that doesn't fit, or a header too long for its offset type, is an error
   from the constructor.
 - The compiler offers a layout's `version()` and `TableReader::version()`
