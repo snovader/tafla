@@ -626,7 +626,7 @@ in two ways, each a row of its own:
 
 The shapes:
 
-- **chain of 10, 200 and 2,000 builders**: a table of a string of 100
+- **chain of 10, 200 and 400 builders**: a table of a string of 100
   ASCII characters, then that many tables of the string and the table
   before them, the last of which is the root.
 - **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
@@ -638,7 +638,7 @@ The shapes:
   100,000 tables of one uint32, the item's index.
 - **vector of 5,000 builders of a string**: a table of a vector of 5,000
   tables of a uint32 1 and a string of 300 characters.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a table of one table,
+- **padded nesting of depth 1, 10, 100 and 400**: a table of one table,
   then that many tables plus one, each of a uint8 1 and the next, around a
   table of a float64 array of four 1.5 and 500 uint8 arrays of 200 bytes of
   7. The float64 array aligns the innermost table, and so every table
@@ -657,8 +657,8 @@ and method, interleaved, the fastest of 30 rounds after 3 warm-up rounds
 and 4 tiering passes, each row with its **A/A** copy, and each way of
 writing a shape is marked `NoInlining`.
 
-The long rows, the chain of 2,000 builders, the vectors of 100,000 and the
-padded nesting of depth 1,000, run only with `--long`.
+The long rows, those of the vector of 100,000 tables of a uint32, run only
+with `--long`.
 
 ```sh
 uptime

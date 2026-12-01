@@ -6,19 +6,19 @@ namespace Tafla.Benchmarks;
 /// <summary>
 /// The builders suite's benchmarks: each of the <see cref="NestedShapes"/> written from a builder for
 /// each table and in place, each way a row of its own, with its A/A copy. The rows are those of the
-/// other languages' suites of nested builders. The long ones, the chain of 2,000 tables, the vectors
-/// of 100,000 and the padded nesting of depth 1,000, run only when asked for.
+/// other languages' suites of nested builders. The long ones, of the vector of 100,000 tables of a
+/// uint32, run only when asked for.
 /// </summary>
 internal static class Builders
 {
     /// <summary>The report's table of nested builders</summary>
     public const string Group = "builders";
 
-    /// <summary>The lengths of the chains, in tables of the string and the table before them, of which the last is long</summary>
-    public static readonly int[] ChainLengths = [10, 200, 2_000];
+    /// <summary>The lengths of the chains, in tables of the string and the table before them</summary>
+    public static readonly int[] ChainLengths = [10, 200, 400];
 
-    /// <summary>The depths of the padded nestings, each of depth + 1 tables of a uint8 around the innermost, of which the last is long</summary>
-    public static readonly int[] PaddedDepths = [1, 10, 100, 1_000];
+    /// <summary>The depths of the padded nestings, each of depth + 1 tables of a uint8 around the innermost</summary>
+    public static readonly int[] PaddedDepths = [1, 10, 100, 400];
 
     /// <summary>The items of the vector of tables of a uint32, which is long</summary>
     public const int UInt32Items = 100_000;
@@ -32,10 +32,7 @@ internal static class Builders
         var all = new List<Benchmark>();
         foreach (var length in ChainLengths)
         {
-            if (includeLong || length != ChainLengths[^1])
-            {
-                all.AddRange(Chains(length));
-            }
+            all.AddRange(Chains(length));
         }
 
         all.AddRange(Trees("deep", 12, 2));
@@ -48,10 +45,7 @@ internal static class Builders
         all.AddRange(StringVectors(StringItems));
         foreach (var depth in PaddedDepths)
         {
-            if (includeLong || depth != PaddedDepths[^1])
-            {
-                all.AddRange(PaddedNesting(depth));
-            }
+            all.AddRange(PaddedNesting(depth));
         }
 
         return all;
