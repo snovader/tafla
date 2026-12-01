@@ -33,6 +33,38 @@ public class BuildersTests
         "padded nesting of depth 100 in place",
         "padded nesting of depth 400 from builders",
         "padded nesting of depth 400 in place",
+        "table of 1,000 uint8 arrays of 63 B from builders",
+        "table of 1,000 uint8 arrays of 63 B in place",
+        "table of 1,000 uint8 arrays of 255 B from builders",
+        "table of 1,000 uint8 arrays of 255 B in place",
+        "table of 100 int16 arrays of 1,000 from builders",
+        "table of 100 int16 arrays of 1,000 in place",
+        "table of 100 float64 arrays of 1,000 from builders",
+        "table of 100 float64 arrays of 1,000 in place",
+        "table of 2,000 strings of 63 B from builders",
+        "table of 2,000 strings of 63 B in place",
+        "table of 2,000 strings of 64 B from builders",
+        "table of 2,000 strings of 64 B in place",
+        "table of 2,000 strings of 255 B from builders",
+        "table of 2,000 strings of 255 B in place",
+        "table of 2,000 strings of 256 B from builders",
+        "table of 2,000 strings of 256 B in place",
+        "padded document of 1,000 rows from builders",
+        "padded document of 1,000 rows in place",
+        "table of 16 strings of 8 B from builders",
+        "table of 16 strings of 8 B in place",
+        "table of 100 strings of 8 B from builders",
+        "table of 100 strings of 8 B in place",
+        "table of 20,000 strings of 8 B from builders",
+        "table of 20,000 strings of 8 B in place",
+        "vector of 5,000 tables of 32 B from builders",
+        "vector of 5,000 tables of 32 B in place",
+        "vector of 1,000 tables of 512 B from builders",
+        "vector of 1,000 tables of 512 B in place",
+        "table of 20,000 uint32s from builders",
+        "table of 20,000 uint32s in place",
+        "rejected vector of 2,000 tables of 1,000 B from builders",
+        "rejected vector of 2,000 tables of 1,000 B in place",
     ];
 
     /// <summary>The rows that run only with <c>--long</c></summary>
@@ -63,6 +95,45 @@ public class BuildersTests
         Assert.Equal(104_224, new PaddedFromBuilders(10).Write().Length);
         Assert.Equal(105_664, new PaddedFromBuilders(100).Write().Length);
         Assert.Equal(110_464, new PaddedFromBuilders(400).Write().Length);
+
+        Assert.Equal(71_004, new TableFromBuilder<UInt8Arrays>(new(1_000, TableShapes.BytesOf(63))).Write().Length);
+        Assert.Equal(263_004, new TableFromBuilder<UInt8Arrays>(new(1_000, TableShapes.BytesOf(255))).Write().Length);
+        Assert.Equal(200_804, new TableFromBuilder<Int16Arrays>(new(100)).Write().Length);
+        Assert.Equal(801_216, new TableFromBuilder<Float64Arrays>(new(100)).Write().Length);
+        Assert.Equal(142_004, new TableFromBuilder<Strings>(new(2_000, TableShapes.StringOf(63))).Write().Length);
+        Assert.Equal(144_004, new TableFromBuilder<Strings>(new(2_000, TableShapes.StringOf(64))).Write().Length);
+        Assert.Equal(526_004, new TableFromBuilder<Strings>(new(2_000, TableShapes.StringOf(255))).Write().Length);
+        Assert.Equal(528_004, new TableFromBuilder<Strings>(new(2_000, TableShapes.StringOf(256))).Write().Length);
+        Assert.Equal(12_040, new PaddedDocumentFromBuilder().Write().Length);
+        Assert.Equal(260, new TableFromBuilder<Strings>(new(16, TableShapes.ShortString)).Write().Length);
+        Assert.Equal(1_604, new TableFromBuilder<Strings>(new(100, TableShapes.ShortString)).Write().Length);
+        Assert.Equal(320_004, new TableFromBuilder<Strings>(new(20_000, TableShapes.ShortString)).Write().Length);
+        Assert.Equal(180_008, new VectorFromBuilders<SmallTables>(5_000, default).Write().Length);
+        Assert.Equal(516_008, new VectorFromBuilders<LargeTables>(1_000, default).Write().Length);
+        Assert.Equal(160_004, new TableFromBuilder<UInt32s>(new(20_000)).Write().Length);
+    }
+
+    [Fact]
+    public void RejectsTheVectorTooLongForUInt16Offsets()
+    {
+        // Each way checks that the builder threw its error for a table too long for uint16 offsets
+        Assert.Empty(new RejectedVectorFromBuilders().Write());
+        Assert.Empty(new RejectedVectorInPlace().Write());
+    }
+
+    [Fact]
+    public void RejectionChecksFailForOtherErrors()
+    {
+        var tooManyFields = new TableBuilder(0, TableShapes.UInt16Layout);
+        Assert.Throws<BuildException>(() => TableShapes.Rejected(tooManyFields, static table => table.SetUInt8(1)));
+
+        // Too long for uint16 offsets too, but at a length that isn't the rejected vector's
+        var tooLong = new TableBuilder(1, TableShapes.UInt16Layout);
+        var array = new byte[70_000];
+        Assert.Throws<BuildException>(() => TableShapes.Rejected((tooLong, array), static state => state.tooLong.SetUInt8Array(state.array)));
+
+        var written = new TableBuilder(1, TableShapes.UInt16Layout);
+        Assert.Throws<InvalidOperationException>(() => TableShapes.Rejected(written, static table => table.SetUInt8(1)));
     }
 
     [Fact]

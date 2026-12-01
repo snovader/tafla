@@ -4,8 +4,9 @@ using System.Globalization;
 namespace Tafla.Benchmarks;
 
 /// <summary>
-/// The builders suite's benchmarks: each of the <see cref="NestedShapes"/> written from a builder for
-/// each table and in place, each way a row of its own, with its A/A copy. The two rows of a shape are
+/// The builders suite's benchmarks: each of the <see cref="NestedShapes"/>, and then of the
+/// <see cref="TableShapes"/>, written from a builder for each table and in place, each way a row of
+/// its own, with its A/A copy. The two rows of a shape are
 /// a batch, timed together, so that the harness interleaves both ways and their copies in the same
 /// rounds. The rows are those of the other languages' suites of nested builders. The long ones, of the
 /// vector of 100,000 tables of a uint32, run only when asked for.
@@ -26,6 +27,33 @@ internal static class Builders
 
     /// <summary>The items of the vector of tables of a string</summary>
     public const int StringItems = 5_000;
+
+    /// <summary>The arrays of each table of uint8 arrays</summary>
+    public const int UInt8ArrayCount = 1_000;
+
+    /// <summary>The lengths in bytes of the arrays of the tables of uint8 arrays</summary>
+    public static readonly int[] UInt8ArrayLengths = [63, 255];
+
+    /// <summary>The arrays of the table of int16 arrays, and of the table of float64 arrays</summary>
+    public const int WideArrayCount = 100;
+
+    /// <summary>The strings of each table of strings of <see cref="StringLengths"/></summary>
+    public const int StringCount = 2_000;
+
+    /// <summary>The lengths in bytes of the strings of the tables of strings</summary>
+    public static readonly int[] StringLengths = [63, 64, 255, 256];
+
+    /// <summary>The counts of the strings of the tables of short strings</summary>
+    public static readonly int[] ShortStringCounts = [16, 100, 20_000];
+
+    /// <summary>The items of the vector of tables of 32 bytes</summary>
+    public const int SmallTableItems = 5_000;
+
+    /// <summary>The items of the vector of tables of 512 bytes</summary>
+    public const int LargeTableItems = 1_000;
+
+    /// <summary>The uint32s of the table of uint32s</summary>
+    public const int UInt32Count = 20_000;
 
     /// <summary>Every row, in the other languages' order, but for the long ones unless <paramref name="includeLong"/>.</summary>
     public static List<Benchmark> All(bool includeLong)
@@ -48,6 +76,8 @@ internal static class Builders
         {
             all.AddRange(PaddedNesting(depth));
         }
+
+        all.AddRange(TableShapeRows());
 
         return all;
     }
@@ -114,6 +144,68 @@ internal static class Builders
         [
             Row($"{nesting} from builders", nesting, builders, expected),
             Row($"{nesting} in place", nesting, new PaddedInPlace(depth), expected),
+        ];
+    }
+
+    /// <summary>The rows of the <see cref="TableShapes"/>, in the other languages' order.</summary>
+    private static List<Benchmark> TableShapeRows()
+    {
+        var rows = new List<Benchmark>();
+        foreach (var length in UInt8ArrayLengths)
+        {
+            var arrays = new UInt8Arrays(UInt8ArrayCount, TableShapes.BytesOf(length));
+            rows.AddRange(Table($"table of {Count(UInt8ArrayCount)} uint8 arrays of {length} B", arrays));
+        }
+
+        var elements = Count(TableShapes.ArrayElements);
+        rows.AddRange(Table($"table of {WideArrayCount} int16 arrays of {elements}", new Int16Arrays(WideArrayCount)));
+        rows.AddRange(Table($"table of {WideArrayCount} float64 arrays of {elements}", new Float64Arrays(WideArrayCount)));
+        foreach (var length in StringLengths)
+        {
+            var strings = new Strings(StringCount, TableShapes.StringOf(length));
+            rows.AddRange(Table($"table of {Count(StringCount)} strings of {length} B", strings));
+        }
+
+        var document = $"padded document of {Count(TableShapes.DocumentRows)} rows";
+        rows.AddRange(Shape(document, new PaddedDocumentFromBuilder(), new PaddedDocumentInPlace()));
+
+        foreach (var count in ShortStringCounts)
+        {
+            rows.AddRange(Table($"table of {Count(count)} strings of 8 B", new Strings(count, TableShapes.ShortString)));
+        }
+
+        rows.AddRange(Vector($"vector of {Count(SmallTableItems)} tables of 32 B", SmallTableItems, new SmallTables()));
+        rows.AddRange(Vector($"vector of {Count(LargeTableItems)} tables of 512 B", LargeTableItems, new LargeTables()));
+        rows.AddRange(Table($"table of {Count(UInt32Count)} uint32s", new UInt32s(UInt32Count)));
+
+        var rejected = $"rejected vector of {Count(TableShapes.RejectedItems)} tables of 1,000 B";
+        rows.AddRange(Shape(rejected, new RejectedVectorFromBuilders(), new RejectedVectorInPlace()));
+
+        return rows;
+    }
+
+    private static Benchmark[] Table<TContents>(string shape, TContents contents)
+        where TContents : struct, ITableContents =>
+        Shape(shape, new TableFromBuilder<TContents>(contents), new TableInPlace<TContents>(contents));
+
+    private static Benchmark[] Vector<TContents>(string shape, int count, TContents contents)
+        where TContents : struct, IItemContents =>
+        Shape(shape, new VectorFromBuilders<TContents>(count, contents), new VectorInPlace<TContents>(count, contents));
+
+    /// <summary>
+    /// The rows of a shape of the <see cref="TableShapes"/>, from builders and in place, each of which
+    /// must write the bytes of the builders, or none, for the vector that's rejected
+    /// </summary>
+    private static Benchmark[] Shape<TBuilders, TInPlace>(string shape, TBuilders builders, TInPlace inPlace)
+        where TBuilders : struct, INestedWrite
+        where TInPlace : struct, INestedWrite
+    {
+        var expected = builders.Write();
+
+        return
+        [
+            Row($"{shape} from builders", shape, builders, expected),
+            Row($"{shape} in place", shape, inPlace, expected),
         ];
     }
 
