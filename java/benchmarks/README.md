@@ -228,8 +228,8 @@ them, and `-p` sets a parameter.
 A quick run of one fork, with one warm-up and one measured iteration of
 100 ms, checks that every benchmark works in about 30 seconds, the 240 of
 the strings in another 100, the 81 of the lists of strings in another 60,
-and the 16 of the [nested builders](#nested-builders) in another 10. It
-leaves out the nested builders' longest tables, `LongBuilderBenchmark`, with
+and the 20 of the [nested builders](#nested-builders) in another 10. It
+leaves out the nested builders' longest table, `LongBuilderBenchmark`, with
 `-e LongBuilder`.
 CI runs it after the round-trip test, on Java 25,
 with three of the strings' shapes, `-p shape=empty,15-one-4-byte,1024-ascii`,
@@ -965,7 +965,7 @@ other libraries. Every language's builder benchmarks write the same shapes
 with the same values, so that a change to how builders nest tables can be
 timed against them:
 
-- **chain of 10, 200 and 2,000 builders**: a table of a string of 100 `c`s,
+- **chain of 10, 200 and 400 builders**: a table of a string of 100 `c`s,
   then N tables, each of the string and the table before it. The last is
   the root, of N + 1 tables in all.
 - **deep tree (depth 12 and fanout 2)** and **wide tree (depth 4 and
@@ -977,7 +977,7 @@ timed against them:
   100,000 tables, each of its index as a uint32.
 - **vector of 5,000 builders of a string**: a root of a vector of 5,000
   tables, each of the uint32 1 and a string of 300 `e`s.
-- **padded nesting of depth 1, 10, 100 and 1,000**: a root of one table of
+- **padded nesting of depth 1, 10, 100 and 400**: a root of one table of
   level D, where the table of level k holds the uint8 1 and the table of
   level k − 1, and the table of level 0 the innermost table: an array of
   four float64s of 1.5, then 500 uint8 arrays of 200 bytes of 7, about
@@ -1002,9 +1002,8 @@ holds no other, and the round-trip test checks that each shape's two
 variants write the same bytes. JMH times the suite as it times the others,
 as Method describes.
 
-`LongBuilderBenchmark` holds the longest tables, the chain of 2,000
-builders, the vector of 100,000 builders and the padded nesting of depth
-1,000, which the quick run leaves out.
+`LongBuilderBenchmark` holds the longest table, the vector of 100,000
+builders, which the quick run leaves out.
 
 ```sh
 uptime

@@ -6,9 +6,8 @@ import org.openjdk.jmh.annotations.*;
 import java.util.function.*;
 
 /**
- * The longest of the tables of {@link BuilderBenchmark}, apart so that the quick run can leave them
- * out: the chain of 2,000 tables, the vector of 100,000 tables, and the padded nesting of depth
- * 1,000
+ * The longest of the tables of {@link BuilderBenchmark}, the vector of 100,000 tables, apart so
+ * that the quick run can leave it out
  */
 @State(Scope.Benchmark)
 public class LongBuilderBenchmark {
@@ -17,12 +16,8 @@ public class LongBuilderBenchmark {
     public String codec;
 
     @Param({
-        "chain of 2000 builders",
-        "chain of 2000 tables in place",
         "vector of 100000 builders of a uint32",
-        "vector of 100000 tables of a uint32 in place",
-        "padded nesting of depth 1000 from builders",
-        "padded nesting of depth 1000 in place"
+        "vector of 100000 tables of a uint32 in place"
     })
     public String table;
 

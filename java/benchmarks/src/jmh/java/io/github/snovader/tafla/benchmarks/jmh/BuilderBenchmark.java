@@ -7,8 +7,8 @@ import java.util.function.*;
 
 /**
  * Tables nested in one another by tafla's {@code TableBuilder} alone, from a builder of each nested
- * table and in place, from {@link BuilderShapes}, whose variants the rows are. The longest of them
- * are {@link LongBuilderBenchmark}'s.
+ * table and in place, from {@link BuilderShapes}, whose variants the rows are. The longest of them,
+ * the vector of 100,000 tables, is {@link LongBuilderBenchmark}'s.
  */
 @State(Scope.Benchmark)
 public class BuilderBenchmark {
@@ -21,6 +21,8 @@ public class BuilderBenchmark {
         "chain of 10 tables in place",
         "chain of 200 builders",
         "chain of 200 tables in place",
+        "chain of 400 builders",
+        "chain of 400 tables in place",
         "deep tree (depth 12 and fanout 2) of builders",
         "deep tree (depth 12 and fanout 2) in place",
         "wide tree (depth 4 and fanout 10) of builders",
@@ -32,7 +34,9 @@ public class BuilderBenchmark {
         "padded nesting of depth 10 from builders",
         "padded nesting of depth 10 in place",
         "padded nesting of depth 100 from builders",
-        "padded nesting of depth 100 in place"
+        "padded nesting of depth 100 in place",
+        "padded nesting of depth 400 from builders",
+        "padded nesting of depth 400 in place"
     })
     public String table;
 

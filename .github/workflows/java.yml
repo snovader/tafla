@@ -118,7 +118,7 @@ jobs:
       # check that every codec in the comparison reads back what it wrote, and
       # that the benchmarks work. The round-trip test checks every shape of
       # the strings suite, so the brief run times three of them, and of the
-      # nested builders, so it leaves out their longest tables.
+      # nested builders, so it leaves out their longest table.
       - name: Run round-trip test
         run: ./gradlew :benchmarks:test
 

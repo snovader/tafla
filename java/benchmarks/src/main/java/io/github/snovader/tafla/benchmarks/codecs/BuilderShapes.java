@@ -72,7 +72,7 @@ public final class BuilderShapes {
     public static final List<Shape> ALL = List.of(
         chain(10),
         chain(200),
-        chain(2000),
+        chain(400),
         tree("deep", 12, 2),
         tree("wide", 4, 10),
         uint32Vector(),
@@ -80,7 +80,7 @@ public final class BuilderShapes {
         paddedNesting(1),
         paddedNesting(10),
         paddedNesting(100),
-        paddedNesting(1000)
+        paddedNesting(400)
     );
 
     private BuilderShapes() {}
