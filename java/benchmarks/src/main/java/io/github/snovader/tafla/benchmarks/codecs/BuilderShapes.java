@@ -213,27 +213,27 @@ public final class BuilderShapes {
     private static byte[] treeInPlace(int depth, int fanout, String leafString) {
         var builder = new TableBuilder(2);
         builder.setUint32(depth);
-        builder.setVector(fanout, nodeFields(depth - 1), (node, i) -> nodeInPlace(node, depth - 1, fanout, leafString));
+        builder.setVector(fanout, 2, (node, i) -> nodeInPlace(node, depth - 1, fanout, leafString));
 
         return builder.bytes();
     }
 
-    /** Sets the fields of a node of level {@code level}, and in place, its vector of nodes */
+    /**
+     * Sets the fields of a node of level {@code level}, at least 1, and in place, its vector of
+     * nodes or leaves
+     */
     private static void nodeInPlace(TableBuilder.Item node, int level, int fanout, String leafString) {
-        if (level == 0) {
-            node.setUint32(1);
-            node.setFloat64(2);
-            node.setString(leafString);
+        node.setUint32(level);
+        if (level > 1) {
+            node.setVector(fanout, 2, (child, i) -> nodeInPlace(child, level - 1, fanout, leafString));
             return;
         }
 
-        node.setUint32(level);
-        node.setVector(fanout, nodeFields(level - 1), (child, i) -> nodeInPlace(child, level - 1, fanout, leafString));
-    }
-
-    /** {@return the number of fields of a node of level {@code level}} */
-    private static int nodeFields(int level) {
-        return level == 0 ? 3 : 2;
+        node.setVector(fanout, 3, (leaf, i) -> {
+            leaf.setUint32(1);
+            leaf.setFloat64(2);
+            leaf.setString(leafString);
+        });
     }
 
     private static void checkTree(byte[] bytes, int depth, int fanout, String leafString) {
