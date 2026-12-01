@@ -2,13 +2,14 @@
  * Times `TableBuilder` writing tables of nested tables, from a builder for
  * each nested table and with each recorded in place, in the shapes that
  * every language's suite of nested builders writes. `--long` adds the long
- * shapes. `benchmarks/README.md` describes the suite.
+ * shape, the vector of 100,000 tables of a uint32. `benchmarks/README.md`
+ * describes the suite.
  */
 import { bench, parseOptions, type Group } from 'benk';
 import { TableReader } from 'tafla';
 import { SHAPES, type Shape } from './shapes.ts';
 
-/** The option that adds the long shapes, which benk's options leave out */
+/** The option that adds the long shape, which benk's options leave out */
 const LONG = '--long';
 
 /**

@@ -10,8 +10,8 @@ import { TableBuilder, type TableItem, type TableReader } from 'tafla';
 export interface Shape {
     readonly name: string;
     /**
-     * Whether it's one of the long shapes, which the suite times only when
-     * asked to
+     * Whether it's the long shape, the vector of 100,000 tables of a uint32,
+     * which the suite times only when asked to
      */
     readonly long: boolean;
     /** Writes the table with a builder for each nested table */
