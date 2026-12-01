@@ -53,8 +53,8 @@ use super::prose::indefinite_article;
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
-    ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's header, unless [`Options::runtime`] names another
@@ -723,7 +723,7 @@ impl Generator<'_> {
             // A field that may be missing is read once the checks find it in
             // the table; every other field as before
             if let Some(missing) = self.missing_of(field) {
-                let checks = MissingChecks::of(definition, index, field, missing.value());
+                let checks = MissingChecks::of(definition, index, missing.value());
                 checks.before_reader(writer);
                 writer.line(reader);
                 checks.before_offset(writer);
@@ -773,7 +773,7 @@ impl Generator<'_> {
             writer.line("}");
 
             if let Some(Missing::Default(_)) = self.missing_of(field) {
-                let checks = MissingChecks::of(definition, index, field, "false");
+                let checks = MissingChecks::of(definition, index, "false");
                 writer.blank();
                 writer.line(format!(
                     "inline bool {class}::{}() const {{",
@@ -1884,62 +1884,36 @@ fn presence_method(field: &Field) -> String {
     identifier(&format!("has_{}", field.name))
 }
 
-/// How a getter finds a field that a later version or revision of its table
-/// added missing
-enum Added {
-    /// From the version that a message's constructor read, without reading
-    /// the field's offset
-    Version(u32),
-    /// From where the table's first value starts, at `first`, before which
-    /// the field's offset ends at `end` when the table holds it
-    Revision { first: &'static str, end: usize },
-}
-
 /// The checks with which a getter finds a field that may be missing before
-/// it reads it, returning what it returns for a table that doesn't hold it:
-///
-/// - A field added since a version of a message with a version is missing
-///   from a table of an earlier version, which the constructor read.
-/// - A field added since a revision of any other table is missing when its
-///   offset would end after the table's first value starts, which its first
-///   field's offset gives, and when its offset lies in the padding before an
-///   aligned first value, which reads as 0.
-/// - An optional field is absent when its offset is 0, from the start of
-///   its table, where a nested table's bytes start too.
+/// it reads it, as [`Definition::presence()`] describes them, returning what
+/// it returns for a table that doesn't hold it. An absent field's offset is
+/// 0, from the start of its table, where a nested table's bytes start too.
 ///
 /// Each check that returns is followed by a blank line.
 struct MissingChecks<'a> {
-    added: Option<Added>,
-    checks_offset: bool,
+    presence: Presence,
+    /// The offset of the table's first value, from the table's start
+    first: &'static str,
     missing: &'a str,
 }
 
 impl<'a> MissingChecks<'a> {
-    fn of(definition: &Definition, index: usize, field: &Field, missing: &'a str) -> Self {
-        let layout = definition.layout();
-        let versioned = layout.is_some_and(|layout| layout.version.is_some());
-        let added = field.since.map(|since| match layout {
-            _ if versioned => Added::Version(since),
-            Some(layout) => Added::Revision {
-                first: "reader.root_offset(0)",
-                end: (usize::from(layout.sized) + index + 1) * layout.offset_type.size(),
-            },
-            None => Added::Revision {
-                first: "reader.field_offset(0, 0)",
-                end: (index + 1) * NESTED_OFFSET_SIZE,
-            },
-        });
+    fn of(definition: &Definition, index: usize, missing: &'a str) -> Self {
+        let first = match definition.kind {
+            Kind::Message(_) => "reader.root_offset(0)",
+            Kind::Table | Kind::Struct(_) => "reader.field_offset(0, 0)",
+        };
 
         Self {
-            added,
-            checks_offset: field.optional || (field.since.is_some() && !versioned),
+            presence: definition.presence(index),
+            first,
             missing,
         }
     }
 
     /// The check of the version, before the getter's reader
     fn before_reader(&self, writer: &mut CodeWriter) {
-        if let Some(Added::Version(since)) = self.added {
+        if let Some(Added::Version(since)) = self.presence.added {
             self.return_if(writer, &format!("version_ < {since}"));
         }
     }
@@ -1947,14 +1921,14 @@ impl<'a> MissingChecks<'a> {
     /// The check of where the table's first value starts, before the field's
     /// offset is read
     fn before_offset(&self, writer: &mut CodeWriter) {
-        if let Some(Added::Revision { first, end }) = self.added {
-            self.return_if(writer, &format!("{first} < {end}"));
+        if let Some(Added::Revision { end }) = self.presence.added {
+            self.return_if(writer, &format!("{} < {end}", self.first));
         }
     }
 
     /// The check of the field's offset, the local `position`
     fn of_offset(&self, writer: &mut CodeWriter, position: &str) {
-        if self.checks_offset {
+        if self.presence.checks_offset {
             self.return_if(writer, &format!("{position} == 0"));
         }
     }
@@ -1969,7 +1943,11 @@ impl<'a> MissingChecks<'a> {
     /// The body of `has_<field>()`, whose checks return `false`, with
     /// `reader` and the expression of the field's `offset`
     fn presence(&self, writer: &mut CodeWriter, reader: &str, offset: &str) {
-        if let (Some(Added::Version(since)), false) = (&self.added, self.checks_offset) {
+        if let Presence {
+            added: Some(Added::Version(since)),
+            checks_offset: false,
+        } = self.presence
+        {
             writer.line(format!("return version_ >= {since};"));
             return;
         }

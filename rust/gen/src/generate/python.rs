@@ -26,7 +26,7 @@ use super::prose::article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
     ScalarValue, Schema,
 };
 
@@ -3295,7 +3295,7 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
         let offset = offset_expression(is_root, index);
         let offset = if field.may_be_missing() {
             let missing = default.as_deref().unwrap_or("None");
-            missing_checks(writer, definition, index, field, is_root, offset, missing)
+            missing_checks(writer, definition.presence(index), is_root, offset, missing)
         } else {
             offset
         };
@@ -3387,8 +3387,9 @@ fn presence_method(
         )],
     );
 
-    let since = since_condition(definition, index, field);
-    match (since, checks_offset(definition, field)) {
+    let presence = definition.presence(index);
+    let since = presence.added.map(|added| since_condition(added, is_root));
+    match (since, presence.checks_offset) {
         (Some(since), false) => writer.line(format!("return {}", since.present)),
         (since, true) => {
             if let Some(since) = since {
@@ -3407,36 +3408,27 @@ fn presence_method(
 }
 
 /// The checks before the read of a field that may be missing, which return
-/// `missing` when the table doesn't hold it:
-///
-/// - A field added since a version of a message with a version is missing
-///   from a table of an earlier version, which the reader holds.
-/// - A field added since a revision of any other table is missing when its
-///   offset would end after the table's first value starts, which its first
-///   field's offset gives, and when its offset lies in the padding before an
-///   aligned first value, which reads as 0.
-/// - An optional field is absent when its offset is 0, which a nested
-///   table's reader finds at the table's own position.
+/// `missing` when the table doesn't hold it, as `presence` describes them.
+/// A nested table's reader finds an absent field's offset at the table's own
+/// position.
 ///
 /// Returns the expression of the field's position after them: `offset`, the
 /// read of it, or the local that a check read it into.
 fn missing_checks(
     writer: &mut CodeWriter,
-    definition: &Definition,
-    index: usize,
-    field: &Field,
+    presence: Presence,
     is_root: bool,
     offset: Expr,
     missing: &str,
 ) -> Expr {
-    if let Some(since) = since_condition(definition, index, field) {
-        writer.open(format!("if {}:", since.missing));
+    if let Some(added) = presence.added {
+        writer.open(format!("if {}:", since_condition(added, is_root).missing));
         writer.line(format!("return {missing}"));
         writer.dedent();
         writer.blank();
     }
 
-    if !checks_offset(definition, field) {
+    if !presence.checks_offset {
         return offset;
     }
 
@@ -3451,49 +3443,33 @@ fn missing_checks(
 }
 
 /// The conditions on which a field that a later version or revision added
-/// is missing from a table, and present, as `missing_checks()` describes
+/// is missing from a table, and present
 struct SinceCondition {
     missing: String,
     present: String,
 }
 
-fn since_condition(definition: &Definition, index: usize, field: &Field) -> Option<SinceCondition> {
-    let since = field.since?;
-
-    // A message's fields follow its header, and a nested table's offsets
-    // count from its own start, where it has none
-    let (first, end) = match definition.layout() {
-        Some(layout) if layout.version.is_some() => {
-            return Some(SinceCondition {
+/// The conditions of a field that `added`, in the reader of a message, at
+/// the root, or of a nested table, whose offsets count from its position
+fn since_condition(added: Added, is_root: bool) -> SinceCondition {
+    let (first, end) = match added {
+        Added::Version(since) => {
+            return SinceCondition {
                 missing: format!("self._version < {since}"),
                 present: format!("self._version >= {since}"),
-            });
+            };
         }
-        Some(layout) => {
-            let width = layout.offset_type.size();
-            let header = usize::from(layout.sized) * width;
-            ("self._reader.root_offset(0)", header + (index + 1) * width)
-        }
-        None => (
+        Added::Revision { end } if is_root => ("self._reader.root_offset(0)", end),
+        Added::Revision { end } => (
             "self._reader.field_offset(self._position, 0) - self._position",
-            (index + 1) * NESTED_OFFSET_SIZE,
+            end,
         ),
     };
 
-    Some(SinceCondition {
+    SinceCondition {
         missing: format!("{first} < {end}"),
         present: format!("{first} >= {end}"),
-    })
-}
-
-/// Whether a field that may be missing is read after comparing its offset
-/// with 0: an optional field, and a field that a later revision of a table
-/// without a version added, whose offset may lie in padding
-fn checks_offset(definition: &Definition, field: &Field) -> bool {
-    let versioned = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some());
-    field.optional || (field.since.is_some() && !versioned)
+    }
 }
 
 /// A scalar's default as a Python literal: `True` or `False`, an integer,

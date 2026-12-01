@@ -31,8 +31,8 @@ use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
-    ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Scalar, ScalarValue, Schema,
 };
 use crate::naming::pascal_case;
 
@@ -509,8 +509,7 @@ impl Generator<'_> {
 
     /// The getter of field `index`, which may be missing from a table: it
     /// returns the field's missing value when the checks that
-    /// `since_condition()` and `checks_offset()` describe find the table
-    /// without it, and reads it otherwise. A value that the table could hold
+    /// [`Definition::presence()`] describes find the table without it, and reads it otherwise. A value that the table could hold
     /// too, a scalar's default or a `ref struct` that's empty, comes with the
     /// property that tells whether the table holds it.
     fn missing_getter(
@@ -527,8 +526,9 @@ impl Generator<'_> {
             has_presence_member(field.field_type).then(|| presence_member(&field.name, definition));
         let missing = self.missing_value(field, presence.as_deref());
         let absent = if is_root { "0" } else { "_position" };
-        let since = since_condition(definition, index);
-        let checks_offset = checks_offset(definition, field);
+        let checks = definition.presence(index);
+        let since = checks.added.map(|added| since_condition(added, is_root));
+        let checks_offset = checks.checks_offset;
 
         self.getter_docs(writer, field, Some(missing.docs));
         open_block(writer, format!("public {} {property}", missing.returned));
@@ -2081,57 +2081,34 @@ fn presence_member(field: &str, definition: &Definition) -> String {
     name
 }
 
-/// The conditions on which field `index`, which a later version or revision
-/// of its table added, is missing from a table, and present
+/// The conditions on which a field that a later version or revision of its
+/// table added is missing from a table, and present
 struct SinceCondition {
     missing: String,
     present: String,
 }
 
-/// The conditions on which field `index` of a definition is missing from a
-/// table, as a field that a later version or revision added, if it's one:
-///
-/// - A field added since a version of a message with a version is missing
-///   from a table of an earlier version, which the reader holds.
-/// - A field added since a revision of any other table is missing when its
-///   offset would end after the table's first value starts, which its first
-///   field's offset gives. `checks_offset()` checks it once it's read.
-fn since_condition(definition: &Definition, index: usize) -> Option<SinceCondition> {
-    let since = definition.fields[index].since?;
-
-    let (first, end) = match definition.layout() {
-        Some(layout) if layout.version.is_some() => {
-            return Some(SinceCondition {
+/// The conditions of a field that `added`, in the reader of a message, at
+/// the root, or of a nested table, whose offsets count from its position.
+/// The offset of a field that a later revision added may still be 0, as
+/// padding before an aligned first value reads, which the getter checks
+/// once it's read.
+fn since_condition(added: Added, is_root: bool) -> SinceCondition {
+    let (first, end) = match added {
+        Added::Version(since) => {
+            return SinceCondition {
                 missing: format!("_version < {since}"),
                 present: format!("_version >= {since}"),
-            });
+            };
         }
-        Some(layout) => {
-            let width = layout.offset_type.size();
-            let header = usize::from(layout.sized) * width;
-            ("_reader.RootOffset(0)", header + (index + 1) * width)
-        }
-        None => (
-            "_reader.FieldOffset(_position, 0) - _position",
-            (index + 1) * NESTED_OFFSET_SIZE,
-        ),
+        Added::Revision { end } if is_root => ("_reader.RootOffset(0)", end),
+        Added::Revision { end } => ("_reader.FieldOffset(_position, 0) - _position", end),
     };
 
-    Some(SinceCondition {
+    SinceCondition {
         missing: format!("{first} < {end}"),
         present: format!("{first} >= {end}"),
-    })
-}
-
-/// Whether a field that may be missing is read after comparing its offset
-/// with 0, or with a nested table's position: an optional field, and a field
-/// that a later revision of a table without a version added, whose offset
-/// may lie in the padding before the table's first value, which is zero
-fn checks_offset(definition: &Definition, field: &Field) -> bool {
-    let versioned = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some());
-    field.optional || (field.since.is_some() && !versioned)
+    }
 }
 
 /// A scalar's default as a C# expression of its type: an integer as it is,

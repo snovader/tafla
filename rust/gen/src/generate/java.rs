@@ -14,7 +14,7 @@ use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_sp
 use super::{GeneratedFile, JavaPackage, Options};
 use crate::check::{MAX_JAVA_PARAMETER_SLOTS, java_parameter_slots};
 use crate::model::{
-    Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Added, Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, OffsetType, Presence,
     Scalar, ScalarValue, Schema,
 };
 use crate::naming::camel_case;
@@ -1326,8 +1326,13 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
             identifier(&field.name)
         ));
         let missing = default.as_deref().unwrap_or("null");
-        let read_offset =
-            missing_checks(writer, definition, index, field, is_root, &offset, missing);
+        let read_offset = missing_checks(
+            writer,
+            definition.presence(index),
+            is_root,
+            &offset,
+            missing,
+        );
         read(writer, schema, field, &read_offset);
         writer.close("}");
 
@@ -1498,7 +1503,7 @@ fn array_view_getter(
         "public {view} {}View() {{",
         camel_case(&field.name)
     ));
-    let offset = missing_checks(writer, definition, index, field, is_root, offset, "null");
+    let offset = missing_checks(writer, definition.presence(index), is_root, offset, "null");
     writer.line(format!(
         "return reader.get{}ArrayView({offset});",
         method_name(scalar)
@@ -1526,8 +1531,9 @@ fn presence_method(
         presence_method_name(field)
     ));
 
-    let since = since_condition(definition, index, field);
-    match (since, checks_offset(definition, field)) {
+    let presence = definition.presence(index);
+    let since = presence.added.map(|added| since_condition(added, is_root));
+    match (since, presence.checks_offset) {
         (Some(since), false) => writer.line(format!("return {};", since.present)),
         (since, true) => {
             if let Some(since) = since {
@@ -1549,35 +1555,26 @@ fn presence_method_name(field: &Field) -> String {
 }
 
 /// The checks before the read of a field that may be missing, which return
-/// `missing` when the table doesn't hold it, and return the expression of
-/// its offset after them: `offset`, or a local that a check read it into.
-/// A required field has none, and is read from `offset` as before.
-///
-/// - A field that a later version of a message with a version added is
-///   missing from a table of an earlier version, which the message holds.
-/// - A field that a later revision of any other table added is missing when
-///   its offset would end after the table's first value starts, which its
-///   first field's offset gives, and when its offset lies in the padding
-///   before an aligned first value, which reads as 0.
-/// - An optional field is absent when its offset is 0, which a nested
-///   table's reader finds at the table's own position.
+/// `missing` when the table doesn't hold it, as `presence` describes them,
+/// and return the expression of its offset after them: `offset`, or a local
+/// that a check read it into. A required field has none, and is read from
+/// `offset` as before.
 fn missing_checks(
     writer: &mut CodeWriter,
-    definition: &Definition,
-    index: usize,
-    field: &Field,
+    presence: Presence,
     is_root: bool,
     offset: &str,
     missing: &str,
 ) -> String {
-    if let Some(since) = since_condition(definition, index, field) {
+    if let Some(added) = presence.added {
+        let since = since_condition(added, is_root);
         writer.open(format!("if ({}) {{", since.missing));
         writer.line(format!("return {missing};"));
         writer.close("}");
         writer.blank();
     }
 
-    if !checks_offset(definition, field) {
+    if !presence.checks_offset {
         return offset.to_owned();
     }
 
@@ -1597,49 +1594,31 @@ const fn absent_offset(is_root: bool) -> &'static str {
 }
 
 /// The conditions on which a field that a later version or revision added
-/// is missing from a table, and present, as `missing_checks()` describes
+/// is missing from a table, and present
 struct SinceCondition {
     missing: String,
     present: String,
 }
 
-fn since_condition(definition: &Definition, index: usize, field: &Field) -> Option<SinceCondition> {
-    let since = field.since?;
-
-    let (first, end) = match definition.layout() {
-        Some(layout) if layout.version.is_some() => {
+/// The conditions of a field that `added`, in the reader of a message, at
+/// the root, or of a nested table, whose offsets count from its position
+fn since_condition(added: Added, is_root: bool) -> SinceCondition {
+    let (first, end) = match added {
+        Added::Version(since) => {
             let since = version_literal(since);
-            return Some(SinceCondition {
+            return SinceCondition {
                 missing: format!("version < {since}"),
                 present: format!("version >= {since}"),
-            });
+            };
         }
-        Some(layout) => {
-            let width = layout.offset_type.size();
-            let header = usize::from(layout.sized) * width;
-            ("reader.rootOffset(0)", header + (index + 1) * width)
-        }
-        None => (
-            "reader.fieldOffset(position, 0) - position",
-            (index + 1) * NESTED_OFFSET_SIZE,
-        ),
+        Added::Revision { end } if is_root => ("reader.rootOffset(0)", end),
+        Added::Revision { end } => ("reader.fieldOffset(position, 0) - position", end),
     };
 
-    Some(SinceCondition {
+    SinceCondition {
         missing: format!("{first} < {end}"),
         present: format!("{first} >= {end}"),
-    })
-}
-
-/// Whether a field that may be missing is read after comparing its offset
-/// with 0: an optional field, and a field that a later revision of a table
-/// without a version added, whose offset may lie in padding
-fn checks_offset(definition: &Definition, field: &Field) -> bool {
-    let versioned = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some());
-
-    field.optional || (field.since.is_some() && !versioned)
+    }
 }
 
 /// A scalar's default as a Java literal of its getter's type: a `long`'s

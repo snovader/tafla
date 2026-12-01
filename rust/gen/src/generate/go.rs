@@ -52,8 +52,8 @@ use super::prose::indefinite_article;
 use super::writer::CodeWriter;
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
-    ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's module, unless [`Options::runtime`] names another. The
@@ -628,8 +628,9 @@ impl<'a> Generator<'a> {
         writer.open(format!("func ({READER} {name}) {getter}() {results} {{"));
         let offset = field_offset(layout, index);
         let reader = reads_with_reader(&offset, field.field_type);
-        missing_checks(writer, definition, index, layout, reader, &missing, &failed);
-        if checks_offset(definition, field) {
+        let checks = definition.presence(index);
+        missing_checks(writer, checks, index, layout, reader, &missing, &failed);
+        if checks.checks_offset {
             writer.open(format!("if position == {} {{", absent_position(layout)));
             writer.line(format!("return {missing}"));
             writer.close("}");
@@ -1830,13 +1831,20 @@ fn presence_method(
 
     // A field that a later version added is missing from a table of an
     // earlier one, which the message's version alone tells
-    let by_version = !checks_offset(definition, field);
-    let docs = match field.since {
-        Some(since) if by_version => format!(
+    let checks = definition.presence(index);
+    let by_version = match checks {
+        Presence {
+            added: Some(Added::Version(since)),
+            checks_offset: false,
+        } => Some(since),
+        _ => None,
+    };
+    let docs = match by_version {
+        Some(since) => format!(
             "{presence} returns whether the table holds [{name}.{getter}], which a table of a \
              version before {since} doesn't. It never fails."
         ),
-        _ => format!(
+        None => format!(
             "{presence} returns whether the table holds [{name}.{getter}]. It fails with a \
              {DECODE_ERROR} if the field's offset lies outside the bytes."
         ),
@@ -1847,58 +1855,38 @@ fn presence_method(
     writer.open(format!(
         "func ({READER} {name}) {presence}() (bool, error) {{"
     ));
-    match field.since {
-        Some(since) if by_version => {
-            writer.line(format!("return {READER}.version >= {since}, nil"));
-        }
-        _ => {
-            let offset = field_offset(layout, index);
-            let reader = offset.starts_with("reader.");
-            missing_checks(
-                writer,
-                definition,
-                index,
-                layout,
-                reader,
-                "false, nil",
-                "false",
-            );
-            writer.line(format!(
-                "return position != {}, nil",
-                absent_position(layout)
-            ));
-        }
+    if let Some(since) = by_version {
+        writer.line(format!("return {READER}.version >= {since}, nil"));
+    } else {
+        let offset = field_offset(layout, index);
+        let reader = offset.starts_with("reader.");
+        missing_checks(writer, checks, index, layout, reader, "false, nil", "false");
+        writer.line(format!(
+            "return position != {}, nil",
+            absent_position(layout)
+        ));
     }
     writer.close("}");
 }
 
 /// The lines that find field `index` of a table, which may be missing from
-/// it, as `SPEC.md` describes, returning `missing` when it is, and `failed`
+/// it, as `presence` describes, returning `missing` when it is, and `failed`
 /// and the error of a read that fails, and then read its offset into
-/// `position`, with the reader that `reader` says that they need:
-///
-/// - A field that a later version of a message added is missing from a
-///   table of an earlier version, which the reader holds.
-/// - A field that a later revision of any other table added is missing when
-///   its offset would end after the table's first value starts, which its
-///   first field's offset gives, and its offset is then read, which is 0
-///   when it lies in the padding before an aligned first value, as
-///   `checks_offset()` finds.
+/// `position`, with the reader that `reader` says that they need. The first
+/// value of a table that a later revision added the field to starts at its
+/// first field's offset, which is read into `first`; its offset is then
+/// read, which is 0 when it lies in the padding before an aligned first
+/// value, and which the caller compares with an absent field's.
 fn missing_checks(
     writer: &mut CodeWriter,
-    definition: &Definition,
+    presence: Presence,
     index: usize,
     layout: Option<Layout>,
     reader: bool,
     missing: &str,
     failed: &str,
 ) {
-    let field = &definition.fields[index];
-    let versioned = layout.is_some_and(|layout| layout.version.is_some());
-
-    if let Some(since) = field.since
-        && versioned
-    {
+    if let Some(Added::Version(since)) = presence.added {
         writer.open(format!("if {READER}.version < {since} {{"));
         writer.line(format!("return {missing}"));
         writer.close("}");
@@ -1908,19 +1896,12 @@ fn missing_checks(
     if reader {
         writer.line(reader_line(layout));
     }
-    if field.since.is_some() && !versioned {
-        // The offsets that the first value follows end after the header of
-        // a message, and from a nested table's start
-        let (first, end) = match layout {
-            Some(layout) => {
-                let width = layout.offset_type.size();
-                let header = usize::from(layout.sized) * width;
-                ("first".to_owned(), header + (index + 1) * width)
-            }
-            None => (
-                format!("first-{READER}.position"),
-                (index + 1) * NESTED_OFFSET_SIZE,
-            ),
+    if let Some(Added::Revision { end }) = presence.added {
+        // A nested table's first value lies at a position in the bytes
+        // that hold it, which counts from the table's own position
+        let first = match layout {
+            Some(_) => "first".to_owned(),
+            None => format!("first-{READER}.position"),
         };
         declare_read(writer, "first", &field_offset(layout, 0), failed);
         writer.open(format!("if {first} < {end} {{"));
@@ -1930,17 +1911,6 @@ fn missing_checks(
     }
 
     find_field(writer, &field_offset(layout, index), failed);
-}
-
-/// Whether a field that may be missing is read after comparing its offset
-/// with that of an absent field: an optional field, and a field that a later
-/// revision of a table without a version added, whose offset may lie in the
-/// padding before the first value
-fn checks_offset(definition: &Definition, field: &Field) -> bool {
-    let versioned = definition
-        .layout()
-        .is_some_and(|layout| layout.version.is_some());
-    field.optional || (field.since.is_some() && !versioned)
 }
 
 /// The position that the offset of an absent field leads to: 0 at the root,

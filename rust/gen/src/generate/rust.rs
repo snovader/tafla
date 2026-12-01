@@ -18,8 +18,8 @@ use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Expr, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType, Scalar,
-    ScalarValue, Schema, strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Scalar, ScalarValue, Schema, strongly_connected_components,
 };
 
 /// The runtime's crate, unless [`Options::runtime`] names another
@@ -1323,7 +1323,7 @@ impl Generator<'_> {
             };
             open_method(writer, &format!("pub fn {name}"), &["&self"], &result);
 
-            let checks = Checks::of(definition, index, field, is_root);
+            let checks = Checks::of(definition, index, is_root);
             let missing = format!("Ok({})", default.as_deref().unwrap_or("None"));
             checks.write(writer, reader, &missing);
             writer.line(format!("let position = {offset};"));
@@ -1600,58 +1600,43 @@ fn holds_version(definition: &Definition) -> bool {
 }
 
 /// The checks before the read of a field that may be missing, which find
-/// whether the table holds it:
-///
-/// - A field added since a version of a message with a version is missing
-///   from a table of an earlier version, which the message holds.
-/// - A field added since a revision of any other table is missing when its
-///   offset would end after the table's first value starts, which its first
-///   field's offset gives, and when its offset lies in the padding before an
-///   aligned first value, which reads as 0.
-/// - An optional field is absent when its offset is 0, which a nested
-///   table's reader finds at the table's own position.
-///
-/// A required field has none, and is read as before.
+/// whether the table holds it, as [`Definition::presence()`] describes
+/// them. A required field has none, and is read as before.
 struct Checks {
     /// The version that added the field to a message with a version
     version: Option<u32>,
     /// The offset of the table's first value, from the table's start, and
     /// where the field's offset ends, after which the field is missing
-    revision: Option<(String, usize)>,
+    revision: Option<(&'static str, usize)>,
     /// The field's position when it's absent, which the getter compares its
     /// position with: 0 at the root, or the nested table's position
     absent: Option<&'static str>,
 }
 
 impl Checks {
-    fn of(definition: &Definition, index: usize, field: &Field, is_root: bool) -> Self {
-        let versioned = definition
-            .layout()
-            .is_some_and(|layout| layout.version.is_some());
-
-        let revision = field
-            .since
-            .filter(|_| !versioned)
-            .map(|_| match definition.layout() {
-                Some(layout) => {
-                    let width = layout.offset_type.size();
-                    let header = usize::from(layout.sized) * width;
-                    (
-                        "reader.root_offset(0)?".to_owned(),
-                        header + (index + 1) * width,
-                    )
-                }
-                None => (
-                    "reader.field_offset(self.position, 0)? - self.position".to_owned(),
-                    (index + 1) * NESTED_OFFSET_SIZE,
-                ),
-            });
-        let checks_offset = field.optional || revision.is_some();
+    fn of(definition: &Definition, index: usize, is_root: bool) -> Self {
+        let presence = definition.presence(index);
+        let (version, revision) = match presence.added {
+            Some(Added::Version(since)) => (Some(since), None),
+            Some(Added::Revision { end }) if is_root => {
+                (None, Some(("reader.root_offset(0)?", end)))
+            }
+            Some(Added::Revision { end }) => (
+                None,
+                Some((
+                    "reader.field_offset(self.position, 0)? - self.position",
+                    end,
+                )),
+            ),
+            None => (None, None),
+        };
 
         Self {
-            version: field.since.filter(|_| versioned),
+            version,
             revision,
-            absent: checks_offset.then_some(if is_root { "0" } else { "self.position" }),
+            absent: presence
+                .checks_offset
+                .then_some(if is_root { "0" } else { "self.position" }),
         }
     }
 
