@@ -64,14 +64,14 @@ runs:
     # quarters of the sources' size
     - name: Remove the Git repositories
       if: >-
-        inputs.save == 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/cpp-fetchcontent-cache')
+        inputs.save == 'true' && github.ref == 'refs/heads/main'
         && env.FETCHCONTENT_CACHE_HIT != 'true'
       shell: bash
       run: rm -rf .fetchcontent/*-src/.git
 
     - name: Save the fetched sources
       if: >-
-        inputs.save == 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'claude/cpp-fetchcontent-cache')
+        inputs.save == 'true' && github.ref == 'refs/heads/main'
         && env.FETCHCONTENT_CACHE_HIT != 'true'
       uses: actions/cache/save@v6
       with:
