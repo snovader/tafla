@@ -1,10 +1,58 @@
 import { describe, expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { TableBuilder, TableLayout, TableReader, TableSizer, type TableItem } from 'tafla';
-import { tables, MAX_VALUES } from './conformance/arbitraries.ts';
-import type { FieldDescription, TableDescription } from './conformance/description.ts';
+import { fitsItsLayout, tables, MAX_VALUES } from './conformance/arbitraries.ts';
+import type { FieldDescription, ScalarType, TableDescription } from './conformance/description.ts';
 import { OFFSET_SIZES } from './conformance/format.ts';
-import { alignmentOf, buildTable, buildTableInPlace, nestedInPlace } from './conformance/tables.ts';
+import {
+    alignmentOf,
+    buildTable,
+    buildTableInPlace,
+    createBuilder,
+    nestedInPlace,
+    readTable,
+    setField,
+    writeTable
+} from './conformance/tables.ts';
+
+/**
+ * Fields of about 1 KiB, and strings of about 1,000 code units of two or
+ * three bytes of UTF-8 each
+ */
+const KIB_FIELDS: fc.Arbitrary<FieldDescription> = fc.oneof(
+    fc.integer({ min: 1000, max: 1100 }).map(length => arrayField('uint8', length)),
+    fc.integer({ min: 120, max: 140 }).map(length => arrayField('float64', length)),
+    fc.integer({ min: 100, max: 130 }).map((count): FieldDescription => ({
+        type: 'struct[]',
+        fields: ['float64', 'uint8'],
+        items: Array.from({ length: count }, () => [1, 2])
+    })),
+    fc
+        .integer({ min: 1000, max: 1100 })
+        .map((length): FieldDescription => ({ type: 'string', value: 'é'.repeat(length) })),
+    fc.integer({ min: 330, max: 370 }).map((length): FieldDescription => ({
+        type: 'string[]',
+        value: ['a', 'é'.repeat(length), '', 'é'.repeat(length)]
+    })),
+    fc.integer({ min: 1000, max: 1100 }).map((length): FieldDescription => ({
+        type: 'bool[]',
+        value: Array.from({ length }, (_, i) => i % 3 === 0)
+    }))
+);
+
+/** Tables, nested from builders or bytes, with fields of about 1 KiB */
+const tablesWithKibFields = fc
+    .tuple(
+        tables({ offsetTypes: ['uint16', 'uint32'] }),
+        fc.array(KIB_FIELDS, { minLength: 1, maxLength: 2 })
+    )
+    .map(withFields)
+    .filter(fitsItsLayout);
+
+/** A copy of the table with the fields after its own */
+function withFields([table, fields]: [TableDescription, FieldDescription[]]): TableDescription {
+    return { ...table, fields: [...table.fields, ...fields] };
+}
 
 it('should reject a field beyond the number the table holds', () => {
     const builder = new TableBuilder(1);
@@ -318,6 +366,26 @@ describe('tables nested from their builders', () => {
         expect(reader.getVector(reader.rootOffset(1))).toStrictEqual([own, own]);
     });
 
+    // Each builder is written into its parent, which is written into its
+    // own in turn
+    it.each([2, 128])(
+        'should write tables nested from builders 64 deep, each with a float64[] of %i, as the writer does, and read them back',
+        elements => {
+            let table = tableOf([{ type: 'uint8', value: 0 }]);
+            for (let depth = 1; depth <= 64; depth++) {
+                table = tableOf([
+                    { type: 'uint8', value: depth },
+                    { type: 'float64[]', value: new Array<number>(elements).fill(depth) },
+                    { type: 'table', from: 'builder', table }
+                ]);
+            }
+
+            const bytes = buildTable(table).bytes();
+            expect(bytes).toStrictEqual(writeTable(table));
+            expect(readTable(bytes, table)).toStrictEqual(table);
+        }
+    );
+
     it("should write a nested builder's values as they are when its parent is finalized", () => {
         const values = new Float32Array([1, 2]);
         const nested = new TableBuilder(1);
@@ -345,6 +413,23 @@ describe('tables recorded in place', () => {
             expect(outcomeOf(() => buildTableInPlace(nested).bytes())).toStrictEqual(
                 outcomeOf(() => buildTable(nested).bytes())
             );
+        }
+    );
+
+    // Each table follows a uint8, and the deepest holds a float64[], so that
+    // each is padded to start at a multiple of 8
+    it.each([1, 10, 100])(
+        'should write tables %i deep, each padded, as their builders write them',
+        depth => {
+            let table = tableOf([{ type: 'float64[]', value: [1.5, 2.5] }]);
+            for (let i = 0; i < depth; i++) {
+                table = tableOf([
+                    { type: 'uint8', value: i },
+                    { type: 'table', from: 'builder', table }
+                ]);
+            }
+
+            expect(buildTableInPlace(table).bytes()).toStrictEqual(writeTable(table));
         }
     );
 
@@ -482,6 +567,266 @@ describe('tables recorded in place', () => {
         expect(builder.bytes()).toStrictEqual(new Uint8Array([4, 0, 0, 0]));
     });
 });
+
+// Builders whose fields are set and whose tables are written in turns, so
+// that state that they shared would show as one table's bytes in another
+describe('builders written at the same time', () => {
+    it.prop([interleavings(false)], { numRuns: 200 })(
+        'should write each table as a builder on its own does, whatever the order of their fields and of their writing',
+        expectInterleaved
+    );
+
+    it.prop([interleavings(true)], { numRuns: 200 })(
+        'should write each table as a builder on its own does, with other builders left unwritten',
+        expectInterleaved
+    );
+
+    it('should write a table whose nested builder is written itself, and other builders after it, before the table is', () => {
+        const parent = new TableBuilder(1);
+        const nested = new TableBuilder(2);
+        nested.setString('n'.repeat(1500));
+        nested.setUint8(1);
+        parent.setTable(nested);
+
+        const own = nested.bytes();
+        for (let i = 0; i < 3; i++) {
+            const other = new TableBuilder(1);
+            other.setString('x'.repeat(1200));
+            other.bytes();
+        }
+
+        const expected = new TableBuilder(1);
+        expected.setTable(own, 1);
+        expect(parent.bytes()).toStrictEqual(expected.bytes());
+    });
+
+    it('should write the tables of 60 builders whose fields are set in turns, and written in another order', () => {
+        // Strings of about 1,500 characters, about 90 KB in all
+        const strings = Array.from({ length: 60 }, (_, index) =>
+            String.fromCodePoint(97 + (index % 26)).repeat(1500 + index)
+        );
+        const builders = strings.map(() => new TableBuilder(3));
+
+        for (const [index, builder] of builders.entries()) {
+            builder.setUint32(index);
+        }
+        for (const [index, builder] of builders.entries()) {
+            builder.setString(strings[index]);
+        }
+        for (const [index, builder] of builders.entries()) {
+            builder.setFloat64Array([index, -index]);
+        }
+
+        // The odd ones first, and then the even ones from the last
+        const order = [
+            ...builders.keys().filter(index => index % 2 === 1),
+            ...builders.keys().filter(index => index % 2 === 0)
+        ];
+        order.reverse();
+
+        for (const index of order) {
+            expect(builders[index].bytes()).toStrictEqual(
+                writeTable(
+                    tableOf([
+                        { type: 'uint32', value: index },
+                        { type: 'string', value: strings[index] },
+                        { type: 'float64[]', value: [index, -index] }
+                    ])
+                )
+            );
+        }
+    });
+
+    it('should write a table recorded in place while other builders are made and given fields', () => {
+        const parent = new TableBuilder(3);
+        parent.setUint8(1);
+
+        const other = new TableBuilder(1);
+        const made: TableBuilder[] = [];
+
+        parent.setTableInPlace(3, table => {
+            table.setUint8(2);
+
+            const another = new TableBuilder(1);
+            another.setString('x'.repeat(300));
+            made.push(another);
+
+            table.setFloat64Array(new Array<number>(40).fill(1.5));
+            table.setString('s'.repeat(200));
+        });
+        other.setString('other');
+        parent.setString('parent');
+
+        expect(parent.bytes()).toStrictEqual(
+            writeTable(
+                tableOf([
+                    { type: 'uint8', value: 1 },
+                    {
+                        type: 'table',
+                        from: 'builder',
+                        table: tableOf([
+                            { type: 'uint8', value: 2 },
+                            { type: 'float64[]', value: new Array<number>(40).fill(1.5) },
+                            { type: 'string', value: 's'.repeat(200) }
+                        ])
+                    },
+                    { type: 'string', value: 'parent' }
+                ])
+            )
+        );
+        expect(other.bytes()).toStrictEqual(
+            writeTable(tableOf([{ type: 'string', value: 'other' }]))
+        );
+        expect(made[0].bytes()).toStrictEqual(
+            writeTable(tableOf([{ type: 'string', value: 'x'.repeat(300) }]))
+        );
+    });
+
+    // Numbers and elements whose conversion makes and writes other builders,
+    // whenever the builder reads them
+    it('should write tables whose values make and write other builders as they are read', () => {
+        const left: Array<[TableBuilder, number]> = [];
+        const written: Array<[Uint8Array, number]> = [];
+
+        // Leaves a builder of a string of `length` characters unwritten, and
+        // writes a table of as many bytes
+        const makeBuilders = (length: number): void => {
+            const builder = new TableBuilder(1);
+            builder.setString('o'.repeat(length));
+            left.push([builder, length]);
+
+            const other = new TableBuilder(1);
+            other.setUint8Array(new Uint8Array(length).fill(length));
+            written.push([other.bytes(), length]);
+        };
+        const numberThatMakes = (value: number, length: number): number =>
+            ({
+                valueOf(): number {
+                    makeBuilders(length);
+                    return value;
+                }
+            }) as unknown as number;
+
+        const builder = new TableBuilder(5);
+        builder.setInt32(numberThatMakes(7, 100));
+        builder.setFloat64(numberThatMakes(1.5, 3000));
+        builder.setFloat64Array({
+            length: 2,
+            get 0(): number {
+                makeBuilders(70_000);
+                return 1;
+            },
+            1: 2
+        });
+        builder.setUint16Array([numberThatMakes(3, 500), 4]);
+        builder.setString('after');
+
+        expect(builder.bytes()).toStrictEqual(
+            writeTable(
+                tableOf([
+                    { type: 'int32', value: 7 },
+                    { type: 'float64', value: 1.5 },
+                    { type: 'float64[]', value: [1, 2] },
+                    { type: 'uint16[]', value: [3, 4] },
+                    { type: 'string', value: 'after' }
+                ])
+            )
+        );
+        for (const [other, length] of left) {
+            expect(other.bytes()).toStrictEqual(
+                writeTable(tableOf([{ type: 'string', value: 'o'.repeat(length) }]))
+            );
+        }
+        for (const [table, length] of written) {
+            expect(table).toStrictEqual(
+                writeTable(
+                    tableOf([
+                        { type: 'uint8[]', value: new Array<number>(length).fill(length % 256) }
+                    ])
+                )
+            );
+        }
+    });
+});
+
+/**
+ * Tables to build at the same time: `turns` names the table whose builder
+ * sets its next field, making it first if it isn't made, and `written` the
+ * tables that are then given their other fields and written, in that order.
+ * The others' builders are left as they are.
+ */
+interface Interleaving {
+    tables: TableDescription[];
+    turns: number[];
+    written: number[];
+}
+
+/**
+ * Tables to build at the same time, all of which are written unless
+ * `leavingSome`
+ */
+function interleavings(leavingSome: boolean): fc.Arbitrary<Interleaving> {
+    const table = fc.oneof(
+        { arbitrary: tables(), weight: 3 },
+        { arbitrary: tablesWithKibFields, weight: 1 }
+    );
+
+    return fc.array(table, { minLength: 2, maxLength: 6 }).chain(all =>
+        fc.record({
+            tables: fc.constant(all),
+            turns: fc.array(fc.nat({ max: all.length - 1 }), { maxLength: 40 }),
+            written: fc.shuffledSubarray(
+                all.map((_, index) => index),
+                { minLength: leavingSome ? 0 : all.length }
+            )
+        })
+    );
+}
+
+/**
+ * Builds the tables at the same time, and expects each one written to be
+ * the table that a builder on its own writes
+ */
+function expectInterleaved({ tables: all, turns, written }: Interleaving): void {
+    const expected = all.map(table => buildTable(table).bytes());
+
+    const builders: Array<TableBuilder | undefined> = [];
+    const set = all.map(() => 0);
+    const builderOf = (index: number): TableBuilder =>
+        (builders[index] ??= createBuilder(all[index]));
+    const setNext = (index: number): void => {
+        const builder = builderOf(index);
+        if (set[index] < all[index].fields.length) {
+            setField(builder, all[index].fields[set[index]]);
+            set[index]++;
+        }
+    };
+
+    for (const index of turns) {
+        setNext(index);
+    }
+
+    const tablesWritten = written.map(index => {
+        while (set[index] < all[index].fields.length) {
+            setNext(index);
+        }
+
+        return builderOf(index).bytes();
+    });
+
+    expect(tablesWritten).toStrictEqual(written.map(index => expected[index]));
+}
+
+/** A table of `fields`, with the default layout */
+function tableOf(fields: FieldDescription[]): TableDescription {
+    return { layout: { sized: false, versioned: false, offsetType: 'uint32' }, fields };
+}
+
+/** An array of `length` elements of 1 */
+function arrayField(type: ScalarType, length: number): FieldDescription {
+    const value = type === 'int64' || type === 'uint64' ? '1' : 1;
+    return { type: `${type}[]`, value: new Array(length).fill(value) };
+}
 
 /**
  * What building a table gives: its bytes, or the class and message of its
