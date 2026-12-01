@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Tafla.Benchmarks;
@@ -41,7 +42,7 @@ internal static class NestedShapes
     public static readonly double[] PaddingColumn = [1.5, 1.5, 1.5, 1.5];
 
     /// <summary>The bytes of each uint8 array of the padded nesting's innermost table</summary>
-    public static readonly byte[] PaddedArray = Filled(200, 7);
+    public static readonly byte[] PaddedArray = Enumerable.Repeat((byte)7, 200).ToArray();
 
     /// <summary>The uint8 arrays of the padded nesting's innermost table</summary>
     public const int PaddedArrays = 500;
@@ -189,14 +190,6 @@ internal static class NestedShapes
         }
 
         return leaves;
-    }
-
-    private static byte[] Filled(int length, byte value)
-    {
-        var bytes = new byte[length];
-        bytes.AsSpan().Fill(value);
-
-        return bytes;
     }
 }
 
