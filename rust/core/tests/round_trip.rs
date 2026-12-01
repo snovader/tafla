@@ -28,6 +28,17 @@ proptest! {
 
         prop_assert_eq!(read_table(copy.bytes(), &table), Ok(table));
     }
+
+    /// A builder consumed by `into_bytes()`, which frees its records as a
+    /// whole when it owns no values, writes the bytes that `to_bytes()`
+    /// writes, whether it borrows or owns its values
+    #[test]
+    fn test_into_bytes_writes_what_to_bytes_writes(table in strategy::table()) {
+        let builder = table.build().unwrap();
+        let bytes = builder.to_bytes().unwrap();
+
+        prop_assert_eq!(builder.into_bytes(), Ok(bytes));
+    }
 }
 
 #[test]

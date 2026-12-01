@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, mem};
 
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout, TableWriter, f16::bits_of,
@@ -15,12 +15,13 @@ use crate::{
 /// or `TableReader::field_offset()` for a table nested in another.
 ///
 /// Setting a field records it, borrowing or owning its value, and
-/// [`TableBuilder::to_bytes()`] then writes every field through a
-/// `TableWriter`, into bytes of the table's exact length. Tables nested from
-/// their builders are written by the same writer, straight into this one,
-/// when they have its offset type and no header. A nested table, or each
-/// item of a vector of them, can also be recorded in place, among this
-/// builder's own fields, with [`TableBuilder::set_table_with()`] and
+/// [`TableBuilder::into_bytes()`] or [`TableBuilder::to_bytes()`] then
+/// writes every field through a `TableWriter`, into bytes of the table's
+/// exact length. Tables nested from their builders are written by the same
+/// writer, straight into this one, when they have its offset type and no
+/// header. A nested table, or each item of a vector of them, can also be
+/// recorded in place, among this builder's own fields, with
+/// [`TableBuilder::set_table_with()`] and
 /// [`TableBuilder::set_vector_with()`], without a builder of its own.
 ///
 /// A setter returns a [`BuildError`], and leaves the builder as it was, when
@@ -46,6 +47,10 @@ pub struct TableBuilder<'a> {
     version: u32,
     versioned: bool,
     sized: bool,
+    /// Whether a field that was recorded owns its values, which only then
+    /// need the records dropped one by one when `into_bytes()` frees them.
+    /// It stays set when a table recorded in place is rolled back.
+    owns: bool,
     offset_type: OffsetType,
     /// The largest alignment that a field needs from the table's start,
     /// which a parent pads this table to when it nests it, unless the parent
@@ -137,6 +142,7 @@ impl<'a> TableBuilder<'a> {
             version: version.unwrap_or(0),
             versioned: version.is_some(),
             sized: layout.is_sized(),
+            owns: false,
             offset_type: layout.offset_type(),
             alignment: Alignment::One,
         }
@@ -165,6 +171,33 @@ impl<'a> TableBuilder<'a> {
         self.write_fields(&mut writer);
 
         writer.into_bytes()
+    }
+
+    /// Writes the table, at its exact size, as [`TableBuilder::to_bytes()`]
+    /// does, and frees the builder. Unless a field owns its values, it frees
+    /// the records of its fields as a whole, rather than dropping each one,
+    /// which would only find that it owns nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError::Incomplete`] if fewer fields were set than the table
+    /// holds.
+    // Without an explicit `Drop`, which would make what the builder borrows
+    // outlive the builder rather than only its last use
+    pub fn into_bytes(self) -> Result<Vec<u8>, BuildError> {
+        let bytes = self.to_bytes();
+        self.free();
+
+        bytes
+    }
+
+    /// Frees the builder, forgetting its records rather than dropping them
+    /// unless a field owns its values, which frees their room without a
+    /// call to drop each record
+    fn free(self) {
+        if !self.owns {
+            self.values.into_iter().for_each(mem::forget);
+        }
     }
 
     scalar_setters!(
@@ -572,6 +605,7 @@ impl<'a> TableBuilder<'a> {
             })?;
         self.set += 1;
         self.alignment = self.alignment.max(field.alignment());
+        self.owns |= field.owns();
         self.values.push(Recorded::Field(field));
 
         Ok(())
@@ -975,6 +1009,14 @@ impl<'a> NestedTable<'a> {
         self.builder().map_or(Ok(()), TableBuilder::check_complete)
     }
 
+    /// Whether the table owns a builder or bytes
+    const fn owns(&self) -> bool {
+        !matches!(
+            self.0,
+            Nested::Builder(..) | Nested::Bytes(Cow::Borrowed(_), _)
+        )
+    }
+
     /// Writes the table as a field or vector item of a table of
     /// `offset_type` offsets, after the field's offset or before the item's
     /// end
@@ -1099,6 +1141,25 @@ impl<'a> From<Cow<'a, [&'a str]>> for Strs<'a> {
 }
 
 impl Field<'_> {
+    /// Whether the field owns its values, which dropping it frees, rather
+    /// than borrowing them or having none. A vector of tables owns the list
+    /// of its items.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    const fn owns(&self) -> bool {
+        match self {
+            Self::Scalar(_) | Self::Absent => false,
+            Self::Array(array) => array.owns(),
+            Self::String(string) => matches!(string, Cow::Owned(_)),
+            Self::Struct(bytes) | Self::StructArray { bytes, .. } => {
+                matches!(bytes, Cow::Owned(_))
+            }
+            Self::Table(table) => table.owns(),
+            Self::Vector(_) => true,
+            Self::StrVector(strings) => matches!(strings, Strs::Owned(_)),
+        }
+    }
+
     /// The alignment that the field needs from the table's start
     // Inlined, as its padding and length are, into `add_field()`, which is
     // inlined into each setter, so that they fold for its kind of field
@@ -1272,6 +1333,16 @@ macro_rules! with_elements {
 }
 
 impl Array<'_> {
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    const fn owns(&self) -> bool {
+        with_elements!(
+            self,
+            values => matches!(values, Cow::Owned(_)),
+            bools => matches!(bools, Cow::Owned(_)),
+        )
+    }
+
     // Inlined, as the field's alignment and length are
     #[allow(clippy::inline_always)]
     #[inline(always)]
