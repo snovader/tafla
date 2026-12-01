@@ -43,16 +43,19 @@ target_compile_definitions(tafla_test_common PUBLIC TAFLA_CONFORMANCE="${PROJECT
 
 set(TAFLA_TESTS
     array_view_test
+    bools_test
     compatibility_test
     conformance_test
     decode_error_test
     exception_safety_test
+    float16_test
     format_test
     layout_test
     macros_test
     nesting_test
     presence_test
     round_trip_test
+    string_vector_test
     table_builder_test
     table_reader_test
     table_writer_test

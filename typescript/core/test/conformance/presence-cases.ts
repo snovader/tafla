@@ -152,7 +152,8 @@ const VALID_CASES: ValidCase[] = [
 export const PRESENCE_SUITE: Suite = {
     valid: VALID_CASES,
     equivalent: [],
-    invalid: invalidCases()
+    invalid: invalidCases(),
+    conversions: []
 };
 
 function invalidCases(): InvalidCase[] {

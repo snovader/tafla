@@ -12,6 +12,9 @@ message Defaults {
     highest: uint64? = 18446744073709551615;
     tiny: float32? = 1e-50;
     on: bool? = false;
+    half: float16? = 65520;
+    largest_half: float16? = 65519.99;
+    tiny_half: float16? = 1e-8;
     later: float64 = -0.0 (since: 2);
 }
 

@@ -232,7 +232,8 @@ public struct Word: RawRepresentable, Hashable, Sendable {
     public static var value: Self { Self(rawValue: 12) }
 }
 
-/// A field of every scalar type, and a bool
+/// A field of every scalar type, and a bool, and then a float16, which
+/// writers round to
 @frozen
 public struct Scalars: ~Escapable {
     /// The layout that a `Scalars` is written and read in
@@ -314,6 +315,12 @@ public struct Scalars: ~Escapable {
     public var bool: Bool {
         get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(10)) != 0 }
     }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var float16: Float {
+        get throws(DecodeError) { try _reader.float16(at: _reader.rootOffset(11)) }
+    }
 }
 
 /// The fields of a `Scalars`, to write
@@ -329,6 +336,7 @@ public struct ScalarsFields: Hashable, Sendable {
     public var float32: Float
     public var float64: Double
     public var bool: Bool
+    public var float16: Float
 
     public init(
         int8: Int8,
@@ -341,7 +349,8 @@ public struct ScalarsFields: Hashable, Sendable {
         uint64: UInt64,
         float32: Float,
         float64: Double,
-        bool: Bool
+        bool: Bool,
+        float16: Float
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -354,13 +363,14 @@ public struct ScalarsFields: Hashable, Sendable {
         self.float32 = float32
         self.float64 = float64
         self.bool = bool
+        self.float16 = float16
     }
 
     /// Writes a `Scalars` with every field.
     ///
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
-        var sizer = try TableSizer(fields: 11, layout: Scalars.layout)
+        var sizer = try TableSizer(fields: 12, layout: Scalars.layout)
         sizer.addInt8()
         sizer.addUInt8()
         sizer.addInt16()
@@ -372,6 +382,7 @@ public struct ScalarsFields: Hashable, Sendable {
         sizer.addFloat32()
         sizer.addFloat64()
         sizer.addUInt8()
+        sizer.addFloat16()
 
         return try sizer.bytes { writer in
             writer.setInt8(0, self.int8)
@@ -385,11 +396,13 @@ public struct ScalarsFields: Hashable, Sendable {
             writer.setFloat32(8, self.float32)
             writer.setFloat64(9, self.float64)
             writer.setUInt8(10, self.bool ? 1 : 0)
+            writer.setFloat16(11, self.float16)
         }
     }
 }
 
-/// An array of every scalar type but bool, which has none
+/// An array of every scalar type, and of bools, which are bytes of 0 and 1,
+/// and of float16s, which are aligned to 2
 @frozen
 public struct Arrays: ~Escapable {
     /// The layout that an `Arrays` is written and read in
@@ -475,6 +488,24 @@ public struct Arrays: ~Escapable {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.float64Array(at: _reader.rootOffset(9)) }
     }
+
+    /// A byte for each bool, which is true where it isn't 0.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var bool: ArrayView<UInt8> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.uint8Array(at: _reader.rootOffset(10)) }
+    }
+
+    /// The float16s in place, each of which `Float(_:)` widens.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var float16: ArrayView<Float16Bits> {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.float16Array(at: _reader.rootOffset(11)) }
+    }
 }
 
 /// The fields of an `Arrays`, to write
@@ -489,6 +520,8 @@ public struct ArraysFields: Hashable, Sendable {
     public var uint64: [UInt64]
     public var float32: [Float]
     public var float64: [Double]
+    public var bool: [Bool]
+    public var float16: [Float]
 
     public init(
         int8: [Int8],
@@ -500,7 +533,9 @@ public struct ArraysFields: Hashable, Sendable {
         int64: [Int64],
         uint64: [UInt64],
         float32: [Float],
-        float64: [Double]
+        float64: [Double],
+        bool: [Bool],
+        float16: [Float]
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -512,13 +547,15 @@ public struct ArraysFields: Hashable, Sendable {
         self.uint64 = uint64
         self.float32 = float32
         self.float64 = float64
+        self.bool = bool
+        self.float16 = float16
     }
 
     /// Writes an `Arrays` with every field.
     ///
     /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
     public func serialize() throws(BuildError) -> [UInt8] {
-        var sizer = try TableSizer(fields: 10, layout: Arrays.layout)
+        var sizer = try TableSizer(fields: 12, layout: Arrays.layout)
         sizer.addInt8Array(count: self.int8.count)
         sizer.addUInt8Array(count: self.uint8.count)
         sizer.addInt16Array(count: self.int16.count)
@@ -529,6 +566,8 @@ public struct ArraysFields: Hashable, Sendable {
         sizer.addUInt64Array(count: self.uint64.count)
         sizer.addFloat32Array(count: self.float32.count)
         sizer.addFloat64Array(count: self.float64.count)
+        sizer.addBoolArray(count: self.bool.count)
+        sizer.addFloat16Array(count: self.float16.count)
 
         return try sizer.bytes { writer in
             writer.setInt8Array(0, self.int8)
@@ -541,6 +580,8 @@ public struct ArraysFields: Hashable, Sendable {
             writer.setUInt64Array(7, self.uint64)
             writer.setFloat32Array(8, self.float32)
             writer.setFloat64Array(9, self.float64)
+            writer.setBoolArray(10, self.bool)
+            writer.setFloat16Array(11, self.float16)
         }
     }
 }
@@ -1028,6 +1069,329 @@ public struct ReservedFields: Hashable, Sendable {
     }
 }
 
+/// Vectors of strings beside other fields, in a nested table and in the
+/// items of a vector
+@frozen
+public struct StringVectors: ~Escapable {
+    /// The layout that a `StringVectors` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout.default }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads a `StringVectors` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _reader = TableReader(bytes, layout: Self.layout)
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var id: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
+    }
+
+    /// A vector of strings, whose getter reads each string when it's asked
+    /// for
+    ///
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var tags: StringVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.stringVector(at: _reader.rootOffset(1)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var labels: Labels {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(2)
+            return Labels(reader: _reader, position: field)
+        }
+    }
+
+    /// A view of the items, which reads each `Entry` when it's asked for, and throws then if
+    /// its bytes are corrupt.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
+    /// outside the bytes.
+    @inlinable
+    public var entries: EntryVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(3)
+            return try EntryVector(_reader.vector(at: field))
+        }
+    }
+}
+
+/// The fields of a `StringVectors`, to write
+public struct StringVectorsFields: Hashable, Sendable {
+    public var id: UInt32
+    /// A vector of strings, whose getter reads each string when it's asked
+    /// for
+    public var tags: [String]
+    public var labels: LabelsFields
+    public var entries: [EntryFields]
+
+    public init(id: UInt32, tags: [String], labels: LabelsFields, entries: [EntryFields]) {
+        self.id = id
+        self.tags = tags
+        self.labels = labels
+        self.entries = entries
+    }
+
+    /// Writes a `StringVectors` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 4, layout: StringVectors.layout)
+        sizer.addUInt32()
+        sizer.addStringVector(self.tags)
+        sizer.addTable(alignment: LabelsFields.alignment)
+        self.labels.add(to: &sizer)
+        sizer.addVector(count: self.entries.count)
+        for item in self.entries {
+            item.add(to: &sizer)
+        }
+
+        return try sizer.bytes { writer in
+            writer.setUInt32(0, self.id)
+            writer.setStringVector(1, self.tags)
+            writer.setTable(2, alignment: LabelsFields.alignment)
+            self.labels.write(to: &writer)
+            let vector3 = writer.setVector(3, count: self.entries.count)
+            for (index, item) in self.entries.enumerated() {
+                item.write(to: &writer)
+                writer.setItemEnd(vector3, item: index)
+            }
+        }
+    }
+}
+
+/// A nested table whose only field is a vector of strings
+@frozen
+public struct Labels: ~Escapable {
+    @usableFromInline
+    let _reader: TableReader
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy reader)
+    init(reader: TableReader, position: Int) {
+        _reader = reader
+        _position = position
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var values: StringVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.stringVector(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `Labels`, to write
+public struct LabelsFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Labels` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var values: [String]
+
+    public init(values: [String]) {
+        self.values = values
+    }
+
+    /// Adds a `Labels` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 1)
+        sizer.addStringVector(self.values)
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Labels` where its parent's writer is, after the field or vector that holds it
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 1)
+        writer.setStringVector(0, self.values)
+        writer.endTable(parent)
+    }
+}
+
+/// An item of a vector, which holds a string and a vector of strings
+@frozen
+public struct Entry: ~Escapable {
+    @usableFromInline
+    let _reader: TableReader
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy reader)
+    init(reader: TableReader, position: Int) {
+        _reader = reader
+        _position = position
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var key: String {
+        get throws(DecodeError) { try _reader.string(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var aliases: StringVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.stringVector(at: _reader.fieldOffset(1, inTableAt: _position)) }
+    }
+}
+
+/// The fields of an `Entry`, to write
+public struct EntryFields: Hashable, Sendable {
+    /// The alignment that a parent pads an `Entry` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var key: String
+    public var aliases: [String]
+
+    public init(key: String, aliases: [String]) {
+        self.key = key
+        self.aliases = aliases
+    }
+
+    /// Adds an `Entry` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 2)
+        sizer.addString(self.key)
+        sizer.addStringVector(self.aliases)
+        sizer.endTable(parent)
+    }
+
+    /// Writes an `Entry` where its parent's writer is, after the field or vector that holds it
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 2)
+        writer.setString(0, self.key)
+        writer.setStringVector(1, self.aliases)
+        writer.endTable(parent)
+    }
+}
+
+/// A vector of `Entry`s, which reads each item when it's asked for
+@frozen
+public struct EntryVector: ~Escapable {
+    @usableFromInline
+    let vector: Vector
+
+    @inlinable
+    @_lifetime(copy vector)
+    init(_ vector: Vector) {
+        self.vector = vector
+    }
+
+    /// The number of items
+    @inlinable
+    public var count: Int { vector.count }
+
+    @inlinable
+    public var isEmpty: Bool { vector.isEmpty }
+
+    /// The indices of the items, from 0 to `count`
+    @inlinable
+    public var indices: Swift.Range<Int> { vector.indices }
+
+    /// Reads item `index`, without reading the others. `index` must be one of `indices`: an index
+    /// outside them is a programming error, which stops the program, as `Array`'s subscript does.
+    ///
+    /// Throws a `DecodeError` if the item lies outside the bytes.
+    @inlinable
+    public subscript(index: Int) -> Entry {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            try Entry(reader: TableReader(vector.itemInPlace(at: index)), position: 0)
+        }
+    }
+}
+
+/// A vector of strings in a message of `uint16` offsets, before a scalar
+@frozen
+public struct NarrowStringVectors: ~Escapable {
+    /// The layout that a `NarrowStringVectors` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(offsetType: .uint16) }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads a `NarrowStringVectors` from `bytes`, which it can't outlive
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) {
+        _reader = TableReader(bytes, layout: Self.layout)
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var names: StringVector {
+        @_lifetime(copy self)
+        get throws(DecodeError) { try _reader.stringVector(at: _reader.rootOffset(0)) }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var count: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(1)) }
+    }
+}
+
+/// The fields of a `NarrowStringVectors`, to write
+public struct NarrowStringVectorsFields: Hashable, Sendable {
+    public var names: [String]
+    public var count: UInt8
+
+    public init(names: [String], count: UInt8) {
+        self.names = names
+        self.count = count
+    }
+
+    /// Writes a `NarrowStringVectors` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint16`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 2, layout: NarrowStringVectors.layout)
+        sizer.addStringVector(self.names)
+        sizer.addUInt8()
+
+        return try sizer.bytes { writer in
+            writer.setStringVector(0, self.names)
+            writer.setUInt8(1, self.count)
+        }
+    }
+}
+
 /// Structs as fields, in place like scalars, and in arrays, which are aligned
 /// to their structs' largest scalar
 @frozen
@@ -1442,11 +1806,11 @@ extension Array where Element == Point {
 }
 
 /// A struct of every scalar type and a bool, at fixed offsets without
-/// padding
+/// padding, whose float16 lies at an odd one
 @frozen
 public struct Packed: Hashable, Sendable {
     /// The byte length of a `Packed`
-    public static let size = 43
+    public static let size = 45
     /// The alignment of an array of `Packed`s: its largest scalar's size
     public static let alignment: Alignment = .eight
 
@@ -1461,6 +1825,7 @@ public struct Packed: Hashable, Sendable {
     public var float32: Float
     public var float64: Double
     public var bool: Bool
+    public var float16: Float
 
     public init(
         int8: Int8,
@@ -1473,7 +1838,8 @@ public struct Packed: Hashable, Sendable {
         uint64: UInt64,
         float32: Float,
         float64: Double,
-        bool: Bool
+        bool: Bool,
+        float16: Float
     ) {
         self.int8 = int8
         self.uint8 = uint8
@@ -1486,6 +1852,7 @@ public struct Packed: Hashable, Sendable {
         self.float32 = float32
         self.float64 = float64
         self.bool = bool
+        self.float16 = float16
     }
 
     /// Reads a `Packed` from the start of `bytes`.
@@ -1510,6 +1877,7 @@ public struct Packed: Hashable, Sendable {
         self.float32 = Float(littleEndianBytes: bytes, at: offset + 30)
         self.float64 = Double(littleEndianBytes: bytes, at: offset + 34)
         self.bool = UInt8(littleEndianBytes: bytes, at: offset + 42) != 0
+        self.float16 = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 43))
     }
 
     /// The bytes of a `Packed`: its scalars, little-endian, one after another
@@ -1543,6 +1911,7 @@ public struct Packed: Hashable, Sendable {
         withUnsafeBytes(of: self.float32.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
         withUnsafeBytes(of: self.float64.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
         bytes.append(self.bool ? 1 : 0)
+        withUnsafeBytes(of: Float16Bits(self.float16).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
@@ -1559,6 +1928,7 @@ public struct Packed: Hashable, Sendable {
         writer.writeScalar(self.float32)
         writer.writeScalar(self.float64)
         writer.writeScalar(UInt8(self.bool ? 1 : 0))
+        writer.writeScalar(Float16Bits(self.float16))
     }
 }
 

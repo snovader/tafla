@@ -1,5 +1,6 @@
 package io.github.snovader.tafla.benchmarks.test;
 
+import io.github.snovader.tafla.TableBuilder;
 import io.github.snovader.tafla.benchmarks.*;
 import io.github.snovader.tafla.benchmarks.codecs.*;
 import net.jqwik.api.*;
@@ -101,6 +102,38 @@ public class RoundTripTest {
     }
 
     @Provide
+    Arbitrary<String> listCodecs() {
+        return Arbitraries.of(List.copyOf(StringListCodecs.all().keySet()));
+    }
+
+    @Provide
+    Arbitrary<ListShape> listShapes() {
+        return Arbitraries.of(ListShapes.ALL);
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_read_back_every_string_and_the_last_of_each_list(
+        @ForAll("listCodecs") String codec,
+        @ForAll("listShapes") ListShape shape
+    ) {
+        var workload = StringListCodecs.named(codec);
+        var strings = shape.strings();
+
+        assertReadBack(workload, strings);
+        assertEquals(strings.getLast(), workload.readLast(workload.serialize(strings)));
+        assertArrayEquals(workload.serialize(strings), StringListCodecs.serializeChecked(workload, strings));
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_the_builders_vectors_of_strings_from_generated_code(@ForAll("listShapes") ListShape shape) {
+        var builder = new TableBuilder(1);
+        builder.setStringVector(shape.strings());
+
+        var generated = StringListCodecs.named(StringListCodecs.STRING_VECTOR).serialize(shape.strings());
+        assertArrayEquals(builder.bytes(), generated);
+    }
+
+    @Provide
     Arbitrary<String> accesses() {
         return Arbitraries.of(List.copyOf(ItemAccesses.all().keySet()));
     }
@@ -123,6 +156,53 @@ public class RoundTripTest {
         assertEquals(every, access.everyTable(tables));
         assertEquals(last, access.lastStruct(structs));
         assertEquals(every, access.everyStruct(structs));
+    }
+
+    @Provide
+    Arbitrary<BuilderShapes.Shape> builderShapes() {
+        return Arbitraries.of(BuilderShapes.ALL);
+    }
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_build_each_shape_from_builders_as_in_place(@ForAll("builderShapes") BuilderShapes.Shape shape) {
+        var fromBuilders = shape.fromBuilders().buildChecked();
+        var inPlace = shape.inPlace().buildChecked();
+
+        assertArrayEquals(fromBuilders, inPlace);
+        assertSame(shape.fromBuilders(), BuilderShapes.variant(shape.fromBuilders().name()));
+        assertSame(shape.inPlace(), BuilderShapes.variant(shape.inPlace().name()));
+    }
+
+    /** The encoded size of each shape, in bytes, by the name of its variant from builders */
+    private static final Map<String, Integer> BUILDER_SHAPE_SIZES = Map.ofEntries(
+        Map.entry("chain of 10 builders", 1_228),
+        Map.entry("chain of 200 builders", 22_508),
+        Map.entry("chain of 400 builders", 44_908),
+        Map.entry("deep tree (depth 12 and fanout 2) of builders", 294_888),
+        Map.entry("wide tree (depth 4 and fanout 10) of builders", 542_216),
+        Map.entry("vector of 100000 builders of a uint32", 1_200_008),
+        Map.entry("vector of 5000 builders of a string", 1_600_008),
+        Map.entry("padded nesting of depth 1 from builders", 104_080),
+        Map.entry("padded nesting of depth 10 from builders", 104_224),
+        Map.entry("padded nesting of depth 100 from builders", 105_664),
+        Map.entry("padded nesting of depth 400 from builders", 110_464)
+    );
+
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void should_write_each_shape_in_its_encoded_size(@ForAll("builderShapes") BuilderShapes.Shape shape) {
+        var size = Objects.requireNonNull(BUILDER_SHAPE_SIZES.get(shape.fromBuilders().name()), shape::toString);
+
+        assertEquals(size, shape.fromBuilders().build().get().length);
+        assertEquals(size, shape.inPlace().build().get().length);
+    }
+
+    @Example
+    void should_fail_the_check_of_a_chain_of_another_length() {
+        var shorter = BuilderShapes.variant("chain of 10 builders");
+        var longer = BuilderShapes.variant("chain of 200 builders");
+
+        assertThrows(IllegalStateException.class, () -> shorter.check().accept(longer.build().get()));
+        assertThrows(IllegalStateException.class, () -> longer.check().accept(shorter.build().get()));
     }
 
     @Example

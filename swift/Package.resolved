@@ -1,13 +1,13 @@
 {
-  "originHash" : "25bfc588bb79b75e0ec711b8a3877d0fdaaa25e5cd968f45806be3cab2278730",
+  "originHash" : "ad9794ce668bab5aa6930a6385339f5b558e577d71f95aff64c5a33aedcf12f6",
   "pins" : [
     {
       "identity" : "swift-property-based",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/x-sheep/swift-property-based.git",
       "state" : {
-        "revision" : "7d405e77a7b729390ed1d9a66e1f80a707fd03c4",
-        "version" : "2.0.1"
+        "revision" : "fbc0b8b83afc91e159ed62ba2024da8029ab7c97",
+        "version" : "2.1.0"
       }
     }
   ],

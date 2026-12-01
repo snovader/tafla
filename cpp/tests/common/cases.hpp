@@ -35,6 +35,10 @@ Table table_of(const nlohmann::json& table);
 /// `-Infinity` or `-0`
 double float_of(const nlohmann::json& value);
 
+/// A float16 that JSON gives as a float: the float64 that equals it, or a
+/// name that `float_of()` reads, and NaN as the quiet NaN `0x7e00`
+Float16 float16_of(const nlohmann::json& value);
+
 /// A 64-bit integer that JSON gives as a decimal string
 template <class T>
 T integer_of(const nlohmann::json& value);

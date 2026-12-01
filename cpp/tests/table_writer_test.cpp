@@ -330,7 +330,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 10), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 12), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -385,6 +385,12 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
                 break;
             case 8:
                 vectors.push_back(writer.set_vector(index, count));
+                break;
+            case 9:
+                writer.set_bool_array(index, Bools(few));
+                break;
+            case 10:
+                writer.set_float16_array(index, std::vector<float>(few, 1.5F));
                 break;
             default:
                 if (!vectors.empty()) {
@@ -697,6 +703,69 @@ TEST(TableWriter, FailsForAStringLongerThanTheOneSized) {
         same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 9)));
 }
 
+TEST(TableWriter, WritesAnArrayOfBoolsAsTableBuilderDoes) {
+    const bool values[] = {false, true, true};
+
+    TableSizer sizer(2, TableLayout());
+    sizer.add_bool_array(3);
+    sizer.add_bool_array(0);
+    auto writer = sizer.writer();
+    writer.set_bool_array(0, values);
+    writer.set_bool_array(1, {});
+
+    TableBuilder builder(2, TableLayout());
+    builder.set_uint8_array(std::vector<std::uint8_t>{0, 1, 1});
+    builder.set_uint8_array(std::vector<std::uint8_t>());
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+/// Float16s are written rounded from floats, as `TableBuilder` rounds them,
+/// or as their bits
+TEST(TableWriter, WritesFloat16sAsTableBuilderDoes) {
+    const std::vector<float> floats{1.5F, 65520.0F, -std::numeric_limits<float>::quiet_NaN()};
+    const std::vector<Float16> float16s{Float16::from_bits(0x7d01), Float16::from_bits(0x8000)};
+
+    TableSizer sizer(4, TableLayout());
+    sizer.add_float16();
+    sizer.add_float16_array(floats.size());
+    sizer.add_float16_array(float16s.size());
+    sizer.add_float16_array(0);
+    auto writer = sizer.writer();
+    writer.set_float16(0, 0.1F);
+    writer.set_float16_array(1, floats);
+    writer.set_float16_array(2, float16s);
+    writer.set_float16_array(3, std::span<const Float16>());
+
+    TableBuilder builder(4, TableLayout());
+    builder.set_uint16(0x2e66);
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x3e00, 0x7c00, 0xfe00});
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x7d01, 0x8000});
+    builder.set_uint16_array(std::vector<std::uint16_t>());
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+TEST(TableWriter, FailsForMoreFloat16sThanThoseSized) {
+    TableSizer sizer(1, TableLayout());
+    sizer.add_float16_array(1);
+    auto writer = sizer.writer();
+    writer.set_float16_array(0, std::vector<float>{1.0F, 2.0F});
+
+    // The offset and count were written before the float16s didn't fit
+    EXPECT_TRUE(
+        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 10)));
+}
+
+TEST(TableWriter, FailsForMoreBoolsThanThoseSized) {
+    TableSizer sizer(1, TableLayout());
+    sizer.add_bool_array(1);
+    auto writer = sizer.writer();
+    writer.set_bool_array(0, Bools{true, false});
+
+    // The offset and count were written before the bools didn't fit
+    EXPECT_TRUE(
+        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 9)));
+}
+
 TEST(TableWriter, FailsForFieldsShorterThanThoseSized) {
     TableSizer sizer(1, TableLayout());
     sizer.add_string("ab");
@@ -708,6 +777,40 @@ TEST(TableWriter, FailsForFieldsShorterThanThoseSized) {
     EXPECT_EQ(error.written(), 9U);
     EXPECT_EQ(error.length(), 10U);
     EXPECT_STREQ(error.what(), "The fields wrote 9 of the table's 10 bytes");
+}
+
+TEST(TableWriter, FailsForStringsOfAVectorLongerOrShorterThanThoseSized) {
+    const std::vector<std::string_view> sized{"a", "b"};
+    const auto writer_of = [&sized] {
+        TableSizer sizer(1, TableLayout());
+        sizer.add_string_vector(sized);
+        return sizer.writer();
+    };
+    const auto finish = [](TableWriter& writer) { static_cast<void>(writer.finish()); };
+
+    // The table's offset, the count, two ends and "a" were written before
+    // "bc" didn't fit
+    const std::vector<std::string_view> longer{"a", "bc"};
+    auto longer_writer = writer_of();
+    longer_writer.set_string_vector(0, longer);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(longer_writer); }), BuildError::not_as_sized(17, 18)));
+
+    // Without room for a third end, after the table's offset
+    const std::vector<std::string_view> more{"a", "b", ""};
+    auto more_writer = writer_of();
+    more_writer.set_string_vector(0, more);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(more_writer); }), BuildError::not_as_sized(4, 18)));
+
+    const std::vector<std::string_view> shorter{"a", ""};
+    auto shorter_writer = writer_of();
+    shorter_writer.set_string_vector(0, shorter);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(shorter_writer); }), BuildError::not_as_sized(17, 18)));
+
+    auto writer = writer_of();
+    writer.set_string_vector(0, sized);
+    TableBuilder builder(1, TableLayout());
+    builder.set_string_vector(sized);
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
 }
 
 TEST(TableWriter, FailsForAFieldPastItsTablesFields) {

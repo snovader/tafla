@@ -79,6 +79,7 @@ macro_rules! set_field_on {
                     Self::U32(value) => target.set_u32(*value),
                     Self::I64(value) => target.set_i64(*value),
                     Self::U64(value) => target.set_u64(*value),
+                    Self::F16(value) => target.set_f16(value.to_f32()),
                     Self::F32(value) => target.set_f32(*value),
                     Self::F64(value) => target.set_f64(*value),
                     Self::Bool(value) => target.set_u8(u8::from(*value)),
@@ -90,8 +91,10 @@ macro_rules! set_field_on {
                     Self::U32Array(values) => target.set_u32_array(values),
                     Self::I64Array(values) => target.set_i64_array(values),
                     Self::U64Array(values) => target.set_u64_array(values),
+                    Self::F16Array(values) => target.set_f16_array(values),
                     Self::F32Array(values) => target.set_f32_array(values),
                     Self::F64Array(values) => target.set_f64_array(values),
+                    Self::BoolArray(values) => target.set_bool_array(values),
                     Self::String(string) => target.set_str(string),
                     Self::Struct(scalars) => target.set_struct(struct_bytes(scalars)),
                     Self::StructArray { types, items } => {
@@ -129,6 +132,10 @@ macro_rules! set_field_on {
                             .map(Nested::build)
                             .collect::<Result<Vec<_>, _>>()?;
                         target.set_vector(items)
+                    }
+                    Self::StringVector(strings) => {
+                        let strings: Vec<&str> = strings.iter().map(String::as_str).collect();
+                        target.set_str_vector(strings)
                     }
                 }
             }

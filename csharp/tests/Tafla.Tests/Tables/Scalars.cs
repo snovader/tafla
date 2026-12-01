@@ -28,7 +28,7 @@ public static class Scalars
         type switch
         {
             ScalarType.Int8 or ScalarType.UInt8 => 1,
-            ScalarType.Int16 or ScalarType.UInt16 => 2,
+            ScalarType.Int16 or ScalarType.UInt16 or ScalarType.Float16 => 2,
             ScalarType.Int32 or ScalarType.UInt32 or ScalarType.Float32 => 4,
             _ => 8,
         };
@@ -69,6 +69,12 @@ public static class Scalars
     /// <summary>Returns the float32s of the low bits of each value, made in memory rather than returned.</summary>
     public static ReadOnlySpan<float> Float32s(IEnumerable<ulong> bits) => MemoryMarshal.Cast<uint, float>(bits.Select(value => (uint)value).ToArray());
 
+    /// <summary>
+    /// Returns the float16s of the low bits of each value. A <see cref="Half"/> is returned as its
+    /// bits, in an integer register, so it's never quieted.
+    /// </summary>
+    public static ReadOnlySpan<Half> Float16s(IEnumerable<ulong> bits) => MemoryMarshal.Cast<ushort, Half>(bits.Select(value => (ushort)value).ToArray());
+
     /// <summary>Returns the float64s of the bits, made in memory rather than returned.</summary>
     public static ReadOnlySpan<double> Float64s(IEnumerable<ulong> bits) => MemoryMarshal.Cast<ulong, double>(bits.ToArray());
 
@@ -84,6 +90,7 @@ public static class Scalars
             ScalarType.UInt32 => (uint)bits,
             ScalarType.Int64 => (long)bits,
             ScalarType.UInt64 => bits,
+            ScalarType.Float16 => BitConverter.UInt16BitsToHalf((ushort)bits),
             ScalarType.Float32 => BitConverter.UInt32BitsToSingle((uint)bits),
             _ => BitConverter.UInt64BitsToDouble(bits),
         };
@@ -158,6 +165,9 @@ public static class Scalars
             case ScalarType.UInt64:
                 target.SetUInt64(bits);
                 break;
+            case ScalarType.Float16:
+                target.SetFloat16(BitConverter.UInt16BitsToHalf((ushort)bits));
+                break;
             case ScalarType.Float32:
                 // From its bits in memory, as all floats are made
                 var single = (uint)bits;
@@ -192,6 +202,7 @@ public static class Scalars
             ScalarType.UInt32 => reader.GetUInt32(position),
             ScalarType.Int64 => (ulong)reader.GetInt64(position),
             ScalarType.UInt64 => reader.GetUInt64(position),
+            ScalarType.Float16 => BitConverter.HalfToUInt16Bits(reader.GetFloat16(position)),
             ScalarType.Float32 => BitConverter.SingleToUInt32Bits(reader.GetFloat32(position)),
             _ => BitConverter.DoubleToUInt64Bits(reader.GetFloat64(position)),
         };
@@ -230,6 +241,9 @@ public static class Scalars
             case ScalarType.UInt64:
                 target.SetUInt64Array(Values(bits, value => value));
                 break;
+            case ScalarType.Float16:
+                target.SetFloat16Array(Float16s(bits));
+                break;
             case ScalarType.Float32:
                 target.SetFloat32Array(Float32s(bits));
                 break;
@@ -252,6 +266,7 @@ public static class Scalars
             ScalarType.UInt32 => Bits(reader.GetUInt32Array(position), value => value),
             ScalarType.Int64 => Bits(reader.GetInt64Array(position), value => (ulong)value),
             ScalarType.UInt64 => Bits(reader.GetUInt64Array(position), value => value),
+            ScalarType.Float16 => Bits(MemoryMarshal.Cast<Half, ushort>(reader.GetFloat16Array(position)), value => value),
             // As their bits in memory, since a float that a method returns may be quieted
             ScalarType.Float32 => Bits(MemoryMarshal.Cast<float, uint>(reader.GetFloat32Array(position)), value => value),
             _ => Bits(MemoryMarshal.Cast<double, ulong>(reader.GetFloat64Array(position)), value => value),

@@ -95,6 +95,52 @@ struct ConformanceTests {
             try readUpToTheFieldThatFails(invalid, of: presence)
         }
     }
+
+    // Writes every conversion's value with each float16 setter, as a field,
+    // as an array's element and as a struct's scalar, which write the bytes
+    // of the float16 that it rounds to, and reads the bytes back as that
+    // float16, at an odd position
+    @Test func convertsValuesToTheBytesOfTheFloat16sThatTheyRoundTo() throws {
+        #expect(suite.conversions.count > 0)
+
+        for conversion in suite.conversions {
+            #expect(conversion.type == "float16", "\(conversion.name)")
+
+            // Exact as a float32, which the setters take
+            let value = Float(conversion.value)
+            #expect(value.isNaN || Double(value) == conversion.value, "\(conversion.name)")
+
+            for written in try float16Writes(of: value) {
+                #expect(written == conversion.bytes, "\(conversion.name)")
+            }
+
+            let bits = UInt16(conversion.bytes[0]) | UInt16(conversion.bytes[1]) << 8
+            let read = try withSpan(of: [7] + conversion.bytes) { bytes throws in
+                try TableReader(bytes).float16(at: 1)
+            }
+            #expect(sameFloat(read, float16Value(of: bits)), "\(conversion.name)")
+        }
+    }
+
+    // What a vector of strings adds to the format is how its items are read,
+    // so a vector's items are its strings' UTF-8
+    @Test func aVectorOfStringsHoldsAVectorOfItemsThatAreEachStringsUTF8() throws {
+        guard let valid = suite.valid.first(where: { $0.name == "string-vectors" }),
+            case .stringVector(let utf8) = valid.table.fields[0]
+        else {
+            Issue.record("The first field of string-vectors is its strings")
+            return
+        }
+
+        let table = Table(layout: valid.table.layout, version: valid.table.version, fields: [.stringVector(utf8: utf8)])
+        try withSpan(of: table.bytes()) { bytes throws in
+            let reader = TableReader(bytes, layout: table.layout)
+            let vector = try reader.vector(at: reader.rootOffset(0))
+
+            #expect(try vector.indices.map { try vector.item(at: $0).withUnsafeBytes(Array.init) } == utf8)
+            #expect(try readTable(bytes, table) == table)
+        }
+    }
 }
 
 /// Reads the root fields before an invalid case's field, which must hold

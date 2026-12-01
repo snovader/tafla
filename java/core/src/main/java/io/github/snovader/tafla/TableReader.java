@@ -147,6 +147,14 @@ public final class TableReader {
         return getInt64(position);
     }
 
+    /**
+     * Reads the float16 at {@code position}, widened exactly to a {@code float}, a NaN to a NaN.
+     * {@link #getInt16} reads its bits.
+     */
+    public float getFloat16(int position) {
+        return Float.float16ToFloat(getInt16(position));
+    }
+
     public float getFloat32(int position) {
         try {
             return (float) Elements.FLOAT32.get(bytes, position);
@@ -226,6 +234,16 @@ public final class TableReader {
         return getInt64Array(position);
     }
 
+    /** {@return the {@code float16} array at {@code position}, each widened exactly to a {@code float}} */
+    public float[] getFloat16Array(int position) {
+        var values = new float[arrayLength(position, Short.BYTES)];
+        for (int i = 0, j = position + offsetSize; i < values.length; i++, j += Short.BYTES) {
+            values[i] = Float.float16ToFloat((short) Elements.INT16.get(bytes, j));
+        }
+
+        return values;
+    }
+
     public float[] getFloat32Array(int position) {
         var values = new float[arrayLength(position, Float.BYTES)];
         elementsAt(position, values.length * Float.BYTES).asFloatBuffer().get(values);
@@ -236,6 +254,24 @@ public final class TableReader {
     public double[] getFloat64Array(int position) {
         var values = new double[arrayLength(position, Double.BYTES)];
         elementsAt(position, values.length * Double.BYTES).asDoubleBuffer().get(values);
+
+        return values;
+    }
+
+    /**
+     * Reads the array of bools at {@code position}, a {@code uint8} array whose bytes are true when
+     * they aren't 0, into a new array. {@link #getUint8Array} and {@link #getUint8ArrayView} read the
+     * same bytes. A loop reads them, since the JDK has no bulk conversion from bytes to a
+     * {@code boolean[]}: {@code MemorySegment.copy()} rejects one, and a copy would keep bytes other
+     * than 0 and 1. It read 1,000 bools in 0.23 µs, and the loop of {@code getUint8Array()} 1,000
+     * {@code uint8}s in 0.19 µs, where {@code getInt8Array()} copied 1,000 bytes in 0.02 µs, in
+     * JDK 25.
+     */
+    public boolean[] getBoolArray(int position) {
+        var values = new boolean[arrayLength(position, Byte.BYTES)];
+        for (int i = 0, j = position + offsetSize; i < values.length; i++, j++) {
+            values[i] = bytes[j] != 0;
+        }
 
         return values;
     }
@@ -281,6 +317,15 @@ public final class TableReader {
     /** {@return a view of the {@code uint64} array at {@code position}, as longs with the same bits} */
     public LongBuffer getUint64ArrayView(int position) {
         return getInt64ArrayView(position);
+    }
+
+    /**
+     * {@return a view of the {@code float16} array at {@code position}, as shorts with the same
+     * bits}, which {@link Float#float16ToFloat} widens to {@code float}s, since the JDK has no
+     * buffer of float16s
+     */
+    public ShortBuffer getFloat16ArrayView(int position) {
+        return getInt16ArrayView(position);
     }
 
     public FloatBuffer getFloat32ArrayView(int position) {
@@ -519,11 +564,90 @@ public final class TableReader {
         return vector;
     }
 
+    // A vector of strings is laid out as a vector of tables is: its count, the end of each string,
+    // counted from the vector's position, and then the strings' UTF-8, one after another, without
+    // a count of their own. Each string is decoded on its own, from its own ends, as getString()
+    // decodes a string, so an end that splits a character fails the strings on both sides of it.
+
+    /**
+     * Reads every string of the vector of strings at {@code position}, in order, each as
+     * {@link #getStringVectorItem} reads it on its own, reading each string's end once, as the
+     * next string's start.
+     *
+     * @throws DecodeException if the count or the ends aren't within the bytes, a string ends
+     *     before it starts or past the bytes, or one isn't valid UTF-8
+     */
+    public String[] getStringVector(int position) {
+        // Checking the ends bounds the count before allocating for it
+        var count = getVectorLength(position);
+        var strings = new String[count];
+
+        var start = firstItemStart(count);
+        for (int i = 0; i < count; i++) {
+            var end = itemEnd(position, i);
+            strings[i] = vectorString(position, start, end);
+            start = end;
+        }
+
+        return strings;
+    }
+
+    /**
+     * Reads string {@code index} of the vector of strings at {@code position}, from its end and the
+     * end of the string before it, without reading any other string. It takes the {@code count}
+     * that {@link #getVectorLength} returned for the vector, as {@link #getVectorItemOffset} does,
+     * so that a reader of several strings, such as a {@link StringVector}, reads and checks the
+     * count once.
+     *
+     * <p>Another count reads other bytes as the string's ends, which still stay within the bytes,
+     * and return a string or throw a {@code DecodeException}.</p>
+     *
+     * @throws DecodeException if the string's ends aren't within the bytes, it ends before it
+     *     starts or past the bytes, or it isn't valid UTF-8
+     * @throws IndexOutOfBoundsException if {@code index} is negative or not below {@code count}
+     */
+    public String getStringVectorItem(int position, int count, int index) {
+        var start = getVectorItemOffset(position, count, index);
+        // The end that getVectorItemOffset() read, and checked against the start and the bytes
+        var end = (int) (position + itemEnd(position, index));
+
+        return itemString(start, end - start);
+    }
+
+    /**
+     * Reads the string from {@code start} to {@code end}, counted from the position of the vector
+     * of strings at {@code position}, after checking that it starts no later than it ends and lies
+     * within the bytes. A reader of the strings in order, such as {@link StringVector}'s iterator,
+     * reads each string's end once with {@link #itemEnd}, and keeps it as the next string's start
+     * whether or not this string reads.
+     *
+     * @throws DecodeException if the string ends before it starts or past the bytes, or isn't valid
+     *     UTF-8
+     */
+    String vectorString(int position, long start, long end) {
+        return itemString(itemOffset(position, start, end), (int) (end - start));
+    }
+
+    /**
+     * Decodes the {@code length} bytes of UTF-8 at {@code offset}, which lie within the bytes, as a
+     * string of a vector of strings, as {@link #getString} decodes a string's bytes after its
+     * count
+     *
+     * @throws DecodeException if they aren't valid UTF-8
+     */
+    private String itemString(int offset, int length) {
+        try {
+            return Utf8.decode(bytes, offset, length);
+        } catch (CharacterCodingException ex) {
+            throw new DecodeException(String.format("The string at %d isn't valid UTF-8", offset), ex);
+        }
+    }
+
     /**
      * {@return where item 0 of a vector of {@code count} items starts, counted from the vector's
      * position}
      */
-    private long firstItemStart(int count) {
+    long firstItemStart(int count) {
         return (count + 1L) * offsetSize;
     }
 
@@ -531,7 +655,7 @@ public final class TableReader {
      * Reads the end of item {@code index} of the vector at {@code position}, counted from that
      * position
      */
-    private long itemEnd(int position, int index) {
+    long itemEnd(int position, int index) {
         return getUnsigned(position + (index + 1L) * offsetSize);
     }
 

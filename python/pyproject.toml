@@ -3,7 +3,7 @@
 # fails for want of a [project], and `uv build --package tafla` builds the
 # runtime.
 [build-system]
-requires = ["uv_build>=0.13.9,<0.14"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 # gen, the distribution of tafla-gen's command, isn't a member: its build
@@ -18,7 +18,7 @@ members = ["core", "benchmarks"]
 config-settings-package = { tafla = { build-args = "--features test-hooks" } }
 
 [dependency-groups]
-dev = ["hypothesis>=6.170.17", "ruff>=0.17.6", "ty>=0.0.108"]
+dev = ["hypothesis>=6.170.23", "ruff>=0.17.6", "ty>=0.0.112"]
 
 [tool.ty.src]
 include = ["core/src", "core/tests", "benchmarks/src", "benchmarks/tests"]

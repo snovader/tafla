@@ -18,6 +18,7 @@ struct Suite: Sendable {
     var valid: [ValidCase] = []
     var equivalent: [ChangedCase] = []
     var invalid: [ChangedCase] = []
+    var conversions: [Conversion] = []
 
     /// The suite, loaded once
     static let shared: Suite = {
@@ -60,6 +61,17 @@ struct Suite: Sendable {
                 )
             }
         }
+
+        for conversion in try suite["conversions"].array {
+            conversions.append(
+                Conversion(
+                    name: try conversion["name"].string,
+                    type: try conversion["type"].string,
+                    value: try parseFloat(conversion["value"]),
+                    bytes: try conversion["bytes"].array.map { UInt8(try $0.int) }
+                )
+            )
+        }
     }
 
     /// The description of the valid case that an equivalent or invalid case
@@ -87,6 +99,16 @@ struct ChangedCase: Sendable {
     var bytes: [UInt8]
     var validCase: String
     var field: Int
+}
+
+/// A value that a writer converts to `type`, which doesn't hold it, and the
+/// bytes, little-endian, that it writes. The value is exact as a float32 and
+/// as a float64.
+struct Conversion: Sendable {
+    var name: String
+    var type: String
+    var value: Double
+    var bytes: [UInt8]
 }
 
 private func read(_ file: JSON, in directory: URL) throws -> [UInt8] {
@@ -235,8 +257,10 @@ private func parseField(_ json: JSON, name: String) throws -> Field {
     case "uint32[]": return .uint32Array(try json["value"].array.map { UInt32(try $0.int) })
     case "int64[]": return .int64Array(try json["value"].array.map { try parseInteger($0) })
     case "uint64[]": return .uint64Array(try json["value"].array.map { try parseInteger($0) })
+    case "float16[]": return .float16Array(bits: try json["value"].array.map { try parseFloat16($0) })
     case "float32[]": return .float32Array(bits: try json["value"].array.map { Float(try parseFloat($0)).bitPattern })
     case "float64[]": return .float64Array(bits: try json["value"].array.map { try parseFloat($0).bitPattern })
+    case "bool[]": return .boolArray(try json["value"].array.map { try $0.bool })
     case "string": return .string(try json["value"].string)
     case "struct":
         return .struct(try json["fields"].array.map { try parseField($0, name: name) })
@@ -256,6 +280,8 @@ private func parseField(_ json: JSON, name: String) throws -> Field {
         return .table(try parseNested(json, name: name), alignment: alignment)
     case "vector":
         return .vector(try json["items"].array.map { try parseNested($0, name: name) })
+    case "string[]":
+        return .stringVector(try json["value"].array.map { try $0.string })
     default:
         throw ParseError(description: "\(name): a field of type \(type)")
     }
@@ -286,6 +312,7 @@ private func parseScalar(_ json: JSON, _ type: ScalarType) throws -> Field {
     case .uint32: .uint32(UInt32(try json.int))
     case .int64: .int64(try parseInteger(json))
     case .uint64: .uint64(try parseInteger(json))
+    case .float16: .float16(bits: try parseFloat16(json))
     case .float32: .float32(Float(try parseFloat(json)))
     case .float64: .float64(try parseFloat(json))
     }
@@ -297,6 +324,18 @@ func parseInteger<T: FixedWidthInteger>(_ json: JSON) throws -> T {
         throw ParseError(description: "\(json) isn't a \(T.self)")
     }
     return value
+}
+
+/// The bits of a float16, which the cases write as the float64 that equals
+/// it, which a float32 holds exactly too
+func parseFloat16(_ json: JSON) throws -> UInt16 {
+    let value = try parseFloat(json)
+    let bits = Float16Bits(Float(value)).bitPattern
+
+    guard value.isNaN || Double(Float(Float16Bits(bitPattern: bits))) == value else {
+        throw ParseError(description: "\(value) isn't a float16")
+    }
+    return bits
 }
 
 /// A float, which the cases write as a number, or by the name of a value that

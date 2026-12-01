@@ -1,13 +1,22 @@
 import builtins
 from collections.abc import Buffer, Iterable, Iterator, Sequence
-from struct import error as StructError
+from itertools import accumulate
+from struct import error as StructError, pack
 from typing import Any, Self, cast
 
 from . import structs
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .elements import as_elements, little_endian_bytes, struct_count
+from .elements import (
+    as_elements,
+    as_float16_elements,
+    bool_bytes,
+    little_endian_bytes,
+    str_vector_error,
+    struct_count,
+)
 from .errors import describe_int
 from .fixed_fields import FixedFields
+from .float16 import float16_bytes
 from .layout import (
     ALIGNMENTS,
     MAX_LENGTHS,
@@ -16,7 +25,7 @@ from .layout import (
     alignment_error,
     header_length,
 )
-from .structs import OFFSET_STRUCTS
+from .structs import OFFSET_CODES, OFFSET_STRUCTS
 from .types import ElementSize, OffsetSize, TypeCode
 
 # The scalars' Structs, assigned rather than imported, as in table_reader.py,
@@ -462,6 +471,21 @@ class TableWriter:
 
         data += packed
 
+    def set_float16(self, index: int, value: float) -> None:
+        """Writes ``value`` rounded to the nearest float16, ties to even, as
+        ``SPEC.md`` describes: a magnitude of 65,520 or more as the infinity of
+        its sign, and a NaN as the quiet NaN of its sign. The float is rounded
+        once, straight to a float16."""
+        data = self.__data
+        offset = len(data) - self.__table
+        try:
+            packed = float16_bytes(value)
+            self.__length.pack_into(data, self.__slots + index * self.__size, offset)
+        except _PACK_ERRORS as error:
+            raise self.__scalar_error(value, offset, error) from error
+
+        data += packed
+
     def set_float32(self, index: int, value: float) -> None:
         data = self.__data
         offset = len(data) - self.__table
@@ -514,11 +538,29 @@ class TableWriter:
     def set_uint64_array(self, index: int, values: Buffer | Iterable[int]) -> None:
         self.__set_array(index, "Q", SIZEOF_64, values)
 
+    def set_float16_array(self, index: int, values: Buffer | Iterable[float]) -> None:
+        """Writes an array of float16s. A contiguous buffer of float16s in the
+        host's byte order, such as a numpy float16 array, is copied as its
+        bytes; anything else is converted as ``array("d", values)`` converts
+        it, and each float rounded as ``set_float16()`` rounds it."""
+        elements = as_float16_elements(values)
+        self.__set_array(index, "e", SIZEOF_16, elements)
+
     def set_float32_array(self, index: int, values: Buffer | Iterable[float]) -> None:
         self.__set_array(index, "f", SIZEOF_32, values)
 
     def set_float64_array(self, index: int, values: Buffer | Iterable[float]) -> None:
         self.__set_array(index, "d", SIZEOF_64, values)
+
+    def set_bool_array(self, index: int, values: Iterable[bool]) -> None:
+        """Writes an array of bools as a ``uint8`` array: 1 for each value
+        that's true, as ``bool()`` takes it, and 0 for each that's false. A
+        value whose truth can't be taken raises its error, before anything
+        is written."""
+        elements = bool_bytes(values)
+
+        self.__start_array(index, len(elements), len(elements), SIZEOF_8)
+        self.__data += elements
 
     def set_string(self, index: int, string: str) -> None:
         """Writes ``string`` as UTF-8. Raises ``UnicodeEncodeError``, a
@@ -539,6 +581,92 @@ class TableWriter:
         self.__set_offset(index)
         self.__set_count(len(encoded), len(encoded))
         self.__data += encoded
+
+    def set_string_vector(self, index: int, strings: Sequence[str]) -> None:
+        """Writes a vector of strings: its count, the end of each string from
+        the vector's position, and then each string as UTF-8, one after
+        another, which lets readers find any string without reading the
+        others.
+
+        Raises ``UnicodeEncodeError``, a ``ValueError``, if a string has a
+        lone surrogate, which UTF-8 can't encode, ``TypeError`` for a
+        ``str``, which is a sequence of its characters, and ``ValueError`` if
+        iterating ``strings`` gives more or fewer than their ``len()``, each
+        having written nothing.
+        """
+        if isinstance(strings, str):
+            raise str_vector_error()
+
+        # The joined strings are ASCII only when each string is, whose UTF-8
+        # is then as long as it is, and they're encoded at once. Any other
+        # strings are encoded one by one, for their lengths, and so are those
+        # whose first string isn't ASCII, without joining them first. Encoding
+        # the strings of ASCII at once made writing the benchmarks' lists of
+        # 10 to 10,000 of them take 0.58 to 0.88 times as long, in CPython
+        # 3.14, and joining those of 3-byte characters first 1.07 to 1.17
+        # times, which checking the first string spares them.
+        #
+        # Encoding one by one raises the error of the first item that can't
+        # be encoded, as the native writer does, so an item that isn't a str
+        # leaves the strings to it. The first string is found by iterating,
+        # as the native writer iterates, rather than by index, which a
+        # sequence whose len() isn't its number of items may not have.
+        for first in strings:
+            break
+        else:
+            first = ""
+        if str.isascii(first):
+            try:
+                joined = "".join(strings)
+            except TypeError:
+                joined = None
+            if joined is not None and joined.isascii():
+                lengths = map(len, strings)
+                self.__set_strings(index, len(strings), lengths, joined.encode())
+                return
+
+        each = list(map(str.encode, strings))
+        self.__set_strings(index, len(strings), map(len, each), b"".join(each))
+
+    def _set_encoded_string_vector(
+        self, index: int, strings: list[builtins.bytes]
+    ) -> None:
+        """Writes a vector of strings that are encoded as UTF-8 already, as
+        ``set_string_vector()`` writes it. ``TableBuilder`` encodes strings
+        outside ASCII when they're set, to count their bytes, and writes them
+        with it, as ``_set_encoded_string()`` writes a string. Generated code
+        writes vectors of strings with ``set_string_vector()``, so it isn't
+        public."""
+        self.__set_strings(index, len(strings), map(len, strings), b"".join(strings))
+
+    def __set_strings(
+        self,
+        index: int,
+        count: int,
+        lengths: Iterable[int],
+        encoded: builtins.bytes,
+    ) -> None:
+        """Writes a vector of ``count`` strings of these UTF-8 ``lengths``,
+        whose bytes ``encoded`` holds one after another: its offset, its count
+        and ends, packed in one call, and the strings. A count or an end that
+        doesn't fit raises before anything is written."""
+        size = self.__size
+        # The ends, after the count in place of the first string's start,
+        # which they count from
+        head = list(accumulate(lengths, initial=(count + 1) * size))
+        if len(head) != count + 1:
+            raise _items_error(count, len(head) - 1)
+        head[0] = count
+        try:
+            packed = pack(f"<{count + 1}{OFFSET_CODES[size]}", *head)
+        except StructError as error:
+            length = len(self.__data) + (count + 1) * size + len(encoded)
+            raise self.__too_long(length) from error
+
+        self.__set_offset(index)
+        data = self.__data
+        data += packed
+        data += encoded
 
     def set_absent(self, index: int) -> None:
         """Writes field ``index`` as absent: an offset of 0 and no value, which
@@ -776,6 +904,7 @@ _SETTERS = {
     "I": TableWriter.set_uint32,
     "q": TableWriter.set_int64,
     "Q": TableWriter.set_uint64,
+    "e": TableWriter.set_float16,
     "f": TableWriter.set_float32,
     "d": TableWriter.set_float64,
 }

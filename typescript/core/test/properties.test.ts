@@ -225,6 +225,35 @@ function expectLittleEndian(
         return;
     }
 
+    if (field.type === 'bool[]') {
+        const start = position + offsetSize;
+        const count = field.value.length;
+
+        expect(readUnsigned(bytes, position, offsetSize)).toBe(count);
+        expect(Array.from(bytes.subarray(start, start + count))).toStrictEqual(
+            field.value.map(Number)
+        );
+        return;
+    }
+
+    if (field.type === 'string[]') {
+        // The count, then the end of each string from the vector's position,
+        // then the strings' UTF-8, one after another
+        const count = field.value.length;
+        expect(readUnsigned(bytes, position, offsetSize)).toBe(count);
+
+        let start = (count + 1) * offsetSize;
+        for (const [index, string] of field.value.entries()) {
+            const utf8 = ENCODER.encode(string);
+            const end = readUnsigned(bytes, position + (index + 1) * offsetSize, offsetSize);
+
+            expect(end).toBe(start + utf8.length);
+            expect(bytes.subarray(position + start, position + end)).toStrictEqual(utf8);
+            start = end;
+        }
+        return;
+    }
+
     if (isArrayField(field)) {
         const type = elementTypeOf(field.type);
         const start = position + offsetSize;
@@ -260,6 +289,7 @@ const GETTERS = {
     getUint32: (reader, position) => reader.getUint32(position),
     getInt64: (reader, position) => reader.getInt64(position),
     getUint64: (reader, position) => reader.getUint64(position),
+    getFloat16: (reader, position) => reader.getFloat16(position),
     getFloat32: (reader, position) => reader.getFloat32(position),
     getFloat64: (reader, position) => reader.getFloat64(position),
     getInt8Array: (reader, position) => reader.getInt8Array(position),
@@ -270,8 +300,10 @@ const GETTERS = {
     getUint32Array: (reader, position) => reader.getUint32Array(position),
     getInt64Array: (reader, position) => reader.getInt64Array(position),
     getUint64Array: (reader, position) => reader.getUint64Array(position),
+    getFloat16Array: (reader, position) => reader.getFloat16Array(position),
     getFloat32Array: (reader, position) => reader.getFloat32Array(position),
     getFloat64Array: (reader, position) => reader.getFloat64Array(position),
+    getBoolArray: (reader, position) => reader.getBoolArray(position),
     getString: (reader, position) => reader.getString(position),
     getStruct: (reader, position) => reader.getStruct(position, 9),
     getStructArray: (reader, position) => reader.getStructArray(position, 3),
@@ -285,6 +317,12 @@ const GETTERS = {
     getVectorItemOffset: (reader, position) => {
         const length = reader.getVectorLength(position);
         return length === 0 ? null : reader.getVectorItemOffset(position, length, length - 1);
+    },
+    getStringVector: (reader, position) => reader.getStringVector(position),
+    // The last string, which reads the ends before and after it
+    getStringVectorItem: (reader, position) => {
+        const length = reader.getVectorLength(position);
+        return length === 0 ? null : reader.getStringVectorItem(position, length, length - 1);
     }
 } satisfies Record<string, (reader: TableReader, position: number) => unknown>;
 

@@ -1,5 +1,6 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 import {
+    setFloat16Elements,
     setFloat32Elements,
     setFloat64Elements,
     setInt8Elements,
@@ -21,6 +22,7 @@ import {
     TableLayout
 } from './layout.ts';
 import {
+    storeFloat16,
     storeFloat32,
     storeFloat64,
     storeInt8,
@@ -168,6 +170,10 @@ export class TableSizer {
         this._position += SIZEOF_64;
     }
 
+    addFloat16(): void {
+        this._position += SIZEOF_16;
+    }
+
     addFloat32(): void {
         this._position += SIZEOF_32;
     }
@@ -211,12 +217,25 @@ export class TableSizer {
         this.#addArray(count, SIZEOF_64, SIZEOF_64);
     }
 
+    addFloat16Array(count: number): void {
+        this.#addArray(count, SIZEOF_16, SIZEOF_16);
+    }
+
     addFloat32Array(count: number): void {
         this.#addArray(count, SIZEOF_32, SIZEOF_32);
     }
 
     addFloat64Array(count: number): void {
         this.#addArray(count, SIZEOF_64, SIZEOF_64);
+    }
+
+    /**
+     * Adds an array of `count` bools, a byte each, which needs no padding
+     *
+     * @throws {RangeError} If `count` isn't a non-negative integer.
+     */
+    addBoolArray(count: number): void {
+        this.#addArray(count, SIZEOF_8, SIZEOF_8);
     }
 
     /** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
@@ -272,6 +291,21 @@ export class TableSizer {
     addVector(count: number): void {
         assertCount(count);
         this._position += (count + 1) * this._size;
+    }
+
+    /**
+     * Adds a vector of strings: its count, the end of each string, and each
+     * string as UTF-8, with lone surrogates replaced by U+FFFD
+     */
+    addStringVector(strings: readonly string[]): void {
+        const count = strings.length;
+
+        let length = (count + 1) * this._size;
+        for (let i = 0; i < count; i++) {
+            length += utf8Length(strings[i]);
+        }
+
+        this._position += length;
     }
 
     /**
@@ -583,6 +617,18 @@ export class TableWriter {
         this._position += SIZEOF_64;
     }
 
+    /**
+     * Writes `value` rounded to the nearest float16, ties to even, as
+     * `DataView.setFloat16()` rounds it: magnitudes from 65,520 round to
+     * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
+     */
+    setFloat16(index: number, value: number): void {
+        assertFits(this._bytes, this._position + SIZEOF_16);
+        storeFloat16(this._bytes, this._position, value);
+        this.#setOffset(index);
+        this._position += SIZEOF_16;
+    }
+
     setFloat32(index: number, value: number): void {
         assertFits(this._bytes, this._position + SIZEOF_32);
         storeFloat32(this._bytes, this._position, value);
@@ -673,6 +719,21 @@ export class TableWriter {
         this.#endArray(index, count, elements, count * SIZEOF_64);
     }
 
+    /**
+     * Writes an array of float16s. A `Float16Array` is copied as its bytes;
+     * any other array-like is rounded as `setFloat16()` rounds a value.
+     */
+    setFloat16Array(
+        index: number,
+        values: ArrayLike<number> | Float16Array
+    ): void {
+        const count = values.length;
+        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
+
+        setFloat16Elements(this._bytes, elements, values, count);
+        this.#endArray(index, count, elements, count * SIZEOF_16);
+    }
+
     setFloat32Array(
         index: number,
         values: ArrayLike<number> | Float32Array
@@ -693,6 +754,23 @@ export class TableWriter {
 
         setFloat64Elements(this._bytes, elements, values, count);
         this.#endArray(index, count, elements, count * SIZEOF_64);
+    }
+
+    /**
+     * Writes an array of bools as a `uint8` array, 1 for each true value and
+     * 0 for each false one. A loop writes them, since a `Uint8Array`'s
+     * `set()` took 14 µs to convert 1,000 bools, where the loop took 1.2 µs,
+     * in Node 26.
+     */
+    setBoolArray(index: number, values: ArrayLike<boolean>): void {
+        const count = values.length;
+        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
+
+        const bytes = this._bytes;
+        for (let i = 0; i < count; i++) {
+            bytes[elements + i] = values[i] ? 1 : 0;
+        }
+        this.#endArray(index, count, elements, count);
     }
 
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
@@ -793,6 +871,33 @@ export class TableWriter {
             vector + (item + 1) * this._size,
             this._position - vector
         );
+    }
+
+    /**
+     * Writes a vector of strings: its count, the end of each string from the
+     * vector's position, and then each string as UTF-8, one after another,
+     * with lone surrogates replaced by U+FFFD.
+     *
+     * A string's UTF-8 length is known once it's written, so a vector that
+     * doesn't fit throws before its offset and count are written, and has
+     * then written the strings that fit, and their ends, after the position.
+     */
+    setStringVector(index: number, strings: readonly string[]): void {
+        const count = strings.length;
+        const size = this._size;
+        const bytes = this._bytes;
+        const vector = this._position;
+        let position = vector + (count + 1) * size;
+        assertFits(bytes, position);
+
+        for (let i = 0; i < count; i++) {
+            position += encodeInto(strings[i], bytes, position);
+            setSlot(bytes, vector + (i + 1) * size, size, position - vector);
+        }
+
+        this.#setOffset(index);
+        this.#setLength(vector, count);
+        this._position = position;
     }
 
     // The writer's caller writes the fields that the next three reserve,

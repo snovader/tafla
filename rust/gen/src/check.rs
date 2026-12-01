@@ -1201,14 +1201,15 @@ fn check_default(
 const fn zero_of(scalar: Scalar) -> ScalarValue {
     match scalar {
         Scalar::Bool => ScalarValue::Bool(false),
-        Scalar::Float32 | Scalar::Float64 => ScalarValue::Float(0.0),
+        Scalar::Float16 | Scalar::Float32 | Scalar::Float64 => ScalarValue::Float(0.0),
         _ => ScalarValue::Integer(0),
     }
 }
 
 /// The value of a default of a scalar type: `true` or `false` for a bool,
 /// an integer within an integer type's range, or a finite float, of which a
-/// `float32` takes the nearest `float32`
+/// `float16` takes the nearest `float16` and a `float32` the nearest
+/// `float32`
 fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagnostic> {
     let text = literal.text.as_str();
     let span = literal.span;
@@ -1220,15 +1221,18 @@ fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagno
         }
         (Scalar::Bool, _) => Err(Diagnostic::new(format!("`{text}` isn't a `bool`"), span)
             .with_help("a bool's default is `true` or `false`")),
-        (Scalar::Float32 | Scalar::Float64, LiteralKind::Integer | LiteralKind::Decimal) => {
+        (
+            Scalar::Float16 | Scalar::Float32 | Scalar::Float64,
+            LiteralKind::Integer | LiteralKind::Decimal,
+        ) => {
             let value: f64 = text
                 .parse()
                 .map_err(|_| Diagnostic::new(format!("`{text}` isn't a number"), span))?;
             #[allow(clippy::cast_possible_truncation)]
-            let value = if scalar == Scalar::Float32 {
-                f64::from(value as f32)
-            } else {
-                value
+            let value = match scalar {
+                Scalar::Float16 => nearest_float16(value),
+                Scalar::Float32 => f64::from(value as f32),
+                _ => value,
             };
             if value.is_finite() {
                 Ok(ScalarValue::Float(value))
@@ -1239,7 +1243,9 @@ fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagno
                 ))
             }
         }
-        (_, LiteralKind::Integer) if scalar != Scalar::Float32 && scalar != Scalar::Float64 => {
+        (_, LiteralKind::Integer)
+            if !matches!(scalar, Scalar::Float16 | Scalar::Float32 | Scalar::Float64) =>
+        {
             let (min, max) = integer_range(scalar);
             match text.parse::<i128>() {
                 Ok(value) if (min..=max).contains(&value) => Ok(ScalarValue::Integer(value)),
@@ -1251,7 +1257,7 @@ fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagno
         }
         _ => Err(
             Diagnostic::new(format!("`{text}` isn't a `{name}`"), span).with_help(
-                if matches!(scalar, Scalar::Float32 | Scalar::Float64) {
+                if matches!(scalar, Scalar::Float16 | Scalar::Float32 | Scalar::Float64) {
                     "a float's default is a number, such as `0.5` or `-1e3`"
                 } else {
                     "an integer's default is an integer, such as `0` or `-1`"
@@ -1259,6 +1265,26 @@ fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagno
             ),
         ),
     }
+}
+
+/// The float16 nearest to `value`, ties to even, as a writer rounds a
+/// `float32` to one: infinite past the largest float16, 65,504, where the
+/// rounding would pass it. Rounded from `value` itself, rather than from
+/// the `float32` nearest to it, which could round a second time.
+fn nearest_float16(value: f64) -> f64 {
+    let magnitude = value.abs();
+    // The exponent of the float16 that holds `magnitude`, at least that of
+    // the subnormals, 2^-14, whose spacing is 2^-24
+    let exponent = i32::try_from((magnitude.to_bits() >> 52) & 0x7ff).unwrap() - 1023;
+    let spacing = 2_f64.powi(exponent.max(-14) - 10);
+    let rounded = (magnitude / spacing).round_ties_even() * spacing;
+
+    let rounded = if rounded > 65_504.0 {
+        f64::INFINITY
+    } else {
+        rounded
+    };
+    rounded.copysign(value)
 }
 
 /// The smallest and largest value of an integer type
@@ -1373,13 +1399,6 @@ fn resolve_definition(
     let name = &field.type_name;
 
     if let Some(scalar) = Scalar::from_name(&name.text) {
-        if scalar == Scalar::Bool && field.is_array {
-            errors.push(
-                Diagnostic::new("arrays of bools aren't supported", name.span)
-                    .with_help("use `[uint8]` of 0 and 1"),
-            );
-            return None;
-        }
         return Some(if field.is_array {
             FieldType::Array(scalar)
         } else {
@@ -1388,14 +1407,11 @@ fn resolve_definition(
     }
 
     if name.text == "string" {
-        if field.is_array {
-            errors.push(Diagnostic::new(
-                "arrays of strings aren't supported",
-                name.span,
-            ));
-            return None;
-        }
-        return Some(FieldType::String);
+        return Some(if field.is_array {
+            FieldType::StringVector
+        } else {
+            FieldType::String
+        });
     }
 
     let Some(&index) = names.definitions.get(name.text.as_str()) else {

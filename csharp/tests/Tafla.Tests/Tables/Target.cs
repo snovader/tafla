@@ -23,6 +23,8 @@ public interface ITarget
 
     void SetUInt64(ulong value);
 
+    void SetFloat16(Half value);
+
     void SetFloat32(float value);
 
     void SetFloat64(double value);
@@ -43,11 +45,17 @@ public interface ITarget
 
     void SetUInt64Array(ReadOnlySpan<ulong> values);
 
+    void SetFloat16Array(ReadOnlySpan<Half> values);
+
     void SetFloat32Array(ReadOnlySpan<float> values);
 
     void SetFloat64Array(ReadOnlySpan<double> values);
 
+    void SetBoolArray(ReadOnlySpan<bool> values);
+
     void SetString(string value);
+
+    void SetStringVector(ReadOnlySpan<string> values);
 
     void SetAbsent();
 
@@ -87,6 +95,8 @@ public readonly struct BuilderTarget(TableBuilder builder) : ITarget
 
     public void SetUInt64(ulong value) => builder.SetUInt64(value);
 
+    public void SetFloat16(Half value) => builder.SetFloat16(value);
+
     public void SetFloat32(float value) => builder.SetFloat32(value);
 
     public void SetFloat64(double value) => builder.SetFloat64(value);
@@ -107,11 +117,17 @@ public readonly struct BuilderTarget(TableBuilder builder) : ITarget
 
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => builder.SetUInt64Array(values);
 
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => builder.SetFloat16Array(values);
+
     public void SetFloat32Array(ReadOnlySpan<float> values) => builder.SetFloat32Array(values);
 
     public void SetFloat64Array(ReadOnlySpan<double> values) => builder.SetFloat64Array(values);
 
+    public void SetBoolArray(ReadOnlySpan<bool> values) => builder.SetBoolArray(values);
+
     public void SetString(string value) => builder.SetString(value);
+
+    public void SetStringVector(ReadOnlySpan<string> values) => builder.SetStringVector(values);
 
     public void SetAbsent() => builder.SetAbsent();
 
@@ -161,6 +177,8 @@ public readonly ref struct ItemTarget : ITarget
 
     public void SetUInt64(ulong value) => _item.SetUInt64(value);
 
+    public void SetFloat16(Half value) => _item.SetFloat16(value);
+
     public void SetFloat32(float value) => _item.SetFloat32(value);
 
     public void SetFloat64(double value) => _item.SetFloat64(value);
@@ -181,11 +199,17 @@ public readonly ref struct ItemTarget : ITarget
 
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => _item.SetUInt64Array(values);
 
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => _item.SetFloat16Array(values);
+
     public void SetFloat32Array(ReadOnlySpan<float> values) => _item.SetFloat32Array(values);
 
     public void SetFloat64Array(ReadOnlySpan<double> values) => _item.SetFloat64Array(values);
 
+    public void SetBoolArray(ReadOnlySpan<bool> values) => _item.SetBoolArray(values);
+
     public void SetString(string value) => _item.SetString(value);
+
+    public void SetStringVector(ReadOnlySpan<string> values) => _item.SetStringVector(values);
 
     public void SetAbsent() => _item.SetAbsent();
 

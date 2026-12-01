@@ -227,6 +227,9 @@ func (s *TableSizer) AddInt64() { s.add(8) }
 // AddUint64 adds a uint64 field.
 func (s *TableSizer) AddUint64() { s.add(8) }
 
+// AddFloat16 adds a float16 field.
+func (s *TableSizer) AddFloat16() { s.add(2) }
+
 // AddFloat32 adds a float32 field.
 func (s *TableSizer) AddFloat32() { s.add(4) }
 
@@ -257,15 +260,31 @@ func (s *TableSizer) AddInt64Array(count int) { s.addArray(elements(count)*8, Al
 // AddUint64Array adds an array field of count uint64s.
 func (s *TableSizer) AddUint64Array(count int) { s.addArray(elements(count)*8, Align8) }
 
+// AddFloat16Array adds an array field of count float16s.
+func (s *TableSizer) AddFloat16Array(count int) { s.addArray(elements(count)*2, Align2) }
+
 // AddFloat32Array adds an array field of count float32s.
 func (s *TableSizer) AddFloat32Array(count int) { s.addArray(elements(count)*4, Align4) }
 
 // AddFloat64Array adds an array field of count float64s.
 func (s *TableSizer) AddFloat64Array(count int) { s.addArray(elements(count)*8, Align8) }
 
+// AddBoolArray adds an array field of count bools, a byte each.
+func (s *TableSizer) AddBoolArray(count int) { s.addArray(elements(count), Align1) }
+
 // AddString adds a string field, of its bytes, which are UTF-8 if it is.
 func (s *TableSizer) AddString(value string) {
 	s.add(min(s.width()+uint64(len(value)), past))
+}
+
+// AddStringVector adds a vector of strings: its count, the end of each
+// string, and the strings' bytes, which are UTF-8 if they are.
+func (s *TableSizer) AddStringVector(values []string) {
+	length := (elements(len(values)) + 1) * s.width()
+	for _, value := range values {
+		length = min(length+uint64(len(value)), past)
+	}
+	s.add(length)
 }
 
 // AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
@@ -618,6 +637,12 @@ func (w *TableWriter) SetUint64(index int, value uint64) {
 	w.position += 8
 }
 
+// SetFloat16 writes float16 field index, of value rounded to the nearest
+// float16, as [Float16FromFloat32] rounds it.
+func (w *TableWriter) SetFloat16(index int, value float32) {
+	w.SetUint16(index, uint16(Float16FromFloat32(value)))
+}
+
 // SetFloat32 writes float32 field index.
 func (w *TableWriter) SetFloat32(index int, value float32) {
 	w.SetUint32(index, math.Float32bits(value))
@@ -668,6 +693,12 @@ func (w *TableWriter) SetUint64Array(index int, values []uint64) {
 	putElements(w.reserveArray(index, len(values), Align8), values)
 }
 
+// SetFloat16Array writes array field index of float16s, as their bits,
+// unconverted.
+func (w *TableWriter) SetFloat16Array(index int, values []Float16) {
+	putElements(w.reserveArray(index, len(values), Align2), values)
+}
+
 // SetFloat32Array writes array field index of float32s.
 func (w *TableWriter) SetFloat32Array(index int, values []float32) {
 	putElements(w.reserveArray(index, len(values), Align4), values)
@@ -678,6 +709,12 @@ func (w *TableWriter) SetFloat64Array(index int, values []float64) {
 	putElements(w.reserveArray(index, len(values), Align8), values)
 }
 
+// SetBoolArray writes array field index of bools, as a uint8 array of 1 for
+// each true value and 0 for each false one.
+func (w *TableWriter) SetBoolArray(index int, values []bool) {
+	w.SetUint8Array(index, boolBytes(values))
+}
+
 // SetString writes string field index, as its bytes, which are UTF-8 if it
 // is.
 func (w *TableWriter) SetString(index int, value string) {
@@ -685,6 +722,23 @@ func (w *TableWriter) SetString(index int, value string) {
 	w.putSlot(w.position, uint32(len(value)))
 	w.position += w.width
 	w.position += copy(w.bytes[w.position:w.position+len(value)], value)
+}
+
+// SetStringVector writes field index, a vector of strings: its count, the
+// end of each string from the vector's position, and then the strings'
+// bytes, which are UTF-8 if they are, one after another.
+func (w *TableWriter) SetStringVector(index int, values []string) {
+	w.setOffset(index)
+
+	// The count, and then the end of each string, which is written after
+	// the string
+	vector := w.position
+	w.putSlot(vector, uint32(len(values)))
+	w.position += (len(values) + 1) * w.width
+	for item, value := range values {
+		w.position += copy(w.bytes[w.position:w.position+len(value)], value)
+		w.putSlot(vector+(item+1)*w.width, uint32(w.position-vector))
+	}
 }
 
 // SetAbsent writes field index as absent: an offset of 0 and no value, which

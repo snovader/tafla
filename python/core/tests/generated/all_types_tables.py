@@ -44,6 +44,7 @@ from tests.generated.all_types.all_types import (
     TreeFields,
 )
 from tests.generated.descriptions import (
+    bool_array,
     boolean,
     message,
     scalar,
@@ -74,6 +75,7 @@ def read_scalars(scalars: Scalars) -> ScalarsFields:
         "float32": scalars.float32(),
         "float64": scalars.float64(),
         "bool_": scalars.bool_(),
+        "float16": scalars.float16(),
     }
 
 
@@ -89,6 +91,9 @@ def read_arrays(arrays: Arrays) -> ArraysFields:
         "uint64": arrays.uint64().tolist(),
         "float32": arrays.float32().tolist(),
         "float64": arrays.float64().tolist(),
+        # The bytes in place, true where they aren't 0
+        "bool_": [byte != 0 for byte in arrays.bool_()],
+        "float16": arrays.float16().tolist(),
     }
 
 
@@ -192,6 +197,7 @@ def describe_scalars(fields: ScalarsFields) -> Description:
             scalar("float32", fields["float32"]),
             scalar("float64", fields["float64"]),
             boolean(fields["bool_"]),
+            scalar("float16", fields["float16"]),
         ],
     )
 
@@ -210,6 +216,8 @@ def describe_arrays(fields: ArraysFields) -> Description:
             typed_array("uint64", fields["uint64"]),
             typed_array("float32", fields["float32"]),
             typed_array("float64", fields["float64"]),
+            bool_array(fields["bool_"]),
+            typed_array("float16", fields["float16"]),
         ],
     )
 
@@ -298,10 +306,19 @@ def describe_structs(fields: StructsFields) -> Description:
 
 def describe_packed(packed: Packed) -> list[Description]:
     """The fields of a ``Packed``, in the order that they lie in its bytes:
-    one of each scalar type, in their order and named after them, and then a
-    bool, which a struct holds as the uint8 1 or 0"""
-    scalars = [scalar(kind, getattr(packed, kind)) for kind in SCALAR_VALUES]
-    return [*scalars, scalar("uint8", 1 if packed.bool_ else 0)]
+    one of each scalar type but float16, in their order and named after them,
+    then a bool, which a struct holds as the uint8 1 or 0, and then a
+    float16"""
+    scalars = [
+        scalar(kind, getattr(packed, kind))
+        for kind in SCALAR_VALUES
+        if kind != "float16"
+    ]
+    return [
+        *scalars,
+        scalar("uint8", 1 if packed.bool_ else 0),
+        scalar("float16", packed.float16),
+    ]
 
 
 def packed_bytes(packed: Packed) -> bytes:
@@ -346,7 +363,8 @@ def segment_bytes(segment: Segment) -> bytes:
 # infinities, strings outside the Basic Multilingual Plane, empty arrays,
 # vectors and arrays of structs, and trees a few levels deep. The fields of
 # Scalars, Arrays and Packed are named after their types, as SCALAR_VALUES
-# names its strategies, and the bools of Scalars and Packed are bool_.
+# names its strategies, and the bools of Scalars, Arrays and Packed are
+# bool_.
 
 _SCALARS: dict[str, SearchStrategy[Any]] = {
     kind: scalar_values(kind) for kind in SCALAR_VALUES
@@ -364,6 +382,7 @@ scalars_fields: SearchStrategy[ScalarsFields] = builds(
 arrays_fields: SearchStrategy[ArraysFields] = builds(
     ArraysFields,
     **{kind: _arrays(values) for kind, values in _SCALARS.items()},
+    bool_=_arrays(booleans()),
 )
 
 

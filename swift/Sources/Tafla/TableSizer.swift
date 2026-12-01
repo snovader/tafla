@@ -193,6 +193,10 @@ public struct TableSizer: Sendable {
     @inlinable
     public mutating func addUInt64() { add(8) }
 
+    /// Adds a `float16` field.
+    @inlinable
+    public mutating func addFloat16() { add(2) }
+
     /// Adds a `float32` field.
     @inlinable
     public mutating func addFloat32() { add(4) }
@@ -233,6 +237,10 @@ public struct TableSizer: Sendable {
     @inlinable
     public mutating func addUInt64Array(count: Int) { addArray(count: count, of: UInt64.self) }
 
+    /// Adds an array field of `count` `float16`s, which mustn't be negative.
+    @inlinable
+    public mutating func addFloat16Array(count: Int) { addArray(count: count, of: Float16Bits.self) }
+
     /// Adds an array field of `count` `float32`s, which mustn't be negative.
     @inlinable
     public mutating func addFloat32Array(count: Int) { addArray(count: count, of: Float.self) }
@@ -240,6 +248,11 @@ public struct TableSizer: Sendable {
     /// Adds an array field of `count` `float64`s, which mustn't be negative.
     @inlinable
     public mutating func addFloat64Array(count: Int) { addArray(count: count, of: Double.self) }
+
+    /// Adds an array field of `count` bools, which mustn't be negative, a
+    /// byte each, which needs no padding.
+    @inlinable
+    public mutating func addBoolArray(count: Int) { addArray(count: count, of: UInt8.self) }
 
     /// Adds the array field of `count` elements of type `T`, as the adder of
     /// its type does
@@ -252,6 +265,21 @@ public struct TableSizer: Sendable {
     @inlinable
     public mutating func addString(_ value: String) {
         add(saturating(UInt64(layout.offsetSize), plus: UInt64(value.utf8.count)))
+    }
+
+    /// Adds a vector of strings: its count, the end of each string, and each
+    /// string's UTF-8.
+    @inlinable
+    public mutating func addStringVector(_ strings: [String]) {
+        // The count, and then the end of each string
+        let width = layout.offsetSize
+        var length = saturating(UInt64(width), plus: Tafla.length(of: strings.count, size: width))
+
+        for string in strings {
+            length = saturating(length, plus: UInt64(string.utf8.count))
+        }
+
+        add(length)
     }
 
     /// Adds a struct field of `size` bytes, which mustn't be negative.

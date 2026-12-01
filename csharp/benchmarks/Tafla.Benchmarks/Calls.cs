@@ -81,6 +81,8 @@ internal static class Sink
     public static ItemList? List;
     public static Sample Sample;
     public static double Number;
+    public static string[]? Strings;
+    public static string? Text;
 
     /// <summary>Forgets every result, so that a check sees only what the next call stores.</summary>
     public static void Clear()
@@ -92,6 +94,8 @@ internal static class Sink
         List = null;
         Sample = default;
         Number = double.NaN;
+        Strings = null;
+        Text = null;
     }
 
     /// <summary>Keeps the last results alive to the end of the run.</summary>
@@ -104,6 +108,8 @@ internal static class Sink
         GC.KeepAlive(List);
         GC.KeepAlive(Sample);
         GC.KeepAlive(Number);
+        GC.KeepAlive(Strings);
+        GC.KeepAlive(Text);
     }
 }
 
@@ -236,6 +242,39 @@ internal readonly struct DeserializeSample<TCodec>(byte[] bytes, Sample sample) 
     public bool Check() => Sink.Sample.Same(sample);
 }
 
+internal readonly struct SerializeStrings<TCodec>(string[] strings) : ICall
+    where TCodec : struct, IStringListCodec
+{
+    public string Name => default(TCodec).Name;
+
+    public void Call() => Sink.Bytes = default(TCodec).SerializeStrings(strings);
+
+    public bool Check() =>
+        Sink.Bytes is { } bytes
+        && default(TCodec).DeserializeStrings(bytes).AsSpan().SequenceEqual(strings)
+        && default(TCodec).ReadLastString(bytes) == strings[^1];
+}
+
+internal readonly struct DeserializeStrings<TCodec>(byte[] bytes, string[] strings) : ICall
+    where TCodec : struct, IStringListCodec
+{
+    public string Name => default(TCodec).Name;
+
+    public void Call() => Sink.Strings = default(TCodec).DeserializeStrings(bytes);
+
+    public bool Check() => Sink.Strings is { } read && read.AsSpan().SequenceEqual(strings);
+}
+
+internal readonly struct ReadLastString<TCodec>(byte[] bytes, string last) : ICall
+    where TCodec : struct, IStringListCodec
+{
+    public string Name => default(TCodec).Name;
+
+    public void Call() => Sink.Text = default(TCodec).ReadLastString(bytes);
+
+    public bool Check() => Sink.Text == last;
+}
+
 /// <summary>One of tafla's reads of <see cref="TaflaReads"/> or <see cref="TaflaGenReads"/>, which sums what it reads.</summary>
 internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
     where TRead : struct, ITaflaRead
@@ -245,4 +284,18 @@ internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
     public void Call() => Sink.Number = TRead.Read(bytes);
 
     public bool Check() => Bits.Same(Sink.Number, sum);
+}
+
+/// <summary>
+/// One way of writing one of the <see cref="NestedShapes"/>, whose result must be the bytes of the
+/// shape's first way, <paramref name="expected"/>, and read back as the shape.
+/// </summary>
+internal readonly struct WriteNested<TWrite>(TWrite write, byte[] expected) : ICall
+    where TWrite : struct, INestedWrite
+{
+    public string Name => "tafla";
+
+    public void Call() => Sink.Bytes = write.Write();
+
+    public bool Check() => Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && write.Reads(bytes);
 }

@@ -865,6 +865,100 @@ describe("conversions, as the README's table states them", () => {
         ).toStrictEqual([1, 0, 0, 0, ...negativeInfinity]);
     });
 
+    it('should write a number too large for a float16 as infinity', () => {
+        // 65,520 is halfway from the largest float16 to 2^16, and rounds to
+        // infinity, as 1e300 does
+        for (const value of [65_520, 1e300]) {
+            expect(
+                written(
+                    sizer => sizer.addFloat16(),
+                    writer => writer.setFloat16(0, value),
+                    builder => builder.setFloat16(value)
+                )
+            ).toStrictEqual([0x00, 0x7c]);
+            expect(
+                written(
+                    sizer => sizer.addFloat16Array(1),
+                    writer => writer.setFloat16Array(0, [-value]),
+                    builder => builder.setFloat16Array([-value])
+                )
+            ).toStrictEqual([1, 0, 0, 0, 0x00, 0xfc]);
+        }
+    });
+
+    it('should write every NaN as the quiet NaN, without its sign or payload', () => {
+        // A float64 NaN with a payload, and one with its sign bit set
+        const nans = new Float64Array(2);
+        new BigUint64Array(nans.buffer).set([0x7ff4_0000_0000_0001n, 0xfff8_0000_0000_0000n]);
+
+        for (const value of nans) {
+            expect(
+                written(
+                    sizer => sizer.addFloat16(),
+                    writer => writer.setFloat16(0, value),
+                    builder => builder.setFloat16(value)
+                )
+            ).toStrictEqual([0x00, 0x7e]);
+        }
+    });
+
+    it('should write the NaNs of arrays that it converts as the quiet NaN', () => {
+        // NaNs with payloads and sign bits, whose bits an engine may keep
+        // when a typed array converts them, and 1.5 between them
+        const float64s = new Float64Array(3);
+        new BigUint64Array(float64s.buffer).set([
+            0x7ffc_0000_0012_3456n,
+            0x3ff8_0000_0000_0000n,
+            0xfff0_0400_0000_0000n
+        ]);
+        const float32s = new Float32Array(3);
+        new Uint32Array(float32s.buffer).set([0x7f80_0001, 0x3fc0_0000, 0xffc1_2345]);
+
+        for (const values of [float64s, float32s, [...float64s]]) {
+            expect(
+                written(
+                    sizer => sizer.addFloat16Array(3),
+                    writer => writer.setFloat16Array(0, values),
+                    builder => builder.setFloat16Array(values)
+                )
+            ).toStrictEqual([3, 0, 0, 0, 0x00, 0x7e, 0x00, 0x3e, 0x00, 0x7e]);
+        }
+
+        // A NaN at each position of arrays of 1 to 9 float16s, among
+        // infinities, which share its exponent, so that it's found first,
+        // last, with and without a float16 beside it
+        for (let count = 1; count <= 9; count++) {
+            for (let at = 0; at < count; at++) {
+                const values = new Float64Array(count).fill(-Infinity);
+                values[at] = float64s[2];
+                const expected = Array.from({ length: count }, (_, index) =>
+                    index === at ? [0x00, 0x7e] : [0x00, 0xfc]
+                ).flat();
+
+                expect(
+                    written(
+                        sizer => sizer.addFloat16Array(count),
+                        writer => writer.setFloat16Array(0, values),
+                        builder => builder.setFloat16Array(values)
+                    )
+                ).toStrictEqual([count, 0, 0, 0, ...expected]);
+            }
+        }
+    });
+
+    it('should copy a Float16Array as its bytes, payloads of NaNs too', () => {
+        const values = new Float16Array(2);
+        new Uint16Array(values.buffer).set([0x7d01, 0xffff]);
+
+        expect(
+            written(
+                sizer => sizer.addFloat16Array(2),
+                writer => writer.setFloat16Array(0, values),
+                builder => builder.setFloat16Array(values)
+            )
+        ).toStrictEqual([2, 0, 0, 0, 0x01, 0x7d, 0xff, 0xff]);
+    });
+
     it('should write a lone surrogate as U+FFFD', () => {
         expect(
             written(

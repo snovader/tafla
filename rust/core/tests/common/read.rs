@@ -12,11 +12,16 @@
 //! bytes that `Vector` iterates over. The scalars of structs are read at their
 //! offsets in the bytes that `get_struct()` and `get_struct_array()` return.
 //!
+//! A vector of strings is read whole with `StringVector::to_vec()`, and each
+//! of its strings is also found from its ends alone, with
+//! `StringVector::get()` and `TableReader::get_str_vector_item()`, and
+//! compared with the strings that iterating finds.
+//!
 //! A field described as absent must have the offset 0, from its table's
 //! start, and a table described with `missing` fields has its count of the
 //! fields that a reader of a later revision finds missing in its place.
 
-use tafla::{DecodeError, TableLayout, TableReader};
+use tafla::{DecodeError, F16, TableLayout, TableReader};
 
 use super::description::{Field, Layout, Nested, ScalarType, Table, struct_size, struct_types};
 
@@ -35,11 +40,15 @@ pub enum ReadError {
         described: usize,
     },
     /// `Vector::get()` or `Vector::get_in_place()` found item `index` other
-    /// than iterating did
+    /// than iterating did, or `StringVector::get()` or
+    /// `TableReader::get_str_vector_item()` found string `index` so
     Get { index: usize },
     /// A field described as absent has `offset` from its table's start,
     /// rather than 0
     Present { offset: usize },
+    /// `StringVector::to_vec()` read other strings, or another error, than
+    /// reading each string did
+    Strings,
 }
 
 impl From<DecodeError> for ReadError {
@@ -157,6 +166,7 @@ impl<const V: bool> Reader<'_, V> {
             Field::U32(_) => Field::U32(reader.get_u32(position)?),
             Field::I64(_) => Field::I64(reader.get_i64(position)?),
             Field::U64(_) => Field::U64(reader.get_u64(position)?),
+            Field::F16(_) => Field::F16(F16::from_f32(reader.get_f16(position)?)),
             Field::F32(_) => Field::F32(reader.get_f32(position)?),
             Field::F64(_) => Field::F64(reader.get_f64(position)?),
             Field::Bool(_) => Field::Bool(reader.get_u8(position)? != 0),
@@ -168,8 +178,10 @@ impl<const V: bool> Reader<'_, V> {
             Field::U32Array(_) => Field::U32Array(reader.get_u32_array(position)?.to_vec()),
             Field::I64Array(_) => Field::I64Array(reader.get_i64_array(position)?.to_vec()),
             Field::U64Array(_) => Field::U64Array(reader.get_u64_array(position)?.to_vec()),
+            Field::F16Array(_) => Field::F16Array(reader.get_f16_array(position)?.to_vec()),
             Field::F32Array(_) => Field::F32Array(reader.get_f32_array(position)?.to_vec()),
             Field::F64Array(_) => Field::F64Array(reader.get_f64_array(position)?.to_vec()),
+            Field::BoolArray(_) => Field::BoolArray(reader.get_bool_array(position)?),
             Field::String(_) => Field::String(reader.get_str(position)?.to_owned()),
             Field::Struct(scalars) => {
                 let size = struct_size(struct_types(scalars));
@@ -198,7 +210,35 @@ impl<const V: bool> Reader<'_, V> {
                 alignment: *alignment,
             },
             Field::Vector(items) => Field::Vector(self.read_vector(position, items)?),
+            Field::StringVector(_) => Field::StringVector(self.read_strings(position)?),
         })
+    }
+
+    /// Reads a vector of strings whole, after checking that finding each
+    /// from its ends alone, and none past the last, finds what iterating
+    /// finds, and that reading them whole reads what reading each does
+    fn read_strings(&self, position: usize) -> Result<Vec<String>, ReadError> {
+        let reader = &self.0;
+        let vector = reader.get_str_vector(position)?;
+        let count = vector.len();
+        let iterated: Vec<_> = vector.iter().collect();
+
+        for index in 0..=iterated.len() {
+            let string = iterated.get(index).cloned();
+            if vector.get(index) != string
+                || reader.get_str_vector_item(position, count, index) != string
+            {
+                return Err(ReadError::Get { index });
+            }
+        }
+
+        let each = iterated.into_iter().collect::<Result<Vec<_>, _>>();
+        let all = vector.to_vec();
+        if all != each {
+            return Err(ReadError::Strings);
+        }
+
+        Ok(all?.into_iter().map(str::to_owned).collect())
     }
 
     /// Reads a table nested with `set_table()`
@@ -371,6 +411,7 @@ fn read_scalar(
         ScalarType::U32 => Field::U32(reader.get_u32(position)?),
         ScalarType::I64 => Field::I64(reader.get_i64(position)?),
         ScalarType::U64 => Field::U64(reader.get_u64(position)?),
+        ScalarType::F16 => Field::F16(F16::from_f32(reader.get_f16(position)?)),
         ScalarType::F32 => Field::F32(reader.get_f32(position)?),
         ScalarType::F64 => Field::F64(reader.get_f64(position)?),
     })

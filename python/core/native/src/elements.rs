@@ -10,13 +10,15 @@ use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyList, PyTuple};
 
+use crate::float16;
 use crate::python::{Int, buffer_bytes, objects, with_buffer, with_bytes};
 
 /// Calls `f` with the bytes of `values` as elements of the array type code
 /// `code`, in the host's byte order: those of a one-dimensional, C-contiguous
 /// buffer of the code's elements, such as an `array` of the code, as they
 /// are, and otherwise those that `tafla.elements.as_elements()` converts them
-/// to, as `array()` converts an iterable, raising what it raises
+/// to, as `array()` converts an iterable, raising what it raises, or for the
+/// code `e`, `as_float16_elements()`
 pub fn with_elements<R>(
     values: &Bound<'_, PyAny>,
     code: char,
@@ -47,10 +49,17 @@ pub fn with_elements<R>(
         // and as_elements() converts it
     }
 
-    let elements = objects(py)?
-        .as_elements
-        .bind(py)
-        .call1((code.to_string(), values))?;
+    // Float16s, which the array module has only from Python 3.15, have a
+    // conversion of their own
+    let objects = objects(py)?;
+    let elements = if code == 'e' {
+        objects.as_float16_elements.bind(py).call1((values,))?
+    } else {
+        objects
+            .as_elements
+            .bind(py)
+            .call1((code.to_string(), values))?
+    };
     let f = f.take().expect("f is called once");
     with_bytes(&elements, f)
 }
@@ -59,15 +68,17 @@ pub fn with_elements<R>(
 /// values)` converts them, into the bytes that `destination` returns for their
 /// byte length, in the host's byte order, and returns that length. This is
 /// `with_elements()`'s conversion without the `array`, which a writer
-/// writes straight into its bytes.
+/// writes straight into its bytes. The code `?` converts bools to the bytes
+/// 1 and 0, as `tafla.elements.bool_bytes()` does, which has no `array`.
 ///
-/// Only `int`s, `float`s and `bool`s convert, whose conversions run no Python
-/// code, so nothing changes the sequence while it's read; on a free-threaded
-/// build, a list is locked for it, too. Returns `None` for any other values,
-/// for an element of another type or one that `array()` rejects, such as an
-/// `int` out of the code's range, and if `destination` returns `None`, so that
-/// `with_elements()` converts them, with `array()`'s errors. `destination`
-/// may hold elements converted before one that failed.
+/// Only `int`s, `float`s and `bool`s convert, and only `bool`s for `?`, whose
+/// conversions run no Python code, so nothing changes the sequence while
+/// it's read; on a free-threaded build, a list is locked for it, too. Returns
+/// `None` for any other values, for an element of another type or one that
+/// `array()` rejects, such as an `int` out of the code's range, and if
+/// `destination` returns `None`, so that `with_elements()` or `bool_bytes()`
+/// converts them, with their errors. `destination` may hold elements
+/// converted before one that failed.
 ///
 /// # Safety
 ///
@@ -104,6 +115,11 @@ pub unsafe fn convert_sequence<'a>(
                 real(item).map(|value| (value as f32).to_ne_bytes())
             }),
             'd' => items.convert(destination, |item| real(item).map(f64::to_ne_bytes)),
+            // Rounded straight from the double, as tafla.float16 rounds it
+            'e' => items.convert(destination, |item| {
+                real(item).map(|value| float16::bits_of(value).to_ne_bytes())
+            }),
+            '?' => items.convert(destination, boolean),
             _ => None,
         }
     };
@@ -273,6 +289,19 @@ fn real(object: *mut ffi::PyObject) -> Option<f64> {
     Some(value)
 }
 
+/// The byte of `True` or `False`, 1 or 0, or `None` for another object,
+/// whose truth may take Python code to find
+#[inline]
+fn boolean(object: *mut ffi::PyObject) -> Option<[u8; 1]> {
+    if unsafe { ffi::Py_IsTrue(object) } != 0 {
+        Some([1])
+    } else if unsafe { ffi::Py_IsFalse(object) } != 0 {
+        Some([0])
+    } else {
+        None
+    }
+}
+
 /// The format of a buffer, which is bytes without one
 const fn format_of(view: &ffi::Py_buffer) -> &[u8] {
     if view.format.is_null() {
@@ -300,6 +329,7 @@ fn is_host_format(format: &[u8], code: char, item_size: usize) -> bool {
     };
 
     let family: &[u8] = match code {
+        'e' => b"e",
         'f' => b"f",
         'd' => b"d",
         'b' | 'h' | 'i' | 'q' => b"bhilqn",
@@ -314,7 +344,7 @@ fn is_host_format(format: &[u8], code: char, item_size: usize) -> bool {
     let native = matches!(prefix, None | Some(b'@'));
     let size = match letter.to_ascii_lowercase() {
         b'b' => 1,
-        b'h' => 2,
+        b'h' | b'e' => 2,
         b'l' if native => size_of::<c_long>(),
         b'i' | b'f' | b'l' => 4,
         b'q' | b'd' => 8,
@@ -381,6 +411,11 @@ mod tests {
         assert!(!is_host_format(format!("{other}q").as_bytes(), 'q', 8));
         assert!(!is_host_format(b"Q", 'q', 8));
         assert!(!is_host_format(b"f", 'd', 8));
+        assert!(is_host_format(b"e", 'e', 2));
+        assert!(is_host_format(format!("{host}e").as_bytes(), 'e', 2));
+        assert!(!is_host_format(format!("{other}e").as_bytes(), 'e', 2));
+        assert!(!is_host_format(b"H", 'e', 2));
+        assert!(!is_host_format(b"e", 'H', 2));
         assert!(!is_host_format(b"!i", 'i', 4));
         assert!(is_host_format(b"B", 'B', 1));
         assert!(!is_host_format(b"c", 'B', 1));

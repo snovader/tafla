@@ -87,6 +87,7 @@ extension TableSizer {
         case .uint32: addUInt32()
         case .int64: addInt64()
         case .uint64: addUInt64()
+        case .float16: addFloat16()
         case .float32: addFloat32()
         case .float64: addFloat64()
         case .int8Array(let values): addInt8Array(count: values.count)
@@ -97,8 +98,10 @@ extension TableSizer {
         case .uint32Array(let values): addUInt32Array(count: values.count)
         case .int64Array(let values): addInt64Array(count: values.count)
         case .uint64Array(let values): addUInt64Array(count: values.count)
+        case .float16Array(let bits): addFloat16Array(count: bits.count)
         case .float32Array(let bits): addFloat32Array(count: bits.count)
         case .float64Array(let bits): addFloat64Array(count: bits.count)
+        case .boolArray(let values): addBoolArray(count: values.count)
         case .string(let utf8): addString(String(decoding: utf8, as: UTF8.self))
         case .struct(let scalars): addStruct(size: structBytes(scalars).count)
         case .structArray(let types, let items):
@@ -111,6 +114,7 @@ extension TableSizer {
             for item in items {
                 add(nested: item.table)
             }
+        case .stringVector(let utf8): addStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }
 
@@ -137,6 +141,7 @@ extension TableWriter {
         case .uint32(let value): setUInt32(index, value)
         case .int64(let value): setInt64(index, value)
         case .uint64(let value): setUInt64(index, value)
+        case .float16(let bits): setFloat16(index, Float(Float16Bits(bitPattern: bits)))
         case .float32(let bits): setFloat32(index, Float(bitPattern: bits))
         case .float64(let bits): setFloat64(index, Double(bitPattern: bits))
         case .bool(let value): setUInt8(index, value ? 1 : 0)
@@ -148,8 +153,10 @@ extension TableWriter {
         case .uint32Array(let values): setUInt32Array(index, values)
         case .int64Array(let values): setInt64Array(index, values)
         case .uint64Array(let values): setUInt64Array(index, values)
+        case .float16Array(let bits): setFloat16Array(index, bits.map { Float(Float16Bits(bitPattern: $0)) })
         case .float32Array(let bits): setFloat32Array(index, bits.map(Float.init(bitPattern:)))
         case .float64Array(let bits): setFloat64Array(index, bits.map(Double.init(bitPattern:)))
+        case .boolArray(let values): setBoolArray(index, values)
         case .string(let utf8): setString(index, String(decoding: utf8, as: UTF8.self))
         case .struct(let scalars):
             setStruct(index)
@@ -168,6 +175,7 @@ extension TableWriter {
                 write(nested: nested.table)
                 setItemEnd(vector, item: item)
             }
+        case .stringVector(let utf8): setStringVector(index, utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }
 
@@ -192,6 +200,7 @@ extension TableWriter {
             case .uint32(let value): writeScalar(value)
             case .int64(let value): writeScalar(value)
             case .uint64(let value): writeScalar(value)
+            case .float16(let bits): writeScalar(Float16Bits(bitPattern: bits))
             case .float32(let bits): writeScalar(bits)
             case .float64(let bits): writeScalar(bits)
             default: preconditionFailure("A struct holds scalars")

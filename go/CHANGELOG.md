@@ -50,6 +50,34 @@ first commits, for code built from its source before the release.
   in place, where they're aligned to the struct in memory on a little-endian
   host, for the code that tafla-gen generates, which calls it only for
   structs that lie in memory as their bytes do.
+- Arrays of bools, stored as `uint8` arrays of 1 and 0:
+  `TableBuilder.SetBoolArray()`, `Item.SetBoolArray()`,
+  `TableSizer.AddBoolArray()`, `TableWriter.SetBoolArray()` and
+  `TableReader.GetBoolArray()`, which reads them into new bools, true where
+  a byte isn't 0.
+- `float16`, an IEEE 754 binary16, which `SPEC.md` adds to the format, in
+  fields, structs and arrays aligned to 2. Go has no float16, so
+  `TableBuilder.SetFloat16()`, `Item.SetFloat16()` and
+  `TableWriter.SetFloat16()` take a `float32`, which they round to the
+  nearest float16, ties to even, to infinity from 65,520, to subnormals and
+  zeros of its sign, and a NaN to the quiet NaN of its sign, and
+  `TableReader.GetFloat16()` widens one exactly to a `float32`.
+  `TableSizer.AddFloat16()` counts one. Arrays of them are `Float16`s, the
+  bits of float16s, which `TableReader.GetFloat16Array()` reads in place as
+  an `ArrayView[Float16]`, and `TableBuilder.SetFloat16Array()`,
+  `Item.SetFloat16Array()` and `TableWriter.SetFloat16Array()` write
+  unconverted, with `TableSizer.AddFloat16Array()`. `Float16FromFloat32()`
+  rounds a `float32` to a `Float16`, as the setters do, and
+  `Float16.Float32()`, which inlines, widens one.
+- Vectors of strings, which `SPEC.md` adds to the format, and which a
+  schema declares as `[string]`. `TableReader.GetStringVector()` returns a
+  `StringVector`, whose `Get()` reads one string from its ends without
+  reading the others, and whose `Strings()` reads every string into a
+  `[]string`, checking them as one run of UTF-8. Both return strings that
+  share the bytes, and fail with a `*DecodeError` for a string that isn't
+  valid UTF-8 on its own. `TableBuilder.SetStringVector()`,
+  `Item.SetStringVector()`, `TableSizer.AddStringVector()` and
+  `TableWriter.SetStringVector()` write one from a `[]string`.
 
 ### Changed
 

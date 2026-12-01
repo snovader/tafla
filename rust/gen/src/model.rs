@@ -177,8 +177,13 @@ impl Field {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldType {
     Scalar(Scalar),
+    /// An array of a scalar. An array of bools is a `uint8` array of 0 and
+    /// 1, whose bytes read as true where they aren't 0.
     Array(Scalar),
     String,
+    /// A vector of strings: a count, the end of each string, and the
+    /// strings' UTF-8, one after another
+    StringVector,
     /// A struct, in place, by its index in [`Schema::definitions`]
     Struct(usize),
     /// An array of structs, by the structs' index in [`Schema::definitions`]
@@ -202,12 +207,14 @@ pub enum Scalar {
     Uint32,
     Int64,
     Uint64,
+    /// An IEEE 754 binary16, which writers round to from wider floats
+    Float16,
     Float32,
     Float64,
 }
 
 impl Scalar {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Bool,
         Self::Int8,
         Self::Uint8,
@@ -217,6 +224,7 @@ impl Scalar {
         Self::Uint32,
         Self::Int64,
         Self::Uint64,
+        Self::Float16,
         Self::Float32,
         Self::Float64,
     ];
@@ -235,6 +243,7 @@ impl Scalar {
             Self::Uint32 => "uint32",
             Self::Int64 => "int64",
             Self::Uint64 => "uint64",
+            Self::Float16 => "float16",
             Self::Float32 => "float32",
             Self::Float64 => "float64",
         }
@@ -243,7 +252,7 @@ impl Scalar {
     pub const fn size(self) -> u8 {
         match self {
             Self::Bool | Self::Int8 | Self::Uint8 => 1,
-            Self::Int16 | Self::Uint16 => 2,
+            Self::Int16 | Self::Uint16 | Self::Float16 => 2,
             Self::Int32 | Self::Uint32 | Self::Float32 => 4,
             Self::Int64 | Self::Uint64 | Self::Float64 => 8,
         }
@@ -277,7 +286,7 @@ impl Scalar {
             Self::Uint32 => Some((0, u32::MAX as i128)),
             Self::Int64 => Some((i64::MIN as i128, i64::MAX as i128)),
             Self::Uint64 => Some((0, u64::MAX as i128)),
-            Self::Bool | Self::Float32 | Self::Float64 => None,
+            Self::Bool | Self::Float16 | Self::Float32 | Self::Float64 => None,
         }
     }
 }
@@ -394,6 +403,7 @@ fn alignment_within(definitions: &[Definition], index: usize, alignments: &mut [
             FieldType::Table(nested) => alignment_within(definitions, nested, alignments),
             FieldType::Scalar(_)
             | FieldType::String
+            | FieldType::StringVector
             | FieldType::Struct(_)
             | FieldType::Vector(_) => 1,
         };

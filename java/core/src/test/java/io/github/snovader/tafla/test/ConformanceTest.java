@@ -20,10 +20,8 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class ConformanceTest {
     private static final Path CONFORMANCE = Path.of(System.getProperty("tafla.conformance"));
-    private static final List<Suite> SUITES = List.of(
-        Suite.read(CONFORMANCE),
-        Suite.read(CONFORMANCE.resolve("presence"))
-    );
+    private static final Suite SUITE = Suite.read(CONFORMANCE);
+    private static final List<Suite> SUITES = List.of(SUITE, Suite.read(CONFORMANCE.resolve("presence")));
 
     /** The cases of a {@code cases.json}, whose files lie in its directory */
     record Suite(Path directory, JsonObject json) {
@@ -62,6 +60,46 @@ public class ConformanceTest {
         }
     }
 
+    /**
+     * A conversion of the main suite: a value that a writer converts to a {@code type} that doesn't
+     * hold it, and the bytes that it writes, which shows as its name when a property fails
+     */
+    record Conversion(JsonObject description) {
+        String name() {
+            return description.getString("name");
+        }
+
+        String type() {
+            return description.getString("type");
+        }
+
+        /** {@return the value, which is exact as a {@code float} as well as a {@code double}} */
+        float value() {
+            var value = DescriptionJson.float64(Objects.requireNonNull(description.get("value")));
+            var narrowed = (float) value;
+            if (Double.doubleToRawLongBits(narrowed) != Double.doubleToRawLongBits(value) && !Double.isNaN(value)) {
+                throw new IllegalArgumentException(String.format("%s isn't exact as a float: %s", name(), value));
+            }
+
+            return narrowed;
+        }
+
+        byte[] bytes() {
+            var json = description.getJsonArray("bytes");
+            var bytes = new byte[json.size()];
+            for (int i = 0; i < bytes.length; i++) {
+                bytes[i] = (byte) json.getInt(i);
+            }
+
+            return bytes;
+        }
+
+        @Override
+        public String toString() {
+            return name();
+        }
+    }
+
     /** {@return the cases of a kind, of every suite} */
     private static List<Case> cases(String kind) {
         return SUITES.stream().flatMap(suite -> suite.cases(kind).stream()).toList();
@@ -83,6 +121,13 @@ public class ConformanceTest {
     /** {@return the description of the valid case's table} */
     private static TableDescription tableOf(Case validCase) {
         return DescriptionJson.readTable(validCase.description().getJsonObject("table"));
+    }
+
+    @Provide
+    Arbitrary<Conversion> conversions() {
+        return Arbitraries.of(
+            SUITE.json().getJsonArray("conversions").stream().map(value -> new Conversion(value.asJsonObject())).toList()
+        );
     }
 
     @Provide
@@ -139,5 +184,48 @@ public class ConformanceTest {
         }
 
         assertThrows(DecodeException.class, () -> reader.readRootField(field, fields.get(field)));
+    }
+
+    /**
+     * Writes each conversion's value as a float16 field and as an array's element, with the sizer's
+     * writer and with the builder, and as the bits of {@link TableWriter#float16Bits}, which
+     * generated structs write, and reads the bytes back as the value rounded
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
+    void should_write_every_conversion_as_its_bytes_and_read_them_back_rounded(
+        @ForAll("conversions") Conversion conversion
+    ) {
+        assertEquals("float16", conversion.type());
+        var value = conversion.value();
+        var expected = conversion.bytes();
+        var bits = (short) ((expected[0] & 0xff) | (expected[1] & 0xff) << Byte.SIZE);
+
+        var sizer = new TableSizer(2);
+        sizer.addFloat16();
+        sizer.addFloat16Array(1);
+        var writer = sizer.writer();
+        writer.setFloat16(0, value);
+        writer.setFloat16Array(1, new float[] {value});
+        var bytes = writer.bytes();
+
+        var builder = new TableBuilder(2);
+        builder.setFloat16(value);
+        builder.setFloat16Array(new float[] {value});
+
+        var reader = new TableReader(bytes);
+        var field = reader.rootOffset(0);
+        var array = reader.rootOffset(1);
+        var element = array + Integer.BYTES;
+
+        assertArrayEquals(bytes, builder.bytes());
+        assertArrayEquals(expected, Arrays.copyOfRange(bytes, field, field + Short.BYTES));
+        assertArrayEquals(expected, Arrays.copyOfRange(bytes, element, element + Short.BYTES));
+        assertEquals(bits, TableWriter.float16Bits(value));
+
+        // Floats compare by their bits, -0 as other than 0, and NaN as itself
+        var rounded = Float.float16ToFloat(bits);
+        assertEquals(rounded, reader.getFloat16(field));
+        assertArrayEquals(new float[] {rounded}, reader.getFloat16Array(array));
+        assertEquals(bits, reader.getFloat16ArrayView(array).get(0));
     }
 }

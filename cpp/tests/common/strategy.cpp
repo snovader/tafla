@@ -1,5 +1,6 @@
 #include "common/strategy.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <iterator>
@@ -18,22 +19,24 @@ constexpr unsigned kDepth = 2;
 
 constexpr std::array kOffsetTypes = {OffsetType::uint8, OffsetType::uint16, OffsetType::uint32};
 
-/// The most fields, array elements, characters, structs in an array and
-/// vector items that a table holds. A table of `uint8` offsets, or nested in
-/// one, holds few enough to fit in its 255 bytes more often than not, and
-/// others hold enough for `uint16` lengths and offsets past 255.
+/// The most fields, array elements, characters, structs in an array, vector
+/// items and strings in a vector of strings that a table holds. A table of
+/// `uint8` offsets, or nested in one, holds few enough to fit in its 255 bytes
+/// more often than not, and others hold enough for `uint16` lengths and
+/// offsets past 255.
 struct Limits {
     std::size_t fields;
     std::size_t elements;
     std::size_t characters;
     std::size_t structs;
     std::size_t items;
+    std::size_t strings;
 
     static Limits of(bool small) {
         if (small) {
-            return {5, 6, 6, 2, 2};
+            return {5, 6, 6, 2, 2, 3};
         }
-        return {8, 24, 16, 6, 4};
+        return {8, 24, 16, 6, 4, 6};
     }
 };
 
@@ -79,9 +82,24 @@ rc::Gen<T> floats() {
     });
 }
 
+/// Float16s like `float16()`'s, with every NaN the quiet NaN of its sign,
+/// which a float16 set as a float is written as
+rc::Gen<Float16> quiet_float16s() {
+    return rc::gen::map(float16(), [](Float16 value) { return Float16(value.to_float()); });
+}
+
 template <class T>
 rc::Gen<Field> fields_of(rc::Gen<T> values) {
     return rc::gen::map(std::move(values), [](T value) { return Field{std::move(value)}; });
+}
+
+/// Arrays of up to `max` bools, empty too
+rc::Gen<Field> bool_arrays(std::size_t max) {
+    return rc::gen::map(vectors(max, rc::gen::arbitrary<bool>()), [](const std::vector<bool>& values) {
+        Bools bools(values.size());
+        std::ranges::copy(values, bools.begin());
+        return Field{std::move(bools)};
+    });
 }
 
 /// Scalar fields of a type
@@ -103,6 +121,8 @@ rc::Gen<Field> scalar(ScalarType type) {
             return fields_of(integers<std::int64_t>());
         case ScalarType::uint64:
             return fields_of(integers<std::uint64_t>());
+        case ScalarType::float16:
+            return fields_of(quiet_float16s());
         case ScalarType::float32:
             return fields_of(float32());
         case ScalarType::float64:
@@ -198,22 +218,30 @@ rc::Gen<Field> value(Limits limits) {
     const auto scalars = rc::gen::oneOf(
         scalar(ScalarType::int8), scalar(ScalarType::uint8), scalar(ScalarType::int16), scalar(ScalarType::uint16),
         scalar(ScalarType::int32), scalar(ScalarType::uint32), scalar(ScalarType::int64), scalar(ScalarType::uint64),
-        scalar(ScalarType::float32), scalar(ScalarType::float64));
+        scalar(ScalarType::float16), scalar(ScalarType::float32), scalar(ScalarType::float64));
     const auto arrays = rc::gen::oneOf(
         fields_of(vectors(elements, integers<std::int8_t>())), fields_of(vectors(elements, integers<std::uint8_t>())),
         fields_of(vectors(elements, integers<std::int16_t>())), fields_of(vectors(elements, integers<std::uint16_t>())),
         fields_of(vectors(elements, integers<std::int32_t>())), fields_of(vectors(elements, integers<std::uint32_t>())),
         fields_of(vectors(elements, integers<std::int64_t>())), fields_of(vectors(elements, integers<std::uint64_t>())),
-        fields_of(vectors(elements, float32())), fields_of(vectors(elements, float64())));
+        fields_of(vectors(elements, float16())), fields_of(vectors(elements, float32())),
+        fields_of(vectors(elements, float64())), bool_arrays(elements));
 
-    // Each type of scalar and of array as likely as any other, and strings,
-    // structs and arrays of structs each as likely as three of them
+    // Vectors of strings, empty too, and of empty strings
+    const auto string_vectors =
+        rc::gen::map(vectors(limits.strings, strings(limits.characters)),
+                     [](std::vector<std::string> strings) { return Field{StringVectorField{std::move(strings)}}; });
+
+    // Each type of scalar and of array, bools among them, as likely as any
+    // other, and strings, vectors of strings, structs and arrays of structs
+    // each as likely as three of them
     return rc::gen::weightedOneOf<Field>({
-        {10, scalars},
-        {10, arrays},
+        {11, scalars},
+        {12, arrays},
         {3, fields_of(strings(limits.characters))},
         {3, struct_field()},
         {3, struct_array(limits.structs)},
+        {3, string_vectors},
     });
 }
 
@@ -316,7 +344,7 @@ std::uint64_t longest(const Field& field, std::uint64_t width) {
     return std::visit(
         [width](const auto& value) -> std::uint64_t {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_arithmetic_v<T>) {
+            if constexpr (kScalar<T>) {
                 return sizeof(T);
             } else if constexpr (std::is_same_v<T, Bool>) {
                 return 1;
@@ -336,6 +364,12 @@ std::uint64_t longest(const Field& field, std::uint64_t width) {
                 std::uint64_t length = width;
                 for (const auto& item : value.items) {
                     length += width + longest_table(item.table);
+                }
+                return length;
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                std::uint64_t length = width;
+                for (const auto& string : value.strings) {
+                    length += width + string.size();
                 }
                 return length;
             } else {
@@ -420,6 +454,27 @@ rc::Gen<float> float32() {
 
 rc::Gen<double> float64() {
     return rc::gen::resize(rc::kNominalSize, floats<double>());
+}
+
+rc::Gen<Float16> float16() {
+    const std::vector<Float16> special = {
+        Float16(-0.0F),
+        Float16::from_bits(0x7e00),
+        Float16::from_bits(0xfe00),
+        Float16::from_bits(0x7c00),
+        Float16::from_bits(0xfc00),
+        Float16(65504.0F),
+        Float16(-65504.0F),
+        Float16(0x1p-14F),
+        Float16::from_bits(1),
+    };
+
+    // Any bits make a float16 of every class, signalling NaNs among them
+    return rc::gen::resize(rc::kNominalSize,
+                           rc::gen::weightedOneOf<Float16>({
+                               {1, rc::gen::elementOf(special)},
+                               {3, rc::gen::map(rc::gen::arbitrary<std::uint16_t>(), Float16::from_bits)},
+                           }));
 }
 
 }  // namespace tafla::test::strategy

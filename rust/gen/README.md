@@ -57,10 +57,12 @@ Each field is `name: type;`, of one of these types:
 | Type                                                                     | Field                     |
 | ------------------------------------------------------------------------ | ------------------------- |
 | `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64` | An integer                |
-| `float32`, `float64`                                                     | A float                   |
+| `float16`, `float32`, `float64`                                          | A float                   |
 | `bool`                                                                   | A bool, in one byte       |
-| `[int8]` … `[float64]`                                                   | An array of a scalar type |
+| `[int8]` … `[float64]`, `[float16]`                                      | An array of a scalar type |
+| `[bool]`                                                                 | An array of bools         |
 | `string`                                                                 | A UTF-8 string            |
+| `[string]`                                                               | A vector of strings       |
 | A struct's name                                                          | A struct, in place        |
 | `[` a struct's name `]`                                                  | An array of structs       |
 | A table's name                                                           | A nested table            |
@@ -72,8 +74,71 @@ A `bool` is written as 0 or 1 and read as true when its byte isn't 0, as the
 format describes it, so that any byte reads as a value. It's `boolean` in
 TypeScript, JavaScript and Java, `bool` in Python, Rust, Go, C++ and C#, and
 `Bool` in Swift, and the generated code reads and writes it with the runtime's
-`uint8` getters and setters. It's a scalar, in structs too, but has no arrays: a `[uint8]` of 0
-and 1 holds bools in the meantime.
+`uint8` getters and setters. It's a scalar, in structs too.
+
+An array of bools is an array of `uint8` in the format, written as 0 and 1
+and read as true where a byte isn't 0. Its getter returns the bytes, as a
+`[uint8]` field's getter does: a `Uint8Array` in TypeScript and JavaScript,
+a `memoryview` in Python, a `&[u8]` in Rust, a `[]byte` in Go, a
+`std::span<const std::uint8_t>` in C++, an `ArrayView<UInt8>` in Swift and a
+`ReadOnlySpan<byte>` in C#. Java's getter copies them into a `boolean[]`, as
+its getters copy arrays, and `<field>View()` views the bytes. The fields that
+a message is written from, and that `fields()` reads, hold the language's
+bools, which the runtime's `setBoolArray()` writes and `getBoolArray()`
+reads, under each language's names.
+
+A `float16` is an IEEE 754 binary16, which the generated code writes from a
+wider float, rounded to the nearest float16, ties to even, to infinity from
+65,520, and a NaN as the quiet NaN of its sign, as
+[SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#float16)
+describes, in every target. Few languages have a float16, so a field of it is
+the language's float, in tables and structs, but in C#, which has one. An
+array of float16s is aligned to 2, and its getter reads it in place where the
+language's float16, or the runtime's type of its bits, lets it:
+
+| Target                 | `float16`             | `[float16]` getter                                     | `[float16]` written from            |
+| ---------------------- | --------------------- | ------------------------------------------------------ | ----------------------------------- |
+| TypeScript, JavaScript | `number`              | `Float16Array`                                         | `ArrayLike<number> \| Float16Array` |
+| Python                 | `float`               | `memoryview[float]` of format `e`                      | `Buffer \| Iterable[float]`         |
+| Java                   | `float`               | `float[]`, and `<field>View()`'s `ShortBuffer` of bits | `float[]`                           |
+| Rust                   | `f32`                 | `ArrayView<'a, F16>`                                   | `&'a [F16]`                         |
+| Go                     | `float32`             | `tafla.ArrayView[tafla.Float16]`                       | `[]tafla.Float16`                   |
+| C++                    | `float`               | `::tafla::ArrayView<::tafla::Float16>`                 | `std::span<const ::tafla::Float16>` |
+| Swift                  | `Float`               | `ArrayView<Float16Bits>`                               | `[Float]`                           |
+| C#                     | `global::System.Half` | `ReadOnlySpan<Half>`                                   | `ReadOnlyMemory<Half>`              |
+
+Rust's `F16`, Go's `tafla.Float16`, C++'s `::tafla::Float16` and Swift's
+`Float16Bits` hold a float16's bits, which they widen exactly to the
+language's float. Rust, Go and C++ write a `[float16]` from them unchanged,
+as TypeScript writes a `Float16Array` and C# a `Half`, and their runtimes
+round floats to them, as each runtime's README describes. The other targets
+round the floats that the fields hold.
+
+A `[string]` is a vector of strings: a count, the end of each string and
+the strings' UTF-8, one after another, as `SPEC.md` lays it out. Its
+getter returns the runtime's view of the strings, which reads one string
+from its ends, without reading the others, or every string, and the
+generated code writes it from a list of strings:
+
+| Target                 | Getter                                                                                    | Every string                                     | Written from                         |
+| ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------ |
+| TypeScript, JavaScript | `StringVector`, with `length()` and `get(i)`                                              | `toArray()`, and a `string[]` in `fields()`      | `readonly string[]`                  |
+| Python                 | `StringVector`, with `len()` and `view[i]`                                                | `tolist()`, and a `list[str]` in `fields()`      | `Sequence[str]`                      |
+| Java                   | `StringVector`, a random-access, unmodifiable `List<String>`                              | Its iterator, which reads each string's end once | `List<String>`                       |
+| Rust                   | `Result<StringVector<'a>, DecodeError>`, with `len()`, `get(i)` and `iter()`              | `to_vec()`, a `Vec<&'a str>`                     | `&'a [&'a str]`                      |
+| Go                     | `(tafla.StringVector, error)`, with `Len()` and `Get(i)`                                  | `Strings()`, and a `[]string` in `Fields()`      | `[]string`                           |
+| C++                    | `::tafla::StringVector`, with `size()`, `get(i)` and iteration                            | `to_vector()`, a `std::vector<std::string_view>` | `std::span<const std::string_view>`  |
+| Swift                  | `StringVector`, a nonescapable view that throws, with `count` and a throwing subscript    | `Array(view)`, a `[String]`                      | `[String]`                           |
+| C#                     | `global::Tafla.StringVector`, a `ref struct` with `Count`, an indexer and an enumerator    | `ToArray()`, a `string[]`                        | `ReadOnlyMemory<string>`             |
+
+Reading every string returns what reading each string returns, and fails
+where any of them fails. Rust, Go and C++ check the strings' run of bytes
+as UTF-8 once and then that each end falls between characters, TypeScript
+and Python decode runs of ASCII at once, and the others decode each string
+on its own. The strings borrow the bytes in Rust, Go and C++, and are
+copies elsewhere. As with strings and arrays, `fields()` doesn't read a
+table whole when its vector's items hold a `[string]`, since corrupted ends
+could point every item at the same vector.
 
 An enum gives its integer type after its name, and an integer to each of
 its values:
@@ -177,7 +242,8 @@ or read its tables, or a target couldn't generate its code:
   the boxes `Boolean`, `Long`, `Float` and `Double`, and `JSpecify`'s
   `Nullable` in Java, `Option` in Rust and `Int`, `RawSpan`, `Hashable` and
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
-  fields, keywords, such as `None` in Python and `Self` in Rust and Swift,
+  fields, the types of a float16's bits, `F16` in Rust and `Float16Bits` in
+  Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
   the macros of the C standard library that a C++ header may define, such
   as `NULL` and `EOF`, and the members that C#'s generated types declare,
   which a type of the same name can't, such as a struct's `Size` and
@@ -222,8 +288,8 @@ or read its tables, or a target couldn't generate its code:
   fields the table holds from its first field's offset.
 - Only a scalar that may be missing has a default, after `=`: `true` or
   `false` for a `bool`, an integer within an integer type's range, or a
-  number that's finite as a float of the field's type, which a `float32`
-  rounds to the nearest. No field takes the name of the method that tells
+  number that's finite as a float of the field's type, which a `float16` or
+  a `float32` rounds to the nearest, ties to even. No field takes the name of the method that tells
   whether such a scalar is there, `has_<field>`, in `camelCase` too.
 - A version fits in the message's offset type: 255 for `uint8`, 65,535 for
   `uint16` and 4,294,967,295 for `uint32`.
@@ -233,8 +299,7 @@ or read its tables, or a target couldn't generate its code:
   readers read a nested table's offsets as of its message's offset type, and
   tables have `uint32` offsets.
 - Structs hold scalars and structs only, and a struct can't contain itself,
-  even within another struct. Arrays of strings and of bools aren't
-  supported.
+  even within another struct.
 - A definition's fields fit in a Java constructor, which takes at most 254
   slots of parameters, since the generated Java reads a struct into a record
   of its fields and writes a message or table from a record of them. A
@@ -471,7 +536,7 @@ checks an index only by reading within its bytes, so an index outside the
 array throws `DecodeError`, which is a `RangeError`, and the index must be an
 integer. A Go `<Struct>Array` also returns all of its structs at once, as the
 runtime's `ArrayView` returns arrays: `AsSlice()` in place, where the struct
-lies in memory as its bytes do, without a bool, and the bytes are aligned to
+lies in memory as its bytes do, without a bool or a float16, and the bytes are aligned to
 it on a little-endian host, and `Slice()` in place where it can, and
 otherwise a copy.
 
@@ -664,6 +729,13 @@ byte[] bytes = new DocumentFields
 var document = new Document(bytes); // checks the version
 ReadOnlySpan<float> a = document.Columns.A; // in place, on a little-endian host
 ```
+
+Rust's getters are `#[inline(always)]`, as the runtime's reads that they
+call are, so that a release build reads each field where its getter is
+called, as `TableReader`'s getters do by hand, rather than calling the getter
+and returning its `Result` through memory, as LLVM did with `#[inline]` where
+a function called several. Their `impl` blocks allow clippy's pedantic
+`inline_always`.
 
 C++'s namespace is the schema's file name, or `--package`'s, each of whose
 names takes a `_` for a run of other characters than ASCII letters and
@@ -1206,7 +1278,8 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/benchmarks.rs`: the code generated from each language's comparison
   suite's `workloads.tafla` matches the files in the suite, and the suites'
   copies of the schema are the same. So do the code generated from each
-  strings suite's `strings.tafla` and the copies of that schema.
+  strings suite's `strings.tafla` and the copies of that schema, and from
+  each lists suite's `lists.tafla`.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose
@@ -1279,6 +1352,23 @@ and `STRINGS_SCHEMAS` lists where:
 | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
 | TypeScript | `typescript/benchmarks/strings/strings.tafla`, `typescript/benchmarks/strings/generated/tafla/`                          |
 | Java       | `java/benchmarks/src/main/tafla/strings.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/strings/` |
+| Rust       | `rust/benchmarks/strings.tafla`, `rust/benchmarks/src/codecs/tafla_gen_strings/`                                         |
+| C++        | `cpp/benchmarks/strings.tafla`, `cpp/benchmarks/generated/strings/`                                                      |
+
+The suites of lists of strings, which compare vectors of strings with
+vectors of tables of one string each, have a schema of their own too, and
+`LISTS_SCHEMAS` lists where:
+
+| Target     | Schema and generated code, from the root of the repository                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| TypeScript | `typescript/benchmarks/strings/lists/lists.tafla`, `typescript/benchmarks/strings/lists/generated/`                  |
+| Python     | `python/benchmarks/src/tafla_benchmarks/generated/lists.tafla`, `python/benchmarks/src/tafla_benchmarks/generated/lists/` |
+| Java       | `java/benchmarks/src/main/tafla/lists.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/lists/` |
+| Rust       | `rust/benchmarks/lists.tafla`, `rust/benchmarks/src/lists/generated/`                                                |
+| Go         | `go/benchmarks/lists.tafla`, `go/benchmarks/generated/lists/`                                                        |
+| C++        | `cpp/benchmarks/lists.tafla`, `cpp/benchmarks/generated/lists/`                                                      |
+| Swift      | `swift/benchmarks/lists.tafla`, `swift/benchmarks/Sources/GeneratedLists/`, a module                                 |
+| C#         | `csharp/benchmarks/lists.tafla`, `csharp/benchmarks/Tafla.Benchmarks/Generated/Lists/`                               |
 
 After a change to the generator or the schemas, rewrite the golden files,
 the suites' generated code and the expected errors, review their diff, and

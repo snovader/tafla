@@ -2,6 +2,7 @@ import { TableReader } from 'tafla';
 import {
     toJsonNumber,
     type Alignment,
+    type Conversion,
     type Corruption,
     type EquivalentCase,
     type FieldDescription,
@@ -82,6 +83,23 @@ const FLOAT64S = [
     Number.MIN_VALUE
 ];
 
+// The same values as a float16's: 0.1 rounds to 0x2e66, the largest finite
+// value is 65,504, the smallest subnormal 2^-24, and NaN is the quiet NaN
+// 0x7e00 that every writer writes. 2^-14 is the smallest normal value.
+const FLOAT16S = [
+    1.5,
+    0.1,
+    -0,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NaN,
+    65_504,
+    2 ** -24,
+    2 ** -14
+];
+
+// The element types of empty-arrays and of the arrays that every case before
+// float16 held, which float16 doesn't join so that their bytes stay the same
 const ELEMENT_TYPES: readonly ScalarType[] = [
     ...INTEGERS.map(({ type }) => type),
     'float32',
@@ -106,6 +124,29 @@ const STRINGS = [
     'a\u0000b',
     'Zürich, 東京 and 🌍'
 ];
+
+/**
+ * The strings of a vector of strings: empty, of one to four bytes a
+ * character, outside the Basic Multilingual Plane, and with a leading U+FEFF
+ */
+const VECTOR_STRINGS = [
+    '',
+    'a',
+    'Göteborg',
+    '東京',
+    '🌍',
+    '\uFEFFStockholm',
+    ''
+];
+
+/**
+ * Six strings of 35 bytes of ASCII and one of 36, which with their count,
+ * their ends and the table's offset make a table of 255 bytes, the longest
+ * that uint8 offsets address
+ */
+const FULL_STRINGS = Array.from({ length: 7 }, (_, index) =>
+    String.fromCharCode(0x61 + index).repeat(index < 6 ? 35 : 36)
+);
 
 const EMPTY = table([]);
 
@@ -153,6 +194,16 @@ const VALID_CASES: ValidCase[] = [
         table([bool(false), bool(true), bool(true), bool(true)])
     ),
     validCase(
+        'bool-arrays',
+        'Arrays of bools, a byte each, 1 for true and 0 for false, which need no padding: of five, empty, and of one after a uint8. bool-array-nonzero changes the bytes of the first.',
+        table([
+            boolArray([true, false, true, true, false]),
+            boolArray([]),
+            scalar('uint8', 7),
+            boolArray([true])
+        ])
+    ),
+    validCase(
         'integer-arrays',
         'An array of every integer type, of its extremes, -1, 0, 1 and a value of distinct bytes',
         table(
@@ -172,6 +223,44 @@ const VALID_CASES: ValidCase[] = [
         table([
             array('float32', [0, ...FLOAT32S]),
             array('float64', [0, ...FLOAT64S])
+        ])
+    ),
+    validCase(
+        'float16-scalars',
+        "float16s, unpadded like every scalar: a value that's exact, one that rounds, -0, both infinities, NaN, the largest finite value, the smallest subnormal one and the smallest normal one, after a uint8 so that they start at an odd position",
+        table([
+            scalar('uint8', 7),
+            ...FLOAT16S.map(value => scalar('float16', value))
+        ])
+    ),
+    validCase(
+        'float16-arrays',
+        'Arrays of float16s, aligned to 2: of the values of float16-scalars and 0, empty, and after a uint8, padded by a byte, of -1.5 and 2^-24',
+        table([
+            array('float16', [0, ...FLOAT16S]),
+            array('float16', []),
+            scalar('uint8', 7),
+            array('float16', [-1.5, 2 ** -24])
+        ])
+    ),
+    validCase(
+        'float16-structs',
+        'A struct of a float16, a uint8 and a float16, whose second float16 lies at an odd offset in it, and an array of structs of a uint8 and a float16, of 3 bytes aligned to 2, after a uint8',
+        table([
+            struct([
+                ['float16', -0],
+                ['uint8', 0xfe],
+                ['float16', Number.NaN]
+            ]),
+            scalar('uint8', 1),
+            structArray(
+                ['uint8', 'float16'],
+                [
+                    [1, 65_504],
+                    [2, Number.NEGATIVE_INFINITY],
+                    [3, 2 ** -24]
+                ]
+            )
         ])
     ),
     validCase(
@@ -395,17 +484,59 @@ const VALID_CASES: ValidCase[] = [
             layout({ sized: true, versioned: true, offsetType: 'uint16' }),
             0x0102
         )
+    ),
+    validCase(
+        'string-vectors',
+        'A vector of strings that are empty, of one to four bytes a character and with a leading U+FEFF, an empty vector, a vector of three empty strings, a uint8 after them, which shows that nothing is padded, and a vector of strings in a nested table and in a vector item',
+        table([
+            stringVector(VECTOR_STRINGS),
+            stringVector([]),
+            stringVector(['', '', '']),
+            scalar('uint8', 7),
+            nested(
+                fromBuilder(
+                    table([
+                        scalar('uint16', 1),
+                        stringVector(['inner', '東京'])
+                    ])
+                )
+            ),
+            vector([
+                fromBuilder(table([stringVector(['item', ''])])),
+                fromBytes(table([stringVector([]), string('after')]))
+            ])
+        ])
+    ),
+    validCase(
+        'string-vector-offset-type-uint8-full',
+        'A table of 255 bytes, the longest that uint8 offsets address: a vector of seven strings whose ends are a byte each, the last four of 128 and more',
+        table([stringVector(FULL_STRINGS)], layout({ offsetType: 'uint8' }))
+    ),
+    validCase(
+        'string-vector-offset-type-uint16',
+        'uint16 offsets, counts and ends after size and version slots, with a vector of strings between a uint8 and a string',
+        table(
+            [
+                scalar('uint8', 7),
+                stringVector(['one', '', 'Zürich, 東京 and 🌍']),
+                string('after')
+            ],
+            layout({ sized: true, versioned: true, offsetType: 'uint16' }),
+            0x0102
+        )
     )
 ];
 
 export const SUITE: Suite = {
     valid: VALID_CASES,
     equivalent: equivalentCases(),
-    invalid: invalidCases()
+    invalid: invalidCases(),
+    conversions: float16Conversions()
 };
 
 function equivalentCases(): EquivalentCase[] {
     const bools = inspect('bools');
+    const boolArrays = inspect('bool-arrays');
 
     return [
         equivalentCase(
@@ -413,6 +544,16 @@ function equivalentCases(): EquivalentCase[] {
             'The bytes of the last two bools of bools are 2 and 0x80, which read as true, like 1',
             bools,
             overwrite(bools.reader.rootOffset(2), [0x02, 0x80])
+        ),
+        equivalentCase(
+            'bool-array-nonzero',
+            'The bytes of the first array of bool-arrays are 2, 0, 0x80, 0xff and 0, whose bytes other than 0 read as true, like 1',
+            boolArrays,
+            // The elements, after the array's count
+            overwrite(
+                boolArrays.reader.rootOffset(0) + 4,
+                [0x02, 0x00, 0x80, 0xff]
+            )
         )
     ];
 }
@@ -421,6 +562,10 @@ function invalidCases(): InvalidCase[] {
     const integerScalars = inspect('integer-scalars');
     const integerArrays = inspect('integer-arrays');
     const floatArrays = inspect('float-arrays');
+    const boolArrays = inspect('bool-arrays');
+    const float16Scalars = inspect('float16-scalars');
+    const float16Arrays = inspect('float16-arrays');
+    const float16Structs = inspect('float16-structs');
     const strings = inspect('strings');
     const full = inspect('offset-type-uint8-full');
     const uint16Offsets = inspect('offset-type-uint16');
@@ -429,10 +574,21 @@ function invalidCases(): InvalidCase[] {
     const itemLayouts = inspect('vector-item-layouts');
     const structs = inspect('structs');
     const structArrays = inspect('struct-arrays');
+    const stringVectors = inspect('string-vectors');
+    const fullStrings = inspect('string-vector-offset-type-uint8-full');
 
     // The vector of vector-item-layouts holds four items
     const itemsVector = itemLayouts.reader.rootOffset(0);
     const lastEnd = itemsVector + 4 * 4;
+
+    // The first vector of string-vectors holds seven strings: its count,
+    // the end of each, and then their bytes
+    const firstVector = stringVectors.reader.rootOffset(0);
+    const endOf = (index: number): number => firstVector + (index + 1) * 4;
+    const startOf = (index: number): number =>
+        firstVector + stringVectors.reader.getUint32(endOf(index - 1));
+    // The vector of three empty strings
+    const empties = stringVectors.reader.rootOffset(2);
 
     return [
         invalidCase(
@@ -476,6 +632,44 @@ function invalidCases(): InvalidCase[] {
             floatArrays,
             lengthenByOne(floatArrays, floatArrays.reader.rootOffset(1)),
             1
+        ),
+        invalidCase(
+            'bool-array-length-past-end',
+            'The count of the last array of bools counts one bool more than the table holds',
+            boolArrays,
+            lengthenByOne(boolArrays, boolArrays.reader.rootOffset(3)),
+            3
+        ),
+        invalidCase(
+            'truncated-float16',
+            'Cut inside the last float16 of float16-scalars, the smallest normal value',
+            float16Scalars,
+            truncate(float16Scalars.bytes.length - 1),
+            9
+        ),
+        invalidCase(
+            'float16-array-length-past-end',
+            'The count of the last array of float16s counts one float16 more than the table holds',
+            float16Arrays,
+            lengthenByOne(float16Arrays, float16Arrays.reader.rootOffset(3)),
+            3
+        ),
+        invalidCase(
+            'float16-array-length-max',
+            'The count of the first array of float16s is 2^32 - 1, which a reader must not allocate for',
+            float16Arrays,
+            overwrite(
+                float16Arrays.reader.rootOffset(0),
+                littleEndian(0xffff_ffff, 4)
+            ),
+            0
+        ),
+        invalidCase(
+            'float16-struct-array-count-past-end',
+            'The count of the array of structs of a uint8 and a float16 counts one struct more than the table holds',
+            float16Structs,
+            lengthenByOne(float16Structs, float16Structs.reader.rootOffset(2)),
+            2
         ),
         invalidCase(
             'array-length-max',
@@ -582,8 +776,219 @@ function invalidCases(): InvalidCase[] {
                 littleEndian(0xffff_ffff, 4)
             ),
             1
+        ),
+        invalidCase(
+            'truncated-string-vector-ends',
+            'Cut inside the end of the last string of the first vector of strings',
+            stringVectors,
+            truncate(endOf(6) + 2),
+            0
+        ),
+        invalidCase(
+            'truncated-string-vector',
+            'string-vector-offset-type-uint8-full without its last byte, the last of its last string',
+            fullStrings,
+            truncate(fullStrings.bytes.length - 1),
+            0
+        ),
+        invalidCase(
+            'string-vector-count-past-end',
+            'The count of the first vector of strings counts more strings than the table has bytes for their ends',
+            stringVectors,
+            overwrite(firstVector, littleEndian(stringVectors.bytes.length, 4)),
+            0
+        ),
+        invalidCase(
+            'string-vector-count-max',
+            'The count of the vector of three empty strings is 2^32 - 1, which a reader must not allocate for',
+            stringVectors,
+            overwrite(empties, littleEndian(0xffff_ffff, 4)),
+            2
+        ),
+        invalidCase(
+            'string-vector-end-past-end',
+            'The end of the last string of the first vector of strings is one byte past the end of the table',
+            stringVectors,
+            overwrite(
+                endOf(6),
+                littleEndian(stringVectors.bytes.length - firstVector + 1, 4)
+            ),
+            0
+        ),
+        invalidCase(
+            'string-vector-end-max',
+            'The end of the second string of the first vector of strings is 2^32 - 1',
+            stringVectors,
+            overwrite(endOf(1), littleEndian(0xffff_ffff, 4)),
+            0
+        ),
+        invalidCase(
+            'string-vector-item-ends-before-start',
+            'The end of the third string of the first vector of strings is that of the first, so that it ends before it starts',
+            stringVectors,
+            overwrite(
+                endOf(2),
+                littleEndian(stringVectors.reader.getUint32(endOf(0)), 4)
+            ),
+            0
+        ),
+        invalidCase(
+            'string-vector-end-splits-character',
+            'The end of the fourth string of the first vector of strings is a byte less, within its last character, so that neither it nor the next string is valid UTF-8',
+            stringVectors,
+            overwrite(
+                endOf(3),
+                littleEndian(stringVectors.reader.getUint32(endOf(3)) - 1, 4)
+            ),
+            0
+        ),
+        invalidCase(
+            'string-vector-invalid-utf8-continuation',
+            'The second string of the first vector of strings is a continuation byte, 0x80',
+            stringVectors,
+            overwrite(startOf(1), [0x80]),
+            0
+        ),
+        invalidCase(
+            'string-vector-invalid-utf8-overlong',
+            'The fourth string of the first vector of strings starts with an overlong encoding of U+0000, 0xe0 0x80 0x80',
+            stringVectors,
+            overwrite(startOf(3), [0xe0, 0x80, 0x80]),
+            0
+        ),
+        invalidCase(
+            'string-vector-invalid-utf8-surrogate',
+            'The fourth string of the first vector of strings starts with the surrogate U+D800, 0xed 0xa0 0x80',
+            stringVectors,
+            overwrite(startOf(3), [0xed, 0xa0, 0x80]),
+            0
         )
     ];
+}
+
+/**
+ * Values that writers convert to float16s, with the bytes that they write, as
+ * `Conversion` describes them. TypeScript writes them: each is exact as a
+ * float32 as well as a float64, so implementations whose setters take a
+ * float32 round the same value.
+ */
+function float16Conversions(): Conversion[] {
+    const conversions: Array<[string, string, number]> = [
+        ['exact', 'A value that a float16 holds exactly', 1.5],
+        ['negative', 'A negative value that a float16 holds exactly', -1.5],
+        [
+            'inexact',
+            '0.1 as a float32, 0.100000001490116119384765625, which rounds to the nearest float16, 0x2e66',
+            Math.fround(0.1)
+        ],
+        [
+            'below-half',
+            "1 + 2^-12, less than half of 1's ulp above it, which rounds down to 1",
+            1 + 2 ** -12
+        ],
+        [
+            'above-half',
+            "1 + 2^-11 + 2^-20, more than half of 1's ulp above it, which rounds up",
+            1 + 2 ** -11 + 2 ** -20
+        ],
+        [
+            'tie-down',
+            '1 + 2^-11, halfway between 1 and the next float16, which rounds to 1, whose last bit is even',
+            1 + 2 ** -11
+        ],
+        [
+            'tie-up',
+            '1 + 3 × 2^-11, halfway between two float16s, which rounds up to the even one, 1 + 2^-9',
+            1 + 3 * 2 ** -11
+        ],
+        [
+            'integer-tie-down',
+            '2,049, halfway between 2,048 and 2,050, which rounds to 2,048',
+            2049
+        ],
+        [
+            'integer-tie-up',
+            '2,051, halfway between 2,050 and 2,052, which rounds to 2,052',
+            2051
+        ],
+        ['zero', 'Zero', 0],
+        ['negative-zero', '-0, which keeps its sign', -0],
+        ['infinity', 'Infinity', Number.POSITIVE_INFINITY],
+        ['negative-infinity', '-Infinity', Number.NEGATIVE_INFINITY],
+        ['nan', 'NaN, which is written as the quiet NaN 0x7e00', Number.NaN],
+        ['max', 'The largest finite float16, 65,504', 65_504],
+        [
+            'below-overflow',
+            '65,520 - 2^-8, less than halfway from 65,504 to 65,536, which rounds down to 65,504',
+            65_520 - 2 ** -8
+        ],
+        [
+            'overflow',
+            '65,520, halfway from 65,504 to 65,536, which rounds to infinity',
+            65_520
+        ],
+        ['negative-overflow', '-65,520, which rounds to -Infinity', -65_520],
+        [
+            'large',
+            '10^10, far past the largest float16, which rounds to infinity',
+            1e10
+        ],
+        ['min-normal', 'The smallest normal float16, 2^-14', 2 ** -14],
+        [
+            'max-subnormal',
+            'The largest subnormal float16, 1,023 × 2^-24',
+            1023 * 2 ** -24
+        ],
+        [
+            'subnormal-to-normal',
+            '2^-14 - 2^-25, halfway between the largest subnormal and the smallest normal float16, which rounds to the normal one, whose last bit is even',
+            2 ** -14 - 2 ** -25
+        ],
+        ['min-subnormal', 'The smallest subnormal float16, 2^-24', 2 ** -24],
+        [
+            'subnormal-tie-up',
+            '3 × 2^-25, halfway between 2^-24 and 2^-23, which rounds to 2^-23',
+            3 * 2 ** -25
+        ],
+        [
+            'subnormal-tie-down',
+            '5 × 2^-25, halfway between 2^-23 and 3 × 2^-24, which rounds to 2^-23',
+            5 * 2 ** -25
+        ],
+        [
+            'underflow-tie',
+            '2^-25, half the smallest subnormal, which rounds to 0',
+            2 ** -25
+        ],
+        [
+            'above-underflow-tie',
+            '2^-25 + 2^-40, just more than half the smallest subnormal, which rounds up to it',
+            2 ** -25 + 2 ** -40
+        ],
+        ['negative-underflow', '-2^-25, which rounds to -0', -(2 ** -25)],
+        [
+            'underflow',
+            '2^-30, far below the smallest subnormal, which rounds to 0',
+            2 ** -30
+        ]
+    ];
+
+    return conversions.map(([name, description, value]) => {
+        if (Math.fround(value) !== value && !Number.isNaN(value)) {
+            throw new Error(`${name} isn't exact as a float32`);
+        }
+
+        const view = new DataView(new ArrayBuffer(2));
+        view.setFloat16(0, value, true);
+
+        return {
+            name: `float16-${name}`,
+            description,
+            type: 'float16',
+            value: toJsonNumber(value),
+            bytes: [view.getUint8(0), view.getUint8(1)]
+        };
+    });
 }
 
 /** A valid case's bytes, to find where to corrupt them */
@@ -816,12 +1221,17 @@ function array(
     };
 }
 
-/** Returns a value as JSON holds it, with a float32 as it reads back */
+/**
+ * Returns a value as JSON holds it, with a float16 or float32 as it reads back
+ */
 function toJson(type: ScalarType, value: number | bigint): JsonNumber {
     switch (type) {
         case 'int64':
         case 'uint64':
             return String(value);
+
+        case 'float16':
+            return toJsonNumber(Math.f16round(Number(value)));
 
         case 'float32':
             return toJsonNumber(Math.fround(Number(value)));
@@ -858,8 +1268,16 @@ function structArray(
     };
 }
 
+function boolArray(value: boolean[]): FieldDescription {
+    return { type: 'bool[]', value };
+}
+
 function string(value: string): FieldDescription {
     return { type: 'string', value };
+}
+
+function stringVector(value: string[]): FieldDescription {
+    return { type: 'string[]', value };
 }
 
 function nested(

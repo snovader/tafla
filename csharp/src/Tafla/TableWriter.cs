@@ -234,6 +234,24 @@ public struct TableWriter
     public void SetUInt64(int index, ulong value) =>
         BinaryPrimitives.WriteUInt64LittleEndian(StartField(index, 0, sizeof(ulong)), value);
 
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a <c>float16</c>, as the bits of <paramref name="value"/>,
+    /// a NaN's payload too.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetFloat16(int index, Half value) =>
+        BinaryPrimitives.WriteHalfLittleEndian(StartField(index, 0, sizeof(ushort)), value);
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a <c>float16</c>, of <paramref name="value"/> rounded to
+    /// one as <see cref="TableBuilder.SetFloat16(float)"/> rounds it, with a NaN as the quiet NaN.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16(int index, float value) => SetFloat16(index, Float16.Round(value));
+
     /// <summary>Writes field <paramref name="index"/>, a <c>float32</c>, with all its bits, a NaN's payload too.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetFloat32(int index, float value) =>
@@ -279,6 +297,21 @@ public struct TableWriter
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetUInt64Array(int index, ReadOnlySpan<ulong> values) => SetArray(index, values);
 
+    /// <summary>Writes field <paramref name="index"/>, an array of <c>float16</c>s, of the bits of the <see cref="Half"/>s.</summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetFloat16Array(int index, ReadOnlySpan<Half> values) => SetArray(index, values);
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, an array of <c>float16</c>s, of the floats rounded to
+    /// float16s as <see cref="TableBuilder.SetFloat16(float)"/> rounds a value.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16Array(int index, ReadOnlySpan<float> values) =>
+        Elements.WriteFloat16s(values, StartCounted(index, values.Length, sizeof(ushort), sizeof(ushort)));
+
     /// <summary>Writes field <paramref name="index"/>, an array of <c>float32</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetFloat32Array(int index, ReadOnlySpan<float> values) => SetArray(index, values);
@@ -286,6 +319,14 @@ public struct TableWriter
     /// <summary>Writes field <paramref name="index"/>, an array of <c>float64</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetFloat64Array(int index, ReadOnlySpan<double> values) => SetArray(index, values);
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, an array of bools, as a <c>uint8</c> array, 1 for each
+    /// true value and 0 for each false one.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetBoolArray(int index, ReadOnlySpan<bool> values) =>
+        Elements.WriteBools(values, StartCounted(index, values.Length, sizeof(byte), sizeof(byte)));
 
     /// <summary>
     /// Writes field <paramref name="index"/>, a string, of the string's UTF-8, encoded straight into
@@ -317,6 +358,51 @@ public struct TableWriter
         WriteOffset(index, start);
         WriteSlot(start, (uint)count);
         _position = start + width + count;
+    }
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a vector of strings: its count, the end of each string,
+    /// counted from the vector's position, and then each string's UTF-8, encoded straight into the
+    /// table, one after another, with each lone surrogate as U+FFFD, as
+    /// <see cref="TableBuilder.SetStringVector"/> writes it.
+    /// </summary>
+    /// <remarks>
+    /// A string's UTF-8 length is known once it's written, so strings longer than those sized throw
+    /// once the first that doesn't fit is reached, having written those before it, and their ends,
+    /// after the writer's position, but not the field's offset.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">A string is null.</exception>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    public void SetStringVector(int index, ReadOnlySpan<string> values)
+    {
+        var width = Width;
+        var vector = _position;
+
+        // The strings are encoded into the rest of the table, after the count and the ends
+        var table = _bytes.AsSpan(0, _length);
+        long stringsStart = vector + (values.Length + 1L) * width;
+        if (stringsStart > table.Length)
+        {
+            ThrowNotAsSized(vector, _length);
+        }
+
+        var end = (int)stringsStart;
+        for (var item = 0; item < values.Length; item++)
+        {
+            var value = values[item];
+            ArgumentNullException.ThrowIfNull(value, nameof(values));
+            if (!Encoding.UTF8.TryGetBytes(value, table[end..], out var count))
+            {
+                ThrowNotAsSized(vector, _length);
+            }
+
+            end += count;
+            WriteSlot(vector + (item + 1) * width, (uint)(end - vector));
+        }
+
+        WriteOffset(index, vector);
+        WriteSlot(vector, (uint)values.Length);
+        _position = end;
     }
 
     /// <summary>

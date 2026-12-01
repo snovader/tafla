@@ -2,7 +2,7 @@
 //! `conformance.rs` parses and `strategy` generates. See
 //! `conformance/README.md` at the root of the repository.
 
-use tafla::{Alignment, OffsetType, TableLayout};
+use tafla::{Alignment, F16, OffsetType, TableLayout};
 
 /// A table: its layout, its version and its fields, in the order that
 /// they're set
@@ -39,6 +39,9 @@ pub enum Field {
     U32(u32),
     I64(i64),
     U64(u64),
+    /// A float16, which the scalar setters take as the `f32` that it widens
+    /// to, and so write a NaN as the quiet NaN of its sign
+    F16(F16),
     F32(f32),
     F64(f64),
     /// A bool, which the runtimes have no API for: it's written as the
@@ -53,8 +56,13 @@ pub enum Field {
     U32Array(Vec<u32>),
     I64Array(Vec<i64>),
     U64Array(Vec<u64>),
+    /// Float16s, which are written as their bits
+    F16Array(Vec<F16>),
     F32Array(Vec<f32>),
     F64Array(Vec<f64>),
+    /// An array of bools, which is the uint8 array of their bytes, 1 and 0,
+    /// and is read as true where a byte isn't 0
+    BoolArray(Vec<bool>),
     String(String),
     /// A struct of scalar fields, one after another
     Struct(Vec<Self>),
@@ -71,6 +79,9 @@ pub enum Field {
         alignment: Option<Alignment>,
     },
     Vector(Vec<Nested>),
+    /// A vector of strings, each found from its end and the end of the one
+    /// before it
+    StringVector(Vec<String>),
     /// A field left out of its table, whose offset is 0, set with
     /// `set_absent()`. Only the cases of presence have it.
     Absent,
@@ -101,12 +112,13 @@ pub enum ScalarType {
     U32,
     I64,
     U64,
+    F16,
     F32,
     F64,
 }
 
 impl ScalarType {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::I8,
         Self::U8,
         Self::I16,
@@ -115,6 +127,7 @@ impl ScalarType {
         Self::U32,
         Self::I64,
         Self::U64,
+        Self::F16,
         Self::F32,
         Self::F64,
     ];
@@ -123,7 +136,7 @@ impl ScalarType {
     pub const fn alignment(self) -> Alignment {
         match self {
             Self::I8 | Self::U8 => Alignment::One,
-            Self::I16 | Self::U16 => Alignment::Two,
+            Self::I16 | Self::U16 | Self::F16 => Alignment::Two,
             Self::I32 | Self::U32 | Self::F32 => Alignment::Four,
             Self::I64 | Self::U64 | Self::F64 => Alignment::Eight,
         }
@@ -193,6 +206,7 @@ impl Field {
             Self::U32(_) => ScalarType::U32,
             Self::I64(_) => ScalarType::I64,
             Self::U64(_) => ScalarType::U64,
+            Self::F16(_) => ScalarType::F16,
             Self::F32(_) => ScalarType::F32,
             Self::F64(_) => ScalarType::F64,
             _ => return None,
@@ -211,6 +225,7 @@ impl Field {
             Self::U32(value) => value.to_le_bytes().to_vec(),
             Self::I64(value) => value.to_le_bytes().to_vec(),
             Self::U64(value) => value.to_le_bytes().to_vec(),
+            Self::F16(value) => value.to_le_bytes().to_vec(),
             Self::F32(value) => value.to_le_bytes().to_vec(),
             Self::F64(value) => value.to_le_bytes().to_vec(),
             _ => return None,
@@ -221,8 +236,13 @@ impl Field {
 impl PartialEq for Field {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::F16(a), Self::F16(b)) => a.to_bits() == b.to_bits(),
             (Self::F32(a), Self::F32(b)) => a.to_bits() == b.to_bits(),
             (Self::F64(a), Self::F64(b)) => a.to_bits() == b.to_bits(),
+            (Self::F16Array(a), Self::F16Array(b)) => a
+                .iter()
+                .map(|value| value.to_bits())
+                .eq(b.iter().map(|value| value.to_bits())),
             (Self::F32Array(a), Self::F32Array(b)) => a
                 .iter()
                 .map(|value| value.to_bits())
@@ -248,6 +268,7 @@ impl PartialEq for Field {
             (Self::U32Array(a), Self::U32Array(b)) => a == b,
             (Self::I64Array(a), Self::I64Array(b)) => a == b,
             (Self::U64Array(a), Self::U64Array(b)) => a == b,
+            (Self::BoolArray(a), Self::BoolArray(b)) => a == b,
             (Self::String(a), Self::String(b)) => a == b,
             (Self::Struct(a), Self::Struct(b)) => a == b,
             (
@@ -271,6 +292,7 @@ impl PartialEq for Field {
                 },
             ) => a == b && a_alignment == b_alignment,
             (Self::Vector(a), Self::Vector(b)) => a == b,
+            (Self::StringVector(a), Self::StringVector(b)) => a == b,
             (Self::Absent, Self::Absent) => true,
             _ => false,
         }

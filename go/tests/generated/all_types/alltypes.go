@@ -121,7 +121,8 @@ const (
 	WordValue   Word = 12
 )
 
-// A field of every scalar type, and a bool
+// A field of every scalar type, and a bool, and then a float16, which
+// writers round to
 type Scalars struct {
 	bytes []byte
 }
@@ -250,6 +251,19 @@ func (t Scalars) Bool() (bool, error) {
 	return value != 0, err
 }
 
+// A float16, widened to a float32, which holds it exactly
+//
+// It fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Scalars) Float16() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 44)
+	if err != nil {
+		return 0, err
+	}
+	value, err := reader.GetUint16(position)
+	return tafla.Float16(value).Float32(), err
+}
+
 // Fields reads every field of a [Scalars] at once, into the [ScalarsFields]
 // that it's written from, as its getters read them, and its nested tables and
 // the items of its vectors as their Fields() reads them. Its strings, and its
@@ -339,10 +353,21 @@ func (t Scalars) Fields() (ScalarsFields, error) {
 	}
 	fields.Bool = boolean != 0
 
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
+		return ScalarsFields{}, err
+	}
+	bits11, err := reader.GetUint16(position)
+	if err != nil {
+		return ScalarsFields{}, err
+	}
+	fields.Float16 = tafla.Float16(bits11).Float32()
+
 	return fields, nil
 }
 
-// ScalarsFields are the fields of a [Scalars], to write.
+// ScalarsFields are the fields of a [Scalars], to write. Its float16s are
+// written rounded to the nearest float16, as [tafla.Float16FromFloat32] rounds
+// them.
 type ScalarsFields struct {
 	Int8    int8
 	Uint8   uint8
@@ -355,6 +380,7 @@ type ScalarsFields struct {
 	Float32 float32
 	Float64 float64
 	Bool    bool
+	Float16 float32
 }
 
 // MarshalBinary writes a [Scalars] with every field. It fails with a
@@ -367,42 +393,45 @@ func (f ScalarsFields) MarshalBinary() ([]byte, error) {
 // [ScalarsFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f ScalarsFields) AppendBinary(bytes []byte) ([]byte, error) {
-	bytes, table, err := tafla.AppendTable(bytes, 11, Scalars{}.layout(), 87)
+	bytes, table, err := tafla.AppendTable(bytes, 12, Scalars{}.layout(), 93)
 	if err != nil {
 		return nil, err
 	}
 
-	_ = table[86]
-	binary.LittleEndian.PutUint32(table, 44)
-	binary.LittleEndian.PutUint32(table[4:], 45)
-	binary.LittleEndian.PutUint32(table[8:], 46)
-	binary.LittleEndian.PutUint32(table[12:], 48)
-	binary.LittleEndian.PutUint32(table[16:], 50)
-	binary.LittleEndian.PutUint32(table[20:], 54)
-	binary.LittleEndian.PutUint32(table[24:], 58)
-	binary.LittleEndian.PutUint32(table[28:], 66)
-	binary.LittleEndian.PutUint32(table[32:], 74)
-	binary.LittleEndian.PutUint32(table[36:], 78)
-	binary.LittleEndian.PutUint32(table[40:], 86)
-	table[44] = byte(f.Int8)
-	table[45] = f.Uint8
-	binary.LittleEndian.PutUint16(table[46:], uint16(f.Int16))
-	binary.LittleEndian.PutUint16(table[48:], f.Uint16)
-	binary.LittleEndian.PutUint32(table[50:], uint32(f.Int32))
-	binary.LittleEndian.PutUint32(table[54:], f.Uint32)
-	binary.LittleEndian.PutUint64(table[58:], uint64(f.Int64))
-	binary.LittleEndian.PutUint64(table[66:], f.Uint64)
-	binary.LittleEndian.PutUint32(table[74:], math.Float32bits(f.Float32))
-	binary.LittleEndian.PutUint64(table[78:], math.Float64bits(f.Float64))
-	table[86] = 0
+	_ = table[92]
+	binary.LittleEndian.PutUint32(table, 48)
+	binary.LittleEndian.PutUint32(table[4:], 49)
+	binary.LittleEndian.PutUint32(table[8:], 50)
+	binary.LittleEndian.PutUint32(table[12:], 52)
+	binary.LittleEndian.PutUint32(table[16:], 54)
+	binary.LittleEndian.PutUint32(table[20:], 58)
+	binary.LittleEndian.PutUint32(table[24:], 62)
+	binary.LittleEndian.PutUint32(table[28:], 70)
+	binary.LittleEndian.PutUint32(table[32:], 78)
+	binary.LittleEndian.PutUint32(table[36:], 82)
+	binary.LittleEndian.PutUint32(table[40:], 90)
+	binary.LittleEndian.PutUint32(table[44:], 91)
+	table[48] = byte(f.Int8)
+	table[49] = f.Uint8
+	binary.LittleEndian.PutUint16(table[50:], uint16(f.Int16))
+	binary.LittleEndian.PutUint16(table[52:], f.Uint16)
+	binary.LittleEndian.PutUint32(table[54:], uint32(f.Int32))
+	binary.LittleEndian.PutUint32(table[58:], f.Uint32)
+	binary.LittleEndian.PutUint64(table[62:], uint64(f.Int64))
+	binary.LittleEndian.PutUint64(table[70:], f.Uint64)
+	binary.LittleEndian.PutUint32(table[78:], math.Float32bits(f.Float32))
+	binary.LittleEndian.PutUint64(table[82:], math.Float64bits(f.Float64))
+	table[90] = 0
 	if f.Bool {
-		table[86] = 1
+		table[90] = 1
 	}
+	binary.LittleEndian.PutUint16(table[91:], uint16(tafla.Float16FromFloat32(f.Float16)))
 
 	return bytes, nil
 }
 
-// An array of every scalar type but bool, which has none
+// An array of every scalar type, and of bools, which are bytes of 0 and 1,
+// and of float16s, which are aligned to 2
 type Arrays struct {
 	bytes []byte
 }
@@ -520,11 +549,36 @@ func (t Arrays) Float64() (tafla.ArrayView[float64], error) {
 	return reader.GetFloat64Array(position)
 }
 
+// A byte for each bool, which is true where it isn't 0
+//
+// It fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Arrays) Bool() ([]byte, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 40)
+	if err != nil {
+		return nil, err
+	}
+	return reader.GetUint8Array(position)
+}
+
+// The bits of each float16, which Float32() widens
+//
+// It fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Arrays) Float16() (tafla.ArrayView[tafla.Float16], error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 44)
+	if err != nil {
+		return tafla.ArrayView[tafla.Float16]{}, err
+	}
+	return reader.GetFloat16Array(position)
+}
+
 // Fields reads every field of an [Arrays] at once, into the [ArraysFields] that
 // it's written from, as its getters read them, and its nested tables and the
 // items of its vectors as their Fields() reads them. Its strings, and its
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
-// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+// Its arrays of bools are new bools, true where a byte isn't 0. It fails with a
+// [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Arrays) Fields() (ArraysFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields ArraysFields
@@ -618,6 +672,22 @@ func (t Arrays) Fields() (ArraysFields, error) {
 	}
 	fields.Float64 = array9.Slice()
 
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 40); err != nil {
+		return ArraysFields{}, err
+	}
+	if fields.Bool, err = reader.GetBoolArray(position); err != nil {
+		return ArraysFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
+		return ArraysFields{}, err
+	}
+	array11, err := reader.GetFloat16Array(position)
+	if err != nil {
+		return ArraysFields{}, err
+	}
+	fields.Float16 = array11.Slice()
+
 	return fields, nil
 }
 
@@ -633,6 +703,8 @@ type ArraysFields struct {
 	Uint64  []uint64
 	Float32 []float32
 	Float64 []float64
+	Bool    []bool
+	Float16 []tafla.Float16
 }
 
 // MarshalBinary writes an [Arrays] with every field. It fails with a
@@ -645,7 +717,7 @@ func (f ArraysFields) MarshalBinary() ([]byte, error) {
 // [ArraysFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f ArraysFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(10, Arrays{}.layout())
+	sizer, err := tafla.NewTableSizer(12, Arrays{}.layout())
 	if err != nil {
 		return nil, err
 	}
@@ -659,6 +731,8 @@ func (f ArraysFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint64Array(len(f.Uint64))
 	sizer.AddFloat32Array(len(f.Float32))
 	sizer.AddFloat64Array(len(f.Float64))
+	sizer.AddBoolArray(len(f.Bool))
+	sizer.AddFloat16Array(len(f.Float16))
 
 	writer, err := sizer.AppendWriter(bytes)
 	if err != nil {
@@ -674,6 +748,8 @@ func (f ArraysFields) AppendBinary(bytes []byte) ([]byte, error) {
 	writer.SetUint64Array(7, f.Uint64)
 	writer.SetFloat32Array(8, f.Float32)
 	writer.SetFloat64Array(9, f.Float64)
+	writer.SetBoolArray(10, f.Bool)
+	writer.SetFloat16Array(11, f.Float16)
 
 	return writer.Bytes()
 }
@@ -1266,6 +1342,409 @@ func (f ReservedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	return writer.Bytes()
 }
 
+// Vectors of strings beside other fields, in a nested table and in the
+// items of a vector
+type StringVectors struct {
+	bytes []byte
+}
+
+// NewStringVectors reads a [StringVectors] from bytes, which it keeps rather
+// than copying them.
+func NewStringVectors(bytes []byte) StringVectors {
+	return StringVectors{bytes: bytes}
+}
+
+// layout returns the layout of a [StringVectors], which its getters read it in
+func (StringVectors) layout() tafla.TableLayout {
+	return tafla.TableLayout{}
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t StringVectors) Id() (uint32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// A vector of strings, whose getter reads each string when it's asked
+// for
+//
+// It views the vector's strings, reading each one when it's asked for. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its strings, lie outside the bytes. A string fails with one when it's read
+// if it lies outside the bytes or isn't valid UTF-8.
+func (t StringVectors) Tags() (tafla.StringVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return tafla.StringVector{}, err
+	}
+	return reader.GetStringVector(position)
+}
+
+// Labels fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t StringVectors) Labels() (Labels, error) {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return Labels{}, err
+	}
+	return Labels{bytes: t.bytes, position: position}, nil
+}
+
+// Entries views the vector's items, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its items, lie outside the bytes. An item fails with one when it's
+// read if its own bytes are corrupt.
+func (t StringVectors) Entries() (EntryVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return EntryVector{}, err
+	}
+	vector, err := reader.GetVector(position)
+	return EntryVector{vector: vector}, err
+}
+
+// StringVectorsFields are the fields of a [StringVectors], to write.
+type StringVectorsFields struct {
+	Id uint32
+	// A vector of strings, whose getter reads each string when it's asked
+	// for
+	Tags    []string
+	Labels  LabelsFields
+	Entries []EntryFields
+}
+
+// MarshalBinary writes a [StringVectors] with every field. It fails with a
+// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
+func (f StringVectorsFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [StringVectors] with every field to bytes, as
+// [StringVectorsFields.MarshalBinary] writes it, and returns the extended
+// bytes, into their capacity when they have room. It fails as MarshalBinary
+// does.
+func (f StringVectorsFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(4, StringVectors{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddUint32()
+	sizer.AddStringVector(f.Tags)
+	sizer.AddTable(tafla.Align1)
+	f.Labels.size(&sizer)
+	sizer.AddVector(len(f.Entries))
+	for index := range f.Entries {
+		f.Entries[index].size(&sizer)
+	}
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetUint32(0, f.Id)
+	writer.SetStringVector(1, f.Tags)
+	writer.SetTable(2, tafla.Align1)
+	f.Labels.write(&writer)
+	vector := writer.SetVector(3, len(f.Entries))
+	for item := range f.Entries {
+		f.Entries[item].write(&writer)
+		writer.SetItemEnd(vector, item)
+	}
+
+	return writer.Bytes()
+}
+
+// A nested table whose only field is a vector of strings
+type Labels struct {
+	bytes    []byte
+	position int
+}
+
+// Values views the vector's strings, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its strings, lie outside the bytes. A string fails with one when it's
+// read if it lies outside the bytes or isn't valid UTF-8.
+func (t Labels) Values() (tafla.StringVector, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return tafla.StringVector{}, err
+	}
+	return reader.GetStringVector(position)
+}
+
+// Fields reads every field of a [Labels] at once, into the [LabelsFields] that
+// it's written from, as its getters read them, and its nested tables and the
+// items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Labels) Fields() (LabelsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	var fields LabelsFields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return LabelsFields{}, err
+	}
+	strings0, err := reader.GetStringVector(position)
+	if err != nil {
+		return LabelsFields{}, err
+	}
+	if fields.Values, err = strings0.Strings(); err != nil {
+		return LabelsFields{}, err
+	}
+
+	return fields, nil
+}
+
+// LabelsFields are the fields of a [Labels], to write.
+type LabelsFields struct {
+	Values []string
+}
+
+// size adds a [Labels] to its parent's sizer, after the field or vector that
+// holds it
+func (f *LabelsFields) size(sizer *tafla.TableSizer) {
+	parent := sizer.StartTable(1)
+	sizer.AddStringVector(f.Values)
+	sizer.EndTable(parent)
+}
+
+// write writes a [Labels] where its parent's writer is, after the field or
+// vector that holds it
+func (f *LabelsFields) write(writer *tafla.TableWriter) {
+	parent := writer.StartTable(1)
+	writer.SetStringVector(0, f.Values)
+	writer.EndTable(parent)
+}
+
+// An item of a vector, which holds a string and a vector of strings
+type Entry struct {
+	bytes    []byte
+	position int
+}
+
+// Key fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Entry) Key() (string, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return "", err
+	}
+	return reader.GetString(position)
+}
+
+// Aliases views the vector's strings, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its strings, lie outside the bytes. A string fails with one when it's
+// read if it lies outside the bytes or isn't valid UTF-8.
+func (t Entry) Aliases() (tafla.StringVector, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4)
+	if err != nil {
+		return tafla.StringVector{}, err
+	}
+	return reader.GetStringVector(position)
+}
+
+// Fields reads every field of an [Entry] at once, into the [EntryFields] that
+// it's written from, as its getters read them, and its nested tables and the
+// items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t Entry) Fields() (EntryFields, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	var fields EntryFields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return EntryFields{}, err
+	}
+	if fields.Key, err = reader.GetString(position); err != nil {
+		return EntryFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return EntryFields{}, err
+	}
+	strings1, err := reader.GetStringVector(position)
+	if err != nil {
+		return EntryFields{}, err
+	}
+	if fields.Aliases, err = strings1.Strings(); err != nil {
+		return EntryFields{}, err
+	}
+
+	return fields, nil
+}
+
+// EntryFields are the fields of an [Entry], to write.
+type EntryFields struct {
+	Key     string
+	Aliases []string
+}
+
+// size adds an [Entry] to its parent's sizer, after the field or vector that
+// holds it
+func (f *EntryFields) size(sizer *tafla.TableSizer) {
+	parent := sizer.StartTable(2)
+	sizer.AddString(f.Key)
+	sizer.AddStringVector(f.Aliases)
+	sizer.EndTable(parent)
+}
+
+// write writes an [Entry] where its parent's writer is, after the field or
+// vector that holds it
+func (f *EntryFields) write(writer *tafla.TableWriter) {
+	parent := writer.StartTable(2)
+	writer.SetString(0, f.Key)
+	writer.SetStringVector(1, f.Aliases)
+	writer.EndTable(parent)
+}
+
+// EntryVector is a vector of [Entry]s, which reads each item when it's asked
+// for.
+type EntryVector struct {
+	vector tafla.Vector
+}
+
+// Len returns the number of items.
+func (v EntryVector) Len() int {
+	return v.vector.Len()
+}
+
+// Get reads item index, without reading the others. It fails with a
+// [*tafla.DecodeError] if the item lies outside the bytes, and panics if index
+// is out of range, as indexing a slice does.
+func (v EntryVector) Get(index int) (Entry, error) {
+	bytes, err := v.vector.GetInPlace(index)
+	return Entry{bytes: bytes}, err
+}
+
+// All returns an iterator over the items, which reads each item's end once. An
+// item that fails doesn't keep the others from being read.
+func (v EntryVector) All() iter.Seq2[Entry, error] {
+	return func(yield func(Entry, error) bool) {
+		for bytes, err := range v.vector.ItemsInPlace() {
+			if !yield(Entry{bytes: bytes}, err) {
+				return
+			}
+		}
+	}
+}
+
+// A vector of strings in a message of `uint16` offsets, before a scalar
+type NarrowStringVectors struct {
+	bytes []byte
+}
+
+// NewNarrowStringVectors reads a [NarrowStringVectors] from bytes, which it
+// keeps rather than copying them.
+func NewNarrowStringVectors(bytes []byte) NarrowStringVectors {
+	return NarrowStringVectors{bytes: bytes}
+}
+
+// layout returns the layout of a [NarrowStringVectors], which its getters read
+// it in
+func (NarrowStringVectors) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+}
+
+// Names views the vector's strings, reading each one when it's asked for. It
+// fails with a [*tafla.DecodeError] if the field, or the vector's count or the
+// ends of its strings, lie outside the bytes. A string fails with one when it's
+// read if it lies outside the bytes or isn't valid UTF-8.
+func (t NarrowStringVectors) Names() (tafla.StringVector, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return tafla.StringVector{}, err
+	}
+	return reader.GetStringVector(position)
+}
+
+// Count fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t NarrowStringVectors) Count() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// Fields reads every field of a [NarrowStringVectors] at once, into the
+// [NarrowStringVectorsFields] that it's written from, as its getters read them,
+// and its nested tables and the items of its vectors as their Fields() reads
+// them. Its strings, and its arrays and arrays of structs as their Slice()
+// returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
+// field lies outside the bytes.
+func (t NarrowStringVectors) Fields() (NarrowStringVectorsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	var fields NarrowStringVectorsFields
+
+	position, err := reader.RootOffset(0)
+	if err != nil {
+		return NarrowStringVectorsFields{}, err
+	}
+	strings0, err := reader.GetStringVector(position)
+	if err != nil {
+		return NarrowStringVectorsFields{}, err
+	}
+	if fields.Names, err = strings0.Strings(); err != nil {
+		return NarrowStringVectorsFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return NarrowStringVectorsFields{}, err
+	}
+	if fields.Count, err = reader.GetUint8(position); err != nil {
+		return NarrowStringVectorsFields{}, err
+	}
+
+	return fields, nil
+}
+
+// NarrowStringVectorsFields are the fields of a [NarrowStringVectors], to
+// write.
+type NarrowStringVectorsFields struct {
+	Names []string
+	Count uint8
+}
+
+// MarshalBinary writes a [NarrowStringVectors] with every field. It fails with
+// a [*tafla.BuildError] if it's longer than its offset type, uint16, addresses.
+func (f NarrowStringVectorsFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [NarrowStringVectors] with every field to bytes, as
+// [NarrowStringVectorsFields.MarshalBinary] writes it, and returns the extended
+// bytes, into their capacity when they have room. It fails as MarshalBinary
+// does.
+func (f NarrowStringVectorsFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(2, NarrowStringVectors{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddStringVector(f.Names)
+	sizer.AddUint8()
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetStringVector(0, f.Names)
+	writer.SetUint8(1, f.Count)
+
+	return writer.Bytes()
+}
+
 // Structs as fields, in place like scalars, and in arrays, which are aligned
 // to their structs' largest scalar
 type Structs struct {
@@ -1292,7 +1771,7 @@ func (t Structs) Packed() (Packed, error) {
 	if err != nil {
 		return Packed{}, err
 	}
-	bytes, err := reader.GetStruct(position, 43)
+	bytes, err := reader.GetStruct(position, 45)
 	if err != nil {
 		return Packed{}, err
 	}
@@ -1367,7 +1846,7 @@ func (t Structs) Fields() (StructsFields, error) {
 	if err != nil {
 		return StructsFields{}, err
 	}
-	struct0, err := reader.GetStruct(position, 43)
+	struct0, err := reader.GetStruct(position, 45)
 	if err != nil {
 		return StructsFields{}, err
 	}
@@ -1437,7 +1916,7 @@ func (f StructsFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddStruct(43)
+	sizer.AddStruct(45)
 	sizer.AddStructArray(len(f.Documented), 7, tafla.Align4)
 	sizer.AddStruct(16)
 	sizer.AddStructArray(len(f.Segments), 16, tafla.Align4)
@@ -1448,7 +1927,7 @@ func (f StructsFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.Packed.put(writer.ReserveStruct(0, 43))
+	f.Packed.put(writer.ReserveStruct(0, 45))
 	structs := writer.ReserveStructArray(1, len(f.Documented), 7, tafla.Align4)
 	for item := range f.Documented {
 		f.Documented[item].put(structs[item*7:])
@@ -1794,7 +2273,7 @@ func (v PointArray) Slice() []Point {
 }
 
 // A struct of every scalar type and a bool, at fixed offsets without
-// padding
+// padding, whose float16 lies at an odd one
 type Packed struct {
 	Int8    int8
 	Uint8   uint8
@@ -1807,31 +2286,33 @@ type Packed struct {
 	Float32 float32
 	Float64 float64
 	Bool    bool
+	Float16 float32
 }
 
-// MarshalBinary returns the 43 bytes of a [Packed]: its scalars, little-endian,
-// one after another. It never fails.
+// MarshalBinary returns the 45 bytes of a [Packed]: its scalars, little-endian,
+// one after another. Its float16s are written rounded to the nearest float16,
+// as [tafla.Float16FromFloat32] rounds them. It never fails.
 func (s Packed) MarshalBinary() ([]byte, error) {
-	bytes := make([]byte, 43)
+	bytes := make([]byte, 45)
 	s.put(bytes)
 	return bytes, nil
 }
 
-// AppendBinary appends the 43 bytes of a [Packed] to bytes, as
+// AppendBinary appends the 45 bytes of a [Packed] to bytes, as
 // [Packed.MarshalBinary] writes them, and returns the extended bytes. It never
 // fails.
 func (s Packed) AppendBinary(bytes []byte) ([]byte, error) {
 	start := len(bytes)
-	bytes = append(bytes, make([]byte, 43)...)
+	bytes = append(bytes, make([]byte, 45)...)
 	s.put(bytes[start:])
 	return bytes, nil
 }
 
 // UnmarshalBinary reads a [Packed] from the start of bytes. It fails with a
-// [*tafla.DecodeError] if bytes are shorter than 43.
+// [*tafla.DecodeError] if bytes are shorter than 45.
 func (s *Packed) UnmarshalBinary(bytes []byte) error {
-	if len(bytes) < 43 {
-		return &tafla.DecodeError{Kind: tafla.OutOfRange, ByteLength: 43, Available: len(bytes)}
+	if len(bytes) < 45 {
+		return &tafla.DecodeError{Kind: tafla.OutOfRange, ByteLength: 45, Available: len(bytes)}
 	}
 
 	*s = readPacked(bytes)
@@ -1841,19 +2322,19 @@ func (s *Packed) UnmarshalBinary(bytes []byte) error {
 // ReadPacked reads a [Packed] from the start of bytes and returns it, which the
 // compiler can keep in registers, where [Packed.UnmarshalBinary] reads into a
 // struct in memory. It fails with a [*tafla.DecodeError] if bytes are shorter
-// than 43.
+// than 45.
 func ReadPacked(bytes []byte) (Packed, error) {
-	if len(bytes) < 43 {
-		return Packed{}, &tafla.DecodeError{Kind: tafla.OutOfRange, ByteLength: 43, Available: len(bytes)}
+	if len(bytes) < 45 {
+		return Packed{}, &tafla.DecodeError{Kind: tafla.OutOfRange, ByteLength: 45, Available: len(bytes)}
 	}
 
 	return readPacked(bytes), nil
 }
 
 // readPacked reads the scalars of a [Packed] from the start of bytes, which
-// hold at least its 43 bytes
+// hold at least its 45 bytes
 func readPacked(bytes []byte) Packed {
-	_ = bytes[42]
+	_ = bytes[44]
 	var s Packed
 	s.Int8 = int8(bytes[0])
 	s.Uint8 = bytes[1]
@@ -1866,13 +2347,14 @@ func readPacked(bytes []byte) Packed {
 	s.Float32 = math.Float32frombits(binary.LittleEndian.Uint32(bytes[30:]))
 	s.Float64 = math.Float64frombits(binary.LittleEndian.Uint64(bytes[34:]))
 	s.Bool = bytes[42] != 0
+	s.Float16 = tafla.Float16(binary.LittleEndian.Uint16(bytes[43:])).Float32()
 	return s
 }
 
 // put writes the scalars of a [Packed] into the start of bytes, which hold at
-// least its 43 bytes
+// least its 45 bytes
 func (s *Packed) put(bytes []byte) {
-	_ = bytes[42]
+	_ = bytes[44]
 	bytes[0] = byte(s.Int8)
 	bytes[1] = s.Uint8
 	binary.LittleEndian.PutUint16(bytes[2:], uint16(s.Int16))
@@ -1887,6 +2369,7 @@ func (s *Packed) put(bytes []byte) {
 	if s.Bool {
 		bytes[42] = 1
 	}
+	binary.LittleEndian.PutUint16(bytes[43:], uint16(tafla.Float16FromFloat32(s.Float16)))
 }
 
 // Documentation of several lines.

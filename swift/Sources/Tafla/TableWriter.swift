@@ -144,6 +144,11 @@ public struct TableWriter: ~Copyable {
     @inlinable
     public mutating func setUInt64(_ index: Int, _ value: UInt64) { setScalar(index, value) }
 
+    /// Writes `float16` field `index`, of the value rounded to the nearest
+    /// float16, as `Float16Bits.init(_:)` rounds it.
+    @inlinable
+    public mutating func setFloat16(_ index: Int, _ value: Float) { setScalar(index, Float16Bits(value)) }
+
     /// Writes `float32` field `index`, of the value's bits.
     @inlinable
     public mutating func setFloat32(_ index: Int, _ value: Float) { setScalar(index, value) }
@@ -192,6 +197,15 @@ public struct TableWriter: ~Copyable {
     @inlinable
     public mutating func setUInt64Array(_ index: Int, _ values: [UInt64]) { setArray(index, values) }
 
+    /// Writes array field `index` of `float16`s, of the values rounded to
+    /// the nearest float16s, as `Float16Bits.init(_:)` rounds them.
+    /// ``setArray(_:_:)`` writes `Float16Bits` as their bits.
+    @inlinable
+    public mutating func setFloat16Array(_ index: Int, _ values: [Float]) {
+        startArray(index, count: values.count, alignment: .two)
+        output.writeFloat16s(values)
+    }
+
     /// Writes array field `index` of `float32`s.
     @inlinable
     public mutating func setFloat32Array(_ index: Int, _ values: [Float]) { setArray(index, values) }
@@ -199,6 +213,14 @@ public struct TableWriter: ~Copyable {
     /// Writes array field `index` of `float64`s.
     @inlinable
     public mutating func setFloat64Array(_ index: Int, _ values: [Double]) { setArray(index, values) }
+
+    /// Writes array field `index` of bools, as a `uint8` array of 1 for each
+    /// true value and 0 for each false one.
+    @inlinable
+    public mutating func setBoolArray(_ index: Int, _ values: [Bool]) {
+        startArray(index, count: values.count, alignment: .one)
+        output.writeBools(values)
+    }
 
     /// Writes array field `index` of `T`, as the setter of its type does
     @inlinable
@@ -215,6 +237,15 @@ public struct TableWriter: ~Copyable {
         let count = value.utf8.count
         output.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
         output.writeUTF8(of: value, count: count)
+    }
+
+    /// Writes field `index`, a vector of strings: its count, the end of each
+    /// string, counted from the vector's position, and then each string's
+    /// UTF-8, one after another.
+    @inlinable
+    public mutating func setStringVector(_ index: Int, _ strings: [String]) {
+        setOffset(index)
+        output.writeStringVector(strings, offsetType: offsetType)
     }
 
     /// Writes struct field `index` from its bytes: its scalars,

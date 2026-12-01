@@ -1,8 +1,9 @@
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
+from math import inf
 from struct import pack
-from typing import Any, override
+from typing import Any, cast, override
 
 from hypothesis import given
 from hypothesis.strategies import integers, one_of
@@ -20,6 +21,7 @@ from tests.tables import (
     alignment_of,
     build_table,
     build_table_in_place,
+    float16_view,
     offset_size_of,
 )
 
@@ -145,6 +147,39 @@ class TestTableBuilder(unittest.TestCase):
         self.assertEqual(
             reader.get_float32_array(reader.root_offset(0)).tolist(), [1, 2]
         )
+
+    def test_keeps_converted_float16s_as_they_were_when_set(self) -> None:
+        """Rounded when they're set, so a value that isn't a number raises
+        from the setter, and a buffer of float16s is copied when written"""
+        values = [1.0, 65520.0]
+        float16s = float16_view(bytearray(pack("<2e", 1.0, 2.0)))
+        builder = TableBuilder(2)
+        builder.set_float16_array(values)
+        builder.set_float16_array(float16s)
+        values[0] = 3.0
+        float16s[1] = 4.0
+
+        reader = builder.finalize()
+
+        self.assertEqual(
+            reader.get_float16_array(reader.root_offset(0)).tolist(), [1, inf]
+        )
+        self.assertEqual(
+            reader.get_float16_array(reader.root_offset(1)).tolist(), [1, 4]
+        )
+        with self.assertRaises(TypeError):
+            TableBuilder(1).set_float16_array(cast(Any, ["x"]))
+
+    def test_keeps_converted_bools_as_they_were_when_set(self) -> None:
+        values = [True, False]
+        builder = TableBuilder(1)
+        builder.set_bool_array(values)
+        values.append(True)
+        values[0] = False
+
+        reader = builder.finalize()
+
+        self.assertEqual(reader.get_bool_array(reader.root_offset(0)), [True, False])
 
     def test_keeps_a_vector_as_it_was_when_set(self) -> None:
         vector = [b"ab", b"c"]

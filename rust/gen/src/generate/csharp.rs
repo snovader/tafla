@@ -483,6 +483,7 @@ impl Generator<'_> {
     /// expression of its position
     fn read(&self, field: &Field, offset: &str) -> String {
         match field.field_type {
+            FieldType::StringVector => format!("_reader.GetStringVector({offset})"),
             FieldType::Scalar(Scalar::Bool) => format!("_reader.GetUInt8({offset}) != 0"),
             FieldType::Scalar(scalar) => to_enum(
                 self.enum_name(field),
@@ -604,20 +605,22 @@ impl Generator<'_> {
                     cref(&self.runtime_type("DecodeException"))
                 ),
             },
-            FieldType::Array(_) | FieldType::StructArray(_) | FieldType::Vector(_) => {
-                MissingValue {
-                    returned: self.value_type(field),
-                    value: "default".to_owned(),
-                    docs: format!("Empty when the table doesn't hold it{told}."),
-                }
-            }
+            FieldType::Array(_)
+            | FieldType::StringVector
+            | FieldType::StructArray(_)
+            | FieldType::Vector(_) => MissingValue {
+                returned: self.value_type(field),
+                value: "default".to_owned(),
+                docs: format!("Empty when the table doesn't hold it{told}."),
+            },
         }
     }
 
     /// A getter's documentation: the field's, what it returns when the table
-    /// doesn't hold it, when it may be missing, and for a vector or an array
-    /// of structs, that the getter returns a view whose items are read when
-    /// they're asked for
+    /// doesn't hold it, when it may be missing, and for a vector, a vector of
+    /// strings or an array of structs, that the getter returns a view whose
+    /// items are read when they're asked for, and for an array of bools, that
+    /// it returns their bytes
     fn getter_docs(&self, writer: &mut CodeWriter, field: &Field, missing: Option<String>) {
         let mut docs = schema_docs(&field.docs);
         if let Some(missing) = missing {
@@ -626,17 +629,28 @@ impl Generator<'_> {
             }
             docs.push(missing);
         }
-        let (view, exception) = match field.field_type {
+        let (note, exception) = match field.field_type {
             FieldType::Vector(_) => (
                 format!(
                     "Views the items, reading each one when it's asked for, so that an item whose bytes are corrupt throws a {} when it's read, rather than here.",
                     cref(&self.runtime_type("DecodeException"))
                 ),
-                "The vector's count or the ends of its items don't lie within the bytes.",
+                Some("The vector's count or the ends of its items don't lie within the bytes."),
             ),
             FieldType::StructArray(_) => (
                 "Views the structs in place, reading each one when it's asked for.".to_owned(),
-                "The array's count or its structs don't lie within the bytes.",
+                Some("The array's count or its structs don't lie within the bytes."),
+            ),
+            FieldType::Array(Scalar::Bool) => (
+                "A byte for each bool, which is true where it isn't 0".to_owned(),
+                None,
+            ),
+            FieldType::StringVector => (
+                format!(
+                    "Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a {} when it's read, rather than here.",
+                    cref(&self.runtime_type("DecodeException"))
+                ),
+                Some("The vector's count or the ends of its strings don't lie within the bytes."),
             ),
             _ => {
                 summary(writer, &docs);
@@ -647,12 +661,14 @@ impl Generator<'_> {
         if !docs.is_empty() {
             docs.push(String::new());
         }
-        docs.push(view);
+        docs.push(note);
         summary(writer, &docs);
-        writer.line(format!(
-            "/// <exception cref=\"{}\">{exception}</exception>",
-            self.runtime_type("DecodeException")
-        ));
+        if let Some(exception) = exception {
+            writer.line(format!(
+                "/// <exception cref=\"{}\">{exception}</exception>",
+                self.runtime_type("DecodeException")
+            ));
+        }
     }
 
     /// The fields of a message or table, a `readonly record struct` with a
@@ -1068,7 +1084,9 @@ impl Generator<'_> {
     /// value is `value`
     fn size(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str) {
         let call = match field_type {
+            FieldType::StringVector => format!("sizer.AddStringVector({value}.Span);"),
             FieldType::Scalar(scalar) => format!("sizer.Add{}();", method_name(scalar)),
+            FieldType::Array(Scalar::Bool) => format!("sizer.AddBoolArray({value}.Length);"),
             FieldType::Array(scalar) => {
                 format!("sizer.Add{}Array({value}.Length);", method_name(scalar))
             }
@@ -1135,6 +1153,9 @@ impl Generator<'_> {
     /// so that they're distinct.
     fn write(&self, writer: &mut CodeWriter, index: usize, field: &Field, value: &str) {
         let call = match field.field_type {
+            FieldType::StringVector => {
+                format!("writer.SetStringVector({index}, {value}.Span);")
+            }
             FieldType::Scalar(Scalar::Bool) => {
                 format!("writer.SetUInt8({index}, {value} ? (byte)1 : (byte)0);")
             }
@@ -1143,6 +1164,10 @@ impl Generator<'_> {
                 method_name(scalar),
                 from_enum(scalar, field.enumeration.is_some(), value)
             ),
+            // Bools, which the writer writes as bytes of 1 and 0
+            FieldType::Array(Scalar::Bool) => {
+                format!("writer.SetBoolArray({index}, {value}.Span);")
+            }
             FieldType::Array(scalar) => {
                 format!(
                     "writer.Set{}Array({index}, {value}.Span);",
@@ -1484,15 +1509,23 @@ impl Generator<'_> {
     }
 
     /// The type of a field's getter. An array of enums reads as a span of
-    /// their integer type, in place, as an array of that type does.
+    /// their integer type, in place, as an array of that type does, and an
+    /// array of bools as a span of its bytes, as a `[uint8]` does, since a
+    /// .NET bool of a byte other than 1 or 0 misbehaves.
     fn value_type(&self, field: &Field) -> String {
         match field.field_type {
+            // The runtime's view of the strings, which reads each one when it's
+            // asked for
+            FieldType::StringVector => self.runtime_type("StringVector"),
             FieldType::Scalar(scalar) => self
                 .enum_name(field)
                 .unwrap_or(scalar_type(scalar))
                 .to_owned(),
             FieldType::Array(scalar) => {
-                format!("global::System.ReadOnlySpan<{}>", scalar_type(scalar))
+                format!(
+                    "global::System.ReadOnlySpan<{}>",
+                    scalar_type(scalar.stored())
+                )
             }
             FieldType::String => "string".to_owned(),
             FieldType::Struct(index) | FieldType::Table(index) => {
@@ -1505,12 +1538,14 @@ impl Generator<'_> {
     }
 
     /// The type of a field in its definition's fields, which hold arrays,
-    /// structs and items as ranges of memory that they don't copy
+    /// structs, items and strings of a vector as ranges of memory that they
+    /// don't copy
     fn input_type(&self, field: &Field) -> String {
         match field.field_type {
             FieldType::Array(scalar) => {
                 format!("global::System.ReadOnlyMemory<{}>", scalar_type(scalar))
             }
+            FieldType::StringVector => "global::System.ReadOnlyMemory<string>".to_owned(),
             FieldType::StructArray(index) => format!(
                 "global::System.ReadOnlyMemory<{}>",
                 self.schema.definition(index).name
@@ -2098,13 +2133,20 @@ fn checks_offset(definition: &Definition, field: &Field) -> bool {
     field.optional || (field.since.is_some() && !versioned)
 }
 
-/// A scalar's default as a C# literal of its type: an integer as it is,
-/// which converts to its type as a constant, and a `float32` with an `f`, in
-/// the fewest digits that read back as it
+/// A scalar's default as a C# expression of its type: an integer as it is,
+/// which converts to its type as a constant, a `float32` with an `f`, in the
+/// fewest digits that read back as it, and a `float16` as that `float` cast
+/// to a `Half`, which C# converts to only explicitly
 fn literal(value: ScalarValue, scalar: Scalar) -> String {
     match value {
         ScalarValue::Bool(value) => value.to_string(),
         ScalarValue::Integer(value) => value.to_string(),
+        // The default is the float16 nearest the schema's value already,
+        // which a float holds exactly, so the cast doesn't round it
+        #[allow(clippy::cast_possible_truncation)]
+        ScalarValue::Float(value) if scalar == Scalar::Float16 => {
+            format!("(global::System.Half){:?}f", value as f32)
+        }
         // The default is the float32 nearest the schema's value already
         #[allow(clippy::cast_possible_truncation)]
         ScalarValue::Float(value) if scalar == Scalar::Float32 => format!("{:?}f", value as f32),
@@ -2168,6 +2210,7 @@ const fn method_name(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => "Float16",
         Scalar::Float32 => "Float32",
         Scalar::Float64 => "Float64",
     }
@@ -2183,6 +2226,7 @@ fn binary_name(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "UInt32",
         Scalar::Int64 => "Int64",
         Scalar::Uint64 => "UInt64",
+        Scalar::Float16 => "Half",
         Scalar::Float32 => "Single",
         Scalar::Float64 => "Double",
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => {
@@ -2191,7 +2235,8 @@ fn binary_name(scalar: Scalar) -> &'static str {
     }
 }
 
-/// C#'s type of a scalar, which has unsigned types of every width
+/// C#'s type of a scalar, which has unsigned types of every width, and
+/// `System.Half` for a float16, which the runtime reads and writes as its bits
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "bool",
@@ -2203,6 +2248,7 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint32 => "uint",
         Scalar::Int64 => "long",
         Scalar::Uint64 => "ulong",
+        Scalar::Float16 => "global::System.Half",
         Scalar::Float32 => "float",
         Scalar::Float64 => "double",
     }
@@ -2238,6 +2284,41 @@ mod tests {
         assert_eq!(namespace_name("a$b"), "a_b");
     }
 
+    /// An array of bools reads as its bytes, in place, with a note after the
+    /// field's own documentation, and is written from bools
+    #[test]
+    fn test_arrays_of_bools_read_their_bytes_and_write_bools() {
+        let source = "message Flags {\n    /// Set ones\n    set: [bool];\n    other: [bool];\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "flags", "header", &Options::default())[0].contents;
+
+        let documented = "    /// <summary>
+    /// <para>
+    /// Set ones
+    /// </para>
+    /// <para>
+    /// A byte for each bool, which is true where it isn't 0
+    /// </para>
+    /// </summary>
+    public global::System.ReadOnlySpan<byte> Set => _reader.GetUInt8Array(_reader.RootOffset(0));
+";
+        let undocumented =
+            "    /// <summary>A byte for each bool, which is true where it isn't 0</summary>
+    public global::System.ReadOnlySpan<byte> Other => _reader.GetUInt8Array(_reader.RootOffset(1));
+";
+        assert!(code.contains(documented), "{code}");
+        assert!(code.contains(undocumented), "{code}");
+        assert!(
+            code.contains("public required global::System.ReadOnlyMemory<bool> Set { get; init; }"),
+            "{code}"
+        );
+        assert!(code.contains("sizer.AddBoolArray(Set.Length);"), "{code}");
+        assert!(
+            code.contains("writer.SetBoolArray(1, Other.Span);"),
+            "{code}"
+        );
+    }
+
     #[test]
     fn test_literal() {
         let cases = [
@@ -2263,6 +2344,17 @@ mod tests {
                 ScalarValue::Float(f64::from(f32::MAX)),
                 Scalar::Float32,
                 "3.4028235e38f",
+            ),
+            // A float16's is the float16 nearest it, cast from its float
+            (
+                ScalarValue::Float(1.5),
+                Scalar::Float16,
+                "(global::System.Half)1.5f",
+            ),
+            (
+                ScalarValue::Float(-0.0),
+                Scalar::Float16,
+                "(global::System.Half)-0.0f",
             ),
             (ScalarValue::Float(-0.5), Scalar::Float64, "-0.5"),
             (ScalarValue::Float(-0.0), Scalar::Float64, "-0.0"),

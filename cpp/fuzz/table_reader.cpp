@@ -1,6 +1,6 @@
 // Reads arbitrary bytes with every getter of `TableReader` at a position, in an
-// offset type and header, and reads the arrays, struct arrays and vector that
-// it finds there.
+// offset type and header, and reads the arrays, struct arrays, vector and
+// vector of strings that it finds there.
 //
 // A crash, a sanitizer's report or a failed check is a finding: each read
 // returns the bytes or value that lie where the format puts them, viewed in
@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -21,7 +23,9 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
+#include <vector>
 
 #include <tafla/tafla.hpp>
 
@@ -186,6 +190,33 @@ void check_scalar(Bytes bytes, std::size_t position, Get get) {
     }
 }
 
+/// Checks that a float16 reads as the float that it equals, with
+/// `std::ldexp()` rather than `Float16`'s conversion, and a NaN with its sign
+/// and payload at the top of the float's
+template <class Get>
+void check_float16(Bytes bytes, std::size_t position, Get get) {
+    const auto expected = range(bytes, position, 2);
+    try {
+        const float value = get(position);
+        CHECK(expected.has_value());
+
+        const auto bits = static_cast<unsigned>((*expected)[0] | (*expected)[1] << 8);
+        const int exponent = (bits >> 10) & 0x1f;
+        const int fraction = bits & 0x3ff;
+        const std::uint32_t sign = (bits & 0x8000U) << 16;
+
+        std::uint32_t widened = sign | 0x7f80'0000U | static_cast<std::uint32_t>(fraction) << 13;
+        if (exponent != 0x1f) {
+            const float magnitude = exponent == 0 ? std::ldexp(static_cast<float>(fraction), -24)
+                                                  : std::ldexp(static_cast<float>(fraction + 0x400), exponent - 25);
+            widened = sign | std::bit_cast<std::uint32_t>(magnitude);
+        }
+        CHECK(std::bit_cast<std::uint32_t>(value) == widened);
+    } catch (const DecodeError& error) {
+        check_error(bytes, error, !expected.has_value());
+    }
+}
+
 /// Checks that every way of reading an array's elements reads the elements of
 /// its bytes, comparing the first and last `kChecked` by their little-endian
 /// bytes
@@ -324,6 +355,102 @@ void check_vector(const TableReader<false>& reader, std::size_t position) {
     }
 }
 
+/// Reads the first `kChecked` strings of the vector of strings at `position`,
+/// by iterating and by index, and the last by index, each of which must view
+/// the bytes between its ends exactly when they lie within the input and are
+/// valid UTF-8, and then every string, which must read what reading each in
+/// turn reads, or fail with the error of the first that fails
+void check_string_vector(const TableReader<false>& reader, std::size_t position) {
+    const auto bytes = reader.bytes();
+    const auto offset_type = reader.layout().offset_type();
+    const std::uint64_t width = tafla::offset_size(offset_type);
+
+    // A count, and an end for each string after it, within the bytes, as a
+    // vector of tables has
+    const auto count = slot(bytes, position, offset_type);
+    std::optional<std::uint64_t> ends;
+    if (count && range(bytes, plus(position, width), times(*count, width))) {
+        ends = count;
+    }
+
+    std::optional<tafla::StringVector> read;
+    try {
+        read = reader.get_string_vector(position);
+    } catch (const DecodeError& error) {
+        check_error(bytes, error, !ends.has_value());
+        return;
+    }
+    CHECK(ends.has_value() && read->size() == *ends);
+
+    const auto& strings = *read;
+    const auto end_of = [&](std::size_t index) { return *slot(bytes, position + (index + 1) * width, offset_type); };
+    const auto expected_of = [&](std::size_t index) -> std::optional<Bytes> {
+        const auto start = index == 0 ? (*count + 1) * width : end_of(index - 1);
+        const auto end = end_of(index);
+        if (start > end) {
+            return std::nullopt;
+        }
+
+        const auto found = range(bytes.subspan(position), start, end - start);
+        if (!found || !tafla::detail::valid_utf8(found->data(), found->size())) {
+            return std::nullopt;
+        }
+        return found;
+    };
+    const auto check_string = [&](std::size_t index, auto get) {
+        const auto expected = expected_of(index);
+        try {
+            const std::string_view string = get();
+            CHECK(expected.has_value());
+            CHECK(static_cast<const void*>(string.data()) == static_cast<const void*>(expected->data()));
+            CHECK(string.size() == expected->size());
+        } catch (const DecodeError& error) {
+            check_error(bytes, error, !expected.has_value());
+        }
+    };
+
+    std::size_t index = 0;
+    for (auto it = strings.begin(); it != strings.end() && index < kChecked; ++it) {
+        check_string(index, [&] { return *it; });
+        check_string(index, [&] { return strings.get(index); });
+        ++index;
+    }
+    if (!strings.empty()) {
+        const auto last = strings.size() - 1;
+        check_string(last, [&] { return strings.get(last); });
+    }
+
+    std::vector<std::string_view> each;
+    std::optional<DecodeError> first;
+    for (std::size_t at = 0; at < strings.size(); ++at) {
+        try {
+            each.push_back(strings.get(at));
+        } catch (const DecodeError& error) {
+            first = error;
+            break;
+        }
+    }
+    try {
+        const auto all = strings.to_vector();
+        CHECK(!first.has_value() && all.size() == each.size());
+        for (std::size_t at = 0; at < all.size(); ++at) {
+            CHECK(all[at].data() == each[at].data() && all[at].size() == each[at].size());
+        }
+    } catch (const DecodeError& error) {
+        CHECK(first.has_value() && error.kind() == first->kind() && error.position() == first->position());
+    }
+
+    for (const auto past : {strings.size(), SIZE_MAX}) {
+        bool thrown = false;
+        try {
+            static_cast<void>(strings.get(past));
+        } catch (const std::out_of_range&) {
+            thrown = true;
+        }
+        CHECK(thrown);
+    }
+}
+
 /// Reads every type at `position`, a field of a table there at `index`, and
 /// structs of `struct_size` bytes and others
 void check_position(const TableReader<false>& reader, std::size_t position, std::size_t index,
@@ -339,6 +466,7 @@ void check_position(const TableReader<false>& reader, std::size_t position, std:
     check_scalar<std::uint32_t>(bytes, position, [&](std::size_t at) { return reader.get_uint32(at); });
     check_scalar<std::int64_t>(bytes, position, [&](std::size_t at) { return reader.get_int64(at); });
     check_scalar<std::uint64_t>(bytes, position, [&](std::size_t at) { return reader.get_uint64(at); });
+    check_float16(bytes, position, [&](std::size_t at) { return reader.get_float16(at); });
     check_scalar<float>(bytes, position, [&](std::size_t at) { return reader.get_float32(at); });
     check_scalar<double>(bytes, position, [&](std::size_t at) { return reader.get_float64(at); });
 
@@ -350,11 +478,25 @@ void check_position(const TableReader<false>& reader, std::size_t position, std:
     check_array<std::uint32_t>(bytes, offset_type, position, at(&TableReader<false>::get_uint32_array));
     check_array<std::int64_t>(bytes, offset_type, position, at(&TableReader<false>::get_int64_array));
     check_array<std::uint64_t>(bytes, offset_type, position, at(&TableReader<false>::get_uint64_array));
+    check_array<tafla::Float16>(bytes, offset_type, position, at(&TableReader<false>::get_float16_array));
     check_array<float>(bytes, offset_type, position, at(&TableReader<false>::get_float32_array));
     check_array<double>(bytes, offset_type, position, at(&TableReader<false>::get_float64_array));
 
     const auto string_bytes = array(bytes, offset_type, position, 1);
     check_view(bytes, [&] { return reader.get_uint8_array(position); }, string_bytes);
+
+    // The same bytes as bools, each true where it isn't 0
+    try {
+        const auto bools = reader.get_bool_array(position);
+        CHECK(string_bytes.has_value());
+        CHECK(bools.size() == string_bytes->size());
+        for (std::size_t element = 0; element < bools.size(); ++element) {
+            CHECK(bools[element] == ((*string_bytes)[element] != 0));
+        }
+    } catch (const DecodeError& error) {
+        check_error(bytes, error, !string_bytes.has_value());
+    }
+
     try {
         const auto string = reader.get_string(position);
         CHECK(string_bytes.has_value());
@@ -383,6 +525,7 @@ void check_position(const TableReader<false>& reader, std::size_t position, std:
     }
 
     check_vector(reader, position);
+    check_string_vector(reader, position);
 }
 
 }  // namespace

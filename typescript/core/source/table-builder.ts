@@ -59,8 +59,18 @@ const STRUCT_ARRAY = 24;
 const TABLE_IN_PLACE = 25;
 /** A vector recorded in place, whose items' fields' records follow its own */
 const VECTOR_IN_PLACE = 26;
+/** A vector of strings, whose strings are encoded when it's written */
+const STRING_VECTOR = 27;
+/** An array of bools, written as a `uint8` array of 1 and 0 */
+const BOOL_ARRAY = 28;
+/**
+ * A float16, which `writeField()` writes rather than `#writeFields()`, so
+ * that the scalars before it are written as they were
+ */
+const FLOAT16 = 29;
+const FLOAT16_ARRAY = 30;
 /** A field left out, which takes an offset of 0 and no bytes */
-const ABSENT = 27;
+const ABSENT = 31;
 
 /** The size of a scalar of each kind, INT8 to FLOAT64 */
 const SIZES: readonly ElementSize[] = [1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
@@ -235,6 +245,14 @@ export class TableBuilder {
         this.#addField(UINT64, value, SIZEOF_64, 0, 0);
     }
 
+    /**
+     * Sets a float16: the value rounded to the nearest float16, ties to even,
+     * as `TableWriter.setFloat16()` writes it
+     */
+    setFloat16(value: number): void {
+        this.#addField(FLOAT16, value, SIZEOF_16, 0, 0);
+    }
+
     setFloat32(value: number): void {
         this.#addField(FLOAT32, value, SIZEOF_32, 0, 0);
     }
@@ -351,6 +369,21 @@ export class TableBuilder {
     }
 
     /**
+     * Sets an array field. A `Float16Array` is copied as bytes; any other
+     * array-like, such as a `number[]` or another typed array, is rounded to
+     * float16s as `new Float16Array(values)` would, as `setFloat16()` rounds
+     * a value.
+     */
+    setFloat16Array(values: ArrayLike<number> | Float16Array): void {
+        this.#addArray(
+            FLOAT16_ARRAY,
+            values,
+            values.length * SIZEOF_16,
+            SIZEOF_16
+        );
+    }
+
+    /**
      * Sets an array field. A `Float32Array` is copied as bytes; any other
      * array-like, such as a `number[]` or another typed array, is converted as
      * `new Float32Array(values)` would, which takes several times as long.
@@ -378,10 +411,40 @@ export class TableBuilder {
         );
     }
 
+    /**
+     * Sets an array of bools, which is written as a `uint8` array, 1 for
+     * each true value and 0 for each false one
+     */
+    setBoolArray(values: ArrayLike<boolean>): void {
+        this.#addArray(BOOL_ARRAY, values, values.length, SIZEOF_8);
+    }
+
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
         this.#addField(STRING, string, this._size + utf8Length(string), 0, 0);
+    }
+
+    /**
+     * Writes a vector of strings, each as UTF-8 with lone surrogates
+     * replaced by U+FFFD, after the end of each, which lets readers find any
+     * string without reading the others. It takes no more bytes for each
+     * string than the end of it, where a vector of tables of one string
+     * takes each table's offset and the string's count too.
+     *
+     * It takes an array, rather than any array-like, since a string is an
+     * array-like of strings too, of one character each.
+     */
+    setStringVector(strings: readonly string[]): void {
+        // The writer encodes them in place, so only their lengths are
+        // counted here
+        const count = strings.length;
+        let byteLength = (count + 1) * this._size;
+        for (let i = 0; i < count; i++) {
+            byteLength += utf8Length(strings[i]);
+        }
+
+        this.#addField(STRING_VECTOR, strings, byteLength, 0, 0);
     }
 
     /**
@@ -1058,6 +1121,23 @@ function writeField(
             writer.setStructArray(index, bytes, size, alignment);
             break;
         }
+
+        // Last, so that the kinds before them are written as they were
+        case STRING_VECTOR:
+            writer.setStringVector(index, value as readonly string[]);
+            break;
+
+        case BOOL_ARRAY:
+            writer.setBoolArray(index, value as ArrayLike<boolean>);
+            break;
+
+        case FLOAT16:
+            writer.setFloat16(index, value as number);
+            break;
+
+        case FLOAT16_ARRAY:
+            writer.setFloat16Array(index, value as ArrayLike<number>);
+            break;
 
         case ABSENT:
             writer.setAbsent(index);

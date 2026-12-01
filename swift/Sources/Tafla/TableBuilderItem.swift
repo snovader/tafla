@@ -61,6 +61,11 @@ extension TableBuilder {
             try builder.pointee.setUInt64(value)
         }
 
+        /// Sets a `float16` field, as ``TableBuilder/setFloat16(_:)`` does.
+        public mutating func setFloat16(_ value: Float) throws(BuildError) {
+            try builder.pointee.setFloat16(value)
+        }
+
         /// Sets a `float32` field, as ``TableBuilder/setFloat32(_:)`` does.
         public mutating func setFloat32(_ value: Float) throws(BuildError) {
             try builder.pointee.setFloat32(value)
@@ -125,6 +130,12 @@ extension TableBuilder {
             try builder.pointee.setUInt64Array(values)
         }
 
+        /// Sets an array field of `float16`s, as
+        /// ``TableBuilder/setFloat16Array(_:)`` does.
+        public mutating func setFloat16Array(_ values: [Float]) throws(BuildError) {
+            try builder.pointee.setFloat16Array(values)
+        }
+
         /// Sets an array field of `float32`s, as
         /// ``TableBuilder/setFloat32Array(_:)`` does.
         public mutating func setFloat32Array(_ values: [Float]) throws(BuildError) {
@@ -137,6 +148,12 @@ extension TableBuilder {
             try builder.pointee.setFloat64Array(values)
         }
 
+        /// Sets an array field of bools, as
+        /// ``TableBuilder/setBoolArray(_:)`` does.
+        public mutating func setBoolArray(_ values: [Bool]) throws(BuildError) {
+            try builder.pointee.setBoolArray(values)
+        }
+
         /// Sets the array field of `T`, as ``TableBuilder/setArray(_:)``
         /// does.
         public mutating func setArray<T: ArrayElement>(_ values: [T]) throws(BuildError) {
@@ -146,6 +163,12 @@ extension TableBuilder {
         /// Sets a string field, as ``TableBuilder/setString(_:)`` does.
         public mutating func setString(_ value: String) throws(BuildError) {
             try builder.pointee.setString(value)
+        }
+
+        /// Sets a vector of strings, as ``TableBuilder/setStringVector(_:)``
+        /// does.
+        public mutating func setStringVector(_ strings: [String]) throws(BuildError) {
+            try builder.pointee.setStringVector(strings)
         }
 
         /// Sets the next field as absent, as ``TableBuilder/setAbsent()``

@@ -21,9 +21,11 @@
 #include <variant>
 #include <vector>
 
+#include "bools.hpp"
 #include "bytes.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "table_length.hpp"
 #include "table_writer.hpp"
@@ -49,6 +51,17 @@ struct OwnedValue final : Owned {
     explicit OwnedValue(T&& owned) : value(std::move(owned)) {}
 
     T value;
+};
+
+/// Strings that a builder owns, and views of them, from which it writes a
+/// vector of strings. Moving them keeps each string where it is, within the
+/// vector's storage, so the views stay valid.
+struct OwnedStrings {
+    explicit OwnedStrings(std::vector<std::string>&& owned)
+        : strings(std::move(owned)), views(strings.begin(), strings.end()) {}
+
+    std::vector<std::string> strings;
+    std::vector<std::string_view> views;
 };
 
 /// A container that a setter would view after the call that it's given to
@@ -181,6 +194,12 @@ public:
         set_scalar(value);
     }
 
+    /// Sets a float16 field, `value` rounded to the nearest float16, ties to
+    /// even, as `Float16(value)` rounds it
+    void set_float16(float value) {
+        set_scalar(Float16(value));
+    }
+
     void set_float32(float value) {
         set_scalar(value);
     }
@@ -282,6 +301,32 @@ public:
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
 
+    /// Sets an array field of float16s, from `Float16`s, written as their
+    /// bits, in a span that the builder borrows or a vector that it owns, or
+    /// from floats, which it rounds as `Float16(value)` rounds each into
+    /// `Float16`s of its own, allocating them as it owns a vector. Floats are
+    /// copied, so they may be a temporary.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_float16_array(std::span<const Float16> values) {
+        set_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        set_owned_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        // Checked before the floats are rounded, so that a field too long for
+        // the table allocates nothing
+        static_cast<void>(check_array(values.size(), sizeof(Float16)));
+        set_owned_array(std::vector<Float16>(values.begin(), values.end()));
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
+
     void set_float32_array(std::span<const float> values) {
         set_array(values);
     }
@@ -303,6 +348,25 @@ public:
 
     template <detail::Temporary Values>
     void set_float64_array(Values&& values) = delete;
+
+    /// Sets an array field of bools, written as a `uint8` array of 1 for each
+    /// true value and 0 for each false one, from a span that the builder
+    /// borrows or `Bools` that it owns, as those that
+    /// `TableReader::get_bool_array()` reads.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_bool_array(std::span<const bool> values) {
+        set_array(values);
+    }
+
+    void set_bool_array(Bools&& values) {
+        const auto length = check_array(values.size(), sizeof(bool));
+        const auto& owned = own(std::move(values));
+        commit(array_field(owned.data(), owned.size()), length);
+    }
+
+    template <detail::Temporary Values>
+    void set_bool_array(Values&& values) = delete;
 
     /// Sets a string field, from its UTF-8 bytes, which the builder borrows
     /// from a view or owns of a string.
@@ -376,6 +440,28 @@ public:
         const auto length = check_field(0);
         commit({Kind::absent, 0, Alignment::one, 0, 0, 0, nullptr}, length);
     }
+
+    /// Sets a vector of strings, from their UTF-8 bytes, after the end of
+    /// each, which lets readers find any string without reading the others.
+    /// It takes no more bytes for each string than its end, where a vector of
+    /// tables of one string takes each table's offset and the string's count
+    /// too. The builder borrows the views of a span, and the strings that
+    /// they view, or owns the strings of a vector.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_string_vector(std::span<const std::string_view> strings) {
+        const auto length = check_field(detail::string_vector_bytes(strings, width()));
+        commit(string_vector_field(strings.data(), strings.size()), length);
+    }
+
+    void set_string_vector(std::vector<std::string>&& strings) {
+        const auto length = check_field(detail::string_vector_bytes(strings, width()));
+        const auto& owned = own(detail::OwnedStrings(std::move(strings)));
+        commit(string_vector_field(owned.views.data(), owned.views.size()), length);
+    }
+
+    template <detail::Temporary Strings>
+    void set_string_vector(Strings&& strings) = delete;
 
     /// Embeds a table, from its builder or its bytes, without a length
     /// prefix. Readers find its fields with `TableReader::field_offset()` from
@@ -469,6 +555,8 @@ private:
         vector,
         /// A field left out, which takes the offset 0 and no bytes
         absent,
+        /// A vector of strings, from the `std::string_view`s of its strings
+        string_vector,
     };
 
     /// A field that the builder records, to write it with the others. A table
@@ -481,16 +569,17 @@ private:
         std::uint8_t size = 0;
         /// The alignment that the field needs from its table's start
         Alignment alignment = Alignment::one;
-        /// The number of an array's elements, a vector's items or the fields
-        /// of a table in place, or the byte length of a string, a struct, the
-        /// structs of an array or a table's bytes, which the table's length
-        /// limits to 32 bits
+        /// The number of an array's elements, a vector's items or strings or
+        /// the fields of a table in place, or the byte length of a string, a
+        /// struct, the structs of an array or a table's bytes, which the
+        /// table's length limits to 32 bits
         std::uint32_t count = 0;
         /// The number of an array's structs
         std::uint32_t structs = 0;
         /// A scalar's bits
         std::uint64_t bits = 0;
-        /// The bytes of an array, string, struct or table
+        /// The bytes of an array, string, struct or table, or the views of a
+        /// vector's strings
         const void* data = nullptr;
     };
 
@@ -699,6 +788,12 @@ private:
                 static_cast<std::uint32_t>(length / size),
                 0,
                 data};
+    }
+
+    /// A field of a vector of the `count` strings that `strings` view, whose
+    /// number the table's length check limits, since each takes an end
+    static Field string_vector_field(const std::string_view* strings, std::size_t count) noexcept {
+        return {Kind::string_vector, 0, Alignment::one, static_cast<std::uint32_t>(count), 0, 0, strings};
     }
 
     template <class T>
@@ -1104,6 +1199,10 @@ public:
         builder_->set_uint64(value);
     }
 
+    void set_float16(float value) {
+        builder_->set_float16(value);
+    }
+
     void set_float32(float value) {
         builder_->set_float32(value);
     }
@@ -1200,6 +1299,22 @@ public:
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
 
+    void set_float16_array(std::span<const Float16> values) {
+        builder_->set_float16_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        builder_->set_float16_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        builder_->set_float16_array(values);
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
+
     void set_float32_array(std::span<const float> values) {
         builder_->set_float32_array(values);
     }
@@ -1221,6 +1336,17 @@ public:
 
     template <detail::Temporary Values>
     void set_float64_array(Values&& values) = delete;
+
+    void set_bool_array(std::span<const bool> values) {
+        builder_->set_bool_array(values);
+    }
+
+    void set_bool_array(Bools&& values) {
+        builder_->set_bool_array(std::move(values));
+    }
+
+    template <detail::Temporary Values>
+    void set_bool_array(Values&& values) = delete;
 
     void set_string(std::string_view string) {
         builder_->set_string(string);
@@ -1262,6 +1388,17 @@ public:
     void set_absent() {
         builder_->set_absent();
     }
+
+    void set_string_vector(std::span<const std::string_view> strings) {
+        builder_->set_string_vector(strings);
+    }
+
+    void set_string_vector(std::vector<std::string>&& strings) {
+        builder_->set_string_vector(std::move(strings));
+    }
+
+    template <detail::Temporary Strings>
+    void set_string_vector(Strings&& strings) = delete;
 
     void set_table(NestedTable table) {
         builder_->set_table(std::move(table));
@@ -1588,6 +1725,9 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t i
             writer.set_table(index, field.alignment);
             writer.copy_table({static_cast<const std::uint8_t*>(field.data), field.count});
             return;
+        case Kind::string_vector:
+            writer.set_string_vector(index, {static_cast<const std::string_view*>(field.data), field.count});
+            return;
         case Kind::absent:
             writer.set_absent(index);
             return;
@@ -1600,6 +1740,9 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t i
 
 TAFLA_ALWAYS_INLINE void TableBuilder::write_elements(Writer& writer, const Field& field) noexcept {
     const std::size_t byte_length = std::size_t{field.count} * field.size;
+
+    // Elements of a byte are copied as they are, bools among them, as
+    // `BasicTableWriter::set_bool_array()` copies them
     if (detail::kHostOrder || field.size == 1) {
         writer.push(field.data, byte_length);
         return;

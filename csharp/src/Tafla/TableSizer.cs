@@ -181,6 +181,9 @@ public struct TableSizer
     /// <summary>Adds a <c>uint64</c> field.</summary>
     public void AddUInt64() => _position += sizeof(ulong);
 
+    /// <summary>Adds a <c>float16</c> field.</summary>
+    public void AddFloat16() => _position += sizeof(ushort);
+
     /// <summary>Adds a <c>float32</c> field.</summary>
     public void AddFloat32() => _position += sizeof(float);
 
@@ -221,6 +224,10 @@ public struct TableSizer
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddUInt64Array(int count) => AddArray(count, sizeof(ulong), sizeof(ulong));
 
+    /// <summary>Adds an array of <paramref name="count"/> <c>float16</c>s.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    public void AddFloat16Array(int count) => AddArray(count, sizeof(ushort), sizeof(ushort));
+
     /// <summary>Adds an array of <paramref name="count"/> <c>float32</c>s.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddFloat32Array(int count) => AddArray(count, sizeof(float), sizeof(float));
@@ -228,6 +235,10 @@ public struct TableSizer
     /// <summary>Adds an array of <paramref name="count"/> <c>float64</c>s.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
     public void AddFloat64Array(int count) => AddArray(count, sizeof(double), sizeof(double));
+
+    /// <summary>Adds an array of <paramref name="count"/> bools, a byte each, which needs no padding.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+    public void AddBoolArray(int count) => AddArray(count, sizeof(byte), sizeof(byte));
 
     /// <summary>
     /// Adds a string field, of the string's UTF-8, as <see cref="TableBuilder.SetString"/> counts it,
@@ -239,6 +250,14 @@ public struct TableSizer
         ArgumentNullException.ThrowIfNull(value);
         _position += _layout.OffsetSize + TableBuilder.Utf8Length(value);
     }
+
+    /// <summary>
+    /// Adds a vector of strings: its count, the end of each string, and each string's UTF-8, as
+    /// <see cref="TableBuilder.SetStringVector"/> counts it, with each lone surrogate as U+FFFD.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">A string is null.</exception>
+    public void AddStringVector(ReadOnlySpan<string> values) =>
+        _position += (values.Length + 1L) * _layout.OffsetSize + TableBuilder.Utf8Length(values);
 
     /// <summary>
     /// Returns the byte length of a string's UTF-8, as <see cref="AddString"/> counts it and

@@ -53,6 +53,32 @@ repository's first commits, for code built from its source before the release.
   the benchmarks' vector of 100 nested tables took 28% to 30% less time so
   with the native classes, and 23% less with the pure-Python ones, holding
   half the memory at its peak.
+- Arrays of bools, stored as `uint8` arrays of 1 and 0:
+  `TableBuilder.set_bool_array()` and `TableWriter.set_bool_array()` write
+  each value's truth, as `bool()` takes it, and `TableReader.get_bool_array()`
+  reads a list of bools, true wherever a byte isn't 0. The native writer
+  converts an exact `list` or `tuple` of bools itself.
+- float16s, IEEE 754 binary16s, which `SPEC.md` adds to the format, as
+  fields, in structs and in arrays aligned to 2: `TableBuilder.set_float16()`
+  and `TableWriter.set_float16()` round a float, a float64, once and straight
+  to the nearest float16, ties to even, to infinity of its sign from 65,520,
+  and a NaN to the quiet NaN of its sign, `0x7e00` or `0xfe00`, as `SPEC.md`
+  describes. `TableReader.get_float16()` widens one to a float exactly.
+  `set_float16_array()` rounds the elements of any iterable as `set_float16()`
+  rounds a value, and copies a buffer of float16s, such as a numpy float16
+  array, as its bits, and `get_float16_array()` reads a view of the format
+  `e`. `FixedFields` describes a float16 as `"e"`, and `float16_bits()`
+  rounds a float to a float16's bits, which the structs that tafla-gen
+  generates pack. The pure-Python classes convert with `struct`'s format
+  `e`, but for a magnitude from 65,520, for which it raises, and a NaN,
+  whose payload it keeps, and the native ones on the bits, to the same bits.
+- A vector of strings, which `SPEC.md` adds to the format:
+  `TableBuilder.set_string_vector()` and `TableWriter.set_string_vector()`
+  write one from a sequence of strings, rejecting a lone surrogate as
+  `set_string()` does, `TableReader.get_string_vector()` reads every string
+  into a list, `TableReader.get_string_vector_item()` reads one from its ends,
+  and `StringVector`, which the code that tafla-gen generates returns for a
+  `[string]` field, views one: `len()`, a string by index, and `tolist()`.
 
 ### Changed
 

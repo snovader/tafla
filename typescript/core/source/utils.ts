@@ -2,6 +2,7 @@ import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 import { encodeInto, utf8Length } from './encoding.ts';
 import { outOfRange, writeOutOfRange } from './errors.ts';
 import {
+    storeFloat16,
     storeFloat32,
     storeFloat64,
     storeInt8,
@@ -67,6 +68,12 @@ export function readUint64(bytes: Uint8Array, offset: number): bigint {
     words64.setInt32(0, readInt32(bytes, offset), true);
     words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
     return words64.getBigUint64(0, true);
+}
+
+/** Reads a float16, widened exactly to a number */
+export function readFloat16(bytes: Uint8Array, offset: number): number {
+    words64.setUint16(0, readUint16(bytes, offset), true);
+    return words64.getFloat16(0, true);
 }
 
 export function readFloat32(bytes: Uint8Array, offset: number): number {
@@ -199,6 +206,22 @@ export function writeUint64(
 ): void {
     assertWritable64(bytes, offset);
     storeInt64(bytes, offset, value);
+}
+
+/**
+ * Writes `value` rounded to the nearest float16, ties to even, as
+ * `TableWriter.setFloat16()` writes it
+ */
+export function writeFloat16(
+    bytes: Uint8Array,
+    offset: number,
+    value: number
+): void {
+    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_16)) {
+        throw writeOutOfRange(offset, SIZEOF_16, bytes.length);
+    }
+
+    storeFloat16(bytes, offset, value);
 }
 
 export function writeFloat32(

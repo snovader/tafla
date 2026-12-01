@@ -5,10 +5,11 @@ import unittest
 from collections.abc import Buffer, Callable, Iterable
 from dataclasses import FrozenInstanceError, astuple, fields, replace
 from functools import partial
-from typing import Any, NamedTuple
+from struct import pack, unpack
+from typing import Any, NamedTuple, cast
 
 from hypothesis import example, given
-from hypothesis.strategies import binary, integers, lists, one_of
+from hypothesis.strategies import binary, floats, integers, lists, one_of
 
 from tafla import DecodeError, TableLayout, TableReader
 from tests.generated import SETTINGS
@@ -75,7 +76,42 @@ from tests.generated.expectations import (
     fields_or_decode_error,
     plain,
 )
-from tests.tables import Description, build_table
+from tests.tables import Description, build_table, float16_bytes_of
+
+# A NaN with a payload, whose top bits struct's format e keeps
+_PAYLOAD_NAN: float = unpack("<d", (0xFFF4_0000_0000_0001).to_bytes(8, "little"))[0]
+
+
+# Fields of every message and struct that holds a float16, which a test sets
+_ZERO_PACKED = Packed(0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, False, 0.0)
+_ZERO_SCALARS: ScalarsFields = {
+    "int8": 0,
+    "uint8": 0,
+    "int16": 0,
+    "uint16": 0,
+    "int32": 0,
+    "uint32": 0,
+    "int64": 0,
+    "uint64": 0,
+    "float32": 0.0,
+    "float64": 0.0,
+    "bool_": False,
+    "float16": 0.0,
+}
+_EMPTY_ARRAYS: ArraysFields = {
+    "int8": [],
+    "uint8": [],
+    "int16": [],
+    "uint16": [],
+    "int32": [],
+    "uint32": [],
+    "int64": [],
+    "uint64": [],
+    "float32": [],
+    "float64": [],
+    "bool_": [],
+    "float16": [],
+}
 
 
 class TestRoundTrip(unittest.TestCase):
@@ -200,6 +236,91 @@ class TestTablesBuiltByHand(unittest.TestCase):
         data[position] = byte
 
         self.assertIs(Scalars(data).bool_(), True)
+
+    @SETTINGS
+    @given(arrays_fields, integers(2, 0xFF))
+    def test_reads_an_array_of_bools_bytes_in_place_and_any_byte_but_0_as_true(
+        self, fields: ArraysFields, byte: int
+    ) -> None:
+        """The getter of an array of bools returns its bytes in place, as a
+        uint8 array's does, and fields(), field_values() and read_values()
+        read them as bools, true wherever a byte isn't 0"""
+        fields["bool_"] = [True, False, True]
+        data = bytearray(Arrays.serialize(**fields))
+        # The bools are Arrays' field 10, in a table of the default layout,
+        # whose uint32 count comes first
+        position = TableReader(data, TableLayout.DEFAULT).root_offset(10)
+        data[position + 4] = byte
+
+        arrays = Arrays(data)
+        self.assertEqual(arrays.bool_().tolist(), [byte, 0, 1])
+        for read in [
+            arrays.fields()["bool_"],
+            arrays.field_values()[10],
+            Arrays.read_values(data)[10],
+        ]:
+            # By their names, which tell bools from ints
+            self.assertEqual([repr(each) for each in read], ["True", "False", "True"])
+
+    @SETTINGS
+    @given(
+        scalars_fields,
+        arrays_fields,
+        packed_structs,
+        one_of(floats(), integers(-(2**80), 2**80)),
+    )
+    @example(_ZERO_SCALARS, _EMPTY_ARRAYS, _ZERO_PACKED, 65520.0).via("overflow")
+    @example(_ZERO_SCALARS, _EMPTY_ARRAYS, _ZERO_PACKED, -65520).via("an int")
+    @example(_ZERO_SCALARS, _EMPTY_ARRAYS, _ZERO_PACKED, 2.0**-25).via("underflow")
+    @example(_ZERO_SCALARS, _EMPTY_ARRAYS, _ZERO_PACKED, 1.0 + 3 * 2.0**-11).via("tie")
+    @example(_ZERO_SCALARS, _EMPTY_ARRAYS, _ZERO_PACKED, _PAYLOAD_NAN).via("payload")
+    def test_writes_any_float_as_the_nearest_float16(
+        self,
+        scalars: ScalarsFields,
+        arrays: ArraysFields,
+        packed: Packed,
+        value: float,
+    ) -> None:
+        """The float16s of Scalars, Arrays and Packed take any float, which
+        they write rounded to the nearest float16, ties to even, as SPEC.md
+        describes, and a NaN as the quiet NaN of its sign, and read back
+        widened"""
+        expected = float16_bytes_of(float(value))
+
+        scalars = scalars.copy()
+        scalars["float16"] = value
+        data = Scalars.serialize(**scalars)
+        # Scalars' field 11, in a table of the default layout
+        position = TableReader(data, TableLayout.DEFAULT).root_offset(11)
+        self.assertEqual(bytes(data[position : position + 2]), expected)
+        self.assertEqual(pack("<e", Scalars(data).float16()), expected)
+
+        arrays = arrays.copy()
+        arrays["float16"] = [value]
+        data = Arrays.serialize(**arrays)
+        # After the array's uint32 count
+        position = TableReader(data, TableLayout.DEFAULT).root_offset(11) + 4
+        self.assertEqual(bytes(data[position : position + 2]), expected)
+        self.assertEqual(Arrays(data).float16().format, "e")
+
+        # The float16 lies at offset 43
+        rounded = replace(packed, float16=value)
+        for serialized in [
+            rounded.serialize(),
+            Packed.serialize_values(*astuple(rounded)),
+            bytes(Packed.serialize_array([rounded])),
+        ]:
+            self.assertEqual(serialized[43:], expected)
+        read = Packed.read(rounded.serialize()).float16
+        self.assertEqual(pack("<e", read), expected)
+
+    def test_raises_value_error_for_a_packed_float16_that_isnt_a_number(
+        self,
+    ) -> None:
+        packed = replace(_ZERO_PACKED, float16=cast(Any, "1.5"))
+
+        with self.assertRaisesRegex(ValueError, "Packed's values don't fit"):
+            packed.serialize()
 
 
 class TestDecodeErrors(unittest.TestCase):
@@ -511,7 +632,7 @@ class TestViews(unittest.TestCase):
         )
         structs = Structs(
             Structs.serialize(
-                packed=Packed(0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, False),
+                packed=Packed(0, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, False, 0.0),
                 documented=[],
                 segment=Segment(point, point),
                 segments=[],
@@ -537,7 +658,7 @@ class TestStructs(unittest.TestCase):
         """An array of structs is aligned to the size of its structs' largest
         scalar"""
         cases: list[tuple[str, int, int, int, int]] = [
-            ("Packed", Packed.SIZE, Packed.ALIGNMENT, 43, 8),
+            ("Packed", Packed.SIZE, Packed.ALIGNMENT, 45, 8),
             ("Documented", Documented.SIZE, Documented.ALIGNMENT, 7, 4),
             ("Segment", Segment.SIZE, Segment.ALIGNMENT, 16, 4),
             ("Point", Point.SIZE, Point.ALIGNMENT, 8, 4),
@@ -588,10 +709,10 @@ class TestStructs(unittest.TestCase):
 
     @SETTINGS
     @given(packed_structs)
-    def test_writes_a_packed_little_endian_at_fixed_offsets_in_43_bytes(
+    def test_writes_a_packed_little_endian_at_fixed_offsets_in_45_bytes(
         self, packed: Packed
     ) -> None:
-        self.assertEqual(Packed.SIZE, 43)
+        self.assertEqual(Packed.SIZE, 45)
         self.assertEqual(packed.serialize(), packed_bytes(packed))
 
     @SETTINGS
@@ -602,8 +723,8 @@ class TestStructs(unittest.TestCase):
         """A ``Packed`` writes a true bool as 1, but reads any byte other than
         0 as true"""
         data = bytearray(packed.serialize())
-        # The bool is a Packed's last byte, at offset 42
-        data[Packed.SIZE - 1] = byte
+        # The bool is at offset 42, before the float16
+        data[42] = byte
 
         self.assertIs(Packed.read(data).bool_, True)
         self.assertIs(Packed.read_array(data)[0].bool_, True)

@@ -34,6 +34,8 @@ public static class GeneratedDescriptions
 
     public static Scalar Of(ulong value) => new(ScalarType.UInt64, value);
 
+    public static Scalar Of(Half value) => new(ScalarType.Float16, BitConverter.HalfToUInt16Bits(value));
+
     public static Scalar Of(float value) => new(ScalarType.Float32, BitConverter.SingleToUInt32Bits(value));
 
     public static Scalar Of(double value) => new(ScalarType.Float64, BitConverter.DoubleToUInt64Bits(value));
@@ -41,6 +43,20 @@ public static class GeneratedDescriptions
     public static Bool Of(bool value) => new(value);
 
     public static StringField Of(string value) => new(value);
+
+    public static StringVectorField Of(ReadOnlySpan<string> values) => new(values.ToArray());
+
+    /// <summary>The strings of a view that generated code returns, read through its enumerator.</summary>
+    public static StringVectorField Of(StringVector strings)
+    {
+        var values = new List<string>();
+        foreach (var value in strings)
+        {
+            values.Add(value);
+        }
+
+        return new StringVectorField(values);
+    }
 
     public static ArrayField Of(ReadOnlySpan<sbyte> values) => ArrayOf(ScalarType.Int8, values, Of);
 
@@ -58,9 +74,25 @@ public static class GeneratedDescriptions
 
     public static ArrayField Of(ReadOnlySpan<ulong> values) => ArrayOf(ScalarType.UInt64, values, Of);
 
+    public static ArrayField Of(ReadOnlySpan<Half> values) => ArrayOf(ScalarType.Float16, values, Of);
+
     public static ArrayField Of(ReadOnlySpan<float> values) => ArrayOf(ScalarType.Float32, values, Of);
 
     public static ArrayField Of(ReadOnlySpan<double> values) => ArrayOf(ScalarType.Float64, values, Of);
+
+    public static BoolArray Of(ReadOnlySpan<bool> values) => new(values.ToArray());
+
+    /// <summary>An array of bools from the bytes that the generated getter reads in place, each true where it isn't 0.</summary>
+    public static BoolArray BoolsOf(ReadOnlySpan<byte> bytes)
+    {
+        var values = new bool[bytes.Length];
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            values[index] = bytes[index] != 0;
+        }
+
+        return new BoolArray(values);
+    }
 
     /// <summary>A struct of its scalars, in the order of their offsets, as generated code writes its bytes.</summary>
     public static StructField Struct(params Scalar[] scalars) => new(scalars);
@@ -119,6 +151,8 @@ public static class Values
     public static Gen<long> Int64s => Strategy.Bits(ScalarType.Int64).Select(bits => (long)bits);
 
     public static Gen<ulong> UInt64s => Strategy.Bits(ScalarType.UInt64);
+
+    public static Gen<Half> Float16s => Strategy.Bits(ScalarType.Float16).Select(bits => BitConverter.UInt16BitsToHalf((ushort)bits));
 
     public static Gen<float> Float32s =>
         Strategy.Bits(ScalarType.Float32).Select(bits => BitConverter.UInt32BitsToSingle((uint)bits));

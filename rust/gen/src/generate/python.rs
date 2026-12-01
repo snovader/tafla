@@ -1,9 +1,11 @@
 //! Python for `tafla`. Messages and tables are classes that read
 //! fields lazily from their bytes, written from `TypedDict`s of their fields,
 //! and structs are frozen dataclasses packed with `struct`. Vectors and
-//! arrays of structs are read through views of their items. A table's
-//! leading fields of fixed size, and a string after them, are written in one
-//! call, from the runtime's `FixedFields`, and read in one call by
+//! arrays of structs are read through views of their items, and vectors of
+//! strings through the runtime's `StringVector`, whose strings
+//! `field_values()` and `fields()` read into a list. A table's leading
+//! fields of fixed size, and a string after them, are written in one call,
+//! from the runtime's `FixedFields`, and read in one call by
 //! `field_values()`, which reads every field's value into a tuple, nested
 //! tables' included, and by `fields()`. A message of only such fields is
 //! written and read without a writer or a reader. Messages, tables and
@@ -141,11 +143,18 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
             .any(|field| predicate(field.field_type))
     };
     let has_array = has_field(|field_type| matches!(field_type, FieldType::Array(_)));
+    // Arrays of integers and floats, which their writers take as buffers too
+    let has_typed_array = has_field(
+        |field_type| matches!(field_type, FieldType::Array(scalar) if scalar != Scalar::Bool),
+    );
     // Vectors and arrays of structs have views, which iterate their items
     let has_view = has_field(|field_type| {
         matches!(field_type, FieldType::Vector(_) | FieldType::StructArray(_))
     });
-    let has_sequence = has_struct || has_view;
+    // Vectors of strings are read through the runtime's view, and written
+    // from a sequence of strings
+    let has_string_vector = has_field(|field_type| field_type == FieldType::StringVector);
+    let has_sequence = has_struct || has_view || has_string_vector;
     // A TypedDict's optional fields are NotRequired
     let has_optional = schema
         .definitions
@@ -163,7 +172,7 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     });
 
     let mut abc = Vec::new();
-    if has_message || has_array || has_struct {
+    if has_message || has_typed_array || has_struct {
         abc.push("Buffer");
     }
     if has_array {
@@ -207,12 +216,25 @@ fn imports(writer: &mut CodeWriter, schema: &Schema, runtime: &str) {
     if (0..schema.definitions.len()).any(|index| fixed_fields(schema, index) > 0) {
         runtime_names.push("FixedFields");
     }
+    if has_string_vector {
+        runtime_names.push("StringVector");
+    }
     if has_message {
         runtime_names.push("TableLayout");
     }
     if has_table {
         runtime_names.push("TableReader");
         runtime_names.push("TableWriter");
+    }
+    // Which rounds the float16s of structs to the bits that they pack
+    if has(|definition| {
+        definition.is_struct()
+            && definition
+                .fields
+                .iter()
+                .any(|field| field.field_type == FieldType::Scalar(Scalar::Float16))
+    }) {
+        runtime_names.push("float16_bits");
     }
 
     let standard: Vec<(&str, Vec<&str>)> = vec![
@@ -724,11 +746,11 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
 #[allow(clippy::too_many_lines)]
 fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
     let name = &definition.name;
-    let format: String = schema
-        .struct_scalars(definition)
-        .into_iter()
-        .map(struct_code)
-        .collect();
+    let scalars = schema.struct_scalars(definition);
+    let format: String = scalars.iter().copied().map(struct_code).collect();
+    // Packed through a Struct of their own, from their bits
+    let has_float16 = scalars.contains(&Scalar::Float16);
+    let packing = packing_struct(has_float16);
     // The struct's values as its Struct unpacks them, a struct within it as
     // a struct of its own
     let construction = construction(schema, definition, "cls", &mut 0);
@@ -773,6 +795,33 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
         )],
     );
     writer.line(format!("_STRUCT: ClassVar[Struct] = Struct(\"<{format}\")"));
+    if has_float16 {
+        // Struct's `e` raises OverflowError for a float from 65,520, rather
+        // than rounding it to infinity, and keeps the top bits of a NaN's
+        // payload, so float16s are packed from their bits, which
+        // float16_bits() rounds, and unpacked by `e`, which widens them
+        // exactly
+        let packing: String = scalars
+            .iter()
+            .map(|&scalar| {
+                if scalar == Scalar::Float16 {
+                    'H'
+                } else {
+                    struct_code(scalar)
+                }
+            })
+            .collect();
+        writer.line(format!(
+            "_PACKING: ClassVar[Struct] = Struct(\"<{packing}\")"
+        ));
+        docstring(
+            writer,
+            &[
+                "Packs the float16s' bits, which `float16_bits()` rounds them to, as".to_owned(),
+                "`TableWriter.set_float16()` does".to_owned(),
+            ],
+        );
+    }
     writer.blank();
     for field in &definition.fields {
         writer.line(format!(
@@ -884,7 +933,12 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     // struct raises its error for an integer out of range and OverflowError
     // for a float too large, neither of which is the runtime's ValueError
     writer.open("try:");
-    writer.statement(&STYLE, "return ", &call("self._STRUCT.pack", fields), "");
+    writer.statement(
+        &STYLE,
+        "return ",
+        &call(format!("self.{packing}.pack"), fields),
+        "",
+    );
     writer.dedent();
     writer.open("except (error, OverflowError) as cause:");
     writer.statement(&STYLE, "raise ", &values_do_not_fit, " from cause");
@@ -915,7 +969,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     // The size and the method in locals, rather than looked up on the class
     // for each struct, which took 13% longer
     writer.line("size = cls.SIZE");
-    writer.line("pack_into = cls._STRUCT.pack_into");
+    writer.line(format!("pack_into = cls.{packing}.pack_into"));
     writer.line("data = bytearray(len(items) * size)");
     let mut arguments = vec![text("data"), text("index * size")];
     push_values(schema, definition, "item", &mut arguments);
@@ -931,7 +985,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     writer.line("return data");
     writer.dedent();
     if has_struct_values(definition) {
-        struct_values(writer, schema, definition);
+        struct_values(writer, schema, definition, has_float16);
     }
     writer.dedent();
 
@@ -1324,13 +1378,29 @@ fn construction(
     call(constructor, arguments)
 }
 
+/// The name of the `Struct` that packs a struct: `_STRUCT`, which unpacks it
+/// too, or `_PACKING` for one with float16s, which packs their bits
+const fn packing_struct(has_float16: bool) -> &'static str {
+    if has_float16 { "_PACKING" } else { "_STRUCT" }
+}
+
+/// A struct's scalar `value` as its packing `Struct` takes it: a float16's
+/// bits, and any other as it is
+fn packed_value(scalar: Scalar, value: String) -> Expr {
+    if scalar == Scalar::Float16 {
+        call("float16_bits", vec![text(value)])
+    } else {
+        text(value)
+    }
+}
+
 /// Pushes the attributes of a struct's scalars, those of a struct within it
-/// in its place, as its `Struct` packs them
+/// in its place, as its packing `Struct` packs them
 fn push_values(schema: &Schema, definition: &Definition, owner: &str, values: &mut Vec<Expr>) {
     for field in &definition.fields {
         let attribute = format!("{owner}.{}", identifier(&field.name));
         match field.field_type {
-            FieldType::Scalar(_) => values.push(text(attribute)),
+            FieldType::Scalar(scalar) => values.push(packed_value(scalar, attribute)),
             FieldType::Struct(inner) => {
                 push_values(schema, schema.definition(inner), &attribute, values);
             }
@@ -1455,6 +1525,7 @@ fn write(
             vec![position, text(value)],
         ),
         FieldType::String => ("set_string".to_owned(), vec![position, text(value)]),
+        FieldType::StringVector => ("set_string_vector".to_owned(), vec![position, text(value)]),
         FieldType::Struct(_) => (
             "set_struct".to_owned(),
             vec![position, call(format!("{value}.serialize"), vec![])],
@@ -1610,6 +1681,7 @@ fn fixed_count(schema: &Schema, field: &Field, budget: usize) -> Option<usize> {
         }
         FieldType::Array(_)
         | FieldType::String
+        | FieldType::StringVector
         | FieldType::StructArray(_)
         | FieldType::Vector(_) => None,
     }
@@ -1641,7 +1713,10 @@ fn fixed_description(
                 string = true;
                 continue;
             }
-            FieldType::Array(_) | FieldType::StructArray(_) | FieldType::Vector(_) => {
+            FieldType::Array(_)
+            | FieldType::StringVector
+            | FieldType::StructArray(_)
+            | FieldType::Vector(_) => {
                 unreachable!("only fields of fixed size and a string are packed")
             }
         });
@@ -1717,7 +1792,10 @@ fn push_fixed_values(
             }
             // The string is an argument of its own
             FieldType::String => {}
-            FieldType::Array(_) | FieldType::StructArray(_) | FieldType::Vector(_) => {
+            FieldType::Array(_)
+            | FieldType::StringVector
+            | FieldType::StructArray(_)
+            | FieldType::Vector(_) => {
                 unreachable!("only fields of fixed size and a string are packed")
             }
         }
@@ -1726,8 +1804,9 @@ fn push_fixed_values(
 
 /// Whether the message at `index` has `serialize_values()`, which writes it
 /// from the values that `field_values()` reads: whether its fields are
-/// scalars, strings, arrays and vectors of tables of fixed size without
-/// structs, whose items' values its vectors' views read into the tuples that
+/// scalars, strings, arrays, vectors of strings, whose strings it reads into
+/// lists, and vectors of tables of fixed size without structs, whose items'
+/// values its vectors' views read into the tuples that
 /// `TableWriter.set_vector_tables()` writes, as `TableReader.get_fields()`
 /// reads them. A struct's value would be its bytes there, and a nested
 /// table's values would be written by code of its own. A message that holds
@@ -1740,7 +1819,10 @@ fn has_serialize_values(schema: &Schema, index: usize) -> bool {
             .fields
             .iter()
             .all(|field| match field.field_type {
-                FieldType::Scalar(_) | FieldType::String | FieldType::Array(_) => true,
+                FieldType::Scalar(_)
+                | FieldType::String
+                | FieldType::StringVector
+                | FieldType::Array(_) => true,
                 FieldType::Vector(item) => {
                     let table = schema.definition(item);
                     is_fixed(schema, item) && !holds_struct(schema, table, table.fields.len())
@@ -1976,6 +2058,8 @@ impl<'a> Reads<'a> {
                     call(format!("reader.get_{}_array", scalar.name()), vec![offset])
                 }
                 FieldType::String => call("reader.get_string", vec![offset]),
+                // Every string, in a list, rather than the getter's view
+                FieldType::StringVector => call("reader.get_string_vector", vec![offset]),
                 FieldType::Struct(index) => {
                     let structure = &schema.definition(index).name;
                     let bytes = call(
@@ -2197,6 +2281,16 @@ fn push_value_types(schema: &Schema, definition: &Definition, types: &mut Vec<An
                 push_value_types(schema, schema.definition(index), types);
             }
             FieldType::Table(index) => types.push(values_alias(schema.definition(index))),
+            // The bools that get_bool_array() reads, rather than the bytes
+            // that the getter returns
+            FieldType::Array(Scalar::Bool) => {
+                types.push(Annotation::Name("list[bool]".to_owned()));
+            }
+            // Every string, which `field_values()` reads into a list
+            FieldType::StringVector => types.push(Annotation::Generic(
+                "list",
+                vec![Annotation::Name("str".to_owned())],
+            )),
             field_type => types.push(Annotation::Name(value_type(field_type, schema))),
         }
     }
@@ -2339,6 +2433,7 @@ fn getter_fallback(writer: &mut CodeWriter, schema: &Schema, definition: &Defini
                         format!("*{}.field_values()", getter(field))
                     }
                     FieldType::Table(_) => format!("{}.field_values()", getter(field)),
+                    FieldType::StringVector => format!("{}.tolist()", getter(field)),
                     _ => getter(field),
                 })
                 .map(text)
@@ -2355,6 +2450,7 @@ fn getter_fallback(writer: &mut CodeWriter, schema: &Schema, definition: &Defini
                             format!("{}.fields()", getter(field))
                         }
                         FieldType::StructArray(_) => format!("list({})", getter(field)),
+                        FieldType::StringVector => format!("{}.tolist()", getter(field)),
                         _ => getter(field),
                     };
                     (identifier(&field.name), DictValue::Text(value))
@@ -2379,6 +2475,9 @@ fn reader_docs(schema: &Schema, index: usize, is_root: bool, form: Form) -> Vec<
     let items =
         holds(|field_type| matches!(field_type, FieldType::Vector(_) | FieldType::StructArray(_)));
     let vectors = holds(|field_type| matches!(field_type, FieldType::Vector(_)));
+    // Whose getters return their bytes, which these read as bools
+    let bools = holds(|field_type| field_type == FieldType::Array(Scalar::Bool));
+    let string_vectors = holds(|field_type| field_type == FieldType::StringVector);
 
     let mut docs: Vec<String> = match form {
         // The values that serialize_values() takes, but for a vector's view
@@ -2386,6 +2485,44 @@ fn reader_docs(schema: &Schema, index: usize, is_root: bool, form: Form) -> Vec<
             "Reads every field's value at once into a tuple, in the fields' order, as".to_owned(),
             "`serialize_values()` takes them, as `fields()` reads them into a dict.".to_owned(),
         ],
+        // An array of bools' value is its bools, and a vector of strings' its
+        // strings, rather than the bytes and the view that their getters
+        // return
+        Form::Values if bools || string_vectors => {
+            let mut clauses = Vec::new();
+            if bools {
+                clauses.push("an array of bools' as a list of its bools");
+            }
+            if string_vectors {
+                clauses.push("a vector of strings' as a list of its strings");
+            }
+            if tables {
+                clauses.push(
+                    "a nested table's as its values, in place of it when they're all of fixed \
+                     size, and in a tuple of their own otherwise",
+                );
+            }
+            wrap(&format!(
+                "Reads every field's value into a tuple, in the fields' order, as its getter \
+                 returns it, but {}.",
+                join_clauses(&clauses)
+            ))
+        }
+        Form::Fields if string_vectors => {
+            let written_by = if is_root { "serialize()" } else { "write()" };
+            let mut clauses = Vec::new();
+            if tables {
+                clauses.push("a nested table's fields as its `fields()` reads them");
+            }
+            if items {
+                clauses.push("the items of vectors and arrays of structs in lists");
+            }
+            clauses.push("the strings of vectors of strings in lists");
+            wrap(&format!(
+                "Reads every field at once, as `{written_by}` takes them, with {}.",
+                join_clauses(&clauses)
+            ))
+        }
         Form::Values if tables => vec![
             "Reads every field's value into a tuple, in the fields' order, as its getter"
                 .to_owned(),
@@ -2428,6 +2565,15 @@ fn reader_docs(schema: &Schema, index: usize, is_root: bool, form: Form) -> Vec<
         ]);
     }
     docs
+}
+
+/// The clauses of a sentence's list, with `, and` before the last of them
+fn join_clauses(clauses: &[&str]) -> String {
+    match clauses {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+    }
 }
 
 /// The lines of a docstring's paragraph, wrapped at 76 characters, which the
@@ -2742,6 +2888,9 @@ fn serialize_values(writer: &mut CodeWriter, schema: &Schema, index: usize) {
                 vec![position, text(value)],
             ),
             FieldType::String => ("set_string".to_owned(), vec![position, text(value)]),
+            FieldType::StringVector => {
+                ("set_string_vector".to_owned(), vec![position, text(value)])
+            }
             FieldType::Vector(item) => (
                 "set_vector_tables".to_owned(),
                 vec![
@@ -2796,7 +2945,12 @@ fn fixed_value_arguments(definition: &Definition, names: &[String], count: usize
 /// `serialize_values()`, which read its values into tuples, as its `Struct`
 /// unpacks them, and write it from them, without its dataclass
 #[allow(clippy::too_many_lines)]
-fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
+fn struct_values(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    definition: &Definition,
+    has_float16: bool,
+) {
     let name = &definition.name;
     let types = value_types(schema, definition);
     let does_not_fit = call(
@@ -2884,12 +3038,13 @@ fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
     writer.dedent();
 
     // The values are parameters, positional only, so that a field named
-    // after the struct module's error, which the method catches, takes
-    // another name, which callers don't see
+    // after the struct module's error, which the method catches, or the
+    // runtime's float16_bits(), which it calls, takes another name, which
+    // callers don't see
     let names: Vec<String> = definition
         .fields
         .iter()
-        .map(|field| parameter(field, &["error"]))
+        .map(|field| parameter(field, &["error", "float16_bits"]))
         .collect();
     let mut parameters = vec!["cls".to_owned()];
     for (name, value_type) in names.iter().zip(&types) {
@@ -2918,7 +3073,16 @@ fn struct_values(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
         "ValueError",
         vec![text(format!("\"{name}'s values don't fit its fields\""))],
     );
-    let pack = call("cls._STRUCT.pack", names.iter().map(text).collect());
+    let values = definition
+        .fields
+        .iter()
+        .zip(&names)
+        .map(|(field, name)| match field.field_type {
+            FieldType::Scalar(scalar) => packed_value(scalar, name.clone()),
+            _ => unreachable!("only structs of scalars alone have values"),
+        })
+        .collect();
+    let pack = call(format!("cls.{}.pack", packing_struct(has_float16)), values);
     writer.open("try:");
     writer.statement(&STYLE, "return ", &pack, "");
     writer.dedent();
@@ -3108,7 +3272,7 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
         } else {
             read_type
         };
-        let mut docs = field.docs.clone();
+        let mut docs = getter_docs(field);
         if let Some(default) = &default {
             if !docs.is_empty() {
                 docs.push(String::new());
@@ -3144,6 +3308,12 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
                 let get = call(format!("self._reader.get_{}", scalar.name()), vec![offset]);
                 writer.statement(&STYLE, "return ", &get, "");
             }
+            // The bytes of an array of bools, in place, as an array of
+            // uint8s' getter reads them
+            FieldType::Array(Scalar::Bool) => {
+                let get = call("self._reader.get_uint8_array", vec![offset]);
+                writer.statement(&STYLE, "return ", &get, "");
+            }
             FieldType::Array(scalar) => {
                 let get = call(
                     format!("self._reader.get_{}_array", scalar.name()),
@@ -3173,9 +3343,9 @@ fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is
                 let read = call(table.clone(), vec![text("self._reader"), offset]);
                 writer.statement(&STYLE, "return ", &read, "");
             }
-            // The view of a vector or an array of structs, which reads each
-            // item when it's asked for
-            FieldType::StructArray(_) | FieldType::Vector(_) => {
+            // The view of a vector, of strings or of tables, or of an array
+            // of structs, which reads each item when it's asked for
+            FieldType::StringVector | FieldType::StructArray(_) | FieldType::Vector(_) => {
                 let view = value_type(field.field_type, schema);
                 let read = call(view, vec![text("self._reader"), offset]);
                 writer.statement(&STYLE, "return ", &read, "");
@@ -3339,6 +3509,20 @@ fn python_literal(value: ScalarValue) -> String {
     }
 }
 
+/// The docstring of a field's getter: the schema's, and for an array of bools,
+/// whose getter returns its bytes, what those hold, after a blank line when
+/// the schema has one
+fn getter_docs(field: &Field) -> Vec<String> {
+    let mut docs = field.docs.clone();
+    if field.field_type == FieldType::Array(Scalar::Bool) {
+        if !docs.is_empty() {
+            docs.push(String::new());
+        }
+        docs.push("A byte for each bool, which is true where it isn't 0".to_owned());
+    }
+    docs
+}
+
 /// The position of field `index`, in the root table or a nested one
 fn offset_expression(is_root: bool, index: usize) -> Expr {
     if is_root {
@@ -3406,11 +3590,16 @@ fn identifier(name: &str) -> String {
     }
 }
 
+/// The type that a field's getter returns
 fn value_type(field_type: FieldType, schema: &Schema) -> String {
     match field_type {
         FieldType::Scalar(scalar) => scalar_type(scalar).to_owned(),
+        // The bytes of an array of bools, which its getter reads in place
+        FieldType::Array(Scalar::Bool) => "memoryview[int]".to_owned(),
         FieldType::Array(scalar) => format!("memoryview[{}]", scalar_type(scalar)),
         FieldType::String => "str".to_owned(),
+        // A view of the strings, which reads each one when it's asked for
+        FieldType::StringVector => "StringVector".to_owned(),
         FieldType::Struct(index) | FieldType::Table(index) => schema.definition(index).name.clone(),
         // Views, which read each item when it's asked for
         FieldType::Vector(index) => format!("{}Vector", schema.definition(index).name),
@@ -3421,8 +3610,11 @@ fn value_type(field_type: FieldType, schema: &Schema) -> String {
 fn input_type(field_type: FieldType, schema: &Schema) -> String {
     match field_type {
         FieldType::Scalar(scalar) => scalar_type(scalar).to_owned(),
+        // Bools, which the writer writes as bytes of 1 and 0
+        FieldType::Array(Scalar::Bool) => "Iterable[bool]".to_owned(),
         FieldType::Array(scalar) => format!("Buffer | Iterable[{}]", scalar_type(scalar)),
         FieldType::String => "str".to_owned(),
+        FieldType::StringVector => "Sequence[str]".to_owned(),
         // Structs are written from their dataclasses
         FieldType::Struct(index) => schema.definition(index).name.clone(),
         // Arrays of structs are written from any objects of their fields
@@ -3450,7 +3642,7 @@ fn return_bool(writer: &mut CodeWriter, read: &Expr) {
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "bool",
-        Scalar::Float32 | Scalar::Float64 => "float",
+        Scalar::Float16 | Scalar::Float32 | Scalar::Float64 => "float",
         _ => "int",
     }
 }
@@ -3469,6 +3661,7 @@ const fn struct_code(scalar: Scalar) -> char {
         Scalar::Uint32 => 'I',
         Scalar::Int64 => 'q',
         Scalar::Uint64 => 'Q',
+        Scalar::Float16 => 'e',
         Scalar::Float32 => 'f',
         Scalar::Float64 => 'd',
     }

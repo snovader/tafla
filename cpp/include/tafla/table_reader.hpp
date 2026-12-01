@@ -9,9 +9,12 @@
 #include <string_view>
 
 #include "array_view.hpp"
+#include "bools.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
+#include "string_vector.hpp"
 #include "utf8.hpp"
 #include "vector.hpp"
 
@@ -29,10 +32,12 @@ namespace tafla {
 ///
 /// Arrays, strings, structs and vector items are read in place, as views of
 /// the bytes rather than copies, so they're valid for as long as the bytes
-/// are. A `TableReader` is two pointers and its layout, which is cheap to
-/// make for each read: with a layout that's a constant, as tafla-gen's code
-/// makes it, the compiler reads offsets of that type without branching on
-/// it.
+/// are. Arrays of bools are the exception: `get_bool_array()` reads them
+/// into `Bools`, and `get_uint8_array()` views their bytes.
+///
+/// A `TableReader` is two pointers and its layout, which is cheap to make
+/// for each read: with a layout that's a constant, as tafla-gen's code makes
+/// it, the compiler reads offsets of that type without branching on it.
 template <bool Versioned = false>
 class TableReader {
 public:
@@ -129,6 +134,12 @@ public:
         return get<std::uint64_t>(position);
     }
 
+    /// Reads the float16 at `position`, widened exactly to a `float`, and a
+    /// NaN to a NaN with its payload
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float get_float16(std::size_t position) const {
+        return get<Float16>(position).to_float();
+    }
+
     [[nodiscard]] TAFLA_ALWAYS_INLINE float get_float32(std::size_t position) const {
         return get<float>(position);
     }
@@ -174,12 +185,27 @@ public:
         return get_array<std::uint64_t>(position);
     }
 
+    /// Reads the array of float16s at `position` in place, as `Float16`s,
+    /// which widen to `float`s
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<Float16> get_float16_array(std::size_t position) const {
+        return get_array<Float16>(position);
+    }
+
     [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<float> get_float32_array(std::size_t position) const {
         return get_array<float>(position);
     }
 
     [[nodiscard]] TAFLA_ALWAYS_INLINE ArrayView<double> get_float64_array(std::size_t position) const {
         return get_array<double>(position);
+    }
+
+    /// Reads the array of bools at `position` into new `Bools`, each true
+    /// where its byte isn't 0. `get_uint8_array()` reads the same bytes in
+    /// place.
+    ///
+    /// Throws a `DecodeError` if the array doesn't lie within the bytes.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE Bools get_bool_array(std::size_t position) const {
+        return Bools::from_bytes(get_uint8_array(position));
     }
 
     /// Reads the string at `position`, which must be valid UTF-8. A leading
@@ -250,6 +276,17 @@ public:
         static_cast<void>(range(position + width, static_cast<std::uint64_t>(count) * width));
 
         return {data_ + position, size_ - position, position, count, layout_.offset_type()};
+    }
+
+    /// Reads the vector of strings at `position`, checking that its count and
+    /// the ends of its strings lie within the bytes, as `get_vector()` checks
+    /// a vector's. Each string is checked when it's read, from its ends, as
+    /// UTF-8 on its own.
+    ///
+    /// Throws a `DecodeError` if the count or the ends don't lie within the
+    /// bytes.
+    [[nodiscard]] TAFLA_ALWAYS_INLINE StringVector get_string_vector(std::size_t position) const {
+        return StringVector(get_vector(position));
     }
 
 private:

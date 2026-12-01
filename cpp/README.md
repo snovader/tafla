@@ -18,10 +18,11 @@ tafla::TableBuilder series(2, tafla::TableLayout());
 series.set_uint32_array(timestamps);  // a std::span, which the builder views
 series.set_float32_array(std::move(values));  // a std::vector, which it owns
 
-tafla::TableBuilder builder(3, layout);
+tafla::TableBuilder builder(4, layout);
 builder.set_float64(59.3293);
 builder.set_string("Europe/Stockholm");
 builder.set_table(std::move(series));  // written straight into the table
+builder.set_string_vector({"sensor", "outdoor"});  // a std::vector<std::string>, which it owns
 const tafla::Bytes bytes = builder.to_bytes();
 
 const tafla::TableReader reader(bytes, layout);
@@ -33,6 +34,8 @@ const double latitude = reader.get_float64(reader.root_offset(0));
 const std::string_view time_zone = reader.get_string(reader.root_offset(1));
 const auto table = reader.root_offset(2);
 const tafla::ArrayView<float> read = reader.get_float32_array(reader.field_offset(table, 1));
+const tafla::StringVector tags = reader.get_string_vector(reader.root_offset(3));
+const std::string_view last_tag = tags.get(tags.size() - 1);  // from its ends alone
 ```
 
 The names are the other runtimes' in C++'s case: table, field, layout, offset
@@ -45,6 +48,8 @@ type, offset size, vector, builder and decode error.
 | `errors.hpp`           | `Error`, and `DecodeError` and `BuildError`, which derive from it             |
 | `table_reader.hpp`      | `TableReader<Versioned>`, which reads a table                                  |
 | `array_view.hpp`       | `ArrayView<T>`, a random-access range of an array's elements                  |
+| `bools.hpp`            | `Bools`, the bools that `TableReader::get_bool_array()` reads                 |
+| `float16.hpp`          | `Float16`, a float16's bits, which convert from and to `float`                |
 | `vector.hpp`           | `Vector`, a vector of tables, and its ranges of items                         |
 | `table_builder.hpp`    | `TableBuilder` and `NestedTable`, which write a table field by field          |
 | `table_writer.hpp`     | `TableSizer` and `TableWriter`, which the generated code writes tables with   |
@@ -52,6 +57,7 @@ type, offset size, vector, builder and decode error.
 | `bytes.hpp`            | `Bytes`, the bytes of a written table                                         |
 | `structs.hpp`          | The `Struct` concept and `StructArray<T>`, a view of an array of structs      |
 | `table_vector.hpp`     | `TableVector<T>`, a view of a vector of the tables that `T` reads             |
+| `string_vector.hpp`    | `StringVector`, a view of a vector of strings                                 |
 | `element.hpp`          | The `Element` concept, and `load_le()` and `store_le()` of records' scalars   |
 
 ## Design
@@ -70,10 +76,12 @@ type, offset size, vector, builder and decode error.
   bytes for one. A layout is a `constexpr` value, and a `TableReader` made
   with a constant layout reads its offsets without branching on their type.
 - **Views borrow, and owners own.** A getter returns a `std::string_view`, an
-  `ArrayView`, a `std::span` of bytes or a `Vector` of the bytes it was given,
-  which must outlive them. A setter that takes a `std::span` or a
-  `std::string_view` views it until `to_bytes()`, and one that takes a
-  `std::vector`, a `std::string`, `Bytes` or a builder by rvalue owns it. A
+  `ArrayView`, a `std::span` of bytes, a `Vector` or a `StringVector` of the
+  bytes it was given, which must outlive them. A setter that takes a
+  `std::span` or a `std::string_view` views it until `to_bytes()`, and one
+  that takes a `std::vector`, a `std::string`, `Bytes` or a builder by rvalue
+  owns it: `set_string_vector()` views a span of `std::string_view`s and the
+  strings that they view, or owns a `std::vector<std::string>`. A
   temporary that a setter can't own, such as a `std::array` returned by
   value, doesn't compile, rather than leaving the builder a view of it. A
   builder nested by `const` reference is recorded when it's set: the parent
@@ -123,6 +131,42 @@ type, offset size, vector, builder and decode error.
   tables, whose codec allocates the items' fields, and 2% for the document of
   1.2 MB, which copying its columns takes most of. A `serialize()` compiles
   to the same code as before.
+- **Arrays of bools are bytes, read into `Bools`.** An array of bools is a
+  `uint8` array of 1 for true and 0 for false, which a reader reads as true
+  wherever a byte isn't 0. A byte other than 0 or 1 isn't a `bool`, so no
+  reader views the bytes as bools: `ArrayView<bool>` doesn't compile,
+  `get_uint8_array()` and a generated getter return the bytes in place, and
+  `TableReader::get_bool_array()` and `Bools::from_bytes()` read them into
+  `Bools`, a `bool` each, one after another, which own them. They convert to
+  the `std::span<const bool>` that `TableWriter::set_bool_array()` and
+  `TableBuilder::set_bool_array()` take, and the builder owns `Bools` given
+  as an rvalue, as it owns a `std::vector`. A `std::vector<bool>` packs its
+  bools into bits instead, which no span views, and filling one from 1,000
+  bytes took 2.0 µs, where `Bools` took 38 ns. The writers copy a span of
+  bools as its bytes, since a `bool` is the byte 0 or 1, as a `static_assert`
+  in `table_writer.hpp` checks: a loop that wrote 1 or 0 for each took 19 ns
+  for 1,000 bools with GCC 16, where the copy took 12 ns, and 4.9 ns for 100
+  with Apple Clang 21, where it took 2.3 ns.
+- **A float16 is a `float` as a scalar, and a `Float16` in an array.**
+  C++20 has no float16, and C++23's `std::float16_t` isn't in it, so
+  `Float16` holds a float16's bits and converts them itself, with integer
+  arithmetic, alike on every host and compiler and in constant expressions,
+  without `_Float16` or the host's conversion instructions. `Float16(value)`
+  rounds a `float` as SPEC.md's float16 section describes, to the nearest
+  float16, ties to even, to infinity from 65,520, and a NaN to `0x7e00` or
+  `0xfe00`, which the tests check against every conversion of the suite, and
+  which matched arm64's conversion of every float but the NaNs, the top bits
+  of whose payload the hardware keeps. A `Float16` widens to a `float`
+  exactly and implicitly, as a `std::float16_t` does. The scalars' setters,
+  such as `set_float16()`, take a `float`, and `get_float16()` returns one,
+  as the generated code's float16 fields do. Arrays are read in place, as an
+  `ArrayView<Float16>`, whose `as_span()` views them, and written from
+  `Float16`s as their bits, or from `float`s rounded one by one:
+  `TableWriter` rounds them as it writes them, and `TableBuilder` into
+  `Float16`s of its own, which it allocates, as it owns a `std::vector`, so
+  that floats may be a temporary. The generated code's arrays of float16 are
+  `ArrayView<Float16>`s, and its fields structs take a
+  `std::span<const Float16>`.
 - **`ArrayView::as_span()`** returns a `std::span<const T>` of the elements
   where they're aligned on a little-endian host, as `TableBuilder` aligns
   them within an aligned table. It deliberately reads the table's bytes as
@@ -207,6 +251,15 @@ type, offset size, vector, builder and decode error.
   took as long or up to 55% less time. A string whose first byte isn't
   ASCII, which a branch tests on its own, took up to 0.8 ns longer, such as
   6-byte strings of 2- and 3-byte characters, 14 to 17% longer.
+- **A vector of strings is checked as one run.** Its strings lie one after
+  another, without counts, between the ends that delimit them, and each must
+  be valid UTF-8 on its own. `StringVector::get()` finds a string from its
+  two ends and checks it alone. `to_vector()` checks the strings' bytes as
+  one run, from the end of the ends to the last string's end, and that each
+  end within the run doesn't fall on a continuation byte, which, for ends in
+  order within the bytes, is what checking each string finds. Otherwise it
+  reads each string with `get()`, and throws the error of the first that
+  fails.
 
 Structs are the generated code's, or any type that the `Struct` concept
 accepts: a `SIZE`, an `ALIGNMENT`, `from_bytes()` and `to_bytes()`. The
@@ -215,7 +268,8 @@ reads an array of them. `set_structs<T>()` also writes a range of any items
 that convert into `T`, converting each as it writes it, with which a
 generated `generic::<Name>Fields` writes a view of the caller's items, a view
 that `tafla::ViewOf` accepts. `load_le()` and `store_le()` read and write a record's
-scalars at fixed offsets, without bounds, at any alignment.
+scalars at fixed offsets, without bounds, at any alignment, a float16 as a
+`Float16`.
 
 ## Development
 
@@ -272,7 +326,8 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   values, and invalid tables fail with a `DecodeError` at their field. So do
   its cases of presence in `conformance/presence/`, whose absent fields have
   the offset 0, and whose tables lack the fields that a reader of a later
-  revision knows.
+  revision knows. Every float16 setter writes each of the suite's
+  conversions as its bytes.
 - `presence_test`: tables generated as the others' are, with fields left out
   at every depth: they read back at any address, the sizer and writer write
   what the builder writes, into new bytes and into given ones, a reader of
@@ -285,10 +340,17 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   the format's rules, read as values or decode errors cut short, overwritten
   or arbitrary, and fail with a `BuildError` where they can't be written, with
   examples of every error.
-- `table_reader_test`, `array_view_test`, `utf8_test`, `layout_test` and
-  `compatibility_test`: every getter at every position of arbitrary bytes,
-  views at every alignment, UTF-8 at its limits, layouts, and tables that the
-  TypeScript runtime wrote.
+- `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
+  `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
+  position of arbitrary bytes, views at every alignment, bools read from
+  bytes, float16s rounded from any float and widened from every float16,
+  UTF-8 at its limits, layouts, and tables that the TypeScript runtime
+  wrote.
+- `string_vector_test`: vectors of strings read back every string, at once
+  and each from its ends alone, take the bytes of a vector of tables whose
+  bytes are the strings' UTF-8, are written alike by every writer, and read
+  corrupted bytes as reading each string reads them, failing with the error
+  of the first string that fails.
 - `exception_safety_test`: each allocation of each setter fails in turn,
   through a replaced `operator new`, and leaves its builder as it was.
 - `nesting_test` and `macros_test`: the C++ that tafla-gen generates from the
@@ -303,10 +365,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   writes the tables of `conformance/generated` byte for byte, writes every
   table as `TableBuilder` does, reads back what it writes through its getters
   and its views, rejects other versions, and reads corrupted bytes as values
-  or decode errors. `presence/` holds the C++ of the TypeScript tests'
-  `presence.tafla`, whose optional fields are written as absent, and whose
-  readers read earlier versions and revisions with the fields that later ones
-  added missing. They're the generator's golden files, which
+  or decode errors. `presence/` holds the C++ of `presence.tafla`, whose
+  optional fields are written as absent, and whose readers read earlier
+  versions and revisions with the fields that later ones added missing. They're the generator's golden files, which
   `rust/gen/README.md` describes: rewrite them with the generator rather than
   by hand.
 
@@ -319,9 +380,10 @@ is a finding:
 
 - `fuzz_table_reader` reads the rest of its input with every getter of
   `TableReader` at a position, in an offset type and header, which the input's
-  first four bytes choose, and reads every array, struct array and vector
-  there. Each read must return the bytes that lie where the format puts them,
-  exactly when they lie within the input, and the decode error otherwise.
+  first four bytes choose, and reads every array, struct array, vector and
+  vector of strings there. Each read must return the bytes that lie where the
+  format puts them, exactly when they lie within the input, and are valid
+  UTF-8 for a string, and the decode error otherwise.
   Rust's target reads at every position of every input instead, which ran 6
   inputs a second in C++, where most reads of arbitrary bytes throw.
 - `fuzz_conformance` reads its input as every valid case of the conformance

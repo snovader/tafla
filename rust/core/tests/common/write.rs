@@ -102,6 +102,7 @@ impl Field {
             Self::U32(_) => sizer.add_u32(),
             Self::I64(_) => sizer.add_i64(),
             Self::U64(_) => sizer.add_u64(),
+            Self::F16(_) => sizer.add_f16(),
             Self::F32(_) => sizer.add_f32(),
             Self::F64(_) => sizer.add_f64(),
             Self::I8Array(values) => sizer.add_i8_array(values.len()),
@@ -112,8 +113,10 @@ impl Field {
             Self::U32Array(values) => sizer.add_u32_array(values.len()),
             Self::I64Array(values) => sizer.add_i64_array(values.len()),
             Self::U64Array(values) => sizer.add_u64_array(values.len()),
+            Self::F16Array(values) => sizer.add_f16_array(values.len()),
             Self::F32Array(values) => sizer.add_f32_array(values.len()),
             Self::F64Array(values) => sizer.add_f64_array(values.len()),
+            Self::BoolArray(values) => sizer.add_bool_array(values.len()),
             Self::String(string) => sizer.add_str(string),
             Self::Struct(scalars) => sizer.add_struct(struct_size(struct_types(scalars))),
             Self::StructArray { types, items } => sizer.add_struct_array(
@@ -131,6 +134,7 @@ impl Field {
                     item.table.add_nested(sizer);
                 }
             }
+            Self::StringVector(strings) => sizer.add_str_vector(strings),
         }
     }
 
@@ -146,6 +150,7 @@ impl Field {
             Self::U32(value) => writer.set_u32(index, *value),
             Self::I64(value) => writer.set_i64(index, *value),
             Self::U64(value) => writer.set_u64(index, *value),
+            Self::F16(value) => writer.set_f16(index, value.to_f32()),
             Self::F32(value) => writer.set_f32(index, *value),
             Self::F64(value) => writer.set_f64(index, *value),
             Self::Bool(value) => writer.set_u8(index, u8::from(*value)),
@@ -157,8 +162,10 @@ impl Field {
             Self::U32Array(values) => writer.set_u32_array(index, values),
             Self::I64Array(values) => writer.set_i64_array(index, values),
             Self::U64Array(values) => writer.set_u64_array(index, values),
+            Self::F16Array(values) => writer.set_f16_array(index, values),
             Self::F32Array(values) => writer.set_f32_array(index, values),
             Self::F64Array(values) => writer.set_f64_array(index, values),
+            Self::BoolArray(values) => writer.set_bool_array(index, values),
             Self::String(string) => writer.set_str(index, string),
             Self::Struct(scalars) => writer.set_struct(index, &struct_bytes(scalars)),
             Self::StructArray { types, items } => {
@@ -179,6 +186,7 @@ impl Field {
                     writer.set_item_end(vector, item);
                 }
             }
+            Self::StringVector(strings) => writer.set_str_vector(index, strings),
         }
     }
 
@@ -187,7 +195,7 @@ impl Field {
     /// that a nested table is set with, or else 1
     pub fn alignment(&self) -> Alignment {
         match self {
-            Self::I16Array(_) | Self::U16Array(_) => Alignment::Two,
+            Self::I16Array(_) | Self::U16Array(_) | Self::F16Array(_) => Alignment::Two,
             Self::I32Array(_) | Self::U32Array(_) | Self::F32Array(_) => Alignment::Four,
             Self::I64Array(_) | Self::U64Array(_) | Self::F64Array(_) => Alignment::Eight,
             Self::StructArray { types, .. } => struct_alignment(types.iter().copied()),

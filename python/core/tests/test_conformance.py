@@ -4,18 +4,21 @@ TypeScript runtime writes, and the cases of presence beside it. See
 their descriptions in ``cases.json``."""
 
 import json
+import struct
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
-from tafla import DecodeError
+from tafla import DecodeError, TableBuilder, TableReader, TableWriter
 from tests.tables import (
+    FORMATS,
     Description,
     DescriptionReader,
     build_table,
     comparable_field,
     comparable_table,
+    from_json,
     read_table,
 )
 
@@ -100,14 +103,54 @@ class TestConformance(unittest.TestCase):
                     with self.assertRaises(DecodeError):
                         reader.read_root_field(case["field"], fields[case["field"]])
 
-    def test_finds_valid_equivalent_and_invalid_cases(self) -> None:
+    def test_writes_each_conversion_as_its_bytes_and_reads_them_as_the_value_rounded(
+        self,
+    ) -> None:
+        """Each value, written with the setters of its type as a field and as
+        an array's element, with TableBuilder and TableWriter, is written as
+        the bytes that it rounds to, which read back as the value rounded"""
+        for case in SUITES["conformance"].cases["conversions"]:
+            with self.subTest(case["name"]):
+                kind = case["type"]
+                value = from_json(kind, case["value"])
+                expected = bytes(case["bytes"])
+                (rounded,) = struct.unpack(f"<{FORMATS[kind]}", expected)
+
+                builder = TableBuilder(2)
+                getattr(builder, f"set_{kind}")(value)
+                getattr(builder, f"set_{kind}_array")([value])
+                writer = TableWriter(2)
+                getattr(writer, f"set_{kind}")(0, value)
+                getattr(writer, f"set_{kind}_array")(1, [value])
+
+                for data in [bytes(builder.bytes()), bytes(writer.bytes())]:
+                    reader = TableReader(data)
+                    scalar = reader.root_offset(0)
+                    array = reader.root_offset(1)
+                    # The array's element follows its uint32 count
+                    element = array + 4
+                    self.assertEqual(data[scalar : scalar + len(expected)], expected)
+                    self.assertEqual(data[element:], expected)
+
+                    read = [
+                        getattr(reader, f"get_{kind}")(scalar),
+                        *getattr(reader, f"get_{kind}_array")(array),
+                    ]
+                    self.assertEqual(
+                        [struct.pack("<d", each) for each in read],
+                        [struct.pack("<d", rounded)] * 2,
+                    )
+
+    def test_finds_valid_equivalent_and_invalid_cases_and_conversions(self) -> None:
         for name, suite in SUITES.items():
             with self.subTest(suite=name):
                 self.assertGreater(len(suite.cases["valid"]), 0)
                 self.assertGreater(len(suite.cases["invalid"]), 0)
 
-        # The cases of presence have no equivalent tables
-        self.assertGreater(len(SUITES["conformance"].cases["equivalent"]), 0)
+        # The cases of presence have no equivalent tables or conversions
+        conformance = SUITES["conformance"].cases
+        self.assertGreater(len(conformance["equivalent"]), 0)
+        self.assertGreater(len(conformance["conversions"]), 0)
 
 
 if __name__ == "__main__":

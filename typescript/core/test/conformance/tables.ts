@@ -1,4 +1,5 @@
 import {
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -9,6 +10,7 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    StringVector,
     StructWriter,
     TableBuilder,
     TableLayout,
@@ -46,6 +48,7 @@ export const ELEMENT_SIZES: Readonly<Record<ScalarType, Alignment>> = {
     uint32: 4,
     int64: 8,
     uint64: 8,
+    float16: 2,
     float32: 4,
     float64: 8
 };
@@ -218,6 +221,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             builder.setUint64(BigInt(field.value));
             break;
 
+        case 'float16':
+            builder.setFloat16(fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             builder.setFloat32(fromJsonNumber(field.value));
             break;
@@ -228,6 +235,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'bool':
             builder.setUint8(field.value ? 1 : 0);
+            break;
+
+        case 'bool[]':
+            builder.setBoolArray(field.value);
             break;
 
         case 'int8[]':
@@ -262,6 +273,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             builder.setUint64Array(field.value.map(toBigInt));
             break;
 
+        case 'float16[]':
+            builder.setFloat16Array(field.value.map(fromJsonNumber));
+            break;
+
         case 'float32[]':
             builder.setFloat32Array(field.value.map(fromJsonNumber));
             break;
@@ -272,6 +287,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'string':
             builder.setString(field.value);
+            break;
+
+        case 'string[]':
+            builder.setStringVector(field.value);
             break;
 
         case 'struct':
@@ -545,6 +564,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
             sizer.addUint64();
             break;
 
+        case 'float16':
+            sizer.addFloat16();
+            break;
+
         case 'float32':
             sizer.addFloat32();
             break;
@@ -555,6 +578,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'bool':
             sizer.addUint8();
+            break;
+
+        case 'bool[]':
+            sizer.addBoolArray(field.value.length);
             break;
 
         case 'int8[]':
@@ -589,6 +616,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
             sizer.addUint64Array(field.value.length);
             break;
 
+        case 'float16[]':
+            sizer.addFloat16Array(field.value.length);
+            break;
+
         case 'float32[]':
             sizer.addFloat32Array(field.value.length);
             break;
@@ -599,6 +630,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'string':
             sizer.addString(field.value);
+            break;
+
+        case 'string[]':
+            sizer.addStringVector(field.value);
             break;
 
         case 'struct':
@@ -678,6 +713,10 @@ function writeField(
             writer.setUint64(index, BigInt(field.value));
             break;
 
+        case 'float16':
+            writer.setFloat16(index, fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             writer.setFloat32(index, fromJsonNumber(field.value));
             break;
@@ -688,6 +727,10 @@ function writeField(
 
         case 'bool':
             writer.setUint8(index, field.value ? 1 : 0);
+            break;
+
+        case 'bool[]':
+            writer.setBoolArray(index, field.value);
             break;
 
         case 'int8[]':
@@ -722,6 +765,10 @@ function writeField(
             writer.setUint64Array(index, field.value.map(toBigInt));
             break;
 
+        case 'float16[]':
+            writer.setFloat16Array(index, field.value.map(fromJsonNumber));
+            break;
+
         case 'float32[]':
             writer.setFloat32Array(index, field.value.map(fromJsonNumber));
             break;
@@ -732,6 +779,10 @@ function writeField(
 
         case 'string':
             writer.setString(index, field.value);
+            break;
+
+        case 'string[]':
+            writer.setStringVector(index, field.value);
             break;
 
         case 'struct':
@@ -850,6 +901,10 @@ function setScalar(
             writer.setUint64(BigInt(value));
             break;
 
+        case 'float16':
+            writer.setFloat16(fromJsonNumber(value));
+            break;
+
         case 'float32':
             writer.setFloat32(fromJsonNumber(value));
             break;
@@ -908,6 +963,9 @@ function readScalar(
         case 'uint64':
             return String(readUint64(bytes, offset));
 
+        case 'float16':
+            return toJsonNumber(readFloat16(bytes, offset));
+
         case 'float32':
             return toJsonNumber(readFloat32(bytes, offset));
 
@@ -960,7 +1018,7 @@ function alignmentWithin(field: FieldDescription): Alignment {
         return structAlignment(field.fields);
     }
 
-    // Scalars, strings, structs and vectors aren't padded
+    // Scalars, arrays of bools, strings, structs and vectors aren't padded
     return field.type === 'table' ? alignmentOf(field) : 1;
 }
 
@@ -1112,6 +1170,12 @@ export class DescriptionReader {
             case 'uint64':
                 return { ...field, value: String(reader.getUint64(position)) };
 
+            case 'float16':
+                return {
+                    ...field,
+                    value: toJsonNumber(reader.getFloat16(position))
+                };
+
             case 'float32':
                 return {
                     ...field,
@@ -1126,6 +1190,9 @@ export class DescriptionReader {
 
             case 'bool':
                 return { ...field, value: reader.getUint8(position) !== 0 };
+
+            case 'bool[]':
+                return { ...field, value: reader.getBoolArray(position) };
 
             case 'int8[]':
                 return {
@@ -1175,6 +1242,15 @@ export class DescriptionReader {
                     value: Array.from(reader.getUint64Array(position), String)
                 };
 
+            case 'float16[]':
+                return {
+                    ...field,
+                    value: Array.from(
+                        reader.getFloat16Array(position),
+                        toJsonNumber
+                    )
+                };
+
             case 'float32[]':
                 return {
                     ...field,
@@ -1195,6 +1271,9 @@ export class DescriptionReader {
 
             case 'string':
                 return { ...field, value: reader.getString(position) };
+
+            case 'string[]':
+                return { ...field, value: this.#readStringVector(position) };
 
             case 'struct': {
                 const types = field.fields.map(({ type }) => type);
@@ -1263,6 +1342,37 @@ export class DescriptionReader {
                 ? this.#readInPlace(offsets[index], item.table)
                 : readTable(vector[index], item.table)
         }));
+    }
+
+    /**
+     * Reads every string of a vector of strings, and each from its ends
+     * alone.
+     *
+     * @throws {DescriptionMismatch} If a string read from its ends alone
+     * isn't the one read among every string, or a view of the vector reads
+     * another.
+     */
+    #readStringVector(position: number): string[] {
+        const reader = this.#reader;
+        const strings = reader.getStringVector(position);
+        const count = reader.getVectorLength(position);
+        const view = new StringVector(reader, position);
+        if (count !== strings.length || view.length() !== strings.length) {
+            throw new DescriptionMismatch(
+                `The vector holds ${count} strings, a view of it ${view.length()}, and reading them all ${strings.length}`
+            );
+        }
+
+        for (const [index, string] of strings.entries()) {
+            const found = reader.getStringVectorItem(position, count, index);
+            if (found !== string || view.get(index) !== string) {
+                throw new DescriptionMismatch(
+                    `String ${index} of the vector isn't the same from its ends as among every string`
+                );
+            }
+        }
+
+        return strings;
     }
 
     #readStructArray(

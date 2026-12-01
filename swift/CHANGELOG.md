@@ -76,5 +76,41 @@ The first release.
   tafla-gen generates from a message with a `since` attribute does.
 - The runtime reads and rebuilds the cases of presence of tafla's
   conformance suite, `conformance/presence`, byte for byte.
+- Arrays of bools, stored as `uint8` arrays of 1 and 0:
+  `TableBuilder.setBoolArray(_:)`, `TableSizer.addBoolArray(count:)`,
+  `TableWriter.setBoolArray(_:_:)` and `TableReader.boolArray(at:)`, which
+  reads a new `[Bool]`, true where a byte isn't 0, without reading any byte
+  as a `Bool`. `uint8Array(at:)` reads the same bytes in place.
+- `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16(_:)`
+  and `setFloat16Array(_:)`, `TableBuilder.Item`'s, `TableSizer.addFloat16()`
+  and `addFloat16Array(count:)`, `TableWriter.setFloat16(_:_:)` and
+  `setFloat16Array(_:_:)`, which take `Float`s, and `TableReader.float16(at:)`,
+  which returns a `Float`, and `float16Array(at:)`, which returns an
+  `ArrayView<Float16Bits>` in place. `Float16Bits`, an `ArrayElement`, holds a
+  float16's bits: `Float(_:)` widens one exactly, and `Float16Bits(_:)` rounds
+  a `Float` to the nearest float16, ties to even, and a NaN to the quiet NaN
+  of its sign, as in every runtime. It uses Swift's `Float16` where it's
+  available, and converts the bits itself on macOS on x86_64 and with
+  `TAFLA_PORTABLE`. The code that tafla-gen generates reads and writes a
+  `float16` as a `Float`, and an array of them as an `ArrayView<Float16Bits>`
+  and a `[Float]`.
+- Vectors of strings, which tafla-gen's schemas declare as `[string]`: a
+  count, the end of each string and the strings' UTF-8, one after another.
+  `TableBuilder.setStringVector(_:)`, `TableSizer.addStringVector(_:)` and
+  `TableWriter.setStringVector(_:_:)` write one from an array of strings,
+  and `TableReader.stringVector(at:)` returns a `StringVector`, a
+  nonescapable view whose subscript reads one string from its two ends,
+  without reading the others, and whose `Array(_:)` reads every string.
+  Each string is checked as UTF-8 on its own, and throws
+  `DecodeError.invalidUTF8` at its first byte when it isn't valid, so an
+  end that splits a character fails both strings around it. The code that
+  tafla-gen generates returns a `StringVector` from the getter of a
+  `[string]` field.
+- Every string that a reader reads, of a string field with
+  `TableReader.string(at:)` or of a vector of strings, is validated as a
+  `UTF8Span` and copied with `String(copying:)`, where the standard library
+  has them, from macOS 26 and iOS 26 on and on Linux, in about half the time
+  that `String(validating:as:)`, which older systems use, takes for each
+  string.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

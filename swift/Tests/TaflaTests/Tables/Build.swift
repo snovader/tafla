@@ -115,6 +115,7 @@ protocol FieldTarget: ~Copyable {
     mutating func setUInt32(_ value: UInt32) throws(BuildError)
     mutating func setInt64(_ value: Int64) throws(BuildError)
     mutating func setUInt64(_ value: UInt64) throws(BuildError)
+    mutating func setFloat16(_ value: Float) throws(BuildError)
     mutating func setFloat32(_ value: Float) throws(BuildError)
     mutating func setFloat64(_ value: Double) throws(BuildError)
     mutating func setInt8Array(_ values: [Int8]) throws(BuildError)
@@ -125,8 +126,10 @@ protocol FieldTarget: ~Copyable {
     mutating func setUInt32Array(_ values: [UInt32]) throws(BuildError)
     mutating func setInt64Array(_ values: [Int64]) throws(BuildError)
     mutating func setUInt64Array(_ values: [UInt64]) throws(BuildError)
+    mutating func setFloat16Array(_ values: [Float]) throws(BuildError)
     mutating func setFloat32Array(_ values: [Float]) throws(BuildError)
     mutating func setFloat64Array(_ values: [Double]) throws(BuildError)
+    mutating func setBoolArray(_ values: [Bool]) throws(BuildError)
     mutating func setString(_ value: String) throws(BuildError)
     mutating func setAbsent() throws(BuildError)
     mutating func setStruct(_ bytes: [UInt8]) throws(BuildError)
@@ -137,6 +140,7 @@ protocol FieldTarget: ~Copyable {
         throws(BuildError)
     mutating func setVector(count: Int, fields: Int, _ fill: (Int, inout TableBuilder.Item) throws(BuildError) -> Void)
         throws(BuildError)
+    mutating func setStringVector(_ strings: [String]) throws(BuildError)
 }
 
 extension TableBuilder: FieldTarget {}
@@ -158,6 +162,7 @@ extension FieldTarget where Self: ~Copyable {
         case .uint32(let value): try setUInt32(value)
         case .int64(let value): try setInt64(value)
         case .uint64(let value): try setUInt64(value)
+        case .float16(let bits): try setFloat16(Float(Float16Bits(bitPattern: bits)))
         case .float32(let bits): try setFloat32(Float(bitPattern: bits))
         case .float64(let bits): try setFloat64(Double(bitPattern: bits))
         case .bool(let value): try setUInt8(value ? 1 : 0)
@@ -169,8 +174,10 @@ extension FieldTarget where Self: ~Copyable {
         case .uint32Array(let values): try setUInt32Array(values)
         case .int64Array(let values): try setInt64Array(values)
         case .uint64Array(let values): try setUInt64Array(values)
+        case .float16Array(let bits): try setFloat16Array(bits.map { Float(Float16Bits(bitPattern: $0)) })
         case .float32Array(let bits): try setFloat32Array(bits.map(Float.init(bitPattern:)))
         case .float64Array(let bits): try setFloat64Array(bits.map(Double.init(bitPattern:)))
+        case .boolArray(let values): try setBoolArray(values)
         case .string(let utf8): try setString(String(decoding: utf8, as: UTF8.self))
         case .struct(let scalars): try setStruct(structBytes(scalars))
         case .structArray(let types, let items):
@@ -191,6 +198,7 @@ extension FieldTarget where Self: ~Copyable {
                 tables.append(try item.nestedTable())
             }
             try setVector(tables)
+        case .stringVector(let utf8): try setStringVector(utf8.map { String(decoding: $0, as: UTF8.self) })
         }
     }
 

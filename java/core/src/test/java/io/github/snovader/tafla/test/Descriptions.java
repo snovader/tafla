@@ -12,9 +12,9 @@ import java.util.stream.*;
 /**
  * Arbitrary descriptions of tables in the shape of the conformance suite's, of every part of the
  * format: layouts of every offset type, with and without each header slot and with versions that
- * fit, every scalar and array type over its whole range, strings of any code points, structs and
- * arrays of structs of any scalars, and tables nested from builders and bytes, in fields and
- * vectors, down to a bounded depth.
+ * fit, every scalar and array type over its whole range, arrays of bools, strings of any code
+ * points, alone and in vectors of strings, structs and arrays of structs of any scalars, and tables
+ * nested from builders and bytes, in fields and vectors, down to a bounded depth.
  *
  * <p>Like the suite, they follow the rules that {@code SPEC.md} and {@link TableBuilder} set out:
  * every table fits its offset type, a table nested with {@code setTable()} has no header, so that
@@ -25,13 +25,15 @@ final class Descriptions {
     /** How many levels of tables a table nests, in fields and vectors */
     private static final int MAX_DEPTH = 2;
     private static final int MAX_FIELDS = 6;
-    private static final int MAX_ELEMENTS = 8;
+    static final int MAX_ELEMENTS = 8;
     private static final int MAX_CODE_POINTS = 8;
     private static final int MAX_STRUCT_SCALARS = 4;
     /** How many structs an array of structs holds at most */
     static final int MAX_STRUCTS = 4;
     /** How many tables a vector holds at most */
     static final int MAX_ITEMS = 3;
+    /** How many strings a vector of strings holds at most */
+    static final int MAX_STRINGS = 6;
 
     /** Every layout: with and without each header slot, and of every offset type */
     private static final List<LayoutDescription> LAYOUTS = layoutsOf(List.of(false, true), List.of(false, true));
@@ -88,16 +90,18 @@ final class Descriptions {
     }
 
     /**
-     * {@return scalars, arrays, strings, structs and arrays of structs: fields that hold values
-     * rather than tables}
+     * {@return scalars, arrays, arrays of bools, strings, structs, arrays of structs and vectors of
+     * strings: fields that hold values rather than tables}
      */
     static Arbitrary<FieldDescription> values() {
         return Arbitraries.frequencyOf(
             Tuple.of(4, scalars()),
             Tuple.of(4, arrays()),
+            Tuple.of(1, boolArrayFields()),
             Tuple.of(2, stringFields()),
             Tuple.of(2, structs()),
-            Tuple.of(2, structArrays())
+            Tuple.of(2, structArrays()),
+            Tuple.of(2, stringVectors())
         );
     }
 
@@ -132,6 +136,7 @@ final class Descriptions {
             case ScalarField scalar -> scalar.type().size();
             case BoolField ignored -> Byte.BYTES;
             case ArrayField array -> array.type().size() - 1 + width + (long) array.values().length * array.type().size();
+            case BoolArrayField array -> width + (long) array.values().length;
             case StringField string -> width + (long) string.value().getBytes(StandardCharsets.UTF_8).length;
             case StructField struct -> StructBytes.size(struct.types());
             case StructArrayField array -> StructBytes.alignment(array.fields()) - 1 + width
@@ -139,6 +144,9 @@ final class Descriptions {
             case TableField table -> Long.BYTES - 1 + maxLength(table.table());
             case VectorField vector -> width + vector.items().stream()
                 .mapToLong(item -> width + maxLength(item.table()))
+                .sum();
+            case StringVectorField vector -> width + vector.values().stream()
+                .mapToLong(string -> width + (long) string.getBytes(StandardCharsets.UTF_8).length)
                 .sum();
             case AbsentField ignored -> 0;
         };
@@ -281,6 +289,15 @@ final class Descriptions {
         return values(type).array(long[].class).ofMaxSize(MAX_ELEMENTS);
     }
 
+    private static Arbitrary<FieldDescription> boolArrayFields() {
+        return boolArrays().map(BoolArrayField::new);
+    }
+
+    /** {@return arrays of any bools, empty too} */
+    static Arbitrary<boolean[]> boolArrays() {
+        return Arbitraries.of(false, true).array(boolean[].class).ofMaxSize(MAX_ELEMENTS);
+    }
+
     /**
      * {@return values of the type as {@link ScalarType} holds them, over its whole range and often
      * at its limits}
@@ -293,7 +310,8 @@ final class Descriptions {
      * {@return the limits of the type's range, as {@link ScalarType} holds them}: an integer's
      * smallest and largest value and zero, and a float's zeros, NaN, infinities, smallest
      * subnormal and normal values, and largest values. A NaN is the quiet NaN, the one NaN that
-     * {@code cases.json} names.
+     * {@code cases.json} names, and for a float16 also the quiet NaN with its sign bit set,
+     * which writers write for a negative NaN.
      */
     static List<Long> limits(ScalarType type) {
         return switch (type) {
@@ -305,6 +323,8 @@ final class Descriptions {
             case UINT32 -> List.of(0L, 0xffff_ffffL);
             // A uint64 is held as its bits, so -1 is its largest value and Long.MIN_VALUE is 2^63
             case INT64, UINT64 -> List.of(Long.MIN_VALUE, -1L, 0L, 1L, Long.MAX_VALUE);
+            // 0, -0, NaN and -NaN, the infinities, 2^-24, 2^-14, and 65,504 and -65,504
+            case FLOAT16 -> List.of(0L, 0x8000L, 0x7e00L, 0xfe00L, 0x7c00L, 0xfc00L, 0x0001L, 0x0400L, 0x7bffL, 0xfbffL);
             case FLOAT32 -> Stream.of(
                 0.0f,
                 -0.0f,
@@ -333,7 +353,7 @@ final class Descriptions {
     /**
      * {@return any value of the type}, with floats from uniformly distributed bits, which span
      * every exponent. {@code floatToIntBits()} and {@code doubleToLongBits()}, rather than the raw
-     * bits, make every NaN the quiet NaN.
+     * bits, make every NaN the quiet NaN, and a float16's NaN is the quiet NaN of its sign.
      */
     private static Arbitrary<Long> range(ScalarType type) {
         return switch (type) {
@@ -344,6 +364,10 @@ final class Descriptions {
             case INT32 -> Arbitraries.longs().between(Integer.MIN_VALUE, Integer.MAX_VALUE);
             case UINT32 -> Arbitraries.longs().between(0, 0xffff_ffffL);
             case INT64, UINT64 -> Arbitraries.longs();
+            case FLOAT16 -> Arbitraries.longs()
+                .between(0, 0xffff)
+                .withDistribution(RandomDistribution.uniform())
+                .map(bits -> (bits & 0x7fff) > 0x7c00 ? (bits & 0x8000) | 0x7e00 : bits);
             case FLOAT32 -> Arbitraries.integers()
                 .withDistribution(RandomDistribution.uniform())
                 .map(bits -> (long) Float.floatToIntBits(Float.intBitsToFloat(bits)));
@@ -367,6 +391,20 @@ final class Descriptions {
         codePoints.forEach(string::appendCodePoint);
 
         return string.toString();
+    }
+
+    /** {@return vectors of strings, empty too, and of empty strings} */
+    static Arbitrary<FieldDescription> stringVectors() {
+        return vectorStrings().list().ofMaxSize(MAX_STRINGS).map(StringVectorField::new);
+    }
+
+    /**
+     * {@return the strings of string fields, and sometimes strings of 28 to 72 code points, either
+     * side of the length from which writers encode a string once rather than count its bytes}
+     */
+    static Arbitrary<String> vectorStrings() {
+        var longer = codePoints().list().ofMinSize(28).ofMaxSize(72).map(Descriptions::stringOf);
+        return Arbitraries.frequencyOf(Tuple.of(4, strings()), Tuple.of(1, longer));
     }
 
     /**

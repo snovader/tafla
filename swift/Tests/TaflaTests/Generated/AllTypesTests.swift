@@ -3,9 +3,12 @@ import Tafla
 import Testing
 
 // The code generated from schemas/all_types.tafla, of every type of field:
-// how the tests draw and read its messages and structs, fields named after
-// keywords, trees of tables that hold vectors of themselves, and enums, whose
-// fields hold any integer of their types, named or not.
+// how the tests draw and read its messages and structs, arrays of bools,
+// whose getters return their bytes, float16s, which are written rounded and
+// whose arrays' getters return their bits, fields named after keywords, trees of
+// tables that hold vectors of themselves, enums, whose fields hold any
+// integer of their types, named or not, and vectors of strings, a string of
+// which fails to read on its own.
 // GeneratedTests.swift checks the properties of every message and struct of
 // the example schemas.
 
@@ -46,12 +49,24 @@ let allTypesMessages = [
         draw: { $0.enums() },
         read: { bytes throws(DecodeError) in try EnumsFields(reading: Enums(bytes)) }
     ),
+    Message(
+        "all_types.StringVectors",
+        layout: .default,
+        draw: { $0.stringVectors() },
+        read: { bytes throws(DecodeError) in try StringVectorsFields(reading: StringVectors(bytes)) }
+    ),
+    Message(
+        "all_types.NarrowStringVectors",
+        layout: TableLayout(offsetType: .uint16),
+        draw: { $0.narrowStringVectors() },
+        read: { bytes throws(DecodeError) in try NarrowStringVectorsFields(reading: NarrowStringVectors(bytes)) }
+    ),
 ]
 
 let allTypesStructs = [
     StructCase("all_types.Segment", Segment.self, size: 16) { $0.segment() },
     StructCase("all_types.Point", Point.self, size: 8) { $0.point() },
-    StructCase("all_types.Packed", Packed.self, size: 43) { $0.packed() },
+    StructCase("all_types.Packed", Packed.self, size: 45) { $0.packed() },
     StructCase("all_types.Documented", Documented.self, size: 7) { $0.documented() },
     StructCase("all_types.Mark", Mark.self, size: 24) { $0.mark() },
     StructCase("all_types.Turn", Turn.self, size: 9) { $0.turn() },
@@ -63,6 +78,8 @@ extension NestedFields: GeneratedFields {}
 extension ReservedFields: GeneratedFields {}
 extension StructsFields: GeneratedFields {}
 extension EnumsFields: GeneratedFields {}
+extension StringVectorsFields: GeneratedFields {}
+extension NarrowStringVectorsFields: GeneratedFields {}
 extension Segment: GeneratedStruct {}
 extension Point: GeneratedStruct {}
 extension Packed: GeneratedStruct {}
@@ -130,7 +147,8 @@ extension Draw {
             uint64: integer(),
             float32: float(),
             float64: double(),
-            bool: bool()
+            bool: bool(),
+            float16: float16Value()
         )
     }
 
@@ -145,7 +163,9 @@ extension Draw {
             int64: integers(most: 6),
             uint64: integers(most: 6),
             float32: floats(most: 6),
-            float64: doubles(most: 6)
+            float64: doubles(most: 6),
+            bool: array(most: 6) { $0.bool() },
+            float16: float16Values(most: 6)
         )
     }
 
@@ -203,7 +223,8 @@ extension Draw {
             uint64: integer(),
             float32: float(),
             float64: double(),
-            bool: bool()
+            bool: bool(),
+            float16: float16Value()
         )
     }
 
@@ -247,6 +268,25 @@ extension Draw {
     fileprivate mutating func turn() -> Turn {
         Turn(direction: value(), mask: value())
     }
+
+    fileprivate mutating func stringVectors() -> StringVectorsFields {
+        StringVectorsFields(
+            id: integer(),
+            tags: strings(),
+            labels: LabelsFields(values: strings()),
+            entries: array(most: 3) { EntryFields(key: $0.string(most: 6), aliases: $0.strings()) }
+        )
+    }
+
+    /// Names that fit in a table of uint16 offsets
+    fileprivate mutating func narrowStringVectors() -> NarrowStringVectorsFields {
+        NarrowStringVectorsFields(names: strings(), count: integer())
+    }
+
+    /// Up to 6 strings, empty too, and of empty strings
+    fileprivate mutating func strings() -> [String] {
+        array(most: 6) { $0.string(most: 8) }
+    }
 }
 
 extension ScalarsFields {
@@ -262,7 +302,8 @@ extension ScalarsFields {
             uint64: scalars.uint64,
             float32: scalars.float32,
             float64: scalars.float64,
-            bool: scalars.bool
+            bool: scalars.bool,
+            float16: scalars.float16
         )
     }
 }
@@ -279,7 +320,11 @@ extension ArraysFields {
             int64: Array(arrays.int64),
             uint64: Array(arrays.uint64),
             float32: Array(arrays.float32),
-            float64: Array(arrays.float64)
+            float64: Array(arrays.float64),
+            // The bytes in place, true where they aren't 0
+            bool: Array(arrays.bool).map { $0 != 0 },
+            // The bits in place, widened
+            float16: Array(arrays.float16).map(Float.init)
         )
     }
 }
@@ -387,6 +432,43 @@ extension StepFields {
     }
 }
 
+extension StringVectorsFields {
+    /// Reads every string of the tags and the labels at once, and each of an
+    /// entry's aliases from its ends
+    init(reading table: borrowing StringVectors) throws(DecodeError) {
+        let view = try table.entries
+        var entries: [EntryFields] = []
+        for index in view.indices {
+            entries.append(try EntryFields(reading: view[index]))
+        }
+
+        try self.init(
+            id: table.id,
+            tags: Array(table.tags),
+            labels: LabelsFields(values: Array(table.labels.values)),
+            entries: entries
+        )
+    }
+}
+
+extension EntryFields {
+    init(reading entry: borrowing Entry) throws(DecodeError) {
+        let view = try entry.aliases
+        var aliases: [String] = []
+        for index in view.indices {
+            aliases.append(try view[index])
+        }
+
+        try self.init(key: entry.key, aliases: aliases)
+    }
+}
+
+extension NarrowStringVectorsFields {
+    init(reading table: borrowing NarrowStringVectors) throws(DecodeError) {
+        try self.init(names: Array(table.names), count: table.count)
+    }
+}
+
 @Suite("Generated all types")
 struct AllTypesTests {
     // A struct's scalars lie in place in its bytes, those of a struct within
@@ -436,6 +518,61 @@ struct AllTypesTests {
         try withSpan(of: written) { bytes throws in
             _ = try Structs(bytes).segments[index]
         }
+    }
+
+    // An array of bools is written as a byte of 1 or 0 for each, which its
+    // getter returns in place, and which TableReader reads as bools, true
+    // where a byte isn't 0, as it reads any other byte than 1
+    @Test func writesBoolsAsBytesOf1And0AndReadsAnyOtherByteAsTrue() throws {
+        let fields = ArraysFields(
+            int8: [], uint8: [], int16: [], uint16: [], int32: [], uint32: [], int64: [], uint64: [], float32: [],
+            float64: [], bool: [true, false, true], float16: []
+        )
+        var bytes = try fields.serialize()
+        let position = try withSpan(of: bytes) { bytes throws in try TableReader(bytes).rootOffset(10) }
+
+        try withSpan(of: bytes) { bytes throws in
+            #expect(try Array(Arrays(bytes).bool) == [1, 0, 1])
+        }
+
+        // After the count
+        bytes.replaceSubrange(position + 4..<position + 7, with: [2, 0, 0xff])
+        try withSpan(of: bytes) { bytes throws in
+            #expect(try Array(Arrays(bytes).bool) == [2, 0, 0xff])
+
+            let reader = TableReader(bytes, layout: Arrays.layout)
+            #expect(try reader.boolArray(at: reader.rootOffset(10)) == [true, false, true])
+        }
+    }
+
+    // A float16 is written rounded to the nearest float16, as a field, an
+    // array's element and a struct's scalar, which lies at an odd offset, and
+    // reads back as the float16, and an array's getter returns its bits in
+    // place
+    @Test func writesFloat16sRoundedAndReadsArraysOfThemInPlace() throws {
+        let scalars = ScalarsFields(
+            int8: 0, uint8: 0, int16: 0, uint16: 0, int32: 0, uint32: 0, int64: 0, uint64: 0, float32: 0, float64: 0,
+            bool: false, float16: 0.1
+        )
+        try withSpan(of: scalars.serialize()) { bytes throws in
+            #expect(try Scalars(bytes).float16 == 0.0999755859375)
+        }
+
+        let arrays = ArraysFields(
+            int8: [], uint8: [], int16: [], uint16: [], int32: [], uint32: [], int64: [], uint64: [], float32: [],
+            float64: [], bool: [], float16: [1.5, -.nan, 70_000]
+        )
+        try withSpan(of: arrays.serialize()) { bytes throws in
+            let values = try Arrays(bytes).float16
+            #expect(Array(values).map(\.bitPattern) == [0x3e00, 0xfe00, 0x7c00])
+            #expect(Float(values[0]) == 1.5)
+        }
+
+        var packed = StructsFields.example.packed
+        packed.float16 = 65_519
+        let bytes = packed.serialize()
+        #expect(bytes[43...] == [0xff, 0x7b])
+        #expect(try withSpan(of: bytes) { bytes throws in try Packed(bytes).float16 } == 65_504)
     }
 
     // Fields named after keywords are escaped, and `self`, which would hide
@@ -532,6 +669,58 @@ struct AllTypesTests {
         #expect(bytes == integers.flatMap { $0 })
         #expect(try withSpan(of: bytes) { bytes throws in try Mark(bytes) } == mark)
     }
+
+    // The names' count, ends and 64 KiB of strings make the table longer
+    // than uint16 offsets address, which the sizer reports for the field, as
+    // TableBuilder does
+    @Test func rejectsNarrowStringVectorsTooLongForUInt16Offsets() throws {
+        let fields = NarrowStringVectorsFields(
+            names: [String(repeating: "a", count: 0x8000), String(repeating: "b", count: 0x8000)],
+            count: 0
+        )
+        // Two offsets, and a count, two ends and the strings
+        let tooLong = BuildError.tooLong(index: 0, length: 4 + 2 + 4 + 0x1_0000, offsetType: .uint16)
+
+        #expect(throws: tooLong) {
+            try fields.serialize()
+        }
+        #expect(throws: tooLong) {
+            try build(fields, layout: NarrowStringVectors.layout, version: nil)
+        }
+    }
+
+    // A tag of invalid UTF-8 fails to read, and so does reading every tag,
+    // but the tags before and after it read, as do the other fields
+    @Test func readsTheOtherTagsOfATagThatIsntValidUTF8() throws {
+        let fields = StringVectorsFields(
+            id: 1,
+            tags: ["ok", "bad", "fine"],
+            labels: LabelsFields(values: ["label"]),
+            entries: []
+        )
+        var bytes = try fields.serialize()
+
+        // The second tag's first byte, after the count, three ends and "ok"
+        let tags = try withSpan(of: bytes) { bytes throws in try TableReader(bytes).rootOffset(1) }
+        let bad = tags + 4 * 4 + 2
+        bytes[bad] = 0xc0
+
+        try withSpan(of: bytes) { bytes throws in
+            let table = StringVectors(bytes)
+            let view = try table.tags
+
+            #expect(try view[0] == "ok")
+            #expect(throws: DecodeError.invalidUTF8(position: bad)) {
+                _ = try view[1]
+            }
+            #expect(try view[2] == "fine")
+            #expect(throws: DecodeError.invalidUTF8(position: bad)) {
+                _ = try Array(view)
+            }
+            #expect(try table.id == 1)
+            #expect(try Array(table.labels.values) == ["label"])
+        }
+    }
 }
 
 extension StructsFields {
@@ -548,7 +737,8 @@ extension StructsFields {
             uint64: 4,
             float32: 0.5,
             float64: -0.0,
-            bool: true
+            bool: true,
+            float16: -2.5
         ),
         documented: [Documented(one: 1, two: 2, undocumented: 3)],
         segment: Segment(start: Point(x: 1, y: 2), end: Point(x: 3, y: 4)),

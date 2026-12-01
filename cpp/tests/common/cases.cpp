@@ -25,10 +25,10 @@ OffsetType offset_type_of(const std::string& name) {
 
 ScalarType scalar_type_of(const std::string& name) {
     static const std::pair<const char*, ScalarType> names[] = {
-        {"int8", ScalarType::int8},       {"uint8", ScalarType::uint8},   {"int16", ScalarType::int16},
-        {"uint16", ScalarType::uint16},   {"int32", ScalarType::int32},   {"uint32", ScalarType::uint32},
-        {"int64", ScalarType::int64},     {"uint64", ScalarType::uint64}, {"float32", ScalarType::float32},
-        {"float64", ScalarType::float64},
+        {"int8", ScalarType::int8},       {"uint8", ScalarType::uint8},     {"int16", ScalarType::int16},
+        {"uint16", ScalarType::uint16},   {"int32", ScalarType::int32},     {"uint32", ScalarType::uint32},
+        {"int64", ScalarType::int64},     {"uint64", ScalarType::uint64},   {"float16", ScalarType::float16},
+        {"float32", ScalarType::float32}, {"float64", ScalarType::float64},
     };
     for (const auto& [type_name, type] : names) {
         if (name == type_name) {
@@ -56,6 +56,8 @@ Field scalar_of(ScalarType type, const nlohmann::json& value) {
             return {integer_of<std::int64_t>(value)};
         case ScalarType::uint64:
             return {integer_of<std::uint64_t>(value)};
+        case ScalarType::float16:
+            return {float16_of(value)};
         case ScalarType::float32:
             return {static_cast<float>(float_of(value))};
         case ScalarType::float64:
@@ -105,6 +107,13 @@ Field field_of(const nlohmann::json& field) {
     if (type == "bool") {
         return {Bool{value.get<bool>()}};
     }
+    if (type == "bool[]") {
+        Bools bools(value.size());
+        for (std::size_t index = 0; index < bools.size(); ++index) {
+            bools[index] = value.at(index).get<bool>();
+        }
+        return {std::move(bools)};
+    }
     if (type == "int8[]") {
         return {plain_array_of<std::int8_t>(value)};
     }
@@ -129,6 +138,9 @@ Field field_of(const nlohmann::json& field) {
     if (type == "uint64[]") {
         return {array_of<std::uint64_t>(value, integer_of<std::uint64_t>)};
     }
+    if (type == "float16[]") {
+        return {array_of<Float16>(value, float16_of)};
+    }
     if (type == "float32[]") {
         return {array_of<float>(value,
                                 [](const nlohmann::json& element) { return static_cast<float>(float_of(element)); })};
@@ -138,6 +150,9 @@ Field field_of(const nlohmann::json& field) {
     }
     if (type == "string") {
         return {value.get<std::string>()};
+    }
+    if (type == "string[]") {
+        return {StringVectorField{plain_array_of<std::string>(value)}};
     }
     if (type == "struct") {
         Struct structure;
@@ -204,6 +219,10 @@ nlohmann::json read_json(const std::filesystem::path& path) {
         throw std::runtime_error("Can't read " + path.string());
     }
     return nlohmann::json::parse(file);
+}
+
+Float16 float16_of(const nlohmann::json& value) {
+    return Float16(static_cast<float>(float_of(value)));
 }
 
 double float_of(const nlohmann::json& value) {

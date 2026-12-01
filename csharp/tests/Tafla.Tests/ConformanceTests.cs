@@ -21,6 +21,8 @@ public class ConformanceTests
 
     public static TheoryData<string> InvalidCases => [.. Suite.Invalid.Select(invalid => invalid.Name)];
 
+    public static TheoryData<string> Conversions => [.. Suite.Conversions.Select(conversion => conversion.Name)];
+
     public static TheoryData<string> ValidCasesOfPresence => [.. Presence.Valid.Select(valid => valid.Name)];
 
     public static TheoryData<string> InvalidCasesOfPresence => [.. Presence.Invalid.Select(invalid => invalid.Name)];
@@ -71,12 +73,65 @@ public class ConformanceTests
     [MemberData(nameof(InvalidCases))]
     public void ReadsInvalidTablesUpToTheFieldThatFails(string name) => ReadsInvalidTable(Suite, name);
 
+    /// <summary>
+    /// Writes each conversion's value, a float, with the setters of float16 that round a float, as a
+    /// field of a builder and of a writer, and as an array's element, as the conversion's bytes
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Conversions))]
+    public void WritesEveryConversionAsItsBytes(string name)
+    {
+        var conversion = Suite.Conversions.Single(conversion => conversion.Name == name);
+        Assert.Equal(ScalarType.Float16, conversion.Type);
+
+        // Exact, as the suite's values are as float32s
+        var value = (float)conversion.Value;
+        byte[] field = [4, 0, 0, 0, .. conversion.Bytes];
+        byte[] array = [4, 0, 0, 0, 1, 0, 0, 0, .. conversion.Bytes];
+
+        var builder = new TableBuilder(1);
+        builder.SetFloat16(value);
+        Assert.Equal(field, builder.ToArray());
+
+        var sizer = new TableSizer(1);
+        sizer.AddFloat16();
+        var writer = sizer.CreateWriter();
+        writer.SetFloat16(0, value);
+        Assert.Equal(field, writer.Bytes);
+
+        var arrayBuilder = new TableBuilder(1);
+        arrayBuilder.SetFloat16Array([value]);
+        Assert.Equal(array, arrayBuilder.ToArray());
+
+        var arraySizer = new TableSizer(1);
+        arraySizer.AddFloat16Array(1);
+        var arrayWriter = arraySizer.CreateWriter();
+        arrayWriter.SetFloat16Array(0, [value]);
+        Assert.Equal(array, arrayWriter.Bytes);
+    }
+
+    /// <summary>Reads each conversion's bytes as the float16 that its value rounds to, by their bits</summary>
+    [Theory]
+    [MemberData(nameof(Conversions))]
+    public void ReadsEveryConversionsBytesAsTheValueRounded(string name)
+    {
+        var conversion = Suite.Conversions.Single(conversion => conversion.Name == name);
+        var reader = new TableReader([4, 0, 0, 0, .. conversion.Bytes]);
+
+        var read = reader.GetFloat16(reader.RootOffset(0));
+
+        // .NET rounds a double to a Half once, as the format does, and keeps a NaN's sign and the top
+        // of its payload, which the quiet NaN has none of
+        Assert.Equal(BitConverter.HalfToUInt16Bits((Half)conversion.Value), BitConverter.HalfToUInt16Bits(read));
+    }
+
     [Fact]
     public void LoadsEveryCase()
     {
         Assert.NotEmpty(Suite.Valid);
         Assert.NotEmpty(Suite.Equivalent);
         Assert.NotEmpty(Suite.Invalid);
+        Assert.NotEmpty(Suite.Conversions);
     }
 
     // The cases of presence. Their absent fields must have the offset 0, and a table's count of
@@ -109,6 +164,7 @@ public class ConformanceTests
         Assert.NotEmpty(Presence.Valid);
         Assert.Empty(Presence.Equivalent);
         Assert.NotEmpty(Presence.Invalid);
+        Assert.Empty(Presence.Conversions);
     }
 
     private static void ReadsValidTable(Suite suite, string name)

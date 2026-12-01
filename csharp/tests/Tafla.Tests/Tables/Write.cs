@@ -112,8 +112,16 @@ public static class Write
                 AddArray(ref sizer, array.Type, array.Bits.Count);
                 break;
 
+            case BoolArray array:
+                sizer.AddBoolArray(array.Values.Count);
+                break;
+
             case StringField value:
                 sizer.AddString(value.Value);
+                break;
+
+            case StringVectorField value:
+                sizer.AddStringVector([.. value.Values]);
                 break;
 
             // An absent field takes no bytes but its offset
@@ -175,8 +183,16 @@ public static class Write
                 SetArray(ref writer, index, array);
                 break;
 
+            case BoolArray array:
+                writer.SetBoolArray(index, [.. array.Values]);
+                break;
+
             case StringField value:
                 writer.SetString(index, value.Value);
+                break;
+
+            case StringVectorField value:
+                writer.SetStringVector(index, [.. value.Values]);
                 break;
 
             case Absent:
@@ -247,6 +263,9 @@ public static class Write
             case ScalarType.UInt64:
                 sizer.AddUInt64();
                 break;
+            case ScalarType.Float16:
+                sizer.AddFloat16();
+                break;
             case ScalarType.Float32:
                 sizer.AddFloat32();
                 break;
@@ -283,6 +302,9 @@ public static class Write
                 break;
             case ScalarType.UInt64:
                 sizer.AddUInt64Array(count);
+                break;
+            case ScalarType.Float16:
+                sizer.AddFloat16Array(count);
                 break;
             case ScalarType.Float32:
                 sizer.AddFloat32Array(count);
@@ -321,6 +343,9 @@ public static class Write
                 break;
             case ScalarType.UInt64:
                 writer.SetUInt64(index, bits);
+                break;
+            case ScalarType.Float16:
+                writer.SetFloat16(index, BitConverter.UInt16BitsToHalf((ushort)bits));
                 break;
             case ScalarType.Float32:
                 // From its bits in memory, as Scalars makes floats
@@ -361,6 +386,9 @@ public static class Write
                 break;
             case ScalarType.UInt64:
                 writer.SetUInt64Array(index, Values(bits, value => value));
+                break;
+            case ScalarType.Float16:
+                writer.SetFloat16Array(index, Scalars.Float16s(bits));
                 break;
             case ScalarType.Float32:
                 writer.SetFloat32Array(index, Scalars.Float32s(bits));

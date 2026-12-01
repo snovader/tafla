@@ -2,9 +2,11 @@
 //! at the root of the repository states them: the header holds the length
 //! and version, offsets lie within the table, values follow each other in
 //! field order with only the padding that aligns arrays and nested tables,
-//! multi-byte values are little-endian, and nested tables and vector items
-//! hold the bytes of their tables. Absent fields have the offset 0 and no
-//! bytes, so that the values of the others follow one another as usual.
+//! multi-byte values are little-endian, nested tables and vector items hold
+//! the bytes of their tables, and vectors of strings hold the end of each
+//! string and then the strings' UTF-8, one after another. Absent fields have
+//! the offset 0 and no bytes, so that the values of the others follow one
+//! another as usual.
 
 mod common;
 
@@ -13,7 +15,7 @@ use common::{
     strategy,
 };
 use proptest::prelude::*;
-use tafla::Alignment;
+use tafla::{Alignment, F16};
 
 proptest! {
     #![proptest_config(common::config())]
@@ -91,7 +93,8 @@ proptest! {
     /// Scalars hold their values' `to_le_bytes()`, structs their scalars',
     /// arrays and strings their counts' and their elements', and vectors
     /// their counts' and their items' ends', which count from the vector's
-    /// position, after the ends
+    /// position, after the ends. Vectors of strings hold their counts' and
+    /// their strings' ends', and then the strings' UTF-8 without padding.
     #[test]
     fn test_values_are_little_endian(table in strategy::any_table()) {
         let bytes = table.to_bytes().unwrap();
@@ -119,6 +122,21 @@ proptest! {
                             let slot = &value[position..position + width];
                             prop_assert_eq!(slot, slot_bytes(end, width));
                         }
+                    }
+                    (Field::StringVector(strings), None) => {
+                        prop_assert_eq!(&value[..width], slot_bytes(strings.len(), width));
+
+                        let start = (strings.len() + 1) * width;
+                        let mut end = start;
+                        for (index, string) in strings.iter().enumerate() {
+                            end += string.len();
+
+                            let position = (index + 1) * width;
+                            let slot = &value[position..position + width];
+                            prop_assert_eq!(slot, slot_bytes(end, width));
+                        }
+                        let utf8 = strings.concat();
+                        prop_assert_eq!(&value[start..], utf8.as_bytes());
                     }
                     _ => {}
                 }
@@ -232,6 +250,10 @@ fn find_tables<'a>(
 
                 end - position
             }
+            // The count, the ends and the strings
+            Field::StringVector(strings) => {
+                (strings.len() + 1) * width + strings.iter().map(String::len).sum::<usize>()
+            }
             value => Value::of(value).unwrap().byte_length(width),
         };
 
@@ -298,6 +320,7 @@ impl Value {
             Field::U32(value) => Self::scalar(value.to_le_bytes()),
             Field::I64(value) => Self::scalar(value.to_le_bytes()),
             Field::U64(value) => Self::scalar(value.to_le_bytes()),
+            Field::F16(value) => Self::scalar(value.to_le_bytes()),
             Field::F32(value) => Self::scalar(value.to_le_bytes()),
             Field::F64(value) => Self::scalar(value.to_le_bytes()),
             Field::Bool(value) => Self::scalar([u8::from(*value)]),
@@ -309,8 +332,11 @@ impl Value {
             Field::U32Array(values) => Self::array(values, u32::to_le_bytes),
             Field::I64Array(values) => Self::array(values, i64::to_le_bytes),
             Field::U64Array(values) => Self::array(values, u64::to_le_bytes),
+            Field::F16Array(values) => Self::array(values, F16::to_le_bytes),
             Field::F32Array(values) => Self::array(values, f32::to_le_bytes),
             Field::F64Array(values) => Self::array(values, f64::to_le_bytes),
+            // A byte for each bool, 1 or 0
+            Field::BoolArray(values) => Self::array(values, |value| [u8::from(value)]),
             Field::String(string) => Self::array(string.as_bytes(), u8::to_le_bytes),
             Field::Struct(scalars) => Self::Scalar(struct_bytes(scalars)),
             Field::StructArray { types, items } => Self::Array {
@@ -321,7 +347,9 @@ impl Value {
                     .flat_map(|scalars| struct_bytes(scalars))
                     .collect(),
             },
-            Field::Table { .. } | Field::Vector(_) | Field::Absent => return None,
+            Field::Table { .. } | Field::Vector(_) | Field::StringVector(_) | Field::Absent => {
+                return None;
+            }
         })
     }
 

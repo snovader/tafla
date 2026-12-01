@@ -383,6 +383,10 @@ enum Call {
         index: usize,
         count: usize,
     },
+    BoolArray {
+        index: usize,
+        count: usize,
+    },
     Str {
         index: usize,
         length: usize,
@@ -414,6 +418,10 @@ enum Call {
     CopyTable {
         length: usize,
     },
+    StrVector {
+        index: usize,
+        count: usize,
+    },
     Absent {
         index: usize,
     },
@@ -432,6 +440,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         small().prop_map(|index| Call::U8 { index }),
         (small(), 0..8_usize).prop_map(|(index, count)| Call::F64Array { index, count }),
+        (small(), 0..8_usize).prop_map(|(index, count)| Call::BoolArray { index, count }),
         (small(), 0..8_usize).prop_map(|(index, length)| Call::Str { index, length }),
         (small(), 0..12_usize, 0..4_usize).prop_map(|(index, length, size)| Call::StructArray {
             index,
@@ -445,6 +454,7 @@ fn call() -> impl Strategy<Value = Call> {
         (small(), small()).prop_map(|(index, count)| Call::Vector { index, count }),
         small().prop_map(|item| Call::ItemEnd { item }),
         (0..40_usize).prop_map(|length| Call::CopyTable { length }),
+        (small(), 0..8_usize).prop_map(|(index, count)| Call::StrVector { index, count }),
         small().prop_map(|index| Call::Absent { index }),
     ]
 }
@@ -459,6 +469,7 @@ impl Call {
         match self {
             Self::U8 { index } => writer.set_u8(index, 1),
             Self::F64Array { index, count } => writer.set_f64_array(index, &vec![-0.0; count]),
+            Self::BoolArray { index, count } => writer.set_bool_array(index, &vec![true; count]),
             Self::Str { index, length } => writer.set_str(index, &"🦀".repeat(length)),
             Self::StructArray {
                 index,
@@ -483,6 +494,10 @@ impl Call {
                 }
             }
             Self::CopyTable { length } => writer.copy_table(&vec![0xa5; length]),
+            Self::StrVector { index, count } => {
+                let strings: Vec<String> = (0..count).map(|length| "é".repeat(length)).collect();
+                writer.set_str_vector(index, &strings);
+            }
             Self::Absent { index } => writer.set_absent(index),
         }
     }

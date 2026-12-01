@@ -22,12 +22,16 @@ import (
 // read as a table of its own: a field from its position to the end of its
 // parent, since its length isn't written, and a vector item from the bytes
 // that Vector.Items returns. The scalars of structs are read at their
-// offsets in the bytes that GetStruct and GetStructArray return.
+// offsets in the bytes that GetStruct and GetStructArray return. A vector of
+// strings is read whole with StringVector.Strings, and each of its strings
+// from its ends with StringVector.Get, which must find the same strings, and
+// fail where Strings fails.
 
 // ErrMismatch is the error of bytes that read without a decode error, but
 // otherwise than their description: a sized table whose header holds
 // another length, a vector of another number of items, one whose items Get
-// finds otherwise than iterating does, or a field described as absent whose
+// finds otherwise than iterating does, or whose strings it finds otherwise
+// than reading every string does, or a field described as absent whose
 // offset isn't 0.
 var ErrMismatch = errors.New("the bytes don't read as described")
 
@@ -188,6 +192,9 @@ func (r descriptionReader) readField(position int, field Field) (Field, error) {
 	case Uint64:
 		value, err := reader.GetUint64(position)
 		return Uint64(value), err
+	case Float16:
+		value, err := reader.GetFloat16(position)
+		return Float16(value), err
 	case Float32:
 		value, err := reader.GetFloat32(position)
 		return Float32(value), err
@@ -221,15 +228,23 @@ func (r descriptionReader) readField(position int, field Field) (Field, error) {
 	case Uint64Array:
 		values, err := reader.GetUint64Array(position)
 		return Uint64Array(values.Append(nil)), err
+	case Float16Array:
+		values, err := reader.GetFloat16Array(position)
+		return Float16Array(values.Append(nil)), err
 	case Float32Array:
 		values, err := reader.GetFloat32Array(position)
 		return Float32Array(values.Append(nil)), err
 	case Float64Array:
 		values, err := reader.GetFloat64Array(position)
 		return Float64Array(values.Append(nil)), err
+	case BoolArray:
+		values, err := reader.GetBoolArray(position)
+		return BoolArray(values), err
 	case String:
 		value, err := reader.GetString(position)
 		return String(value), err
+	case StringVector:
+		return r.readStringVector(position)
 	case Struct:
 		types := StructTypes(field)
 		bytes, err := reader.GetStruct(position, StructSize(types))
@@ -358,6 +373,41 @@ func sameItem(a, b item) bool {
 	return len(a.bytes) == len(b.bytes) && (len(a.bytes) == 0 || &a.bytes[0] == &b.bytes[0])
 }
 
+// readStringVector reads every string of a vector of strings, after checking
+// that finding each from its ends alone finds what reading every string
+// finds, and fails where reading any of them fails, with the error of the
+// first that does
+func (r descriptionReader) readStringVector(position int) (Field, error) {
+	vector, err := r.reader.GetStringVector(position)
+	if err != nil {
+		return nil, err
+	}
+
+	strings, err := vector.Strings()
+	if len(strings) != vector.Len() && err == nil {
+		return nil, fmt.Errorf("%w: a vector of %d strings reads %d", ErrMismatch, vector.Len(), len(strings))
+	}
+
+	var firstErr error
+	for index := range vector.Len() {
+		value, valueErr := vector.Get(index)
+		if valueErr != nil && firstErr == nil {
+			firstErr = valueErr
+		}
+		if valueErr == nil && err == nil && value != strings[index] {
+			return nil, fmt.Errorf("%w: Get finds string %d otherwise than Strings", ErrMismatch, index)
+		}
+	}
+	if !sameItem(item{err: err}, item{err: firstErr}) {
+		return nil, fmt.Errorf("%w: Get finds the strings failing with %v where Strings fails with %v", ErrMismatch, firstErr, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return StringVector(strings), nil
+}
+
 // readsInPlace reports whether a nested table is read in place: it has no
 // header, and its parent's offset type
 func (r descriptionReader) readsInPlace(table Table) bool {
@@ -442,6 +492,9 @@ func readScalar(reader tafla.TableReader, scalar ScalarType, position int) (Fiel
 	case Uint64Type:
 		value, err := reader.GetUint64(position)
 		return Uint64(value), err
+	case Float16Type:
+		value, err := reader.GetFloat16(position)
+		return Float16(value), err
 	case Float32Type:
 		value, err := reader.GetFloat32(position)
 		return Float32(value), err

@@ -25,6 +25,7 @@ pub struct Record<'a> {
     version: u32,
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> Record<'a> {
     /// The version of the format, which the header carries and [`Self::new`] checks
     pub const FORMAT_VERSION: u32 = 2;
@@ -71,6 +72,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn id(&self) -> Result<u32, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
@@ -80,6 +82,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn name(&self) -> Result<Option<&'a str>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
@@ -93,6 +96,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn values(&self) -> Result<Option<ArrayView<'a, f64>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
@@ -106,6 +110,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn origin(&self) -> Result<Option<Point<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(3)?;
@@ -121,6 +126,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn flag(&self) -> Result<bool, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(4)?;
@@ -148,6 +154,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
     pub fn entries(&self) -> Result<Option<EntryVector<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(5)?;
@@ -167,6 +174,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn total(&self) -> Result<i64, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(6)?;
@@ -193,6 +201,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn label(&self) -> Result<Option<&'a str>, DecodeError> {
         if self.version < 2 {
             return Ok(None);
@@ -206,6 +215,7 @@ impl<'a> Record<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn extent(&self) -> Result<Option<Extent>, DecodeError> {
         if self.version < 2 {
             return Ok(None);
@@ -335,6 +345,7 @@ pub struct RecordV1<'a> {
     bytes: &'a [u8],
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> RecordV1<'a> {
     /// The version of the format, which the header carries and [`Self::new`] checks
     pub const FORMAT_VERSION: u32 = 1;
@@ -375,6 +386,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn id(&self) -> Result<u32, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
@@ -384,6 +396,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn name(&self) -> Result<Option<&'a str>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
@@ -397,6 +410,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn values(&self) -> Result<Option<ArrayView<'a, f64>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
@@ -410,6 +424,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn origin(&self) -> Result<Option<PointV1<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(3)?;
@@ -425,6 +440,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn flag(&self) -> Result<bool, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(4)?;
@@ -452,6 +468,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field, or the vector's count or the ends of its items, lie outside the bytes.
+    #[inline(always)]
     pub fn entries(&self) -> Result<Option<EntryV1Vector<'a>>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(5)?;
@@ -469,6 +486,7 @@ impl<'a> RecordV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn total(&self) -> Result<i64, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(6)?;
@@ -590,6 +608,7 @@ pub struct Point<'a> {
     position: usize,
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> Point<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
@@ -599,6 +618,7 @@ impl<'a> Point<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn x(&self) -> Result<f64, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
@@ -608,6 +628,7 @@ impl<'a> Point<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn y(&self) -> Result<f64, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
@@ -619,6 +640,7 @@ impl<'a> Point<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn z(&self) -> Result<f64, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         if reader.field_offset(self.position, 0)? - self.position < 12 {
@@ -654,6 +676,7 @@ impl<'a> Point<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn label(&self) -> Result<Option<&'a str>, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         if reader.field_offset(self.position, 0)? - self.position < 16 {
@@ -718,6 +741,7 @@ pub struct PointV1<'a> {
     position: usize,
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> PointV1<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
@@ -727,6 +751,7 @@ impl<'a> PointV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn x(&self) -> Result<f64, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
@@ -736,6 +761,7 @@ impl<'a> PointV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn y(&self) -> Result<f64, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
@@ -792,6 +818,7 @@ pub struct Entry<'a> {
     position: usize,
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> Entry<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
@@ -801,6 +828,7 @@ impl<'a> Entry<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn key(&self) -> Result<u16, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
@@ -810,6 +838,7 @@ impl<'a> Entry<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn note(&self) -> Result<Option<&'a str>, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
@@ -825,6 +854,7 @@ impl<'a> Entry<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn weight(&self) -> Result<f32, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         if reader.field_offset(self.position, 0)? - self.position < 12 {
@@ -941,6 +971,7 @@ pub struct EntryV1<'a> {
     position: usize,
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> EntryV1<'a> {
     /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     const fn new(bytes: &'a [u8], position: usize) -> Self {
@@ -950,6 +981,7 @@ impl<'a> EntryV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn key(&self) -> Result<u16, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 0)?;
@@ -959,6 +991,7 @@ impl<'a> EntryV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn note(&self) -> Result<Option<&'a str>, DecodeError> {
         let reader = TableReader::new(self.bytes, TableLayout::DEFAULT);
         let position = reader.field_offset(self.position, 1)?;
@@ -1115,6 +1148,7 @@ pub struct Sample<'a> {
     bytes: &'a [u8],
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> Sample<'a> {
     const LAYOUT: TableLayout = TableLayout::DEFAULT;
 
@@ -1126,6 +1160,7 @@ impl<'a> Sample<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn key(&self) -> Result<u32, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
@@ -1137,6 +1172,7 @@ impl<'a> Sample<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn count(&self) -> Result<u16, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         if reader.root_offset(0)? < 8 {
@@ -1199,6 +1235,7 @@ pub struct SampleV1<'a> {
     bytes: &'a [u8],
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> SampleV1<'a> {
     const LAYOUT: TableLayout = TableLayout::DEFAULT;
 
@@ -1210,6 +1247,7 @@ impl<'a> SampleV1<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn key(&self) -> Result<u32, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
@@ -1249,6 +1287,7 @@ pub struct Graded<'a> {
     bytes: &'a [u8],
 }
 
+#[allow(clippy::inline_always)]
 impl<'a> Graded<'a> {
     const LAYOUT: TableLayout = TableLayout::DEFAULT;
 
@@ -1260,6 +1299,7 @@ impl<'a> Graded<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn grade(&self) -> Result<u8, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(0)?;
@@ -1271,6 +1311,7 @@ impl<'a> Graded<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn level(&self) -> Result<Level, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(1)?;
@@ -1297,6 +1338,7 @@ impl<'a> Graded<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn levels(&self) -> Result<Option<&'a [u8]>, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         let position = reader.root_offset(2)?;
@@ -1312,6 +1354,7 @@ impl<'a> Graded<'a> {
     /// # Errors
     ///
     /// Returns a [`DecodeError`] if the field lies outside the bytes.
+    #[inline(always)]
     pub fn floor(&self) -> Result<Level, DecodeError> {
         let reader = TableReader::new(self.bytes, Self::LAYOUT);
         if reader.root_offset(0)? < 16 {

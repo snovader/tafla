@@ -45,6 +45,7 @@ export const SCALAR_TYPES: readonly ScalarType[] = [
     'uint32',
     'int64',
     'uint64',
+    'float16',
     'float32',
     'float64'
 ];
@@ -54,6 +55,7 @@ const ALIGNMENTS: readonly Alignment[] = [1, 2, 4, 8];
 
 const FIELDS_PER_TABLE = 6;
 const ITEMS_PER_VECTOR = 3;
+const STRINGS_PER_VECTOR = 6;
 /** How deep tables nest below the root, with setTable() or in vectors */
 const NESTING_DEPTH = 2;
 
@@ -81,6 +83,7 @@ export const SCALAR_VALUES: {
     uint32: integers(0, 0xffff_ffff),
     int64: bigIntegers(-(2n ** 63n), 2n ** 63n - 1n),
     uint64: bigIntegers(0n, 2n ** 64n - 1n),
+    float16: floats(float16s(), [65_504, 2 ** -24]),
     float32: floats(fc.float(), [2 ** 128 - 2 ** 104, 2 ** -149]),
     float64: floats(fc.double(), [Number.MAX_VALUE, Number.MIN_VALUE])
 };
@@ -96,6 +99,7 @@ const VALUES: Readonly<Record<ScalarType, fc.Arbitrary<JsonNumber>>> = {
     // 64-bit integers as decimal strings, which JSON holds exactly
     int64: SCALAR_VALUES.int64.map(String),
     uint64: SCALAR_VALUES.uint64.map(String),
+    float16: SCALAR_VALUES.float16.map(toJsonNumber),
     float32: SCALAR_VALUES.float32.map(toJsonNumber),
     float64: SCALAR_VALUES.float64.map(toJsonNumber)
 };
@@ -106,6 +110,20 @@ function integers(min: number, max: number): fc.Arbitrary<number> {
 
 function bigIntegers(min: bigint, max: bigint): fc.Arbitrary<bigint> {
     return withEdges(fc.bigInt({ min, max }), [min, max, 0n]);
+}
+
+/**
+ * Every float16, from any of its bits, as a number, and every NaN as
+ * JavaScript's NaN, whose float16 is the quiet NaN that writers write
+ */
+function float16s(): fc.Arbitrary<number> {
+    const view = new DataView(new ArrayBuffer(2));
+
+    return fc.integer({ min: 0, max: 0xffff }).map(bits => {
+        view.setUint16(0, bits);
+        const value = view.getFloat16(0);
+        return Number.isNaN(value) ? Number.NaN : value;
+    });
 }
 
 /** Floats with -0, the infinities, NaN and the extremes given */
@@ -160,6 +178,15 @@ const stringFields = STRINGS.map((value): FieldDescription => ({
     type: 'string',
     value
 }));
+
+/** Arrays of bools, empty too */
+const boolArrayFields = fc
+    .array(fc.boolean())
+    .map((value): FieldDescription => ({ type: 'bool[]', value }));
+/** Vectors of strings, empty too, and of empty strings */
+const stringVectorFields = fc
+    .array(STRINGS, { maxLength: STRINGS_PER_VECTOR })
+    .map((value): FieldDescription => ({ type: 'string[]', value }));
 
 const ITEMS_PER_STRUCT_ARRAY = 4;
 
@@ -250,7 +277,9 @@ export const FIELDS: fc.Arbitrary<FieldDescription> = fc.letrec<{
             arbitrary: fc.oneof(
                 scalarFields,
                 ARRAY_FIELDS,
+                boolArrayFields,
                 stringFields,
+                stringVectorFields,
                 structFields,
                 STRUCT_ARRAY_FIELDS
             ),

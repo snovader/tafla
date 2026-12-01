@@ -11,6 +11,7 @@ export type ScalarType =
     | 'uint32'
     | 'int64'
     | 'uint64'
+    | 'float16'
     | 'float32'
     | 'float64';
 
@@ -89,7 +90,9 @@ export type FieldDescription =
     | { type: ScalarType; value: JsonNumber }
     | BoolField
     | { type: ArrayType; value: JsonNumber[] }
+    | BoolArrayField
     | { type: 'string'; value: string }
+    | StringVectorField
     | { type: 'struct'; fields: StructScalar[] }
     | StructArrayField
     | TableField
@@ -105,11 +108,37 @@ export interface BoolField {
     value: boolean;
 }
 
+/**
+ * An array of bools, which the runtimes write as a uint8[] of 1 and 0 and
+ * read as true where a byte isn't 0
+ */
+export interface BoolArrayField {
+    type: 'bool[]';
+    value: boolean[];
+}
+
+/**
+ * A vector of strings: a count, the end of each string, and the strings'
+ * UTF-8, one after another
+ */
+export interface StringVectorField {
+    type: 'string[]';
+    value: string[];
+}
+
 export type ArrayField = Extract<FieldDescription, { type: ArrayType }>;
 
-/** Whether a field is an array of scalars, rather than of structs */
+/**
+ * Whether a field is an array of integers or floats, rather than of structs
+ * or bools, or a vector of strings
+ */
 export function isArrayField(field: FieldDescription): field is ArrayField {
-    return field.type !== 'struct[]' && field.type.endsWith('[]');
+    return (
+        field.type !== 'struct[]' &&
+        field.type !== 'bool[]' &&
+        field.type !== 'string[]' &&
+        field.type.endsWith('[]')
+    );
 }
 
 /** The element type of an array type */
@@ -170,10 +199,26 @@ export interface EquivalentCase {
     corruption: Corruption;
 }
 
+/**
+ * A value that a writer converts to a float16, and the two bytes, little-endian,
+ * that it writes: rounded to the nearest float16, ties to even, to infinity
+ * past the largest finite value, to subnormals and to zeros of its sign, and a
+ * NaN to the quiet NaN 0x7e00. Each value is exact as a float32 and as a
+ * float64, so that it converts alike from either.
+ */
+export interface Conversion {
+    name: string;
+    description: string;
+    type: 'float16';
+    value: JsonNumber;
+    bytes: number[];
+}
+
 export interface Suite {
     valid: ValidCase[];
     equivalent: EquivalentCase[];
     invalid: InvalidCase[];
+    conversions: Conversion[];
 }
 
 /**

@@ -224,6 +224,35 @@ struct FrameSelf {
     );
 }
 
+/// A Python struct packs its float16s' bits, which the runtime's
+/// `float16_bits()` rounds them to, through a `Struct` of its own, and
+/// `serialize_values()` renames the parameter of a field that takes the
+/// function's name, as it renames one that takes the name of `struct.error`
+#[test]
+fn python_structs_pack_float16s_from_their_bits_whatever_the_fields_names() {
+    let schema = "\
+struct Half {
+    float16_bits: float16;
+    error: uint8;
+    next: float16;
+}
+";
+    assert_generates(
+        "python",
+        schema,
+        &[
+            "from tafla import DecodeError, float16_bits\n",
+            "    _STRUCT: ClassVar[Struct] = Struct(\"<eBe\")\n",
+            "    _PACKING: ClassVar[Struct] = Struct(\"<HBH\")\n",
+            "    float16_bits: float\n",
+            "float16_bits(self.float16_bits), self.error, float16_bits(self.next)\n",
+            "                    float16_bits(item.float16_bits),\n",
+            "        cls, float16_bits_: float, error_: int, next: float, /\n",
+            "float16_bits(float16_bits_), error_, float16_bits(next)\n",
+        ],
+    );
+}
+
 #[test]
 fn java_renames_object_methods_and_the_members_of_structs() {
     assert_declares(

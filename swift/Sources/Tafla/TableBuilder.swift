@@ -144,6 +144,13 @@ public struct TableBuilder: Sendable {
         try setScalar(value)
     }
 
+    /// Sets a `float16` field, of the value rounded to the nearest float16,
+    /// as `Float16Bits.init(_:)` rounds it, and throws as ``setInt8(_:)``
+    /// does.
+    public mutating func setFloat16(_ value: Float) throws(BuildError) {
+        try setScalar(Float16Bits(value))
+    }
+
     /// Sets a `float32` field, of the value's bits, and throws as
     /// ``setInt8(_:)`` does.
     public mutating func setFloat32(_ value: Float) throws(BuildError) {
@@ -201,6 +208,14 @@ public struct TableBuilder: Sendable {
         try setArray(values)
     }
 
+    /// Sets an array field of `float16`s, of the values rounded to the
+    /// nearest float16s when the table is written, as `Float16Bits.init(_:)`
+    /// rounds them, and throws as ``setInt8(_:)`` does. ``setArray(_:)``
+    /// writes `Float16Bits` as their bits.
+    public mutating func setFloat16Array(_ values: [Float]) throws(BuildError) {
+        try add(.array(.float16(values)))
+    }
+
     /// Sets an array field of `float32`s, and throws as ``setInt8(_:)`` does.
     public mutating func setFloat32Array(_ values: [Float]) throws(BuildError) {
         try setArray(values)
@@ -209,6 +224,13 @@ public struct TableBuilder: Sendable {
     /// Sets an array field of `float64`s, and throws as ``setInt8(_:)`` does.
     public mutating func setFloat64Array(_ values: [Double]) throws(BuildError) {
         try setArray(values)
+    }
+
+    /// Sets an array field of bools, which is written as a `uint8` array, 1
+    /// for each true value and 0 for each false one, and throws as
+    /// ``setInt8(_:)`` does.
+    public mutating func setBoolArray(_ values: [Bool]) throws(BuildError) {
+        try add(.array(.bool(values)))
     }
 
     /// Sets the array field of `T`, as the setter of its type does
@@ -220,6 +242,21 @@ public struct TableBuilder: Sendable {
     /// valid. Throws as ``setInt8(_:)`` does.
     public mutating func setString(_ value: String) throws(BuildError) {
         try add(.string(value, utf8Count: value.utf8.count))
+    }
+
+    /// Sets a vector of strings, each as its UTF-8, which a `String` always
+    /// holds valid, after the end of each, which lets readers find any string
+    /// without reading the others. It takes no more bytes for each string
+    /// than the end of it, where a vector of tables of one string takes each
+    /// table's offset and the string's count too. Throws as ``setInt8(_:)``
+    /// does.
+    public mutating func setStringVector(_ strings: [String]) throws(BuildError) {
+        var utf8Count: UInt64 = 0
+        for string in strings {
+            utf8Count = saturating(utf8Count, plus: UInt64(string.utf8.count))
+        }
+
+        try add(.stringVector(strings, utf8Count: utf8Count))
     }
 
     /// Sets the next field as absent: an offset of 0 and no value. A reader

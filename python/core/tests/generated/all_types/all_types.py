@@ -7,7 +7,15 @@ from dataclasses import dataclass
 from struct import Struct, error
 from typing import ClassVar, Final, Literal, Protocol, Self, TypedDict, Unpack
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields,
+    StringVector,
+    TableLayout,
+    TableReader,
+    TableWriter,
+    float16_bits,
+)
 
 
 class Level(enum.IntEnum):
@@ -93,13 +101,15 @@ class Word(enum.IntEnum):
 
 
 class Scalars:
-    """A field of every scalar type, and a bool"""
+    """A field of every scalar type, and a bool, and then a float16, which
+    writers round to
+    """
 
     __slots__ = ("_reader",)
 
     _LAYOUT: Final = TableLayout.DEFAULT
     _FIXED_FIELDS: Final = FixedFields(
-        11, "b", "B", "h", "H", "i", "I", "q", "Q", "f", "d", "?", layout=_LAYOUT
+        12, "b", "B", "h", "H", "i", "I", "q", "Q", "f", "d", "?", "e", layout=_LAYOUT
     )
 
     def __init__(self, data: Buffer) -> None:
@@ -123,6 +133,7 @@ class Scalars:
                 fields["float32"],
                 fields["float64"],
                 fields["bool_"],
+                fields["float16"],
             ),
         )
 
@@ -140,6 +151,7 @@ class Scalars:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
         /,
     ) -> bytes:
         """Writes a ``Scalars`` from every field's value, in their order, as
@@ -159,6 +171,7 @@ class Scalars:
                 float32,
                 float64,
                 bool_,
+                float16,
             ),
         )
 
@@ -195,6 +208,9 @@ class Scalars:
     def bool_(self) -> bool:
         return self._reader.get_uint8(self._reader.root_offset(10)) != 0
 
+    def float16(self) -> float:
+        return self._reader.get_float16(self._reader.root_offset(11))
+
     def fields(self) -> ScalarsFields:
         """Reads every field at once, as ``serialize()`` takes them.
 
@@ -216,6 +232,7 @@ class Scalars:
                 "float32": self.float32(),
                 "float64": self.float64(),
                 "bool_": self.bool_(),
+                "float16": self.float16(),
             }
 
         return {
@@ -230,6 +247,7 @@ class Scalars:
             "float32": values[8],
             "float64": values[9],
             "bool_": values[10],
+            "float16": values[11],
         }
 
     def field_values(self) -> ScalarsFieldValues:
@@ -254,6 +272,7 @@ class Scalars:
                 self.float32(),
                 self.float64(),
                 self.bool_(),
+                self.float16(),
             )
 
         return values
@@ -287,15 +306,18 @@ class ScalarsFields(TypedDict):
     float32: float
     float64: float
     bool_: bool
+    float16: float
 
 
 type ScalarsFieldValues = tuple[
-    int, int, int, int, int, int, int, int, float, float, bool
+    int, int, int, int, int, int, int, int, float, float, bool, float
 ]
 
 
 class Arrays:
-    """An array of every scalar type but bool, which has none"""
+    """An array of every scalar type, and of bools, which are bytes of 0 and 1,
+    and of float16s, which are aligned to 2
+    """
 
     __slots__ = ("_reader",)
 
@@ -308,7 +330,7 @@ class Arrays:
     @classmethod
     def serialize(cls, **fields: Unpack[ArraysFields]) -> memoryview:
         """Writes an ``Arrays`` with every field"""
-        writer = TableWriter(10, cls._LAYOUT)
+        writer = TableWriter(12, cls._LAYOUT)
         writer.set_int8_array(0, fields["int8"])
         writer.set_uint8_array(1, fields["uint8"])
         writer.set_int16_array(2, fields["int16"])
@@ -319,6 +341,8 @@ class Arrays:
         writer.set_uint64_array(7, fields["uint64"])
         writer.set_float32_array(8, fields["float32"])
         writer.set_float64_array(9, fields["float64"])
+        writer.set_bool_array(10, fields["bool_"])
+        writer.set_float16_array(11, fields["float16"])
 
         return writer.bytes()
 
@@ -335,12 +359,14 @@ class Arrays:
         uint64: Buffer | Iterable[int],
         float32: Buffer | Iterable[float],
         float64: Buffer | Iterable[float],
+        bool_: Iterable[bool],
+        float16: Buffer | Iterable[float],
         /,
     ) -> memoryview:
         """Writes an ``Arrays`` from every field's value, in their order, as
         ``field_values()`` returns them
         """
-        writer = TableWriter(10, cls._LAYOUT)
+        writer = TableWriter(12, cls._LAYOUT)
         writer.set_int8_array(0, int8)
         writer.set_uint8_array(1, uint8)
         writer.set_int16_array(2, int16)
@@ -351,6 +377,8 @@ class Arrays:
         writer.set_uint64_array(7, uint64)
         writer.set_float32_array(8, float32)
         writer.set_float64_array(9, float64)
+        writer.set_bool_array(10, bool_)
+        writer.set_float16_array(11, float16)
 
         return writer.bytes()
 
@@ -384,6 +412,13 @@ class Arrays:
     def float64(self) -> memoryview[float]:
         return self._reader.get_float64_array(self._reader.root_offset(9))
 
+    def bool_(self) -> memoryview[int]:
+        """A byte for each bool, which is true where it isn't 0"""
+        return self._reader.get_uint8_array(self._reader.root_offset(10))
+
+    def float16(self) -> memoryview[float]:
+        return self._reader.get_float16_array(self._reader.root_offset(11))
+
     def fields(self) -> ArraysFields:
         """Reads every field at once, as ``serialize()`` takes them.
 
@@ -401,6 +436,8 @@ class Arrays:
             "uint64": reader.get_uint64_array(reader.root_offset(7)),
             "float32": reader.get_float32_array(reader.root_offset(8)),
             "float64": reader.get_float64_array(reader.root_offset(9)),
+            "bool_": reader.get_bool_array(reader.root_offset(10)),
+            "float16": reader.get_float16_array(reader.root_offset(11)),
         }
 
     def field_values(self) -> ArraysFieldValues:
@@ -421,6 +458,8 @@ class Arrays:
             reader.get_uint64_array(reader.root_offset(7)),
             reader.get_float32_array(reader.root_offset(8)),
             reader.get_float64_array(reader.root_offset(9)),
+            reader.get_bool_array(reader.root_offset(10)),
+            reader.get_float16_array(reader.root_offset(11)),
         )
 
     @classmethod
@@ -443,6 +482,8 @@ class Arrays:
             reader.get_uint64_array(reader.root_offset(7)),
             reader.get_float32_array(reader.root_offset(8)),
             reader.get_float64_array(reader.root_offset(9)),
+            reader.get_bool_array(reader.root_offset(10)),
+            reader.get_float16_array(reader.root_offset(11)),
         )
 
 
@@ -459,6 +500,8 @@ class ArraysFields(TypedDict):
     uint64: Buffer | Iterable[int]
     float32: Buffer | Iterable[float]
     float64: Buffer | Iterable[float]
+    bool_: Iterable[bool]
+    float16: Buffer | Iterable[float]
 
 
 type ArraysFieldValues = tuple[
@@ -471,6 +514,8 @@ type ArraysFieldValues = tuple[
     memoryview[int],
     memoryview[int],
     memoryview[float],
+    memoryview[float],
+    list[bool],
     memoryview[float],
 ]
 
@@ -1017,6 +1062,377 @@ class ReservedFields(TypedDict):
 
 
 type ReservedFieldValues = tuple[int, int, int, int, int, str]
+
+
+class StringVectors:
+    """Vectors of strings beside other fields, in a nested table and in the
+    items of a vector
+    """
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout.DEFAULT
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data, self._LAYOUT)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[StringVectorsFields]) -> memoryview:
+        """Writes a ``StringVectors`` with every field"""
+        writer = TableWriter(4, cls._LAYOUT)
+        writer.set_uint32(0, fields["id"])
+        writer.set_string_vector(1, fields["tags"])
+        writer.set_table(2, Labels.ALIGNMENT)
+        Labels.write(writer, fields["labels"])
+        vector = writer.set_vector(3, len(fields["entries"]))
+        for i, item in enumerate(fields["entries"]):
+            Entry.write(writer, item)
+            writer.set_item_end(vector, i)
+
+        return writer.bytes()
+
+    def id(self) -> int:
+        return self._reader.get_uint32(self._reader.root_offset(0))
+
+    def tags(self) -> StringVector:
+        """A vector of strings, whose getter reads each string when it's asked
+        for
+        """
+        return StringVector(self._reader, self._reader.root_offset(1))
+
+    def labels(self) -> Labels:
+        return Labels(self._reader, self._reader.root_offset(2))
+
+    def entries(self) -> EntryVector:
+        return EntryVector(self._reader, self._reader.root_offset(3))
+
+    def field_values(self) -> StringVectorsFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a vector of strings' as a list of its strings, and a nested
+        table's as its values, in place of it when they're all of fixed size, and in
+        a tuple of their own otherwise.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        id = reader.get_uint32(reader.root_offset(0))
+        tags = reader.get_string_vector(reader.root_offset(1))
+        labels = reader.root_offset(2)
+        return (
+            id,
+            tags,
+            (reader.get_string_vector(reader.field_offset(labels, 0)),),
+            EntryVector(reader, reader.root_offset(3)),
+        )
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> StringVectorsFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``StringVectors``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data, cls._LAYOUT)
+        id = reader.get_uint32(reader.root_offset(0))
+        tags = reader.get_string_vector(reader.root_offset(1))
+        labels = reader.root_offset(2)
+        return (
+            id,
+            tags,
+            (reader.get_string_vector(reader.field_offset(labels, 0)),),
+            EntryVector(reader, reader.root_offset(3)),
+        )
+
+
+class StringVectorsFields(TypedDict):
+    """The fields of a ``StringVectors``, to write"""
+
+    id: int
+    tags: Sequence[str]
+    """A vector of strings, whose getter reads each string when it's asked
+    for
+    """
+    labels: LabelsFields
+    entries: Sequence[EntryFields]
+
+
+type StringVectorsFieldValues = tuple[int, list[str], LabelsFieldValues, EntryVector]
+
+
+class Labels:
+    """A nested table whose only field is a vector of strings"""
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``Labels`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: LabelsFields) -> None:
+        """Writes a ``Labels`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table(1)
+        writer.set_string_vector(0, fields["values"])
+        writer.end_table(parent)
+
+    def values(self) -> StringVector:
+        return StringVector(self._reader, self._reader.field_offset(self._position, 0))
+
+    def fields(self) -> LabelsFields:
+        """Reads every field at once, as ``write()`` takes them, with the strings of
+        vectors of strings in lists.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {
+            "values": reader.get_string_vector(reader.field_offset(self._position, 0)),
+        }
+
+    def field_values(self) -> LabelsFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a vector of strings' as a list of its strings.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (reader.get_string_vector(reader.field_offset(self._position, 0)),)
+
+
+class LabelsFields(TypedDict):
+    """The fields of a ``Labels``, to write"""
+
+    values: Sequence[str]
+
+
+type LabelsFieldValues = tuple[list[str]]
+
+
+class Entry:
+    """An item of a vector, which holds a string and a vector of strings"""
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads an ``Entry`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: EntryFields) -> None:
+        """Writes an ``Entry`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table(2)
+        writer.set_string(0, fields["key"])
+        writer.set_string_vector(1, fields["aliases"])
+        writer.end_table(parent)
+
+    def key(self) -> str:
+        return self._reader.get_string(self._reader.field_offset(self._position, 0))
+
+    def aliases(self) -> StringVector:
+        return StringVector(self._reader, self._reader.field_offset(self._position, 1))
+
+    def fields(self) -> EntryFields:
+        """Reads every field at once, as ``write()`` takes them, with the strings of
+        vectors of strings in lists.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {
+            "key": reader.get_string(reader.field_offset(self._position, 0)),
+            "aliases": reader.get_string_vector(reader.field_offset(self._position, 1)),
+        }
+
+    def field_values(self) -> EntryFieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it, but a vector of strings' as a list of its strings.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (
+            reader.get_string(reader.field_offset(self._position, 0)),
+            reader.get_string_vector(reader.field_offset(self._position, 1)),
+        )
+
+
+class EntryFields(TypedDict):
+    """The fields of an ``Entry``, to write"""
+
+    key: str
+    aliases: Sequence[str]
+
+
+type EntryFieldValues = tuple[str, list[str]]
+
+
+class EntryVector:
+    """A vector of ``Entry``s, which reads each item when it's asked for, so
+    an item whose bytes are corrupt raises ``DecodeError`` when it's read, rather
+    than when its parent's getter returns the vector
+    """
+
+    __slots__ = ("_length", "_position", "_reader")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Views the vector at ``position``, as its parent's getter finds it.
+
+        Raises ``DecodeError`` if the vector's count or the ends of its items lie
+        outside the bytes.
+        """
+        self._reader = reader
+        self._position = position
+        self._length = reader.get_vector_length(position)
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: int) -> Entry:
+        """Reads item ``index``, without reading the others, counting from the end if
+        it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and
+        ``DecodeError`` if the item lies outside the bytes.
+        """
+        if index < 0:
+            index += self._length
+        offset = self._reader.get_vector_item_offset(
+            self._position, self._length, index
+        )
+        return Entry(self._reader, offset)
+
+    def __iter__(self) -> Iterator[Entry]:
+        """Reads the items one after another, after reading every item's end.
+
+        Raises ``DecodeError`` if an item lies outside the bytes, before reading any.
+        """
+        reader = self._reader
+        for offset in reader.get_vector_offsets(self._position):
+            yield Entry(reader, offset)
+
+    def item_field_values(self, index: int) -> EntryFieldValues:
+        """Reads the values of item ``index``, as ``Entry.field_values()`` reads
+        them, without reading the others, counting from the end if it's negative.
+
+        Raises ``IndexError`` if the vector has no item ``index``, and ``DecodeError``
+        for bytes that the item's getters can't read.
+        """
+        return self[index].field_values()
+
+    def field_values(self) -> list[EntryFieldValues]:
+        """Reads every item's values at once, as ``Entry.field_values()`` reads
+        each, in one call when the items' offsets are those that their writer
+        writes, and otherwise item by item
+        """
+        return [item.field_values() for item in self]
+
+    def iter_field_values(self) -> Iterator[EntryFieldValues]:
+        """Reads every item's values one after another, as ``Entry.field_values()`` reads each"""
+        return (item.field_values() for item in self)
+
+
+class NarrowStringVectors:
+    """A vector of strings in a message of ``uint16`` offsets, before a scalar"""
+
+    __slots__ = ("_reader",)
+
+    _LAYOUT: Final = TableLayout(offset_type="uint16")
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous."""
+        self._reader = TableReader(data, self._LAYOUT)
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[NarrowStringVectorsFields]) -> memoryview:
+        """Writes a ``NarrowStringVectors`` with every field"""
+        writer = TableWriter(2, cls._LAYOUT)
+        writer.set_string_vector(0, fields["names"])
+        writer.set_uint8(1, fields["count"])
+
+        return writer.bytes()
+
+    @classmethod
+    def serialize_values(cls, names: Sequence[str], count: int, /) -> memoryview:
+        """Writes a ``NarrowStringVectors`` from every field's value, in their order, as
+        ``field_values()`` returns them
+        """
+        writer = TableWriter(2, cls._LAYOUT)
+        writer.set_string_vector(0, names)
+        writer.set_uint8(1, count)
+
+        return writer.bytes()
+
+    def names(self) -> StringVector:
+        return StringVector(self._reader, self._reader.root_offset(0))
+
+    def count(self) -> int:
+        return self._reader.get_uint8(self._reader.root_offset(1))
+
+    def fields(self) -> NarrowStringVectorsFields:
+        """Reads every field at once, as ``serialize()`` takes them, with the strings of
+        vectors of strings in lists.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return {
+            "names": reader.get_string_vector(reader.root_offset(0)),
+            "count": reader.get_uint8(reader.root_offset(1)),
+        }
+
+    def field_values(self) -> NarrowStringVectorsFieldValues:
+        """Reads every field's value at once into a tuple, in the fields' order, as
+        ``serialize_values()`` takes them, as ``fields()`` reads them into a dict.
+
+        It raises ``DecodeError`` for bytes that the getters can't read, as they do.
+        """
+        reader = self._reader
+        return (
+            reader.get_string_vector(reader.root_offset(0)),
+            reader.get_uint8(reader.root_offset(1)),
+        )
+
+    @classmethod
+    def read_values(cls, data: Buffer) -> NarrowStringVectorsFieldValues:
+        """Reads every field's value from ``data`` as ``field_values()`` reads them,
+        without creating a ``NarrowStringVectors``.
+
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` for
+        bytes that the getters can't read.
+        """
+        reader = TableReader(data, cls._LAYOUT)
+        return (
+            reader.get_string_vector(reader.root_offset(0)),
+            reader.get_uint8(reader.root_offset(1)),
+        )
+
+
+class NarrowStringVectorsFields(TypedDict):
+    """The fields of a ``NarrowStringVectors``, to write"""
+
+    names: Sequence[str]
+    count: int
+
+
+type NarrowStringVectorsFieldValues = tuple[list[str], int]
 
 
 class Structs:
@@ -1618,14 +2034,18 @@ class PointArray:
 @dataclass(frozen=True, slots=True, init=False)
 class Packed:
     """A struct of every scalar type and a bool, at fixed offsets without
-    padding
+    padding, whose float16 lies at an odd one
     """
 
-    SIZE: ClassVar[int] = 43
+    SIZE: ClassVar[int] = 45
     """The byte length of a ``Packed``"""
     ALIGNMENT: ClassVar[Literal[8]] = 8
     """The alignment of an array of a ``Packed``: its largest scalar's size"""
-    _STRUCT: ClassVar[Struct] = Struct("<bBhHiIqQfd?")
+    _STRUCT: ClassVar[Struct] = Struct("<bBhHiIqQfd?e")
+    _PACKING: ClassVar[Struct] = Struct("<bBhHiIqQfd?H")
+    """Packs the float16s' bits, which ``float16_bits()`` rounds them to, as
+    ``TableWriter.set_float16()`` does
+    """
 
     int8: int
     uint8: int
@@ -1638,6 +2058,7 @@ class Packed:
     float32: float
     float64: float
     bool_: bool
+    float16: float
 
     def __init__(
         self,
@@ -1652,6 +2073,7 @@ class Packed:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
     ) -> None:
         """Sets each slot directly, not through ``object.__setattr__()``"""
         _Packed_int8(self, int8)
@@ -1665,6 +2087,7 @@ class Packed:
         _Packed_float32(self, float32)
         _Packed_float64(self, float64)
         _Packed_bool_(self, bool_)
+        _Packed_float16(self, float16)
 
     @classmethod
     def read(cls, data: Buffer, offset: int = 0) -> Self:
@@ -1699,6 +2122,7 @@ class Packed:
             values[8],
             values[9],
             values[10],
+            values[11],
         )
 
     @classmethod
@@ -1722,6 +2146,7 @@ class Packed:
                     values[8],
                     values[9],
                     values[10],
+                    values[11],
                 )
                 for values in cls._STRUCT.iter_unpack(data)
             ]
@@ -1740,7 +2165,7 @@ class Packed:
         Raises ``ValueError`` if a field's value doesn't fit its type.
         """
         try:
-            return self._STRUCT.pack(
+            return self._PACKING.pack(
                 self.int8,
                 self.uint8,
                 self.int16,
@@ -1752,6 +2177,7 @@ class Packed:
                 self.float32,
                 self.float64,
                 self.bool_,
+                float16_bits(self.float16),
             )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -1764,7 +2190,7 @@ class Packed:
         Raises ``ValueError`` if a field's value doesn't fit its type.
         """
         size = cls.SIZE
-        pack_into = cls._STRUCT.pack_into
+        pack_into = cls._PACKING.pack_into
         data = bytearray(len(items) * size)
         try:
             for index, item in enumerate(items):
@@ -1782,6 +2208,7 @@ class Packed:
                     item.float32,
                     item.float64,
                     item.bool_,
+                    float16_bits(item.float16),
                 )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -1791,7 +2218,7 @@ class Packed:
     @classmethod
     def read_values(
         cls, data: Buffer, offset: int = 0
-    ) -> tuple[int, int, int, int, int, int, int, int, float, float, bool]:
+    ) -> tuple[int, int, int, int, int, int, int, int, float, float, bool, float]:
         """Reads the values of a ``Packed`` at ``offset`` in ``data``, in its fields'
         order, as ``read()`` reads them, and raises as it does
         """
@@ -1812,7 +2239,7 @@ class Packed:
     @classmethod
     def read_array_values(
         cls, data: Buffer
-    ) -> list[tuple[int, int, int, int, int, int, int, int, float, float, bool]]:
+    ) -> list[tuple[int, int, int, int, int, int, int, int, float, float, bool, float]]:
         """Reads the values of the ``Packed``s one after another in ``data``, as
         ``read_array()`` reads them, and raises as it does
         """
@@ -1841,6 +2268,7 @@ class Packed:
         float32: float,
         float64: float,
         bool_: bool,
+        float16: float,
         /,
     ) -> bytes:
         """Returns the bytes of a ``Packed`` of these values, in its fields' order,
@@ -1849,7 +2277,7 @@ class Packed:
         Raises ``ValueError`` if a value doesn't fit its field's type.
         """
         try:
-            return cls._STRUCT.pack(
+            return cls._PACKING.pack(
                 int8,
                 uint8,
                 int16,
@@ -1861,6 +2289,7 @@ class Packed:
                 float32,
                 float64,
                 bool_,
+                float16_bits(float16),
             )
         except (error, OverflowError) as cause:
             raise ValueError("Packed's values don't fit its fields") from cause
@@ -1877,6 +2306,7 @@ _Packed_uint64 = Packed.__dict__["uint64"].__set__
 _Packed_float32 = Packed.__dict__["float32"].__set__
 _Packed_float64 = Packed.__dict__["float64"].__set__
 _Packed_bool_ = Packed.__dict__["bool_"].__set__
+_Packed_float16 = Packed.__dict__["float16"].__set__
 
 
 class PackedFields(Protocol):
@@ -1917,6 +2347,9 @@ class PackedFields(Protocol):
 
     @_builtins.property
     def bool_(self) -> bool: ...
+
+    @_builtins.property
+    def float16(self) -> float: ...
 
 
 @dataclass(frozen=True, slots=True, init=False)

@@ -135,6 +135,8 @@ void add_field(const Field& field, TableSizer& sizer) {
                 sizer.add_int64();
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 sizer.add_uint64();
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                sizer.add_float16();
             } else if constexpr (std::is_same_v<T, float>) {
                 sizer.add_float32();
             } else if constexpr (std::is_same_v<T, double>) {
@@ -155,12 +157,18 @@ void add_field(const Field& field, TableSizer& sizer) {
                 sizer.add_int64_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 sizer.add_uint64_array(value.size());
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                sizer.add_float16_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 sizer.add_float32_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 sizer.add_float64_array(value.size());
+            } else if constexpr (std::is_same_v<T, Bools>) {
+                sizer.add_bool_array(value.size());
             } else if constexpr (std::is_same_v<T, std::string>) {
                 sizer.add_string(value);
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                sizer.add_string_vector(value.views());
             } else if constexpr (std::is_same_v<T, Struct>) {
                 sizer.add_struct(struct_size(struct_types(value.scalars)));
             } else if constexpr (std::is_same_v<T, StructArray>) {
@@ -201,6 +209,8 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
                 writer.set_int64(index, value);
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 writer.set_uint64(index, value);
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                writer.set_float16(index, value);
             } else if constexpr (std::is_same_v<T, float>) {
                 writer.set_float32(index, value);
             } else if constexpr (std::is_same_v<T, double>) {
@@ -223,12 +233,18 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
                 writer.set_int64_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 writer.set_uint64_array(index, value);
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                writer.set_float16_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 writer.set_float32_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 writer.set_float64_array(index, value);
+            } else if constexpr (std::is_same_v<T, Bools>) {
+                writer.set_bool_array(index, value);
             } else if constexpr (std::is_same_v<T, std::string>) {
                 writer.set_string(index, value);
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                writer.set_string_vector(index, value.views());
             } else if constexpr (std::is_same_v<T, Struct>) {
                 writer.set_struct(index, struct_bytes(value.scalars));
             } else if constexpr (std::is_same_v<T, StructArray>) {

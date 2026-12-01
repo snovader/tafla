@@ -9,7 +9,10 @@ package tafla_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"math"
+	"slices"
 	"testing"
 
 	tafla "github.com/snovader/tafla/go"
@@ -108,4 +111,92 @@ func TestConformanceReadsInvalidTablesUpToTheFieldThatFails(t *testing.T) {
 			}
 		}
 	})
+}
+
+// What a vector of strings adds to the format is how its items are read, so
+// the vector of strings that is the first field of string-vectors, built
+// alone, holds the bytes of a vector whose items are each string's UTF-8
+func TestConformanceVectorOfStringsHoldsAVectorOfEachStringsUTF8(t *testing.T) {
+	table := loadSuite(t).TableOf("string-vectors")
+	values, ok := table.Fields[0].(tables.StringVector)
+	if !ok {
+		t.Fatalf("the first field of string-vectors is %+v", table.Fields[0])
+	}
+
+	built, err := tables.Table{Layout: table.Layout, Fields: []tables.Field{values}}.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := tafla.NewTableReader(built, table.Layout.TableLayout())
+	vector := must(reader.GetVector(must(reader.RootOffset(0))))
+
+	var items []string
+	for item, err := range vector.Items() {
+		check(t, err)
+		items = append(items, string(item))
+	}
+	if !slices.Equal(items, values) {
+		t.Errorf("read the items %q rather than %q", items, values)
+	}
+
+	read, err := tables.ReadRootField(built, table.Layout, 0, values)
+	if err != nil || !tables.EqualFields(read, values) {
+		t.Errorf("read %+v, %v", read, err)
+	}
+}
+
+// Writes each conversion's value as a float16 field, with the builder and
+// the writer, and as an array's element, rounded as Float16FromFloat32
+// rounds it, into the conversion's bytes, which read back as the float16
+// that they are
+func TestConformanceRoundsEveryConversionToItsBytes(t *testing.T) {
+	conversions := loadSuite(t).Conversions
+	if len(conversions) == 0 {
+		t.Fatal("the suite has no conversions")
+	}
+
+	for _, conversion := range conversions {
+		field := append([]byte{4, 0, 0, 0}, conversion.Bytes...)
+		array := append([]byte{4, 0, 0, 0, 1, 0, 0, 0}, conversion.Bytes...)
+
+		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetFloat16(conversion.Value))
+		if built := must(builder.Bytes()); !bytes.Equal(built, field) {
+			t.Errorf("%s: built % x rather than % x", conversion.Name, built, field)
+		}
+
+		sizer := must(tafla.NewTableSizer(1, tafla.TableLayout{}))
+		sizer.AddFloat16()
+		writer := must(sizer.Writer())
+		writer.SetFloat16(0, conversion.Value)
+		if written := must(writer.Bytes()); !bytes.Equal(written, field) {
+			t.Errorf("%s: wrote % x rather than % x", conversion.Name, written, field)
+		}
+
+		element := tafla.Float16FromFloat32(conversion.Value)
+		builder = must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetFloat16Array([]tafla.Float16{element}))
+		if built := must(builder.Bytes()); !bytes.Equal(built, array) {
+			t.Errorf("%s: built the array % x rather than % x", conversion.Name, built, array)
+		}
+
+		// The float16 of the bytes, as the model of float16s reads it
+		bits := binary.LittleEndian.Uint16(conversion.Bytes)
+		expected := float16Value(bits)
+
+		reader := tafla.NewTableReader(field, tafla.TableLayout{})
+		read := must(reader.GetFloat16(must(reader.RootOffset(0))))
+		reader = tafla.NewTableReader(array, tafla.TableLayout{})
+		readElement := must(reader.GetFloat16Array(must(reader.RootOffset(0)))).At(0).Float32()
+
+		for _, value := range []float32{read, readElement} {
+			same := math.Float64bits(float64(value)) == math.Float64bits(expected)
+			if math.IsNaN(expected) {
+				same = math.IsNaN(float64(value)) && math.Signbit(float64(value)) == (bits&0x8000 != 0)
+			}
+			if !same {
+				t.Errorf("%s: read % x as %v rather than %v", conversion.Name, conversion.Bytes, value, expected)
+			}
+		}
+	}
 }

@@ -27,6 +27,8 @@ class TestDecodeError(unittest.TestCase):
 
         reads: list[tuple[str, Callable[[], object]]] = [
             ("get_float64", lambda: reader.get_float64(4)),
+            ("get_float16", lambda: reader.get_float16(7)),
+            ("get_float16", lambda: reader.get_float16(-2)),
             ("get_int64", lambda: reader.get_int64(-1)),
             ("get_uint32", lambda: reader.get_uint32(5)),
             # A negative position would otherwise count from the end
@@ -54,8 +56,11 @@ class TestDecodeError(unittest.TestCase):
         reads: list[tuple[str, Callable[[int], object]]] = [
             ("get_uint32", reader.get_uint32),
             ("get_float64", reader.get_float64),
+            ("get_float16", reader.get_float16),
             ("get_string", reader.get_string),
             ("get_int16_array", reader.get_int16_array),
+            ("get_float16_array", reader.get_float16_array),
+            ("get_bool_array", reader.get_bool_array),
             ("get_vector_offsets", reader.get_vector_offsets),
             ("root_offset", reader.root_offset),
             ("field_offset", lambda position: reader.field_offset(position, 0)),
@@ -165,6 +170,24 @@ class TestDecodeError(unittest.TestCase):
             ):
                 get()
 
+    def test_raises_for_an_array_of_float16s_whose_count_passes_the_end(self) -> None:
+        # A count of 2, of which the bytes hold one float16 and a byte
+        reader = TableReader(bytes([2, 0, 0, 0, 0, 0x3C, 0]))
+
+        with self.assertRaisesRegex(
+            DecodeError, "Read exceeds the supplied buffer: 4 bytes at 4 of 7"
+        ):
+            reader.get_float16_array(0)
+
+    def test_raises_for_an_array_of_bools_whose_count_passes_the_end(self) -> None:
+        # A count of 3, of which the bytes hold 2
+        reader = TableReader(bytes([3, 0, 0, 0, 1, 0]))
+
+        with self.assertRaisesRegex(
+            DecodeError, "Read exceeds the supplied buffer: 3 bytes at 4 of 6"
+        ):
+            reader.get_bool_array(0)
+
     def test_raises_for_a_vector_item_that_ends_before_it_starts(self) -> None:
         # A count of 2 puts the first item after the ends, at 12, but it ends
         # at 11
@@ -195,6 +218,8 @@ class TestDecodeError(unittest.TestCase):
             ("get_vector_offsets", lambda: reader.get_vector_offsets(0)),
             ("get_vector", lambda: reader.get_vector(0)),
             ("get_struct_array", lambda: reader.get_struct_array(0, 8)),
+            ("get_bool_array", lambda: reader.get_bool_array(0)),
+            ("get_float16_array", lambda: reader.get_float16_array(0)),
         ]
 
         for name, get in reads:

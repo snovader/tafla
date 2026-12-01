@@ -8,10 +8,11 @@ namespace Tafla;
 /// <summary>
 /// Builds a table, which a <see cref="TableReader"/> reads back: a header with one offset per field,
 /// after the table's byte length and version when its layout has them, followed by the fields in the
-/// order they're set. Arrays, strings and vectors start with their count, and a vector then holds the
-/// end of each item. Arrays of scalars and of structs are padded so that their elements are aligned
-/// from the start of the table. Fields are read back by index with <see cref="TableReader.RootOffset"/>,
-/// or <see cref="TableReader.FieldOffset"/> for a table nested in another.
+/// order they're set. Arrays, strings and vectors start with their count, and a vector, of tables or
+/// of strings, then holds the end of each item. Arrays of scalars and of structs are padded so that
+/// their elements are aligned from the start of the table. Fields are read back by index with
+/// <see cref="TableReader.RootOffset"/>, or <see cref="TableReader.FieldOffset"/> for a table nested
+/// in another.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,7 +37,10 @@ namespace Tafla;
 /// </para>
 /// <para>
 /// Each setter takes its field's own C# type, such as <see cref="sbyte"/> for an <c>int8</c> and
-/// <see cref="float"/> for a <c>float32</c>, so the caller converts a value to it, as C# converts.
+/// <see cref="float"/> for a <c>float32</c>, so the caller converts a value to it, as C# converts. A
+/// <c>float16</c>'s setters take a <see cref="Half"/>, which they write as its bits, or a
+/// <see cref="float"/>, which they round to a float16 as the format fixes it for every
+/// implementation, with a NaN as the quiet NaN of its sign.
 /// </para>
 /// </remarks>
 public sealed partial class TableBuilder
@@ -145,6 +149,27 @@ public sealed partial class TableBuilder
     public void SetUInt64(ulong value) =>
         BinaryPrimitives.WriteUInt64LittleEndian(AddField(0, sizeof(ulong), 1), value);
 
+    /// <summary>
+    /// Sets a <c>float16</c> field of the bits of <paramref name="value"/>, a NaN's payload too, since
+    /// a <see cref="Half"/> is a float16 already.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    public void SetFloat16(Half value) =>
+        BinaryPrimitives.WriteHalfLittleEndian(AddField(0, sizeof(ushort), 1), value);
+
+    /// <summary>
+    /// Sets a <c>float16</c> field of <paramref name="value"/> rounded to the nearest float16, as
+    /// tafla's format fixes it for every implementation: ties to even, magnitudes from 65,520 to the
+    /// infinity of their sign, those below 2^-14 to subnormals and those of at most 2^-25 to the
+    /// zero of their sign. A NaN is written as the quiet NaN <c>0x7e00</c>, or <c>0xfe00</c> when its
+    /// sign bit is set, without its payload, which <c>(Half)value</c> would keep the top bits of.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16(float value) => SetFloat16(Float16.Round(value));
+
     /// <summary>Sets a <c>float32</c> field, with all its bits, a NaN's payload too.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetFloat32(float value) =>
@@ -190,6 +215,21 @@ public sealed partial class TableBuilder
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetUInt64Array(ReadOnlySpan<ulong> values) => SetArray(values);
 
+    /// <summary>Sets an array field of <c>float16</c>s, of the bits of the <see cref="Half"/>s, aligned to 2.</summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    public void SetFloat16Array(ReadOnlySpan<Half> values) => SetArray(values);
+
+    /// <summary>
+    /// Sets an array field of <c>float16</c>s, aligned to 2, of the floats rounded to float16s as
+    /// <see cref="SetFloat16(float)"/> rounds a value.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    // Preferred over the Half overload for an argument that converts to both, such as an integer or
+    // an empty collection expression, which C# would otherwise find ambiguous
+    [OverloadResolutionPriority(1)]
+    public void SetFloat16Array(ReadOnlySpan<float> values) =>
+        Elements.WriteFloat16s(values, AddCounted(values.Length, sizeof(ushort), sizeof(ushort)));
+
     /// <summary>Sets an array field of <c>float32</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetFloat32Array(ReadOnlySpan<float> values) => SetArray(values);
@@ -197,6 +237,14 @@ public sealed partial class TableBuilder
     /// <summary>Sets an array field of <c>float64</c>s, with all their bits.</summary>
     /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
     public void SetFloat64Array(ReadOnlySpan<double> values) => SetArray(values);
+
+    /// <summary>
+    /// Sets an array field of bools, which is written as a <c>uint8</c> array, 1 for each true value
+    /// and 0 for each false one.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    public void SetBoolArray(ReadOnlySpan<bool> values) =>
+        Elements.WriteBools(values, AddCounted(values.Length, sizeof(byte), sizeof(byte)));
 
     /// <summary>
     /// Sets a string field, of the string's UTF-8. A lone surrogate, which UTF-8 can't encode, is
@@ -215,6 +263,31 @@ public sealed partial class TableBuilder
         // The field fits in the table, so its count does too
         WriteSlot(field, (uint)byteCount);
         Encoding.UTF8.GetBytes(value, field[width..]);
+    }
+
+    /// <summary>
+    /// Sets a vector of strings: its count, the end of each string, counted from the vector's start,
+    /// and then each string's UTF-8, one after another, which lets readers find any string without
+    /// reading the others. A lone surrogate is written as U+FFFD, as <see cref="SetString"/> writes
+    /// it. It takes no more bytes for each string than its end, where a vector of tables of one string
+    /// each takes each table's offset and the string's count too.
+    /// </summary>
+    /// <exception cref="BuildException">As <see cref="SetInt8"/> throws it.</exception>
+    /// <exception cref="ArgumentNullException">A string is null.</exception>
+    public void SetStringVector(params ReadOnlySpan<string> values)
+    {
+        int width = _layout.OffsetSize;
+        long stringsStart = (values.Length + 1L) * width;
+        var vector = AddField(0, stringsStart + Utf8Length(values), 1);
+
+        // The field fits in the table, so its count and ends do too
+        WriteSlot(vector, (uint)values.Length);
+        int end = (int)stringsStart;
+        for (var index = 0; index < values.Length; index++)
+        {
+            end += Encoding.UTF8.GetBytes(values[index], vector[end..]);
+            WriteSlot(vector[((index + 1) * width)..], (uint)end);
+        }
     }
 
     /// <summary>
@@ -852,6 +925,25 @@ public sealed partial class TableBuilder
         }
 
         return length + Encoding.UTF8.GetByteCount(value);
+    }
+
+    /// <summary>
+    /// Counts the UTF-8 bytes of every string of a vector of strings, each as
+    /// <see cref="Utf8Length(ReadOnlySpan{char})"/> counts it, after checking that it isn't null.
+    /// <see cref="TableSizer"/> counts them with it too.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">A string is null.</exception>
+    internal static long Utf8Length(ReadOnlySpan<string> values)
+    {
+        // At most 2^31 - 1 strings of at most 3 bytes a char, which a long holds
+        long length = 0;
+        foreach (var value in values)
+        {
+            ArgumentNullException.ThrowIfNull(value, nameof(values));
+            length += Utf8Length(value);
+        }
+
+        return length;
     }
 
     /// <summary>

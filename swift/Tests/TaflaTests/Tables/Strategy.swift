@@ -12,8 +12,9 @@ import Testing
 // table and the tables in it fit in their offset types.
 //
 // PropertyBased runs each property, and a failing table shrinks by losing
-// fields and vector items. Other values are drawn from a Draw, which the
-// property's generator seeds, and don't shrink.
+// fields, vector items and the strings of vectors of strings. Other values
+// are drawn from a Draw, which the property's generator seeds, and don't
+// shrink.
 
 /// The number of cases of each property, as proptest runs in the Rust tests
 let propertyChecks = 256
@@ -47,7 +48,7 @@ enum Tables {
     static let any = of { draw in draw.layout() }
 
     /// Tables of the layouts that `layouts` draws, which shrink by losing
-    /// fields and vector items
+    /// fields, vector items and the strings of vectors of strings
     static func of(_ layouts: @escaping @Sendable (inout Draw) -> TableLayout) -> Generator<Table, [Table]> {
         Generator(
             run: { rng in
@@ -73,8 +74,9 @@ enum Tables {
     )
 }
 
-/// Smaller tables than `table`, each without one of its fields, or of the
-/// fields or items of a table nested in it
+/// Smaller tables than `table`, each without one of its fields, of the
+/// fields or items of a table nested in it, or of the strings of a vector of
+/// strings
 func shrinks(of table: Table) -> [Table] {
     var candidates: [Table] = []
 
@@ -108,6 +110,14 @@ func shrinks(of table: Table) -> [Table] {
                     smaller.fields[index] = .vector(shrunkItems)
                     candidates.append(smaller)
                 }
+            }
+        case .stringVector(let utf8):
+            for string in utf8.indices {
+                var fewer = utf8
+                fewer.remove(at: string)
+                var smaller = table
+                smaller.fields[index] = .stringVector(utf8: fewer)
+                candidates.append(smaller)
             }
         default:
             break
@@ -185,6 +195,20 @@ struct Draw: RandomNumberGenerator {
             (1, { $0.element(of: special).bitPattern }),
             (3, { $0.integer() }),
         ])
+    }
+
+    /// The bits of float16s of every class and sign, from any bits, and -0,
+    /// NaN, the infinities and the limits more often than chance. A NaN is the
+    /// quiet NaN of its sign, which writers write for any NaN, since a float16
+    /// is written from the `Float` that it widens to.
+    mutating func float16() -> UInt16 {
+        let special: [UInt16] = [0x8000, 0x7e00, 0xfe00, 0x7c00, 0xfc00, 0xfbff, 0x7bff, 0x0400, 0x0001, 0x03ff]
+        let bits: UInt16 = weighted([
+            (1, { $0.element(of: special) }),
+            (3, { $0.integer() }),
+        ])
+
+        return bits & 0x7fff > 0x7c00 ? bits & 0x8000 | 0x7e00 : bits
     }
 
     /// The bits of float64s, drawn as `float32()` draws them
@@ -308,12 +332,16 @@ struct Draw: RandomNumberGenerator {
             (1, { .uint32Array($0.array(most: elements) { $0.integer() }) }),
             (1, { .int64Array($0.array(most: elements) { $0.integer() }) }),
             (1, { .uint64Array($0.array(most: elements) { $0.integer() }) }),
+            (1, { .float16Array(bits: $0.array(most: elements) { $0.float16() }) }),
             (1, { .float32Array(bits: $0.array(most: elements) { $0.float32() }) }),
             (1, { .float64Array(bits: $0.array(most: elements) { $0.float64() }) }),
+            (1, { .boolArray($0.array(most: elements) { $0.bool() }) }),
             // Each as likely as three types of number
             (3, { .string($0.string(most: limits.characters)) }),
             (3, { draw in .struct(draw.scalars(draw.structTypes())) }),
             (3, { $0.structArray(most: limits.structs) }),
+            // Empty too, and of empty strings
+            (3, { draw in .stringVector(draw.array(most: limits.strings) { $0.string(most: limits.characters) }) }),
         ]
 
         return weighted(choices)
@@ -329,6 +357,7 @@ struct Draw: RandomNumberGenerator {
         case .uint32: .uint32(integer())
         case .int64: .int64(integer())
         case .uint64: .uint64(integer())
+        case .float16: .float16(bits: float16())
         case .float32: .float32(bits: float32())
         case .float64: .float64(bits: float64())
         }
@@ -411,20 +440,23 @@ struct Draw: RandomNumberGenerator {
     }
 }
 
-/// The most fields, array elements, characters, structs in an array and
-/// vector items that a table holds. A table of uint8 offsets, or nested in
-/// one, holds few enough to fit in its 255 bytes more often than not, and
-/// others hold enough for uint16 lengths and offsets past 255.
+/// The most fields, array elements, characters, structs in an array, vector
+/// items and strings in a vector of strings that a table holds. A table of
+/// uint8 offsets, or nested in one, holds few enough to fit in its 255 bytes
+/// more often than not, and others hold enough for uint16 lengths and offsets
+/// past 255.
 struct Limits {
     var fields = 8
     var elements = 24
     var characters = 16
     var structs = 6
     var items = 4
+    var strings = 6
 
     init(small: Bool) {
         if small {
             (fields, elements, characters, structs, items) = (5, 6, 6, 2, 2)
+            strings = 3
         }
     }
 }
@@ -466,24 +498,27 @@ func longest(_ field: Field, width: UInt64) -> UInt64 {
     switch field {
     case .absent: return 0
     case .int8, .uint8, .bool: return 1
-    case .int16, .uint16: return 2
+    case .int16, .uint16, .float16: return 2
     case .int32, .uint32, .float32: return 4
     case .int64, .uint64, .float64: return 8
     case .int8Array(let values): return array(values.count, 1)
     case .uint8Array(let values): return array(values.count, 1)
     case .int16Array(let values): return array(values.count, 2)
     case .uint16Array(let values): return array(values.count, 2)
+    case .float16Array(let bits): return array(bits.count, 2)
     case .int32Array(let values): return array(values.count, 4)
     case .uint32Array(let values): return array(values.count, 4)
     case .float32Array(let bits): return array(bits.count, 4)
     case .int64Array(let values): return array(values.count, 8)
     case .uint64Array(let values): return array(values.count, 8)
     case .float64Array(let bits): return array(bits.count, 8)
+    case .boolArray(let values): return array(values.count, 1)
     case .string(let utf8): return width + UInt64(utf8.count)
     case .struct(let scalars): return UInt64(structBytes(scalars).count)
     case .structArray(let types, let items):
         return UInt64(structAlignment(types).bytes) - 1 + width + UInt64(items.count * structSize(types))
     case .table(let nested, _): return 7 + longestTable(nested.table)
     case .vector(let items): return items.reduce(width) { $0 + width + longestTable($1.table) }
+    case .stringVector(let utf8): return utf8.reduce(width) { $0 + width + UInt64($1.count) }
     }
 }

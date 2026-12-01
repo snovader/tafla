@@ -6,6 +6,9 @@
 //! offsets, which implement `encoding`'s binary marshaling interfaces. An
 //! array of a struct whose Go struct lies in memory as its bytes do is read
 //! in place too, where the bytes are aligned to it on a little-endian host.
+//! A float16 is read and written as a float32, which holds every float16,
+//! rounded to the nearest float16 when it's written, and an array of float16s
+//! as `tafla.Float16`s, their bits, in place, as other arrays are.
 //! An enum is a defined type of its integer type, which holds any integer of
 //! that type, with a constant of the type for each of its values, named
 //! `<Enum><Value>`. A field of an enum is read and written as the enum's
@@ -529,9 +532,13 @@ impl<'a> Generator<'a> {
             find_field(writer, &offset, &zero_value(field.field_type, &value_type));
 
             match field.field_type {
+                // A view, which reads each string when it's asked for
+                FieldType::StringVector => writer.line("return reader.GetStringVector(position)"),
                 FieldType::Scalar(scalar) => {
                     read_scalar_value(writer, scalar, self.enumeration(field));
                 }
+                // An array of bools is read as its bytes, as an array of
+                // uint8s, which `method()` names it by
                 FieldType::Array(scalar) => {
                     writer.line(format!(
                         "return reader.Get{}Array(position)",
@@ -633,6 +640,11 @@ impl<'a> Generator<'a> {
             FieldType::Scalar(scalar) => {
                 read_scalar_value(writer, scalar, self.enumeration(field));
             }
+            FieldType::StringVector => {
+                let read = "reader.GetStringVector(position)";
+                declare_read(writer, "value", read, &failed);
+                writer.line("return value, true, nil");
+            }
             FieldType::Array(scalar) => {
                 let read = format!("reader.Get{}Array(position)", method(scalar));
                 declare_read(writer, "value", &read, &failed);
@@ -694,14 +706,20 @@ impl<'a> Generator<'a> {
         aligned_members(writer, &fields);
         writer.close("}");
 
-        writer.blank();
-        writer.lines(&prose(&[
+        let mut docs = vec![
             format!(
                 "MarshalBinary returns the {size} bytes of {}: its scalars,",
                 article(name)
             ),
-            "little-endian, one after another. It never fails.".to_owned(),
-        ]));
+            "little-endian, one after another.".to_owned(),
+        ];
+        if has_float16(definition) {
+            docs.push(ROUNDED.to_owned());
+        }
+        docs.push("It never fails.".to_owned());
+
+        writer.blank();
+        writer.lines(&prose(&docs));
         writer.open(format!(
             "func ({STRUCT} {name}) MarshalBinary() ([]byte, error) {{"
         ));
@@ -866,8 +884,7 @@ impl<'a> Generator<'a> {
         let fields_type = format!("{name}Fields");
         let zero = format!("{fields_type}{{}}");
 
-        writer.blank();
-        writer.lines(&prose(&[
+        let mut docs = vec![
             format!(
                 "Fields reads every field of {} at once, into the [{fields_type}]",
                 article(name)
@@ -876,8 +893,21 @@ impl<'a> Generator<'a> {
             "and the items of its vectors as their Fields() reads them. Its strings,".to_owned(),
             "and its arrays and arrays of structs as their Slice() returns them,".to_owned(),
             "share the bytes.".to_owned(),
-            format!("It fails with a {DECODE_ERROR} if a field lies outside the bytes."),
-        ]));
+        ];
+        // Whose getters return their bytes
+        if definition
+            .fields
+            .iter()
+            .any(|field| field.field_type == FieldType::Array(Scalar::Bool))
+        {
+            docs.push("Its arrays of bools are new bools, true where a byte isn't 0.".to_owned());
+        }
+        docs.push(format!(
+            "It fails with a {DECODE_ERROR} if a field lies outside the bytes."
+        ));
+
+        writer.blank();
+        writer.lines(&prose(&docs));
         writer.open(format!(
             "func ({READER} {name}) Fields() ({fields_type}, error) {{"
         ));
@@ -925,6 +955,11 @@ impl<'a> Generator<'a> {
         let member = format!("fields.{}", exported(&field.name));
 
         match field.field_type {
+            FieldType::StringVector => {
+                let local = format!("strings{index}");
+                declare_read(writer, &local, "reader.GetStringVector(position)", zero);
+                assign_read(writer, &member, &format!("{local}.Strings()"), zero);
+            }
             FieldType::Scalar(Scalar::Bool) => {
                 if !*declared_boolean {
                     writer.line("var boolean uint8");
@@ -932,6 +967,12 @@ impl<'a> Generator<'a> {
                 }
                 assign_read(writer, "boolean", "reader.GetUint8(position)", zero);
                 writer.line(format!("{member} = boolean != 0"));
+            }
+            // Widened from its bits, as its getter widens them
+            FieldType::Scalar(Scalar::Float16) => {
+                let local = format!("bits{index}");
+                declare_read(writer, &local, "reader.GetUint16(position)", zero);
+                writer.line(format!("{member} = tafla.Float16({local}).Float32()"));
             }
             FieldType::Scalar(scalar) => {
                 let read = format!("reader.Get{}(position)", method(scalar));
@@ -948,6 +989,10 @@ impl<'a> Generator<'a> {
             }
             FieldType::Array(Scalar::Uint8) => {
                 assign_read(writer, &member, "reader.GetUint8Array(position)", zero);
+            }
+            // New bools, true where their bytes aren't 0
+            FieldType::Array(Scalar::Bool) => {
+                assign_read(writer, &member, "reader.GetBoolArray(position)", zero);
             }
             FieldType::Array(scalar) => {
                 let local = format!("array{index}");
@@ -1015,11 +1060,16 @@ impl<'a> Generator<'a> {
         let definition = self.schema.definition(index);
         let name = &definition.name;
 
-        writer.blank();
-        writer.lines(&prose(&[format!(
+        let mut docs = vec![format!(
             "{name}Fields are the fields of {}, to write.",
             article(name)
-        )]));
+        )];
+        if has_float16(definition) {
+            docs.push(ROUNDED.to_owned());
+        }
+
+        writer.blank();
+        writer.lines(&prose(&docs));
         writer.open(format!("type {name}Fields struct {{"));
         // An optional field is absent unless it's set
         let fields: Vec<(&[String], String, String)> = definition
@@ -1320,6 +1370,10 @@ impl<'a> Generator<'a> {
             FieldType::Scalar(scalar) => {
                 writer.line(format!("sizer.Add{}()", method(scalar.stored())));
             }
+            FieldType::StringVector => writer.line(format!("sizer.AddStringVector({value})")),
+            FieldType::Array(Scalar::Bool) => {
+                writer.line(format!("sizer.AddBoolArray(len({value}))"));
+            }
             FieldType::Array(scalar) => {
                 writer.line(format!("sizer.Add{}Array(len({value}))", method(scalar)));
             }
@@ -1366,6 +1420,7 @@ impl<'a> Generator<'a> {
             FieldType::Table(index) => self.fixed.table(index).is_none(),
             FieldType::Array(_)
             | FieldType::String
+            | FieldType::StringVector
             | FieldType::StructArray(_)
             | FieldType::Vector(_) => true,
         }
@@ -1413,6 +1468,9 @@ impl<'a> Generator<'a> {
         locals: &mut Locals,
     ) {
         match field.field_type {
+            FieldType::StringVector => {
+                writer.line(format!("writer.SetStringVector({index}, {value})"));
+            }
             FieldType::Scalar(Scalar::Bool) => {
                 if locals.boolean {
                     writer.line("boolean = 0");
@@ -1433,6 +1491,10 @@ impl<'a> Generator<'a> {
                     value.to_owned()
                 };
                 writer.line(format!("writer.Set{}({index}, {value})", method(scalar)));
+            }
+            // Bools, which the writer writes as bytes of 1 and 0
+            FieldType::Array(Scalar::Bool) => {
+                writer.line(format!("writer.SetBoolArray({index}, {value})"));
             }
             FieldType::Array(scalar) => {
                 writer.line(format!(
@@ -1510,12 +1572,16 @@ impl<'a> Generator<'a> {
     }
 
     /// The type that a field's getter returns. An array of enums is a view
-    /// of their integer type, as it lies in the bytes.
+    /// of their integer type, as it lies in the bytes, an array of bools
+    /// their bytes, which `GetUint8Array()` reads in place, and an array of
+    /// float16s a view of their bits.
     fn value_type(&self, field: &Field) -> String {
         match field.field_type {
+            // A view of the strings, which reads each one when it's asked for
+            FieldType::StringVector => "tafla.StringVector".to_owned(),
             FieldType::Scalar(scalar) => self.scalar_field_type(field, scalar).to_owned(),
-            FieldType::Array(Scalar::Uint8) => "[]byte".to_owned(),
-            FieldType::Array(scalar) => format!("tafla.ArrayView[{}]", scalar_type(scalar)),
+            FieldType::Array(Scalar::Uint8 | Scalar::Bool) => "[]byte".to_owned(),
+            FieldType::Array(scalar) => format!("tafla.ArrayView[{}]", element_type(scalar)),
             FieldType::String => "string".to_owned(),
             FieldType::Struct(index) | FieldType::Table(index) => {
                 self.schema.definition(index).name.clone()
@@ -1526,12 +1592,15 @@ impl<'a> Generator<'a> {
     }
 
     /// The type of a field in the struct that writes it. An array of enums
-    /// is a slice of their integer type, which is written in bulk.
+    /// is a slice of their integer type, which is written in bulk, an array
+    /// of bools a slice of bools, and an array of float16s a slice of their
+    /// bits, as a view of them returns them.
     fn input_type(&self, field: &Field) -> String {
         match field.field_type {
+            FieldType::StringVector => "[]string".to_owned(),
             FieldType::Scalar(scalar) => self.scalar_field_type(field, scalar).to_owned(),
             FieldType::Array(Scalar::Uint8) => "[]byte".to_owned(),
-            FieldType::Array(scalar) => format!("[]{}", scalar_type(scalar)),
+            FieldType::Array(scalar) => format!("[]{}", element_type(scalar)),
             FieldType::String => "string".to_owned(),
             FieldType::Struct(index) => self.schema.definition(index).name.clone(),
             FieldType::StructArray(index) => format!("[]{}", self.schema.definition(index).name),
@@ -1638,7 +1707,11 @@ fn readable_whole(schema: &Schema) -> Vec<bool> {
                 | FieldType::Array(Scalar::Uint8)
                 | FieldType::Struct(_) => true,
                 FieldType::Table(nested) => allocates_nothing[nested],
-                FieldType::Array(_) | FieldType::StructArray(_) | FieldType::Vector(_) => false,
+                // A vector of strings allocates a slice of its strings
+                FieldType::Array(_)
+                | FieldType::StringVector
+                | FieldType::StructArray(_)
+                | FieldType::Vector(_) => false,
             });
         whole[index] = !definition.has_missing_fields()
             && definition
@@ -1664,13 +1737,14 @@ fn readable_whole(schema: &Schema) -> Vec<bool> {
 /// each struct within it, which must lie so too, at a multiple of its
 /// alignment, and its size is a multiple of its alignment, its largest
 /// scalar's size. No bool lies in place, since Go reads a bool from a byte
-/// other than 0 or 1 as neither.
+/// other than 0 or 1 as neither, and no float16, which is a float32 in Go.
 fn lies_in_place(schema: &Schema, index: usize) -> bool {
     let definition = schema.definition(index);
     let mut offset: usize = 0;
     for field in &definition.fields {
         let (size, alignment) = match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => return false,
+            // Nor a float16, whose member is a float32, twice its size
+            FieldType::Scalar(Scalar::Bool | Scalar::Float16) => return false,
             FieldType::Scalar(scalar) => (usize::from(scalar.size()), usize::from(scalar.size())),
             FieldType::Struct(nested) => {
                 if !lies_in_place(schema, nested) {
@@ -1884,6 +1958,11 @@ fn read_scalar_value(writer: &mut CodeWriter, scalar: Scalar, enumeration: Optio
     if scalar == Scalar::Bool {
         writer.line("value, err := reader.GetUint8(position)");
         writer.line("return value != 0, err");
+    } else if scalar == Scalar::Float16 {
+        // Its bits, widened here, where they inline, rather than by the
+        // reader's GetFloat16(), which is too large to
+        writer.line("value, err := reader.GetUint16(position)");
+        writer.line("return tafla.Float16(value).Float32(), err");
     } else if let Some(enumeration) = enumeration {
         // The getter returns the enum, which the runtime reads as its integer
         writer.line(format!(
@@ -1902,10 +1981,11 @@ fn read_scalar_value(writer: &mut CodeWriter, scalar: Scalar, enumeration: Optio
 fn default_literal(value: ScalarValue, scalar: Scalar) -> String {
     match value {
         ScalarValue::Float(value) if is_negative_zero(value) => {
-            if scalar == Scalar::Float32 {
-                "math.Float32frombits(0x8000_0000)".to_owned()
-            } else {
+            // A float16 reads as a float32
+            if scalar == Scalar::Float64 {
                 "math.Float64frombits(0x8000_0000_0000_0000)".to_owned()
+            } else {
+                "math.Float32frombits(0x8000_0000)".to_owned()
             }
         }
         _ => doc_literal(value, scalar),
@@ -1918,9 +1998,10 @@ fn doc_literal(value: ScalarValue, scalar: Scalar) -> String {
         ScalarValue::Bool(value) => value.to_string(),
         ScalarValue::Integer(value) => value.to_string(),
         ScalarValue::Float(value) if is_negative_zero(value) => "-0".to_owned(),
-        // The checker holds a float32's default as the float32 nearest to it
+        // The checker holds a float32's default as the float32 nearest to it,
+        // and a float16's as the float16, which a float32 holds exactly
         #[allow(clippy::cast_possible_truncation)]
-        ScalarValue::Float(value) if scalar == Scalar::Float32 => format!("{:?}", value as f32),
+        ScalarValue::Float(value) if scalar != Scalar::Float64 => format!("{:?}", value as f32),
         ScalarValue::Float(value) => format!("{value:?}"),
     }
 }
@@ -1960,8 +2041,8 @@ fn return_on_error(writer: &mut CodeWriter, zero: &str) {
 /// The documentation of a field's getter: the field's own, and what the
 /// getter returns, when the table doesn't hold the field too, which
 /// `missing` tells after its subject, and when it fails. The getter of a
-/// vector or an array of structs returns a view, which reads each item when
-/// it's asked for.
+/// vector, a vector of strings or an array of structs returns a view, which
+/// reads each item when it's asked for.
 fn getter_docs(getter: &str, field: &Field, missing: Option<&str>) -> Vec<String> {
     let (views, condition) = match field.field_type {
         FieldType::Vector(_) => (
@@ -1973,10 +2054,34 @@ fn getter_docs(getter: &str, field: &Field, missing: Option<&str>) -> Vec<String
             Some("the array's structs"),
             "if the field or its structs lie outside the bytes.",
         ),
+        FieldType::StringVector => (
+            Some("the vector's strings"),
+            "if the field, or the vector's count or the ends of its strings, lie outside \
+             the bytes. A string fails with one when it's read if it lies outside the bytes \
+             or isn't valid UTF-8.",
+        ),
         _ => (None, "if the field lies outside the bytes."),
     };
 
     let mut lines = field.docs.clone();
+    let note = match field.field_type {
+        FieldType::Array(Scalar::Bool) => {
+            Some("A byte for each bool, which is true where it isn't 0")
+        }
+        FieldType::Scalar(Scalar::Float16) => {
+            Some("A float16, widened to a float32, which holds it exactly")
+        }
+        FieldType::Array(Scalar::Float16) => {
+            Some("The bits of each float16, which Float32() widens")
+        }
+        _ => None,
+    };
+    if let Some(note) = note {
+        if !lines.is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(note.to_owned());
+    }
     if !lines.is_empty() {
         lines.push(String::new());
     }
@@ -2282,6 +2387,7 @@ fn read_scalar(scalar: Scalar, enumeration: Option<&Enum>, offset: usize) -> Str
             format!("{}({})", scalar_type(scalar), bits(scalar.size()))
         }
         Scalar::Uint16 | Scalar::Uint32 | Scalar::Uint64 => bits(scalar.size()),
+        Scalar::Float16 => format!("tafla.Float16({}).Float32()", bits(2)),
         Scalar::Float32 => format!("math.Float32frombits({})", bits(4)),
         Scalar::Float64 => format!("math.Float64frombits({})", bits(8)),
     }
@@ -2325,6 +2431,10 @@ fn put_scalar(
             let size = scalar.size();
             writer.line(put(size, format!("uint{}({member})", 8 * size)));
         }
+        Scalar::Float16 => writer.line(put(
+            2,
+            format!("uint16(tafla.Float16FromFloat32({member}))"),
+        )),
         Scalar::Float32 => writer.line(put(4, format!("math.Float32bits({member})"))),
         Scalar::Float64 => writer.line(put(8, format!("math.Float64bits({member})"))),
     }
@@ -2382,8 +2492,9 @@ fn zero_value(field_type: FieldType, value_type: &str) -> String {
         FieldType::Scalar(Scalar::Bool) => "false".to_owned(),
         FieldType::Scalar(_) => "0".to_owned(),
         FieldType::String => "\"\"".to_owned(),
-        FieldType::Array(Scalar::Uint8) => "nil".to_owned(),
+        FieldType::Array(Scalar::Uint8 | Scalar::Bool) => "nil".to_owned(),
         FieldType::Array(_)
+        | FieldType::StringVector
         | FieldType::Struct(_)
         | FieldType::StructArray(_)
         | FieldType::Table(_)
@@ -2391,9 +2502,36 @@ fn zero_value(field_type: FieldType, value_type: &str) -> String {
     }
 }
 
-/// The Go type of a scalar
+/// The Go type of a scalar: its own, but for a float16, which Go has none
+/// of, a float32, which holds every float16
 const fn scalar_type(scalar: Scalar) -> &'static str {
-    scalar.name()
+    match scalar {
+        Scalar::Float16 => "float32",
+        _ => scalar.name(),
+    }
+}
+
+/// The Go type of an array's elements, which the runtime reads in place: the
+/// scalar's, but for a float16, the runtime's `Float16`, its bits
+const fn element_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Float16 => "tafla.Float16",
+        _ => scalar_type(scalar),
+    }
+}
+
+/// The sentence of a struct's or table's documentation that says how it
+/// writes its float16s
+const ROUNDED: &str = "Its float16s are written rounded to the nearest float16, as \
+     [tafla.Float16FromFloat32] rounds them.";
+
+/// Whether a struct, message or table has a float16 scalar, which it writes
+/// rounded
+fn has_float16(definition: &Definition) -> bool {
+    definition
+        .fields
+        .iter()
+        .any(|field| field.field_type == FieldType::Scalar(Scalar::Float16))
 }
 
 /// The name of a scalar in the runtime's getters and setters, such as
