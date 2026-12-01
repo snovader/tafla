@@ -13,8 +13,10 @@ import java.util.function.*;
  * {@link TableBuilder#setVector(int, int, ObjIntConsumer)}, which write the same bytes.
  *
  * <p>The shapes and their values are those of every language's builder benchmarks. Each variant
- * captures its values, rather than reading constants, so that the JIT can't fold them into the
- * code.</p>
+ * captures its shape's lengths, depths, fanouts and counts, its strings and the innermost table's
+ * arrays, rather than reading constants, so that the JIT can't fold them into the code. The
+ * leaves' uint32 and float64, the string items' uint32, the levels' uint8 and the tables' numbers
+ * of fields are literals.</p>
  */
 public final class BuilderShapes {
     /** The number of strings in the vector of builders of a string */

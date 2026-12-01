@@ -212,10 +212,10 @@ uptime
 ./gradlew :benchmarks:jmh
 ```
 
-The full run takes about 2 hours and a half: 33 minutes for the workloads, 90
-for the [strings](#strings), which `--jmhArgs="-e Strings"` leaves out, 30
-for the [lists of strings](#lists-of-strings), which `-e StringLists`
-leaves out, and `-e String` with the strings, and 8 for the
+The full run takes about 2 hours and 40 minutes: 33 minutes for the
+workloads, 90 for the [strings](#strings), which `--jmhArgs="-e Strings"`
+leaves out, 30 for the [lists of strings](#lists-of-strings), which
+`-e StringLists` leaves out, and `-e String` with the strings, and 8 for the
 [nested builders](#nested-builders), which `-e Builder` leaves out.
 `--jmhArgs` passes JMH's own options, which override those in
 `build.gradle.kts`: a regular expression selects benchmarks, `-e` excludes
