@@ -106,6 +106,17 @@ fn nested_table<'a>(reader: &TableReader<'a>, position: usize) -> Result<TableRe
     Ok(TableReader::new(table, TableLayout::DEFAULT))
 }
 
+/// Checks that `table`, read in the default layout, holds `fields` fields,
+/// from where its first field starts: right after the fields' offsets, for
+/// a first field that needs no padding, so that a table of another number
+/// of fields fails
+fn expect_fields(table: &TableReader<'_>, fields: usize) -> Result<(), Error> {
+    let first = table.root_offset(0)?;
+    let offsets = fields * TableLayout::DEFAULT.offset_size();
+
+    expect("The position of a table's first field", first, offsets)
+}
+
 /// Checks that a value that the shape's table holds is the one expected
 fn expect<T>(what: &str, value: T, expected: T) -> Result<(), Error>
 where

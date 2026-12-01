@@ -2,7 +2,9 @@
 
 use tafla::{BuildError, InPlaceTable, TableBuilder, TableLayout, TableReader};
 
-use super::{BUILDERS, BY_REFERENCE, IN_PLACE, Shape, Variant, expect, nested_table};
+use super::{
+    BUILDERS, BY_REFERENCE, IN_PLACE, Shape, Variant, expect, expect_fields, nested_table,
+};
 use crate::codec::Error;
 use crate::workloads::thousands;
 
@@ -58,11 +60,14 @@ impl Shape for Chain {
     fn read(&self, bytes: &[u8]) -> Result<(), Error> {
         let mut table = TableReader::new(bytes, TableLayout::DEFAULT);
         for level in (1..=self.depth).rev() {
+            expect_fields(&table, 2)?;
             let value = table.get_str(table.root_offset(0)?)?;
             expect(&format!("The string of level {level}"), value, &self.value)?;
             table = nested_table(&table, table.root_offset(1)?)?;
         }
 
+        // Of the string alone, so that a longer chain fails
+        expect_fields(&table, 1)?;
         let value = table.get_str(table.root_offset(0)?)?;
         expect("The innermost table's string", value, &self.value)
     }
