@@ -332,8 +332,7 @@ The tests in `tests/` are:
   seeds, the conformance suite's tables and those of its cases of presence,
   run as tests.
 - `generated`: the Go that tafla-gen generates from the example
-  schemas in `schemas/`, and from `typescript/core/test/presence.tafla`,
-  whose optional fields and fields of later versions and revisions
+  schemas in `schemas/`, among them `presence.tafla`, whose optional fields and fields of later versions and revisions
   `presence_test.go` reads, in a package of each schema, and the tests beside
   them, which read back what it writes, write what `TableBuilder` writes,
   reject other versions and read corrupted bytes as values or decode errors,

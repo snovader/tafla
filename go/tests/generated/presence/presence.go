@@ -1505,3 +1505,775 @@ func (f GradedFields) AppendBinary(bytes []byte) ([]byte, error) {
 
 	return writer.Bytes()
 }
+
+// A message in its second version, which reads the first too, of an
+// optional float16 with a default, optional arrays of float16s and of
+// bools, an optional vector of strings and an optional table of them
+type Measured struct {
+	bytes   []byte
+	version uint32
+}
+
+// MeasuredFormatVersion is the version of the format, which the header carries
+// and [NewMeasured] checks.
+const MeasuredFormatVersion uint32 = 2
+
+// MeasuredFirstVersion is the first version of the format that [NewMeasured]
+// reads, whose getters find the fields that later versions added missing.
+const MeasuredFirstVersion uint32 = 1
+
+// NewMeasured reads a [Measured] from bytes, which it keeps rather than copying
+// them. It fails with a [*tafla.DecodeError] if bytes are in a format version
+// before [MeasuredFirstVersion] or after [MeasuredFormatVersion].
+func NewMeasured(bytes []byte) (Measured, error) {
+	version, err := MeasuredVersionOf(bytes)
+	if err != nil {
+		return Measured{}, err
+	}
+	if version < MeasuredFirstVersion || version > MeasuredFormatVersion {
+		return Measured{}, tafla.NewUnsupportedVersionError(version, MeasuredFormatVersion)
+	}
+
+	return Measured{bytes: bytes, version: version}, nil
+}
+
+// MeasuredVersionOf returns the format version in the header of bytes, without
+// checking it, so that an application can choose the reader of that version. It
+// fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
+func MeasuredVersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, Measured{}.layout()).Version()
+}
+
+// layout returns the layout of a [Measured], which its getters read it in
+func (Measured) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.Sized().WithVersion(MeasuredFormatVersion)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Id() (uint32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// A float16, widened to a float32, which holds it exactly
+//
+// It returns 1.5 when the table doesn't hold it, as [Measured.HasRatio] tells.
+// It fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Ratio() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return 0, err
+	}
+	if position == 0 {
+		return 1.5, nil
+	}
+
+	value, err := reader.GetUint16(position)
+	return tafla.Float16(value).Float32(), err
+}
+
+// HasRatio returns whether the table holds [Measured.Ratio]. It fails with a
+// [*tafla.DecodeError] if the field's offset lies outside the bytes.
+func (t Measured) HasRatio() (bool, error) {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return false, err
+	}
+	return position != 0, nil
+}
+
+// The bits of each float16, which Float32() widens
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Ratios() (tafla.ArrayView[tafla.Float16], bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 16)
+	if err != nil {
+		return tafla.ArrayView[tafla.Float16]{}, false, err
+	}
+	if position == 0 {
+		return tafla.ArrayView[tafla.Float16]{}, false, nil
+	}
+
+	value, err := reader.GetFloat16Array(position)
+	if err != nil {
+		return tafla.ArrayView[tafla.Float16]{}, false, err
+	}
+	return value, true, nil
+}
+
+// A byte for each bool, which is true where it isn't 0
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Flags() ([]byte, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 20)
+	if err != nil {
+		return nil, false, err
+	}
+	if position == 0 {
+		return nil, false, nil
+	}
+
+	value, err := reader.GetUint8Array(position)
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
+}
+
+// Names views the vector's strings, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its strings, lie outside the bytes. A string fails with one when it's read
+// if it lies outside the bytes or isn't valid UTF-8.
+func (t Measured) Names() (tafla.StringVector, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 24)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	if position == 0 {
+		return tafla.StringVector{}, false, nil
+	}
+
+	value, err := reader.GetStringVector(position)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	return value, true, nil
+}
+
+// Detail returns the zero value and false when the table doesn't hold it. It
+// fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Detail() (Detail, bool, error) {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 28)
+	if err != nil {
+		return Detail{}, false, err
+	}
+	if position == 0 {
+		return Detail{}, false, nil
+	}
+
+	return Detail{bytes: t.bytes, position: position}, true, nil
+}
+
+// Added by version 2
+//
+// It views the vector's strings, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its strings, lie outside the bytes. A string fails with one when it's read
+// if it lies outside the bytes or isn't valid UTF-8.
+func (t Measured) Tags() (tafla.StringVector, bool, error) {
+	if t.version < 2 {
+		return tafla.StringVector{}, false, nil
+	}
+
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 32)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	value, err := reader.GetStringVector(position)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	return value, true, nil
+}
+
+// A float16, widened to a float32, which holds it exactly
+//
+// It returns 0.0 when the table doesn't hold it, as [Measured.HasScale] tells.
+// It fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Measured) Scale() (float32, error) {
+	if t.version < 2 {
+		return 0.0, nil
+	}
+
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 36)
+	if err != nil {
+		return 0, err
+	}
+	value, err := reader.GetUint16(position)
+	return tafla.Float16(value).Float32(), err
+}
+
+// HasScale returns whether the table holds [Measured.Scale], which a table of a
+// version before 2 doesn't. It never fails.
+func (t Measured) HasScale() (bool, error) {
+	return t.version >= 2, nil
+}
+
+// MeasuredFields are the fields of a [Measured], to write. Its float16s are
+// written rounded to the nearest float16, as [tafla.Float16FromFloat32] rounds
+// them.
+type MeasuredFields struct {
+	Id     uint32
+	Ratio  tafla.Optional[float32]
+	Ratios tafla.Optional[[]tafla.Float16]
+	Flags  tafla.Optional[[]bool]
+	Names  tafla.Optional[[]string]
+	Detail tafla.Optional[DetailFields]
+	// Added by version 2
+	Tags  []string
+	Scale float32
+}
+
+// MarshalBinary writes a [Measured] with every field but the absent optional
+// ones, whose offsets are 0. It fails with a [*tafla.BuildError] if it's longer
+// than its offset type, uint32, addresses.
+func (f MeasuredFields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [Measured] with every field to bytes, as
+// [MeasuredFields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f MeasuredFields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(8, Measured{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddUint32()
+	if _, ok := f.Ratio.Get(); ok {
+		sizer.AddFloat16()
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Ratios.Get(); ok {
+		sizer.AddFloat16Array(len(value))
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Flags.Get(); ok {
+		sizer.AddBoolArray(len(value))
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Names.Get(); ok {
+		sizer.AddStringVector(value)
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Detail.Get(); ok {
+		sizer.AddTable(tafla.Align1)
+		value.size(&sizer)
+	} else {
+		sizer.AddAbsent()
+	}
+	sizer.AddStringVector(f.Tags)
+	sizer.AddFloat16()
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetUint32(0, f.Id)
+	if value, ok := f.Ratio.Get(); ok {
+		writer.SetFloat16(1, value)
+	} else {
+		writer.SetAbsent(1)
+	}
+	if value, ok := f.Ratios.Get(); ok {
+		writer.SetFloat16Array(2, value)
+	} else {
+		writer.SetAbsent(2)
+	}
+	if value, ok := f.Flags.Get(); ok {
+		writer.SetBoolArray(3, value)
+	} else {
+		writer.SetAbsent(3)
+	}
+	if value, ok := f.Names.Get(); ok {
+		writer.SetStringVector(4, value)
+	} else {
+		writer.SetAbsent(4)
+	}
+	if value, ok := f.Detail.Get(); ok {
+		writer.SetTable(5, tafla.Align1)
+		value.write(&writer)
+	} else {
+		writer.SetAbsent(5)
+	}
+	writer.SetStringVector(6, f.Tags)
+	writer.SetFloat16(7, f.Scale)
+
+	return writer.Bytes()
+}
+
+// The first version of a measured message
+type MeasuredV1 struct {
+	bytes []byte
+}
+
+// MeasuredV1FormatVersion is the version of the format, which the header
+// carries and [NewMeasuredV1] checks.
+const MeasuredV1FormatVersion uint32 = 1
+
+// NewMeasuredV1 reads a [MeasuredV1] from bytes, which it keeps rather than
+// copying them. It fails with a [*tafla.DecodeError] if bytes are in another
+// format version.
+func NewMeasuredV1(bytes []byte) (MeasuredV1, error) {
+	version, err := MeasuredV1VersionOf(bytes)
+	if err != nil {
+		return MeasuredV1{}, err
+	}
+	if version != MeasuredV1FormatVersion {
+		return MeasuredV1{}, tafla.NewUnsupportedVersionError(version, MeasuredV1FormatVersion)
+	}
+
+	return MeasuredV1{bytes: bytes}, nil
+}
+
+// MeasuredV1VersionOf returns the format version in the header of bytes,
+// without checking it, so that an application can choose the reader of that
+// version. It fails with a [*tafla.DecodeError] if the header doesn't fit in
+// bytes.
+func MeasuredV1VersionOf(bytes []byte) (uint32, error) {
+	return tafla.NewTableReader(bytes, MeasuredV1{}.layout()).Version()
+}
+
+// layout returns the layout of a [MeasuredV1], which its getters read it in
+func (MeasuredV1) layout() tafla.TableLayout {
+	return tafla.TableLayout{}.Sized().WithVersion(MeasuredV1FormatVersion)
+}
+
+// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t MeasuredV1) Id() (uint32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint32(position)
+}
+
+// A float16, widened to a float32, which holds it exactly
+//
+// It returns 1.5 when the table doesn't hold it, as [MeasuredV1.HasRatio]
+// tells. It fails with a [*tafla.DecodeError] if the field lies outside the
+// bytes.
+func (t MeasuredV1) Ratio() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return 0, err
+	}
+	if position == 0 {
+		return 1.5, nil
+	}
+
+	value, err := reader.GetUint16(position)
+	return tafla.Float16(value).Float32(), err
+}
+
+// HasRatio returns whether the table holds [MeasuredV1.Ratio]. It fails with a
+// [*tafla.DecodeError] if the field's offset lies outside the bytes.
+func (t MeasuredV1) HasRatio() (bool, error) {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
+	if err != nil {
+		return false, err
+	}
+	return position != 0, nil
+}
+
+// The bits of each float16, which Float32() widens
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t MeasuredV1) Ratios() (tafla.ArrayView[tafla.Float16], bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 16)
+	if err != nil {
+		return tafla.ArrayView[tafla.Float16]{}, false, err
+	}
+	if position == 0 {
+		return tafla.ArrayView[tafla.Float16]{}, false, nil
+	}
+
+	value, err := reader.GetFloat16Array(position)
+	if err != nil {
+		return tafla.ArrayView[tafla.Float16]{}, false, err
+	}
+	return value, true, nil
+}
+
+// A byte for each bool, which is true where it isn't 0
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t MeasuredV1) Flags() ([]byte, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 20)
+	if err != nil {
+		return nil, false, err
+	}
+	if position == 0 {
+		return nil, false, nil
+	}
+
+	value, err := reader.GetUint8Array(position)
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
+}
+
+// Names views the vector's strings, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its strings, lie outside the bytes. A string fails with one when it's read
+// if it lies outside the bytes or isn't valid UTF-8.
+func (t MeasuredV1) Names() (tafla.StringVector, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 24)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	if position == 0 {
+		return tafla.StringVector{}, false, nil
+	}
+
+	value, err := reader.GetStringVector(position)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	return value, true, nil
+}
+
+// Detail returns the zero value and false when the table doesn't hold it. It
+// fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t MeasuredV1) Detail() (DetailV1, bool, error) {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 28)
+	if err != nil {
+		return DetailV1{}, false, err
+	}
+	if position == 0 {
+		return DetailV1{}, false, nil
+	}
+
+	return DetailV1{bytes: t.bytes, position: position}, true, nil
+}
+
+// MeasuredV1Fields are the fields of a [MeasuredV1], to write. Its float16s are
+// written rounded to the nearest float16, as [tafla.Float16FromFloat32] rounds
+// them.
+type MeasuredV1Fields struct {
+	Id     uint32
+	Ratio  tafla.Optional[float32]
+	Ratios tafla.Optional[[]tafla.Float16]
+	Flags  tafla.Optional[[]bool]
+	Names  tafla.Optional[[]string]
+	Detail tafla.Optional[DetailV1Fields]
+}
+
+// MarshalBinary writes a [MeasuredV1] with every field but the absent optional
+// ones, whose offsets are 0. It fails with a [*tafla.BuildError] if it's longer
+// than its offset type, uint32, addresses.
+func (f MeasuredV1Fields) MarshalBinary() ([]byte, error) {
+	return f.AppendBinary(nil)
+}
+
+// AppendBinary appends a [MeasuredV1] with every field to bytes, as
+// [MeasuredV1Fields.MarshalBinary] writes it, and returns the extended bytes,
+// into their capacity when they have room. It fails as MarshalBinary does.
+func (f MeasuredV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
+	sizer, err := tafla.NewTableSizer(6, MeasuredV1{}.layout())
+	if err != nil {
+		return nil, err
+	}
+	sizer.AddUint32()
+	if _, ok := f.Ratio.Get(); ok {
+		sizer.AddFloat16()
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Ratios.Get(); ok {
+		sizer.AddFloat16Array(len(value))
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Flags.Get(); ok {
+		sizer.AddBoolArray(len(value))
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Names.Get(); ok {
+		sizer.AddStringVector(value)
+	} else {
+		sizer.AddAbsent()
+	}
+	if _, ok := f.Detail.Get(); ok {
+		sizer.AddTable(tafla.Align1)
+		sizer.AddTableBytes(1, 5)
+	} else {
+		sizer.AddAbsent()
+	}
+
+	writer, err := sizer.AppendWriter(bytes)
+	if err != nil {
+		return nil, err
+	}
+	writer.SetUint32(0, f.Id)
+	if value, ok := f.Ratio.Get(); ok {
+		writer.SetFloat16(1, value)
+	} else {
+		writer.SetAbsent(1)
+	}
+	if value, ok := f.Ratios.Get(); ok {
+		writer.SetFloat16Array(2, value)
+	} else {
+		writer.SetAbsent(2)
+	}
+	if value, ok := f.Flags.Get(); ok {
+		writer.SetBoolArray(3, value)
+	} else {
+		writer.SetAbsent(3)
+	}
+	if value, ok := f.Names.Get(); ok {
+		writer.SetStringVector(4, value)
+	} else {
+		writer.SetAbsent(4)
+	}
+	if value, ok := f.Detail.Get(); ok {
+		writer.SetTable(5, tafla.Align1)
+		value.put(writer.ReserveTableBytes(5))
+	} else {
+		writer.SetAbsent(5)
+	}
+
+	return writer.Bytes()
+}
+
+// A table whose second revision appends an optional vector of strings, an
+// optional array of bools and an optional float16
+type Detail struct {
+	bytes    []byte
+	position int
+}
+
+// Count fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Detail) Count() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// Names views the vector's strings, reading each one when it's asked for. It
+// returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field, or the vector's count or the ends
+// of its strings, lie outside the bytes. A string fails with one when it's read
+// if it lies outside the bytes or isn't valid UTF-8.
+func (t Detail) Names() (tafla.StringVector, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	first, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	if first-t.position < 8 {
+		return tafla.StringVector{}, false, nil
+	}
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	if position == t.position {
+		return tafla.StringVector{}, false, nil
+	}
+
+	value, err := reader.GetStringVector(position)
+	if err != nil {
+		return tafla.StringVector{}, false, err
+	}
+	return value, true, nil
+}
+
+// A byte for each bool, which is true where it isn't 0
+//
+// It returns the zero value and false when the table doesn't hold it. It fails
+// with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Detail) Flags() ([]byte, bool, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	first, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return nil, false, err
+	}
+	if first-t.position < 12 {
+		return nil, false, nil
+	}
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8)
+	if err != nil {
+		return nil, false, err
+	}
+	if position == t.position {
+		return nil, false, nil
+	}
+
+	value, err := reader.GetUint8Array(position)
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
+}
+
+// A float16, widened to a float32, which holds it exactly
+//
+// It returns 0.0 when the table doesn't hold it, as [Detail.HasRatio] tells. It
+// fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t Detail) Ratio() (float32, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	first, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return 0, err
+	}
+	if first-t.position < 16 {
+		return 0.0, nil
+	}
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+12)
+	if err != nil {
+		return 0, err
+	}
+	if position == t.position {
+		return 0.0, nil
+	}
+
+	value, err := reader.GetUint16(position)
+	return tafla.Float16(value).Float32(), err
+}
+
+// HasRatio returns whether the table holds [Detail.Ratio]. It fails with a
+// [*tafla.DecodeError] if the field's offset lies outside the bytes.
+func (t Detail) HasRatio() (bool, error) {
+	first, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return false, err
+	}
+	if first-t.position < 16 {
+		return false, nil
+	}
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+12)
+	if err != nil {
+		return false, err
+	}
+	return position != t.position, nil
+}
+
+// DetailFields are the fields of a [Detail], to write. Its float16s are written
+// rounded to the nearest float16, as [tafla.Float16FromFloat32] rounds them.
+type DetailFields struct {
+	Count uint8
+	Names tafla.Optional[[]string]
+	Flags tafla.Optional[[]bool]
+	Ratio tafla.Optional[float32]
+}
+
+// size adds a [Detail] to its parent's sizer, after the field or vector that
+// holds it
+func (f *DetailFields) size(sizer *tafla.TableSizer) {
+	parent := sizer.StartTable(4)
+	sizer.AddUint8()
+	if value, ok := f.Names.Get(); ok {
+		sizer.AddStringVector(value)
+	} else {
+		sizer.AddAbsent()
+	}
+	if value, ok := f.Flags.Get(); ok {
+		sizer.AddBoolArray(len(value))
+	} else {
+		sizer.AddAbsent()
+	}
+	if _, ok := f.Ratio.Get(); ok {
+		sizer.AddFloat16()
+	} else {
+		sizer.AddAbsent()
+	}
+	sizer.EndTable(parent)
+}
+
+// write writes a [Detail] where its parent's writer is, after the field or
+// vector that holds it
+func (f *DetailFields) write(writer *tafla.TableWriter) {
+	parent := writer.StartTable(4)
+	writer.SetUint8(0, f.Count)
+	if value, ok := f.Names.Get(); ok {
+		writer.SetStringVector(1, value)
+	} else {
+		writer.SetAbsent(1)
+	}
+	if value, ok := f.Flags.Get(); ok {
+		writer.SetBoolArray(2, value)
+	} else {
+		writer.SetAbsent(2)
+	}
+	if value, ok := f.Ratio.Get(); ok {
+		writer.SetFloat16(3, value)
+	} else {
+		writer.SetAbsent(3)
+	}
+	writer.EndTable(parent)
+}
+
+type DetailV1 struct {
+	bytes    []byte
+	position int
+}
+
+// Count fails with a [*tafla.DecodeError] if the field lies outside the bytes.
+func (t DetailV1) Count() (uint8, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return 0, err
+	}
+	return reader.GetUint8(position)
+}
+
+// Fields reads every field of a [DetailV1] at once, into the [DetailV1Fields]
+// that it's written from, as its getters read them, and its nested tables and
+// the items of its vectors as their Fields() reads them. Its strings, and its
+// arrays and arrays of structs as their Slice() returns them, share the bytes.
+// It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
+func (t DetailV1) Fields() (DetailV1Fields, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+	var fields DetailV1Fields
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return DetailV1Fields{}, err
+	}
+	if fields.Count, err = reader.GetUint8(position); err != nil {
+		return DetailV1Fields{}, err
+	}
+
+	return fields, nil
+}
+
+// DetailV1Fields are the fields of a [DetailV1], to write.
+type DetailV1Fields struct {
+	Count uint8
+}
+
+// put writes a [DetailV1] whole, its offsets and its fields, into the start of
+// bytes, which hold at least its 5 bytes, where its parent's writer reserved
+// them
+func (f *DetailV1Fields) put(bytes []byte) {
+	_ = bytes[4]
+	binary.LittleEndian.PutUint32(bytes, 4)
+	bytes[4] = f.Count
+}

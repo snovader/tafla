@@ -1,6 +1,6 @@
 package generated_test
 
-// The code generated from typescript/core/test/presence.tafla: optional
+// The code generated from schemas/presence.tafla: optional
 // fields, which its writers leave out with an offset of 0, and fields that a
 // later version of a message or a later revision of a table appends, which
 // its readers find missing from the tables that don't hold them. A scalar's
@@ -35,6 +35,7 @@ const (
 	zDefault      = -0.5
 	weightDefault = float32(0.1)
 	countDefault  = 7
+	ratioDefault  = float32(1.5)
 )
 
 // absent is the description of a field that a table doesn't hold
@@ -540,6 +541,318 @@ func TestArbitraryBytesReadAsASampleOrDecodeErrors(t *testing.T) {
 			if err != nil && !errors.As(err, &decodeError) {
 				t.Fatalf("read %v, %v rather than a decode error", count, err)
 			}
+		}
+	})
+}
+
+// Float16s of any bits, NaNs with any payload too, which arrays of them hold
+// as they are
+func float16s(t *rapid.T) tafla.Float16 {
+	return tafla.Float16(rapid.Uint16().Draw(t, "float16"))
+}
+
+func flags(t *rapid.T) []bool {
+	return rapid.SliceOfN(rapid.Bool(), 0, 4).Draw(t, "flags")
+}
+
+func stringVectors(t *rapid.T) []string {
+	return rapid.SliceOfN(rapid.Custom(text), 0, 4).Draw(t, "strings")
+}
+
+func drawDetail(t *rapid.T) presence.DetailFields {
+	return presence.DetailFields{
+		Count: rapid.Uint8().Draw(t, "count"),
+		Names: drawOptional(t, "detailNames", stringVectors),
+		Flags: drawOptional(t, "detailFlags", flags),
+		Ratio: drawOptional(t, "detailRatio", float32s),
+	}
+}
+
+func drawMeasured(t *rapid.T) presence.MeasuredFields {
+	return presence.MeasuredFields{
+		Id:    rapid.Uint32().Draw(t, "id"),
+		Ratio: drawOptional(t, "ratio", float32s),
+		Ratios: drawOptional(t, "ratios", func(t *rapid.T) []tafla.Float16 {
+			return rapid.SliceOfN(rapid.Custom(float16s), 0, 4).Draw(t, "ratios")
+		}),
+		Flags:  drawOptional(t, "flags", flags),
+		Names:  drawOptional(t, "names", stringVectors),
+		Detail: drawOptional(t, "detail", drawDetail),
+		Tags:   stringVectors(t),
+		Scale:  float32s(t),
+	}
+}
+
+// firstMeasuredVersionOf returns the fields of a measured message's first
+// version, without those that the second added, and with a detail of the
+// first revision
+func firstMeasuredVersionOf(fields presence.MeasuredFields) presence.MeasuredV1Fields {
+	first := presence.MeasuredV1Fields{
+		Id:     fields.Id,
+		Ratio:  fields.Ratio,
+		Ratios: fields.Ratios,
+		Flags:  fields.Flags,
+		Names:  fields.Names,
+	}
+	if detail, ok := fields.Detail.Get(); ok {
+		first.Detail = tafla.Some(presence.DetailV1Fields{Count: detail.Count})
+	}
+
+	return first
+}
+
+// asFloat16 describes a float32 as the float16 that it's written as: rounded
+// to the nearest, and a NaN as the quiet NaN of its sign
+func asFloat16(value float32) tables.Field {
+	return tables.Float16(tafla.Float16FromFloat32(value).Float32())
+}
+
+func describeFloat16s(values []tafla.Float16) tables.Field { return tables.Float16Array(values) }
+
+func describeFlags(flags []bool) tables.Field { return tables.BoolArray(flags) }
+
+func describeStrings(strings []string) tables.Field { return tables.StringVector(strings) }
+
+// measuredLayout is the layout of Measured and MeasuredV1
+var measuredLayout = tables.Layout{Sized: true, Versioned: true, OffsetType: tafla.Uint32}
+
+// describeMeasured describes the table that a measured message's fields
+// write
+func describeMeasured(fields presence.MeasuredFields) tables.Table {
+	describeDetail := func(detail presence.DetailFields) tables.Field {
+		return tables.TableField{Nested: nested(
+			tables.Uint8(detail.Count),
+			describeOptional(detail.Names, describeStrings),
+			describeOptional(detail.Flags, describeFlags),
+			describeOptional(detail.Ratio, asFloat16),
+		)}
+	}
+
+	return tables.Table{Layout: measuredLayout, Version: presence.MeasuredFormatVersion, Fields: []tables.Field{
+		tables.Uint32(fields.Id),
+		describeOptional(fields.Ratio, asFloat16),
+		describeOptional(fields.Ratios, describeFloat16s),
+		describeOptional(fields.Flags, describeFlags),
+		describeOptional(fields.Names, describeStrings),
+		describeOptional(fields.Detail, describeDetail),
+		tables.StringVector(fields.Tags),
+		asFloat16(fields.Scale),
+	}}
+}
+
+// describeMeasuredV1 describes the fields of a measured message's first
+// version as a reader reads them that finds the last missing fields of the
+// message, and missingFromDetail of its detail, missing
+func describeMeasuredV1(fields presence.MeasuredV1Fields, missing, missingFromDetail int) []tables.Field {
+	describeDetail := func(detail presence.DetailV1Fields) tables.Field {
+		described := append([]tables.Field{tables.Uint8(detail.Count)}, absences(missingFromDetail)...)
+		return tables.TableField{Nested: nested(described...)}
+	}
+
+	described := []tables.Field{
+		tables.Uint32(fields.Id),
+		describeOptional(fields.Ratio, asFloat16),
+		describeOptional(fields.Ratios, describeFloat16s),
+		describeOptional(fields.Flags, describeFlags),
+		describeOptional(fields.Names, describeStrings),
+		describeOptional(fields.Detail, describeDetail),
+	}
+	return append(described, absences(missing)...)
+}
+
+func absences(count int) []tables.Field {
+	return slices.Repeat([]tables.Field{absent}, count)
+}
+
+func readFloat16s(values tafla.ArrayView[tafla.Float16]) (tables.Field, error) {
+	return tables.Float16Array(values.Slice()), nil
+}
+
+// readFlags reads an array of bools from its bytes, and fails unless each is
+// 1 for true or 0 for false, as writers write them
+func readFlags(bytes []byte) (tables.Field, error) {
+	flags := make(tables.BoolArray, len(bytes))
+	for index, flag := range bytes {
+		if flag > 1 {
+			return nil, fmt.Errorf("read the byte %d as a bool", flag)
+		}
+		flags[index] = flag == 1
+	}
+
+	return flags, nil
+}
+
+func readStrings(strings tafla.StringVector) (tables.Field, error) {
+	read, err := strings.Strings()
+	if err != nil {
+		return nil, err
+	}
+
+	return tables.StringVector(read), nil
+}
+
+func readFloat16Default(get func() (float32, error), has func() (bool, error), missing float32) (tables.Field, error) {
+	return readDefault(get, has, missing, func(value float32) tables.Field { return tables.Float16(value) })
+}
+
+// readDetail reads a measured message's detail through its getters
+func readDetail(detail presence.Detail) (tables.Field, error) {
+	count, err := detail.Count()
+	if err != nil {
+		return nil, err
+	}
+
+	reads := []func() (tables.Field, error){
+		func() (tables.Field, error) { return readOptional(detail.Names, readStrings) },
+		func() (tables.Field, error) { return readOptional(detail.Flags, readFlags) },
+		func() (tables.Field, error) { return readFloat16Default(detail.Ratio, detail.HasRatio, 0) },
+	}
+	fields, err := readEach([]tables.Field{tables.Uint8(count)}, reads)
+	if err != nil {
+		return nil, err
+	}
+
+	return tables.TableField{Nested: nested(fields...)}, nil
+}
+
+func readDetailV1(detail presence.DetailV1) (tables.Field, error) {
+	count, err := detail.Count()
+	if err != nil {
+		return nil, err
+	}
+
+	return tables.TableField{Nested: nested(tables.Uint8(count))}, nil
+}
+
+// measuredReader reads the fields that both versions of a measured message
+// hold, but the detail, whose tables differ
+type measuredReader interface {
+	Id() (uint32, error)
+	Ratio() (float32, error)
+	HasRatio() (bool, error)
+	Ratios() (tafla.ArrayView[tafla.Float16], bool, error)
+	Flags() ([]byte, bool, error)
+	Names() (tafla.StringVector, bool, error)
+}
+
+// readMeasuredShared reads the fields before the detail that both versions
+// of a measured message hold, as readRecord reads a record's
+func readMeasuredShared(reader measuredReader) ([]tables.Field, error) {
+	id, err := reader.Id()
+	if err != nil {
+		return nil, err
+	}
+
+	return readEach([]tables.Field{tables.Uint32(id)}, []func() (tables.Field, error){
+		func() (tables.Field, error) { return readFloat16Default(reader.Ratio, reader.HasRatio, ratioDefault) },
+		func() (tables.Field, error) { return readOptional(reader.Ratios, readFloat16s) },
+		func() (tables.Field, error) { return readOptional(reader.Flags, readFlags) },
+		func() (tables.Field, error) { return readOptional(reader.Names, readStrings) },
+	})
+}
+
+// readMeasured reads every field of a measured message of the second
+// version through its getters, as readRecord reads a record's
+func readMeasured(measured presence.Measured) ([]tables.Field, error) {
+	shared, err := readMeasuredShared(measured)
+	if err != nil {
+		return nil, err
+	}
+
+	return readEach(shared, []func() (tables.Field, error){
+		func() (tables.Field, error) { return readOptional(measured.Detail, readDetail) },
+		func() (tables.Field, error) { return readOptional(measured.Tags, readStrings) },
+		func() (tables.Field, error) { return readFloat16Default(measured.Scale, measured.HasScale, 0) },
+	})
+}
+
+func readMeasuredV1(measured presence.MeasuredV1) ([]tables.Field, error) {
+	shared, err := readMeasuredShared(measured)
+	if err != nil {
+		return nil, err
+	}
+
+	return readEach(shared, []func() (tables.Field, error){
+		func() (tables.Field, error) { return readOptional(measured.Detail, readDetailV1) },
+	})
+}
+
+// readEach appends the field that each of reads reads to fields
+func readEach(fields []tables.Field, reads []func() (tables.Field, error)) ([]tables.Field, error) {
+	for _, read := range reads {
+		field, err := read()
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, field)
+	}
+
+	return fields, nil
+}
+
+// Optional float16s, arrays of float16s and of bools, vectors of strings and
+// a table of them read back as written, float16s as the float16 that they're
+// rounded to, or as missing or a float16's default where they're absent
+func TestAMeasuredMessageReadsBackItsFloat16sBoolsAndStringsOrTheirDefaultsWhereverItsBytesLie(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		fields := drawMeasured(t)
+		byteOffset := rapid.IntRange(0, 7).Draw(t, "byteOffset")
+
+		written := must(fields.MarshalBinary())
+		measured, err := presence.NewMeasured(tables.AtByteOffset(written, byteOffset))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		expected := describeMeasured(fields).Fields
+		if read, err := readMeasured(measured); err != nil || !sameFields(read, expected) {
+			t.Fatalf("read %+v, %v\nrather than %+v", read, err, expected)
+		}
+	})
+}
+
+func TestAMeasuredMessageIsWrittenAsTableBuilderWritesIt(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		fields := drawMeasured(t)
+		built := must(describeMeasured(fields).Bytes())
+
+		if written, err := fields.MarshalBinary(); err != nil || !bytes.Equal(written, built) {
+			t.Fatalf("wrote % x, %v\nrather than % x", written, err, built)
+		}
+	})
+}
+
+// A reader of the second version finds the vector of strings and the
+// float16 that the second version added, and those that the second revision
+// of the detail added, missing from a table of the first, which the first
+// version's reader reads
+func TestAMeasuredMessageOfTheFirstVersionReadsWithTheFieldsThatTheSecondAddedMissing(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		first := firstMeasuredVersionOf(drawMeasured(t))
+		byteOffset := rapid.IntRange(0, 7).Draw(t, "byteOffset")
+		written := tables.AtByteOffset(must(first.MarshalBinary()), byteOffset)
+
+		if version, err := presence.MeasuredVersionOf(written); version != 1 || err != nil {
+			t.Fatalf("read the version %d, %v", version, err)
+		}
+		measured, err := presence.NewMeasured(written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The two fields of the second version and the three of the
+		// detail's second revision
+		expected := describeMeasuredV1(first, 2, 3)
+		if read, err := readMeasured(measured); err != nil || !sameFields(read, expected) {
+			t.Fatalf("read %+v, %v\nrather than %+v", read, err, expected)
+		}
+
+		measuredV1, err := presence.NewMeasuredV1(written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected = describeMeasuredV1(first, 0, 0)
+		if read, err := readMeasuredV1(measuredV1); err != nil || !sameFields(read, expected) {
+			t.Fatalf("the first version's reader read %+v, %v\nrather than %+v", read, err, expected)
 		}
 	})
 }

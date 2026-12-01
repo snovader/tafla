@@ -16,7 +16,7 @@ import static io.github.snovader.tafla.test.PresenceTables.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The code generated from {@code typescript/core/test/presence.tafla}: optional fields, which its
+ * The code generated from {@code schemas/presence.tafla}: optional fields, which its
  * writers leave out with an offset of 0, and fields that a later version of a message or a later
  * revision of a table appends, which its readers find missing from the tables that don't hold
  * them. Their getters return {@code null}, or a scalar's default, which {@code has<Field>()}
@@ -82,6 +82,42 @@ public class PresenceTest {
         assertArrayEquals(Tables.build(describeRecordV1(first)).bytes(), bytes);
     }
 
+    // Float16s, arrays of bools and vectors of strings that may be missing
+
+    @Property
+    void a_measured_message_reads_back_its_float16s_bools_and_strings_and_null_or_the_default_for_each_absent_one(
+        @ForAll("measured") Measured.Fields fields
+    ) {
+        var bytes = Measured.serialize(fields);
+
+        assertEquals(describeMeasured(fields).fields(), readMeasured(new Measured(bytes)));
+    }
+
+    @Property
+    void a_measured_message_is_written_as_TableBuilder_writes_it(@ForAll("measured") Measured.Fields fields) {
+        var byHand = Tables.build(describeMeasured(fields)).bytes();
+
+        assertArrayEquals(byHand, Measured.serialize(fields), () -> describeMeasured(fields).toString());
+    }
+
+    @Property
+    void a_measured_message_written_into_reused_bytes_holds_what_serialize_writes(
+        @ForAll("measured") Measured.Fields fields,
+        @ForAll @IntRange(max = 16) int extra,
+        @ForAll byte fill
+    ) {
+        assertWrittenInto(Measured.serialize(fields), bytes -> Measured.serializeInto(fields, bytes), extra, fill);
+    }
+
+    @Property
+    void a_first_version_measured_message_reads_back_its_fields(@ForAll("measured") Measured.Fields fields) {
+        var first = firstVersionOf(fields);
+        var bytes = MeasuredV1.serialize(first);
+
+        assertEquals(describeMeasuredV1(first).fields(), readMeasuredV1(new MeasuredV1(bytes)));
+        assertArrayEquals(Tables.build(describeMeasuredV1(first)).bytes(), bytes);
+    }
+
     // Versions and revisions
 
     @Property
@@ -92,6 +128,17 @@ public class PresenceTest {
         var bytes = RecordV1.serialize(first);
 
         assertEquals(describeFromFirstVersion(first), readRecord(new Record(bytes)));
+    }
+
+    @Property
+    void a_measured_message_reads_a_first_version_table_with_the_fields_that_the_second_version_and_revision_added_missing(
+        @ForAll("measured") Measured.Fields fields
+    ) {
+        var first = firstVersionOf(fields);
+        var bytes = MeasuredV1.serialize(first);
+
+        assertEquals(1, Measured.versionOf(bytes));
+        assertEquals(describeMeasuredFromFirstVersion(first), readMeasured(new Measured(bytes)));
     }
 
     @Property
@@ -169,6 +216,11 @@ public class PresenceTest {
     @Provide
     Arbitrary<Record.Fields> records() {
         return recordFields();
+    }
+
+    @Provide
+    Arbitrary<Measured.Fields> measured() {
+        return measuredFields();
     }
 
     @Provide

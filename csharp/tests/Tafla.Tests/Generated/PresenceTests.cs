@@ -8,7 +8,7 @@ using Record = Presence.Record;
 namespace Tafla.Tests.Generated;
 
 /// <summary>
-/// The code generated from <c>typescript/core/test/presence.tafla</c>: optional fields, which its
+/// The code generated from <c>schemas/presence.tafla</c>: optional fields, which its
 /// writers leave out with an offset of 0 when they're null, and fields that a later version of a
 /// message or a later revision of a table appends, which its readers find missing from the tables
 /// that don't hold them. A missing string or struct reads as null, a missing scalar as its default,
@@ -18,6 +18,7 @@ namespace Tafla.Tests.Generated;
 public class PresenceTests
 {
     private static readonly Layout RecordLayout = new(Sized: true, Versioned: true, OffsetType.UInt32);
+    private static readonly Layout MeasuredLayout = new(Sized: true, Versioned: true, OffsetType.UInt32);
 
     // The defaults that the schema gives the scalars that may be missing
     private const bool FlagDefault = true;
@@ -25,6 +26,7 @@ public class PresenceTests
     private const double ZDefault = -0.5;
     private const float WeightDefault = 0.1f;
     private const ushort CountDefault = 7;
+    private static readonly Half RatioDefault = (Half)1.5f;
 
     /// <summary>The description of a field that the table doesn't hold, or that a reader finds missing</summary>
     private static readonly Absent Absent = new();
@@ -74,6 +76,37 @@ public class PresenceTests
         (key, count) => new SampleFields { Key = key, Count = count }
     );
 
+    private static readonly Gen<ReadOnlyMemory<string>> StringLists = ArraysOf(Strings, 4);
+
+    /// <summary>A detail's fields, each optional one null as often as not</summary>
+    private static readonly Gen<DetailFields> Details = Gen.Select(
+        UInt8s,
+        Optional(StringLists),
+        Optional(ArraysOf(Gen.Bool)),
+        Optional(Float16s),
+        (count, names, flags, ratio) => new DetailFields { Count = count, Names = names, Flags = flags, Ratio = ratio }
+    );
+
+    /// <summary>
+    /// A measured message's fields, each optional one null as often as not, whose float16s hold Halfs
+    /// of any bits, NaNs with any payload too, which the writers write as they are
+    /// </summary>
+    public static readonly Gen<MeasuredFields> Measureds = Gen.Select(
+            UInt32s,
+            Optional(Float16s),
+            Optional(ArraysOf(Float16s)),
+            Optional(ArraysOf(Gen.Bool)),
+            (id, ratio, ratios, flags) =>
+                new MeasuredFields { Id = id, Ratio = ratio, Ratios = ratios, Flags = flags, Tags = ReadOnlyMemory<string>.Empty, Scale = default }
+        )
+        .SelectMany(measured => Gen.Select(
+            Optional(StringLists),
+            Optional(Details),
+            StringLists,
+            Float16s,
+            (names, detail, tags, scale) => measured with { Names = names, Detail = detail, Tags = tags, Scale = scale }
+        ));
+
     public static readonly GeneratedMessage[] Messages =
     [
         new GeneratedMessage<RecordFields>(
@@ -107,6 +140,22 @@ public class PresenceTests
             fields => fields.Serialize(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Message(DefaultLayout, Of(new SampleV1(bytes).Key))
+        ),
+        new GeneratedMessage<MeasuredFields>(
+            "presence.Measured",
+            Measureds,
+            Describe,
+            fields => fields.Serialize(),
+            (fields, bytes) => fields.SerializeInto(bytes),
+            bytes => Describe(new Measured(bytes), Measured.VersionOf(bytes))
+        ),
+        new GeneratedMessage<MeasuredV1Fields>(
+            "presence.MeasuredV1",
+            Measureds.Select(FirstVersionOf),
+            Describe,
+            fields => fields.Serialize(),
+            (fields, bytes) => fields.SerializeInto(bytes),
+            bytes => Describe(new MeasuredV1(bytes))
         ),
     ];
 
@@ -269,6 +318,23 @@ public class PresenceTests
             Assert.Equal(fields.Key, new SampleV1(second).Key);
         });
 
+    /// <summary>
+    /// The vector of strings and the float16 that the second version added, and the fields that the
+    /// second revision of the detail appended, are missing from the first version's bytes, wherever
+    /// they lie, which the first version's reader reads back
+    /// </summary>
+    [Fact]
+    public void AMeasuredMessageOfTheFirstVersionReadsWithTheFieldsOfTheSecondMissingAtAnyByteOffset() =>
+        Gen.Select(Measureds.Select(FirstVersionOf), Gen.Int[0, 7]).Check(sample =>
+        {
+            var (fields, byteOffset) = sample;
+            var bytes = Bytes.AtByteOffset(fields.Serialize(), byteOffset).Span;
+
+            Assert.Equal(MeasuredV1.FormatVersion, Measured.VersionOf(bytes));
+            Assert.Equal(FirstVersion(fields), Describe(new Measured(bytes), Measured.VersionOf(bytes)));
+            Assert.Equal(Describe(fields), Describe(new MeasuredV1(bytes)));
+        });
+
     // Untrusted bytes
 
     [Fact]
@@ -346,6 +412,71 @@ public class PresenceTests
             Total = fields.Total,
         };
 
+    public static Table Describe(MeasuredFields fields) =>
+        Message(
+            MeasuredLayout,
+            Measured.FormatVersion,
+            Of(fields.Id),
+            Optional(fields.Ratio, Of),
+            Optional(fields.Ratios, ratios => Of(ratios.Span)),
+            Optional(fields.Flags, flags => Of(flags.Span)),
+            Optional(fields.Names, names => Of(names.Span)),
+            Optional(
+                fields.Detail,
+                detail => Nested(
+                    Of(detail.Count),
+                    Optional(detail.Names, names => Of(names.Span)),
+                    Optional(detail.Flags, flags => Of(flags.Span)),
+                    Optional(detail.Ratio, Of)
+                )
+            ),
+            Of(fields.Tags.Span),
+            Of(fields.Scale)
+        );
+
+    public static Table Describe(MeasuredV1Fields fields) =>
+        Message(
+            MeasuredLayout,
+            MeasuredV1.FormatVersion,
+            Of(fields.Id),
+            Optional(fields.Ratio, Of),
+            Optional(fields.Ratios, ratios => Of(ratios.Span)),
+            Optional(fields.Flags, flags => Of(flags.Span)),
+            Optional(fields.Names, names => Of(names.Span)),
+            Optional(fields.Detail, detail => Nested(Of(detail.Count)))
+        );
+
+    /// <summary>
+    /// The fields of a measured message of the first version as a reader of the second reads them:
+    /// those that the second version added missing, and those that the second revision of its detail
+    /// appended
+    /// </summary>
+    private static Table FirstVersion(MeasuredV1Fields fields) =>
+        Message(
+            MeasuredLayout,
+            MeasuredV1.FormatVersion,
+            Of(fields.Id),
+            Optional(fields.Ratio, Of),
+            Optional(fields.Ratios, ratios => Of(ratios.Span)),
+            Optional(fields.Flags, flags => Of(flags.Span)),
+            Optional(fields.Names, names => Of(names.Span)),
+            Optional(fields.Detail, detail => Nested(Of(detail.Count), Absent, Absent, Absent)),
+            Absent,
+            Absent
+        );
+
+    /// <summary>A measured message of the first version, of the fields of the second that it has</summary>
+    private static MeasuredV1Fields FirstVersionOf(MeasuredFields fields) =>
+        new()
+        {
+            Id = fields.Id,
+            Ratio = fields.Ratio,
+            Ratios = fields.Ratios,
+            Flags = fields.Flags,
+            Names = fields.Names,
+            Detail = fields.Detail is { } detail ? new DetailV1Fields { Count = detail.Count } : null,
+        };
+
     private static TableField DescribeEntry(EntryFields entry) => Nested(Of(entry.Key), Optional(entry.Note), Of(entry.Weight));
 
     /// <summary>
@@ -408,6 +539,44 @@ public class PresenceTests
 
         return described;
     }
+
+    /// <summary>
+    /// Reads every field of a measured message through its getters, of the message's
+    /// <paramref name="version"/>: its float16s by their bits, and its arrays of bools from their bytes
+    /// </summary>
+    public static Table Describe(Measured measured, uint version) =>
+        Message(
+            MeasuredLayout,
+            version,
+            Of(measured.Id),
+            measured.HasRatio ? Of(measured.Ratio) : Missing(Of(measured.Ratio), Of(RatioDefault)),
+            measured.HasRatios ? Of(measured.Ratios) : Missing(measured.Ratios.IsEmpty),
+            measured.HasFlags ? BoolsOf(measured.Flags) : Missing(measured.Flags.IsEmpty),
+            measured.HasNames ? Of(measured.Names) : Missing(measured.Names.Count == 0),
+            measured.HasDetail ? Describe(measured.Detail) : Absent,
+            measured.HasTags ? Of(measured.Tags) : Missing(measured.Tags.Count == 0),
+            measured.HasScale ? Of(measured.Scale) : Missing(Of(measured.Scale), Of(default(Half)))
+        );
+
+    public static Table Describe(MeasuredV1 measured) =>
+        Message(
+            MeasuredLayout,
+            MeasuredV1.FormatVersion,
+            Of(measured.Id),
+            measured.HasRatio ? Of(measured.Ratio) : Missing(Of(measured.Ratio), Of(RatioDefault)),
+            measured.HasRatios ? Of(measured.Ratios) : Missing(measured.Ratios.IsEmpty),
+            measured.HasFlags ? BoolsOf(measured.Flags) : Missing(measured.Flags.IsEmpty),
+            measured.HasNames ? Of(measured.Names) : Missing(measured.Names.Count == 0),
+            measured.HasDetail ? Nested(Of(measured.Detail.Count)) : Absent
+        );
+
+    private static TableField Describe(Detail detail) =>
+        Nested(
+            Of(detail.Count),
+            detail.HasNames ? Of(detail.Names) : Missing(detail.Names.Count == 0),
+            detail.HasFlags ? BoolsOf(detail.Flags) : Missing(detail.Flags.IsEmpty),
+            detail.HasRatio ? Of(detail.Ratio) : Missing(Of(detail.Ratio), Of(default(Half)))
+        );
 
     private static Table Describe(Sample sample) =>
         Message(DefaultLayout, Of(sample.Key), sample.HasCount ? Of(sample.Count) : Missing(Of(sample.Count), Of(CountDefault)));

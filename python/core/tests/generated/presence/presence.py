@@ -16,7 +16,14 @@ from typing import (
     Unpack,
 )
 
-from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tafla import (
+    DecodeError,
+    FixedFields,
+    StringVector,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
 
 
 class Level(enum.IntEnum):
@@ -1053,3 +1060,438 @@ class GradedFields(TypedDict):
     level: NotRequired[int | None]
     levels: NotRequired[Buffer | Iterable[int] | None]
     floor: int
+
+
+class Measured:
+    """A message in its second version, which reads the first too, of an
+    optional float16 with a default, optional arrays of float16s and of
+    bools, an optional vector of strings and an optional table of them
+    """
+
+    __slots__ = ("_reader", "_version")
+
+    FORMAT_VERSION: Final = 2
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    FIRST_VERSION: Final = 1
+    """The first version of the format that the constructor reads. The getters of
+    the fields that later versions added return ``None``, or a scalar's default,
+    for the tables of earlier versions
+    """
+
+    _LAYOUT: Final = TableLayout(sized=True, version=FORMAT_VERSION)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in a format version before ``FIRST_VERSION`` or after
+        ``FORMAT_VERSION``.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Measured, got {version}"
+            )
+        self._version = version
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[MeasuredFields]) -> memoryview:
+        """Writes a ``Measured`` with every field"""
+        writer = TableWriter(8, cls._LAYOUT)
+        writer.set_uint32(0, fields["id"])
+        value = fields.get("ratio")
+        if value is None:
+            writer.set_absent(1)
+        else:
+            writer.set_float16(1, value)
+        value = fields.get("ratios")
+        if value is None:
+            writer.set_absent(2)
+        else:
+            writer.set_float16_array(2, value)
+        value = fields.get("flags")
+        if value is None:
+            writer.set_absent(3)
+        else:
+            writer.set_bool_array(3, value)
+        value = fields.get("names")
+        if value is None:
+            writer.set_absent(4)
+        else:
+            writer.set_string_vector(4, value)
+        value = fields.get("detail")
+        if value is None:
+            writer.set_absent(5)
+        else:
+            writer.set_table(5, Detail.ALIGNMENT)
+            Detail.write(writer, value)
+        writer.set_string_vector(6, fields["tags"])
+        writer.set_float16(7, fields["scale"])
+
+        return writer.bytes()
+
+    def id(self) -> int:
+        return self._reader.get_uint32(self._reader.root_offset(0))
+
+    def ratio(self) -> float:
+        """``1.5`` when the table doesn't hold it, as ``has_ratio()`` tells"""
+        offset = self._reader.root_offset(1)
+        if offset == 0:
+            return 1.5
+
+        return self._reader.get_float16(offset)
+
+    def has_ratio(self) -> bool:
+        """Whether the table holds ``ratio``"""
+        return self._reader.root_offset(1) != 0
+
+    def ratios(self) -> memoryview[float] | None:
+        offset = self._reader.root_offset(2)
+        if offset == 0:
+            return None
+
+        return self._reader.get_float16_array(offset)
+
+    def flags(self) -> memoryview[int] | None:
+        """A byte for each bool, which is true where it isn't 0"""
+        offset = self._reader.root_offset(3)
+        if offset == 0:
+            return None
+
+        return self._reader.get_uint8_array(offset)
+
+    def names(self) -> StringVector | None:
+        offset = self._reader.root_offset(4)
+        if offset == 0:
+            return None
+
+        return StringVector(self._reader, offset)
+
+    def detail(self) -> Detail | None:
+        offset = self._reader.root_offset(5)
+        if offset == 0:
+            return None
+
+        return Detail(self._reader, offset)
+
+    def tags(self) -> StringVector | None:
+        """Added by version 2"""
+        if self._version < 2:
+            return None
+
+        return StringVector(self._reader, self._reader.root_offset(6))
+
+    def scale(self) -> float:
+        """``0.0`` when the table doesn't hold it, as ``has_scale()`` tells"""
+        if self._version < 2:
+            return 0.0
+
+        return self._reader.get_float16(self._reader.root_offset(7))
+
+    def has_scale(self) -> bool:
+        """Whether the table holds ``scale``"""
+        return self._version >= 2
+
+
+class MeasuredFields(TypedDict):
+    """The fields of a ``Measured``, to write"""
+
+    id: int
+    ratio: NotRequired[float | None]
+    ratios: NotRequired[Buffer | Iterable[float] | None]
+    flags: NotRequired[Iterable[bool] | None]
+    names: NotRequired[Sequence[str] | None]
+    detail: NotRequired[DetailFields | None]
+    tags: Sequence[str]
+    """Added by version 2"""
+    scale: float
+
+
+class MeasuredV1:
+    """The first version of a measured message"""
+
+    __slots__ = ("_reader",)
+
+    FORMAT_VERSION: Final = 1
+    """The version of the format, which the header carries and the constructor
+    checks
+    """
+
+    _LAYOUT: Final = TableLayout(sized=True, version=FORMAT_VERSION)
+
+    def __init__(self, data: Buffer) -> None:
+        """Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        it's in another format version.
+        """
+        self._reader = TableReader(data, self._LAYOUT)
+
+        version = self._reader.get_version()
+        if version != self.FORMAT_VERSION:
+            raise DecodeError(
+                f"Expected format version {self.FORMAT_VERSION} of MeasuredV1, got {version}"
+            )
+
+    @classmethod
+    def version_of(cls, data: Buffer) -> int:
+        """Returns the format version in the header of ``data``, without checking
+        it, so that an application can choose the reader of that version.
+        Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
+        the header doesn't fit in it.
+        """
+        return TableReader(data, cls._LAYOUT).get_version()
+
+    @classmethod
+    def serialize(cls, **fields: Unpack[MeasuredV1Fields]) -> memoryview:
+        """Writes a ``MeasuredV1`` with every field"""
+        writer = TableWriter(6, cls._LAYOUT)
+        writer.set_uint32(0, fields["id"])
+        value = fields.get("ratio")
+        if value is None:
+            writer.set_absent(1)
+        else:
+            writer.set_float16(1, value)
+        value = fields.get("ratios")
+        if value is None:
+            writer.set_absent(2)
+        else:
+            writer.set_float16_array(2, value)
+        value = fields.get("flags")
+        if value is None:
+            writer.set_absent(3)
+        else:
+            writer.set_bool_array(3, value)
+        value = fields.get("names")
+        if value is None:
+            writer.set_absent(4)
+        else:
+            writer.set_string_vector(4, value)
+        value = fields.get("detail")
+        if value is None:
+            writer.set_absent(5)
+        else:
+            writer.set_table(5, DetailV1.ALIGNMENT)
+            DetailV1.write(writer, value)
+
+        return writer.bytes()
+
+    def id(self) -> int:
+        return self._reader.get_uint32(self._reader.root_offset(0))
+
+    def ratio(self) -> float:
+        """``1.5`` when the table doesn't hold it, as ``has_ratio()`` tells"""
+        offset = self._reader.root_offset(1)
+        if offset == 0:
+            return 1.5
+
+        return self._reader.get_float16(offset)
+
+    def has_ratio(self) -> bool:
+        """Whether the table holds ``ratio``"""
+        return self._reader.root_offset(1) != 0
+
+    def ratios(self) -> memoryview[float] | None:
+        offset = self._reader.root_offset(2)
+        if offset == 0:
+            return None
+
+        return self._reader.get_float16_array(offset)
+
+    def flags(self) -> memoryview[int] | None:
+        """A byte for each bool, which is true where it isn't 0"""
+        offset = self._reader.root_offset(3)
+        if offset == 0:
+            return None
+
+        return self._reader.get_uint8_array(offset)
+
+    def names(self) -> StringVector | None:
+        offset = self._reader.root_offset(4)
+        if offset == 0:
+            return None
+
+        return StringVector(self._reader, offset)
+
+    def detail(self) -> DetailV1 | None:
+        offset = self._reader.root_offset(5)
+        if offset == 0:
+            return None
+
+        return DetailV1(self._reader, offset)
+
+
+class MeasuredV1Fields(TypedDict):
+    """The fields of a ``MeasuredV1``, to write"""
+
+    id: int
+    ratio: NotRequired[float | None]
+    ratios: NotRequired[Buffer | Iterable[float] | None]
+    flags: NotRequired[Iterable[bool] | None]
+    names: NotRequired[Sequence[str] | None]
+    detail: NotRequired[DetailV1Fields | None]
+
+
+class Detail:
+    """A table whose second revision appends an optional vector of strings, an
+    optional array of bools and an optional float16
+    """
+
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``Detail`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: DetailFields) -> None:
+        """Writes a ``Detail`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        parent = writer.start_table(4)
+        writer.set_uint8(0, fields["count"])
+        value = fields.get("names")
+        if value is None:
+            writer.set_absent(1)
+        else:
+            writer.set_string_vector(1, value)
+        value = fields.get("flags")
+        if value is None:
+            writer.set_absent(2)
+        else:
+            writer.set_bool_array(2, value)
+        value = fields.get("ratio")
+        if value is None:
+            writer.set_absent(3)
+        else:
+            writer.set_float16(3, value)
+        writer.end_table(parent)
+
+    def count(self) -> int:
+        return self._reader.get_uint8(self._reader.field_offset(self._position, 0))
+
+    def names(self) -> StringVector | None:
+        if self._reader.field_offset(self._position, 0) - self._position < 8:
+            return None
+
+        offset = self._reader.field_offset(self._position, 1)
+        if offset == self._position:
+            return None
+
+        return StringVector(self._reader, offset)
+
+    def flags(self) -> memoryview[int] | None:
+        """A byte for each bool, which is true where it isn't 0"""
+        if self._reader.field_offset(self._position, 0) - self._position < 12:
+            return None
+
+        offset = self._reader.field_offset(self._position, 2)
+        if offset == self._position:
+            return None
+
+        return self._reader.get_uint8_array(offset)
+
+    def ratio(self) -> float:
+        """``0.0`` when the table doesn't hold it, as ``has_ratio()`` tells"""
+        if self._reader.field_offset(self._position, 0) - self._position < 16:
+            return 0.0
+
+        offset = self._reader.field_offset(self._position, 3)
+        if offset == self._position:
+            return 0.0
+
+        return self._reader.get_float16(offset)
+
+    def has_ratio(self) -> bool:
+        """Whether the table holds ``ratio``"""
+        if self._reader.field_offset(self._position, 0) - self._position < 16:
+            return False
+
+        return self._reader.field_offset(self._position, 3) != self._position
+
+
+class DetailFields(TypedDict):
+    """The fields of a ``Detail``, to write"""
+
+    count: int
+    names: NotRequired[Sequence[str] | None]
+    flags: NotRequired[Iterable[bool] | None]
+    ratio: NotRequired[float | None]
+
+
+class DetailV1:
+    __slots__ = ("_position", "_reader")
+
+    ALIGNMENT: Final = 1
+    """The alignment that a parent pads a ``DetailV1`` to: the largest
+    alignment of its arrays and nested tables, or 1
+    """
+
+    _FIXED_FIELDS: Final = FixedFields(1, "B")
+
+    def __init__(self, reader: TableReader, position: int) -> None:
+        """Reads the table at ``position``, as its parent's getter finds it"""
+        self._reader = reader
+        self._position = position
+
+    @staticmethod
+    def write(writer: TableWriter, fields: DetailV1Fields) -> None:
+        """Writes a ``DetailV1`` where its parent's writer is, after the
+        field or vector that holds it
+        """
+        writer.write_table(DetailV1._FIXED_FIELDS, (fields["count"],))
+
+    def count(self) -> int:
+        return self._reader.get_uint8(self._reader.field_offset(self._position, 0))
+
+    def fields(self) -> DetailV1Fields:
+        """Reads every field at once, as ``write()`` takes them.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return {"count": self.count()}
+
+        return {"count": values[0]}
+
+    def field_values(self) -> DetailV1FieldValues:
+        """Reads every field's value into a tuple, in the fields' order, as its getter
+        returns it.
+
+        It reads the leading fields of fixed size in one call when the table's
+        offsets are those that its writer writes, and otherwise every field
+        through the getters, which raise ``DecodeError`` for bytes they can't read.
+        """
+        values = self._reader.get_fields(self._position, self._FIXED_FIELDS)
+        if values is None:
+            return (self.count(),)
+
+        return values
+
+
+class DetailV1Fields(TypedDict):
+    """The fields of a ``DetailV1``, to write"""
+
+    count: int
+
+
+type DetailV1FieldValues = tuple[int]

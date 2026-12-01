@@ -713,9 +713,21 @@ impl Generator<'_> {
         if layout.since.is_some() {
             writer.blank();
             writer.line("const version = this._reader.getVersion();");
-            writer.open(format!(
-                "if (version < {name}.FIRST_VERSION || version > {name}.FORMAT_VERSION) {{"
-            ));
+            let first = format!("version < {name}.FIRST_VERSION");
+            let last = format!("version > {name}.FORMAT_VERSION");
+            let condition = format!("if ({first} || {last}) {{");
+            // In a constructor, indented twice, or as oxfmt breaks a
+            // condition wider than that, an operand to a line
+            if 2 * STYLE.indent.len() + condition.len() <= STYLE.width {
+                writer.open(condition);
+            } else {
+                writer.line("if (");
+                writer.indent();
+                writer.line(format!("{first} ||"));
+                writer.line(last);
+                writer.dedent();
+                writer.open(") {");
+            }
             let message = format!(
                 "`Expected format versions ${{{name}.FIRST_VERSION}} to ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
             );

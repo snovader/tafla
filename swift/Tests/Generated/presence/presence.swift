@@ -1346,3 +1346,689 @@ public struct GradedFields: Hashable, Sendable {
         }
     }
 }
+
+/// A message in its second version, which reads the first too, of an
+/// optional float16 with a default, optional arrays of float16s and of
+/// bools, an optional vector of strings and an optional table of them
+@frozen
+public struct Measured: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 2
+
+    /// The first version of the format that the initializer reads. The getters of the fields that
+    /// later versions added return `nil`, or a scalar's default, for a table of an earlier version.
+    public static let firstVersion: UInt32 = 1
+
+    /// The layout that a `Measured` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(sized: true, version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+    /// The version that the header carries, from `firstVersion` to `formatVersion`
+    @usableFromInline
+    let _version: UInt32
+
+    /// Reads a `Measured` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in a format version before `firstVersion` or after `formatVersion`.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        let supported = Self.firstVersion...Self.formatVersion
+        guard supported.contains(version) else {
+            throw .versionOutsideRange(version: version, supported: supported)
+        }
+        _version = version
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var id: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
+    }
+
+    /// `1.5` when the table doesn't hold it, as `hasRatio` tells.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var ratio: Float {
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(1)
+            guard field != 0 else {
+                return 1.5
+            }
+
+            return try _reader.float16(at: field)
+        }
+    }
+
+    /// Whether the table holds `ratio`.
+    ///
+    /// Throws a `DecodeError` if an offset that it reads lies outside the bytes.
+    @inlinable
+    public var hasRatio: Bool {
+        get throws(DecodeError) { try _reader.rootOffset(1) != 0 }
+    }
+
+    /// The float16s in place, each of which `Float(_:)` widens.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var ratios: ArrayView<Float16Bits>? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(2)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.float16Array(at: field)
+        }
+    }
+
+    /// A byte for each bool, which is true where it isn't 0.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var flags: ArrayView<UInt8>? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(3)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.uint8Array(at: field)
+        }
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var names: StringVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(4)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.stringVector(at: field)
+        }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var detail: Detail? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(5)
+            guard field != 0 else {
+                return nil
+            }
+
+            return Detail(reader: _reader, position: field)
+        }
+    }
+
+    /// Added by version 2
+    ///
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var tags: StringVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            guard _version >= 2 else {
+                return nil
+            }
+
+            return try _reader.stringVector(at: _reader.rootOffset(6))
+        }
+    }
+
+    /// `0.0` when the table doesn't hold it, as `hasScale` tells.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var scale: Float {
+        get throws(DecodeError) {
+            guard _version >= 2 else {
+                return 0.0
+            }
+
+            return try _reader.float16(at: _reader.rootOffset(7))
+        }
+    }
+
+    /// Whether the table holds `scale`
+    @inlinable
+    public var hasScale: Bool {
+        get throws(DecodeError) { _version >= 2 }
+    }
+}
+
+/// The fields of a `Measured`, to write
+public struct MeasuredFields: Hashable, Sendable {
+    public var id: UInt32
+    public var ratio: Float?
+    public var ratios: [Float]?
+    public var flags: [Bool]?
+    public var names: [String]?
+    public var detail: DetailFields?
+    /// Added by version 2
+    public var tags: [String]
+    public var scale: Float
+
+    public init(
+        id: UInt32,
+        ratio: Float? = nil,
+        ratios: [Float]? = nil,
+        flags: [Bool]? = nil,
+        names: [String]? = nil,
+        detail: DetailFields? = nil,
+        tags: [String],
+        scale: Float
+    ) {
+        self.id = id
+        self.ratio = ratio
+        self.ratios = ratios
+        self.flags = flags
+        self.names = names
+        self.detail = detail
+        self.tags = tags
+        self.scale = scale
+    }
+
+    /// Writes a `Measured` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 8, layout: Measured.layout)
+        sizer.addUInt32()
+        if self.ratio != nil {
+            sizer.addFloat16()
+        }
+        if let value = self.ratios {
+            sizer.addFloat16Array(count: value.count)
+        }
+        if let value = self.flags {
+            sizer.addBoolArray(count: value.count)
+        }
+        if let value = self.names {
+            sizer.addStringVector(value)
+        }
+        if let value = self.detail {
+            sizer.addTable(alignment: DetailFields.alignment)
+            value.add(to: &sizer)
+        }
+        sizer.addStringVector(self.tags)
+        sizer.addFloat16()
+
+        return try sizer.bytes { writer in
+            writer.setUInt32(0, self.id)
+            if let value = self.ratio {
+                writer.setFloat16(1, value)
+            } else {
+                writer.setAbsent(1)
+            }
+            if let value = self.ratios {
+                writer.setFloat16Array(2, value)
+            } else {
+                writer.setAbsent(2)
+            }
+            if let value = self.flags {
+                writer.setBoolArray(3, value)
+            } else {
+                writer.setAbsent(3)
+            }
+            if let value = self.names {
+                writer.setStringVector(4, value)
+            } else {
+                writer.setAbsent(4)
+            }
+            if let value = self.detail {
+                writer.setTable(5, alignment: DetailFields.alignment)
+                value.write(to: &writer)
+            } else {
+                writer.setAbsent(5)
+            }
+            writer.setStringVector(6, self.tags)
+            writer.setFloat16(7, self.scale)
+        }
+    }
+}
+
+/// The first version of a measured message
+@frozen
+public struct MeasuredV1: ~Escapable {
+    /// The version of the format, which the header carries and the initializer checks
+    public static let formatVersion: UInt32 = 1
+
+    /// The layout that a `MeasuredV1` is written and read in
+    @inlinable
+    public static var layout: TableLayout { TableLayout(sized: true, version: formatVersion) }
+
+    @usableFromInline
+    let _reader: TableReader
+
+    /// Reads a `MeasuredV1` from `bytes`, which it can't outlive.
+    ///
+    /// Throws a `DecodeError` if `bytes` are in another format version.
+    @inlinable
+    @_lifetime(copy bytes)
+    public init(_ bytes: RawSpan) throws(DecodeError) {
+        _reader = TableReader(bytes, layout: Self.layout)
+
+        let version = try _reader.version
+        guard version == Self.formatVersion else {
+            throw .unsupportedVersion(version: version, supported: Self.formatVersion)
+        }
+    }
+
+    /// Returns the format version in the header of `bytes`, without checking it, so that an
+    /// application can choose the reader of that version.
+    ///
+    /// Throws a `DecodeError` if the header doesn't fit in `bytes`.
+    @inlinable
+    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {
+        try TableReader(bytes, layout: Self.layout).version
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var id: UInt32 {
+        get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
+    }
+
+    /// `1.5` when the table doesn't hold it, as `hasRatio` tells.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var ratio: Float {
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(1)
+            guard field != 0 else {
+                return 1.5
+            }
+
+            return try _reader.float16(at: field)
+        }
+    }
+
+    /// Whether the table holds `ratio`.
+    ///
+    /// Throws a `DecodeError` if an offset that it reads lies outside the bytes.
+    @inlinable
+    public var hasRatio: Bool {
+        get throws(DecodeError) { try _reader.rootOffset(1) != 0 }
+    }
+
+    /// The float16s in place, each of which `Float(_:)` widens.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var ratios: ArrayView<Float16Bits>? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(2)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.float16Array(at: field)
+        }
+    }
+
+    /// A byte for each bool, which is true where it isn't 0.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var flags: ArrayView<UInt8>? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(3)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.uint8Array(at: field)
+        }
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var names: StringVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(4)
+            guard field != 0 else {
+                return nil
+            }
+
+            return try _reader.stringVector(at: field)
+        }
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var detail: DetailV1? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            let field = try _reader.rootOffset(5)
+            guard field != 0 else {
+                return nil
+            }
+
+            return DetailV1(reader: _reader, position: field)
+        }
+    }
+}
+
+/// The fields of a `MeasuredV1`, to write
+public struct MeasuredV1Fields: Hashable, Sendable {
+    public var id: UInt32
+    public var ratio: Float?
+    public var ratios: [Float]?
+    public var flags: [Bool]?
+    public var names: [String]?
+    public var detail: DetailV1Fields?
+
+    public init(
+        id: UInt32,
+        ratio: Float? = nil,
+        ratios: [Float]? = nil,
+        flags: [Bool]? = nil,
+        names: [String]? = nil,
+        detail: DetailV1Fields? = nil
+    ) {
+        self.id = id
+        self.ratio = ratio
+        self.ratios = ratios
+        self.flags = flags
+        self.names = names
+        self.detail = detail
+    }
+
+    /// Writes a `MeasuredV1` with every field.
+    ///
+    /// Throws a `BuildError` if it's longer than its offset type, `uint32`, addresses.
+    public func serialize() throws(BuildError) -> [UInt8] {
+        var sizer = try TableSizer(fields: 6, layout: MeasuredV1.layout)
+        sizer.addUInt32()
+        if self.ratio != nil {
+            sizer.addFloat16()
+        }
+        if let value = self.ratios {
+            sizer.addFloat16Array(count: value.count)
+        }
+        if let value = self.flags {
+            sizer.addBoolArray(count: value.count)
+        }
+        if let value = self.names {
+            sizer.addStringVector(value)
+        }
+        if let value = self.detail {
+            sizer.addTable(alignment: DetailV1Fields.alignment)
+            value.add(to: &sizer)
+        }
+
+        return try sizer.bytes { writer in
+            writer.setUInt32(0, self.id)
+            if let value = self.ratio {
+                writer.setFloat16(1, value)
+            } else {
+                writer.setAbsent(1)
+            }
+            if let value = self.ratios {
+                writer.setFloat16Array(2, value)
+            } else {
+                writer.setAbsent(2)
+            }
+            if let value = self.flags {
+                writer.setBoolArray(3, value)
+            } else {
+                writer.setAbsent(3)
+            }
+            if let value = self.names {
+                writer.setStringVector(4, value)
+            } else {
+                writer.setAbsent(4)
+            }
+            if let value = self.detail {
+                writer.setTable(5, alignment: DetailV1Fields.alignment)
+                value.write(to: &writer)
+            } else {
+                writer.setAbsent(5)
+            }
+        }
+    }
+}
+
+/// A table whose second revision appends an optional vector of strings, an
+/// optional array of bools and an optional float16
+@frozen
+public struct Detail: ~Escapable {
+    @usableFromInline
+    let _reader: TableReader
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy reader)
+    init(reader: TableReader, position: Int) {
+        _reader = reader
+        _position = position
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var count: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+
+    /// A view of the strings, which reads each string when it's asked for, and throws then if
+    /// its bytes are corrupt or aren't valid UTF-8; `Array(_:)` reads every string.
+    ///
+    /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
+    /// lie outside the bytes.
+    @inlinable
+    public var names: StringVector? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 8 else {
+                return nil
+            }
+
+            let field = try _reader.fieldOffset(1, inTableAt: _position)
+            guard field != _position else {
+                return nil
+            }
+
+            return try _reader.stringVector(at: field)
+        }
+    }
+
+    /// A byte for each bool, which is true where it isn't 0.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var flags: ArrayView<UInt8>? {
+        @_lifetime(copy self)
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 12 else {
+                return nil
+            }
+
+            let field = try _reader.fieldOffset(2, inTableAt: _position)
+            guard field != _position else {
+                return nil
+            }
+
+            return try _reader.uint8Array(at: field)
+        }
+    }
+
+    /// `0.0` when the table doesn't hold it, as `hasRatio` tells.
+    ///
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var ratio: Float {
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 16 else {
+                return 0.0
+            }
+
+            let field = try _reader.fieldOffset(3, inTableAt: _position)
+            guard field != _position else {
+                return 0.0
+            }
+
+            return try _reader.float16(at: field)
+        }
+    }
+
+    /// Whether the table holds `ratio`.
+    ///
+    /// Throws a `DecodeError` if an offset that it reads lies outside the bytes.
+    @inlinable
+    public var hasRatio: Bool {
+        get throws(DecodeError) {
+            guard try _reader.fieldOffset(0, inTableAt: _position) - _position >= 16 else {
+                return false
+            }
+
+            return try _reader.fieldOffset(3, inTableAt: _position) != _position
+        }
+    }
+}
+
+/// The fields of a `Detail`, to write
+public struct DetailFields: Hashable, Sendable {
+    /// The alignment that a parent pads a `Detail` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var count: UInt8
+    public var names: [String]?
+    public var flags: [Bool]?
+    public var ratio: Float?
+
+    public init(count: UInt8, names: [String]? = nil, flags: [Bool]? = nil, ratio: Float? = nil) {
+        self.count = count
+        self.names = names
+        self.flags = flags
+        self.ratio = ratio
+    }
+
+    /// Adds a `Detail` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 4)
+        sizer.addUInt8()
+        if let value = self.names {
+            sizer.addStringVector(value)
+        }
+        if let value = self.flags {
+            sizer.addBoolArray(count: value.count)
+        }
+        if self.ratio != nil {
+            sizer.addFloat16()
+        }
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `Detail` where its parent's writer is, after the field or vector that holds it
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 4)
+        writer.setUInt8(0, self.count)
+        if let value = self.names {
+            writer.setStringVector(1, value)
+        } else {
+            writer.setAbsent(1)
+        }
+        if let value = self.flags {
+            writer.setBoolArray(2, value)
+        } else {
+            writer.setAbsent(2)
+        }
+        if let value = self.ratio {
+            writer.setFloat16(3, value)
+        } else {
+            writer.setAbsent(3)
+        }
+        writer.endTable(parent)
+    }
+}
+
+@frozen
+public struct DetailV1: ~Escapable {
+    @usableFromInline
+    let _reader: TableReader
+    @usableFromInline
+    let _position: Int
+
+    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    @inlinable
+    @_lifetime(copy reader)
+    init(reader: TableReader, position: Int) {
+        _reader = reader
+        _position = position
+    }
+
+    /// Throws a `DecodeError` if the field lies outside the bytes.
+    @inlinable
+    public var count: UInt8 {
+        get throws(DecodeError) { try _reader.uint8(at: _reader.fieldOffset(0, inTableAt: _position)) }
+    }
+}
+
+/// The fields of a `DetailV1`, to write
+public struct DetailV1Fields: Hashable, Sendable {
+    /// The alignment that a parent pads a `DetailV1` to: the largest alignment of its arrays
+    /// and nested tables, or 1
+    public static let alignment: Alignment = .one
+
+    public var count: UInt8
+
+    public init(count: UInt8) {
+        self.count = count
+    }
+
+    /// Adds a `DetailV1` to its parent's sizer, after the field or vector that holds it
+    public func add(to sizer: inout TableSizer) {
+        let parent = sizer.startTable(fields: 1)
+        sizer.addUInt8()
+        sizer.endTable(parent)
+    }
+
+    /// Writes a `DetailV1` where its parent's writer is, after the field or vector that holds it
+    public func write(to writer: inout TableWriter) {
+        let parent = writer.startTable(fields: 1)
+        writer.setUInt8(0, self.count)
+        writer.endTable(parent)
+    }
+}

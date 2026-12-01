@@ -1,13 +1,20 @@
 import { describe, it as example, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { DecodeError, TableBuilder, TableLayout } from 'tafla';
-import { corruptionOf, sliceOf, CORRUPTIONS, SLICES } from '../conformance/arbitraries.ts';
+import { readFloat16, writeFloat16, DecodeError, TableBuilder, TableLayout } from 'tafla';
+import {
+    corruptionOf,
+    sliceOf,
+    CORRUPTIONS,
+    SCALAR_VALUES,
+    SLICES,
+    STRINGS
+} from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
 import { expectValuesOrDecodeError } from './expectations.ts';
 import * as javascript from './presence/javascript/presence.js';
 import * as typescript from './presence/typescript/presence.ts';
 
-// The code generated from test/presence.tafla, in TypeScript and in
+// The code generated from schemas/presence.tafla, in TypeScript and in
 // JavaScript: optional fields, which its writers leave out with an offset of
 // 0, and fields that a later version of a message or a later revision of a
 // table appends, which its readers return as undefined from the tables that
@@ -201,6 +208,191 @@ function expectedFromFirstVersion(fields: typescript.RecordV1Fields): unknown {
     };
 }
 
+/**
+ * The fields of a `Measured` and of its first version, with their arrays of
+ * float16s written as their bits
+ */
+interface MeasuredFields extends typescript.MeasuredFields {
+    ratios?: Float16Array | undefined;
+}
+
+interface MeasuredV1Fields extends typescript.MeasuredV1Fields {
+    ratios?: Float16Array | undefined;
+}
+
+const UINT8S = fc.integer({ min: 0, max: 0xff });
+
+/** Float16s exactly, NaN too, and numbers of any magnitude, which round to them */
+const FLOAT16_INPUTS = fc.oneof(SCALAR_VALUES.float16, fc.double());
+
+/**
+ * Float16s of any bits, NaNs with any payload too, which a writer copies as
+ * they are from a Float16Array
+ */
+const FLOAT16_ARRAYS = fc
+    .array(UINT16S, { maxLength: 4 })
+    .map(bits => new Float16Array(Uint16Array.from(bits).buffer));
+
+const BOOL_ARRAYS = fc.array(fc.boolean(), { maxLength: 4 });
+const STRING_VECTORS = fc.array(STRINGS, { maxLength: 3 });
+
+const DETAIL_FIELDS: fc.Arbitrary<typescript.DetailFields> = fc.record({
+    count: UINT8S,
+    names: optional(STRING_VECTORS),
+    flags: optional(BOOL_ARRAYS),
+    ratio: optional(FLOAT16_INPUTS)
+});
+
+const MEASURED_FIELDS: fc.Arbitrary<MeasuredFields> = fc.record({
+    id: UINT32S,
+    ratio: optional(FLOAT16_INPUTS),
+    ratios: optional(FLOAT16_ARRAYS),
+    flags: optional(BOOL_ARRAYS),
+    names: optional(STRING_VECTORS),
+    detail: optional(DETAIL_FIELDS),
+    tags: STRING_VECTORS,
+    scale: FLOAT16_INPUTS
+});
+
+// The default that the schema gives a measured message's ratio
+const RATIO_DEFAULT = 1.5;
+
+/** The first version of a measured message's fields, with a detail of the first revision */
+function firstVersionOfMeasured(fields: MeasuredFields): MeasuredV1Fields {
+    const { detail } = fields;
+
+    return {
+        id: fields.id,
+        ratio: fields.ratio,
+        ratios: fields.ratios,
+        flags: fields.flags,
+        names: fields.names,
+        detail: detail && { count: detail.count }
+    };
+}
+
+type Measured = typescript.Measured | javascript.Measured;
+type MeasuredV1 = typescript.MeasuredV1 | javascript.MeasuredV1;
+
+/**
+ * Reads every field of a measured message through its getters, float16s as
+ * the numbers that they widen to, an array of them as its bits, an array of
+ * bools as its bytes and a vector of strings as its strings
+ */
+function readMeasured(measured: Measured): object {
+    return {
+        ...readMeasuredFirstVersion(measured),
+        detail: readDetail(measured.detail()),
+        tags: measured.tags()?.toArray(),
+        scale: [measured.scale(), measured.hasScale()]
+    };
+}
+
+function readMeasuredFirstVersion(measured: Measured | MeasuredV1): object {
+    const ratios = measured.ratios();
+    const flags = measured.flags();
+    const detail = measured.detail();
+
+    return {
+        id: measured.id(),
+        ratio: [measured.ratio(), measured.hasRatio()],
+        ratios: ratios && float16Bits(ratios),
+        flags: flags && Array.from(flags),
+        names: measured.names()?.toArray(),
+        detail: detail && { count: detail.count() }
+    };
+}
+
+function readDetail(detail: typescript.Detail | javascript.Detail | undefined): unknown {
+    const flags = detail?.flags();
+
+    return (
+        detail && {
+            count: detail.count(),
+            names: detail.names()?.toArray(),
+            flags: flags && Array.from(flags),
+            ratio: [detail.ratio(), detail.hasRatio()]
+        }
+    );
+}
+
+/**
+ * The number that `value` reads back as from a float16, rounded as the
+ * runtime writes it, a NaN as the quiet NaN
+ */
+function asFloat16(value: number): number {
+    const bytes = new Uint8Array(2);
+    writeFloat16(bytes, 0, value);
+
+    return readFloat16(bytes, 0);
+}
+
+/** A float16 that may be missing, as its getter and `has<Field>()` read it */
+function float16Scalar(value: number | undefined, missing: number): [number, boolean] {
+    return scalar(value == null ? undefined : asFloat16(value), missing);
+}
+
+/** The bits of float16s, as they lie in memory */
+function float16Bits(values: Float16Array): number[] {
+    return Array.from(new Uint16Array(values.buffer, values.byteOffset, values.length));
+}
+
+/** The bytes of an array of bools: 1 for true and 0 for false */
+function boolBytes(flags: readonly boolean[] | undefined): number[] | undefined {
+    return flags?.map(Number);
+}
+
+/**
+ * A measured message's fields as its getters return them: absent fields
+ * undefined, and each absent float16 its default
+ */
+function expectedMeasured(fields: MeasuredFields): object {
+    const { detail } = fields;
+
+    return {
+        ...expectedMeasuredFirstVersion(firstVersionOfMeasured(fields)),
+        detail: detail && {
+            count: detail.count,
+            names: detail.names,
+            flags: boolBytes(detail.flags),
+            ratio: float16Scalar(detail.ratio, 0)
+        },
+        tags: fields.tags,
+        scale: float16Scalar(fields.scale, 0)
+    };
+}
+
+function expectedMeasuredFirstVersion(fields: MeasuredV1Fields): object {
+    return {
+        id: fields.id,
+        ratio: float16Scalar(fields.ratio, RATIO_DEFAULT),
+        ratios: fields.ratios && float16Bits(fields.ratios),
+        flags: boolBytes(fields.flags),
+        names: fields.names,
+        detail: fields.detail
+    };
+}
+
+/**
+ * The fields of version 1, as a reader of version 2 reads them: the fields
+ * of version 2 and of the detail's second revision missing
+ */
+function expectedMeasuredFromFirstVersion(fields: MeasuredFields): unknown {
+    const { detail } = fields;
+
+    return {
+        ...expectedMeasured(fields),
+        detail: detail && {
+            count: detail.count,
+            names: undefined,
+            flags: undefined,
+            ratio: [0, false]
+        },
+        tags: undefined,
+        scale: [0, false]
+    };
+}
+
 describe.each(PRESENCE)('%s', (_, presence) => {
     describe('optional fields', () => {
         it.prop([RECORD_FIELDS, SLICES])(
@@ -238,6 +430,17 @@ describe.each(PRESENCE)('%s', (_, presence) => {
 
             expect(written).toStrictEqual(builder.bytes());
         });
+
+        it.prop([MEASURED_FIELDS, SLICES])(
+            'should read back the float16s, arrays of float16s and of bools and vectors of strings of a Measured, and undefined or the default for each absent one, wherever its bytes lie',
+            (fields, slice) => {
+                const bytes = sliceOf(presence.Measured.serialize(fields), slice);
+
+                expect(readMeasured(new presence.Measured(bytes))).toEqual(
+                    expectedMeasured(fields)
+                );
+            }
+        );
     });
 
     describe('versions', () => {
@@ -266,6 +469,22 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                     expect(() => new presence.Record(bytes)).toThrow(DecodeError);
                 }
                 expect(presence.Record.versionOf(bytes)).toBe(version);
+            }
+        );
+
+        it.prop([MEASURED_FIELDS, SLICES])(
+            'should read a Measured of the first version, without the fields that the second added, in its detail too',
+            (fields, slice) => {
+                const first = firstVersionOfMeasured(fields);
+                const bytes = sliceOf(presence.MeasuredV1.serialize(first), slice);
+
+                expect(presence.Measured.versionOf(bytes)).toBe(1);
+                expect(readMeasured(new presence.Measured(bytes))).toEqual(
+                    expectedMeasuredFromFirstVersion(fields)
+                );
+                expect(readMeasuredFirstVersion(new presence.MeasuredV1(bytes))).toEqual(
+                    expectedMeasuredFirstVersion(first)
+                );
             }
         );
 
@@ -302,6 +521,18 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 }
 
                 expectValuesOrDecodeError(() => readRecord(new presence.Record(bytes)));
+            }
+        );
+
+        it.prop([MEASURED_FIELDS, fc.array(CORRUPTIONS, { minLength: 1, maxLength: 3 })])(
+            'should read a corrupted Measured as values, undefined or DecodeError, never another error',
+            (fields, corruptions) => {
+                let bytes = presence.Measured.serialize(fields);
+                for (const corruption of corruptions) {
+                    bytes = corrupt(bytes, corruptionOf(corruption, bytes.length));
+                }
+
+                expectValuesOrDecodeError(() => readMeasured(new presence.Measured(bytes)));
             }
         );
 

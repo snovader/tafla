@@ -1,8 +1,8 @@
-//! The code generated from `typescript/core/test/presence.tafla`: optional
-//! fields, which its writers leave out with an offset of 0, and fields that a
-//! later version of a message or a later revision of a table appends, which
-//! its readers return as `None`, or a scalar's default, from the tables that
-//! don't hold them. It writes the tables that `TableBuilder` writes by hand,
+//! The code generated from `schemas/presence.tafla`: optional fields, of
+//! float16s, arrays of bools and vectors of strings too, which its writers
+//! leave out with an offset of 0, and fields that a later version of a
+//! message or a later revision of a table appends, which its readers return
+//! as `None`, or a scalar's default, from the tables that don't hold them. It writes the tables that `TableBuilder` writes by hand,
 //! reads back what it writes, reads the tables of the first version with the
 //! reader of the second, rejects other versions, and reads corrupted and
 //! arbitrary bytes as values, `None`, defaults or decode errors without
@@ -18,8 +18,10 @@ mod presence;
 mod tables;
 
 use presence::{
-    Entry, EntryFields, EntryV1, EntryV1Fields, Extent, Point, PointFields, PointV1, PointV1Fields,
-    Record, RecordFields, RecordV1, RecordV1Fields, Sample, SampleFields, SampleV1, SampleV1Fields,
+    Detail, DetailFields, DetailV1Fields, Entry, EntryFields, EntryV1, EntryV1Fields, Extent,
+    Measured, MeasuredFields, MeasuredV1, MeasuredV1Fields, Point, PointFields, PointV1,
+    PointV1Fields, Record, RecordFields, RecordV1, RecordV1Fields, Sample, SampleFields, SampleV1,
+    SampleV1Fields,
 };
 use proptest::collection::vec;
 use proptest::option;
@@ -28,7 +30,7 @@ use tables::{
     Bits, CASES, MAX_LENGTH, arbitrary_bytes, float32s, float64s, integers, overwrites, placements,
     strings,
 };
-use tafla::{BuildError, DecodeError, TableBuilder, TableLayout};
+use tafla::{BuildError, DecodeError, F16, StringVector, TableBuilder, TableLayout};
 
 /// The layout of a `Record`, from its attributes in the schema, and the
 /// position of its version, after its length
@@ -43,6 +45,7 @@ const TOTAL_DEFAULT: i64 = -1;
 const Z_DEFAULT: f64 = -0.5;
 const WEIGHT_DEFAULT: f32 = 0.1;
 const COUNT_DEFAULT: u16 = 7;
+const RATIO_DEFAULT: f32 = 1.5;
 
 /// The values of a `Record`'s fields, which `RecordFields` borrows
 #[derive(Clone, Debug)]
@@ -715,4 +718,281 @@ fn a_field_of_a_later_revision_is_missing_from_a_nested_table_where_its_offset_i
         (entry.weight(), entry.has_weight()),
         (Ok(WEIGHT_DEFAULT), Ok(false))
     );
+}
+
+/// The values of a `Measured`'s fields, which `MeasuredFields` borrows, of
+/// float16s, arrays of bools and vectors of strings that may be missing
+#[derive(Clone, Debug)]
+struct OwnedMeasured {
+    id: u32,
+    ratio: Option<f32>,
+    ratios: Option<Vec<F16>>,
+    flags: Option<Vec<bool>>,
+    names: Option<Vec<String>>,
+    detail: Option<OwnedDetail>,
+    tags: Vec<String>,
+    scale: f32,
+}
+
+/// The values of a `Detail`'s fields, whose second revision appended all but
+/// `count`
+#[derive(Clone, Debug)]
+struct OwnedDetail {
+    count: u8,
+    names: Option<Vec<String>>,
+    flags: Option<Vec<bool>>,
+    ratio: Option<f32>,
+}
+
+/// What the getters of a `Measured` read: the float16s by their bits, as
+/// float32s or as the arrays' elements, and an array of bools as its bytes
+#[derive(Debug, PartialEq)]
+struct ReadMeasured {
+    id: u32,
+    ratio: (Bits<f32>, bool),
+    ratios: Option<Vec<u16>>,
+    flags: Option<Vec<u8>>,
+    names: Option<Vec<String>>,
+    detail: Option<ReadDetail>,
+    tags: Option<Vec<String>>,
+    scale: (Bits<f32>, bool),
+}
+
+#[derive(Debug, PartialEq)]
+struct ReadDetail {
+    count: u8,
+    names: Option<Vec<String>>,
+    flags: Option<Vec<u8>>,
+    ratio: (Bits<f32>, bool),
+}
+
+/// The `&str`s of strings, which the fields of a vector of strings borrow
+fn strs(strings: &[String]) -> Vec<&str> {
+    strings.iter().map(String::as_str).collect()
+}
+
+/// A float32 written as a float16 and widened again: rounded to the nearest,
+/// and a NaN to the quiet NaN of its sign
+fn as_float16(value: f32) -> Bits<f32> {
+    Bits(F16::from_f32(value).to_f32())
+}
+
+/// The bytes of an array of bools: 1 for true and 0 for false
+fn bool_bytes(flags: &[bool]) -> Vec<u8> {
+    flags.iter().map(|&flag| u8::from(flag)).collect()
+}
+
+fn read_strings(strings: StringVector<'_>) -> Result<Vec<String>, DecodeError> {
+    Ok(strings.to_vec()?.into_iter().map(str::to_owned).collect())
+}
+
+impl OwnedMeasured {
+    fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        let names = self.names.as_deref().map(strs);
+        let tags = strs(&self.tags);
+        let detail = self.detail.as_ref();
+        let detail_names = detail.and_then(|detail| detail.names.as_deref().map(strs));
+
+        MeasuredFields {
+            id: self.id,
+            ratio: self.ratio,
+            ratios: self.ratios.as_deref(),
+            flags: self.flags.as_deref(),
+            names: names.as_deref(),
+            detail: detail.map(|detail| DetailFields {
+                count: detail.count,
+                names: detail_names.as_deref(),
+                flags: detail.flags.as_deref(),
+                ratio: detail.ratio,
+            }),
+            tags: &tags,
+            scale: self.scale,
+        }
+        .serialize()
+    }
+
+    /// The first version's fields, which lack the second's, and a detail
+    /// of the first revision
+    fn serialize_first_version(&self) -> Result<Vec<u8>, BuildError> {
+        let names = self.names.as_deref().map(strs);
+
+        MeasuredV1Fields {
+            id: self.id,
+            ratio: self.ratio,
+            ratios: self.ratios.as_deref(),
+            flags: self.flags.as_deref(),
+            names: names.as_deref(),
+            detail: self.detail.as_ref().map(|detail| DetailV1Fields {
+                count: detail.count,
+            }),
+        }
+        .serialize()
+    }
+
+    /// What the reader of the second version reads from the bytes that
+    /// `serialize()` writes
+    fn expected(&self) -> ReadMeasured {
+        ReadMeasured {
+            id: self.id,
+            ratio: self.ratio.map_or((Bits(RATIO_DEFAULT), false), |ratio| {
+                (as_float16(ratio), true)
+            }),
+            ratios: self
+                .ratios
+                .as_ref()
+                .map(|ratios| ratios.iter().map(|ratio| ratio.to_bits()).collect()),
+            flags: self.flags.as_deref().map(bool_bytes),
+            names: self.names.clone(),
+            detail: self.detail.as_ref().map(|detail| ReadDetail {
+                count: detail.count,
+                names: detail.names.clone(),
+                flags: detail.flags.as_deref().map(bool_bytes),
+                ratio: detail
+                    .ratio
+                    .map_or((Bits(0.0), false), |ratio| (as_float16(ratio), true)),
+            }),
+            tags: Some(self.tags.clone()),
+            scale: (as_float16(self.scale), true),
+        }
+    }
+
+    /// What it reads from the bytes that `serialize_first_version()` writes,
+    /// in which the second version's fields and the second revision's of
+    /// the detail are missing
+    fn expected_of_first_version(&self) -> ReadMeasured {
+        let mut expected = self.expected();
+        expected.tags = None;
+        expected.scale = (Bits(0.0), false);
+        if let Some(detail) = &mut expected.detail {
+            detail.names = None;
+            detail.flags = None;
+            detail.ratio = (Bits(0.0), false);
+        }
+        expected
+    }
+}
+
+fn read_measured(measured: &Measured<'_>) -> Result<ReadMeasured, DecodeError> {
+    let detail = match measured.detail()? {
+        Some(detail) => Some(read_detail(&detail)?),
+        None => None,
+    };
+
+    Ok(ReadMeasured {
+        id: measured.id()?,
+        ratio: (Bits(measured.ratio()?), measured.has_ratio()?),
+        ratios: measured
+            .ratios()?
+            .map(|ratios| ratios.iter().map(F16::to_bits).collect()),
+        flags: measured.flags()?.map(<[u8]>::to_vec),
+        names: measured.names()?.map(read_strings).transpose()?,
+        detail,
+        tags: measured.tags()?.map(read_strings).transpose()?,
+        scale: (Bits(measured.scale()?), measured.has_scale()?),
+    })
+}
+
+fn read_detail(detail: &Detail<'_>) -> Result<ReadDetail, DecodeError> {
+    Ok(ReadDetail {
+        count: detail.count()?,
+        names: detail.names()?.map(read_strings).transpose()?,
+        flags: detail.flags()?.map(<[u8]>::to_vec),
+        ratio: (Bits(detail.ratio()?), detail.has_ratio()?),
+    })
+}
+
+/// Float16s of any bits, NaNs with any payload too, which arrays of them
+/// hold as they are
+fn float16s() -> impl Strategy<Value = F16> {
+    any::<u16>().prop_map(F16::from_bits)
+}
+
+fn string_vectors() -> impl Strategy<Value = Vec<String>> {
+    vec(strings(), 0..=MAX_LENGTH)
+}
+
+fn details() -> impl Strategy<Value = OwnedDetail> {
+    (
+        any::<u8>(),
+        optional(string_vectors()),
+        optional(vec(any::<bool>(), 0..=MAX_LENGTH)),
+        optional(float32s()),
+    )
+        .prop_map(|(count, names, flags, ratio)| OwnedDetail {
+            count,
+            names,
+            flags,
+            ratio,
+        })
+}
+
+fn measured() -> impl Strategy<Value = OwnedMeasured> {
+    (
+        (
+            integers(0, u32::MAX),
+            optional(float32s()),
+            optional(vec(float16s(), 0..=MAX_LENGTH)),
+            optional(vec(any::<bool>(), 0..=MAX_LENGTH)),
+        ),
+        (
+            optional(string_vectors()),
+            optional(details()),
+            string_vectors(),
+            float32s(),
+        ),
+    )
+        .prop_map(
+            |((id, ratio, ratios, flags), (names, detail, tags, scale))| OwnedMeasured {
+                id,
+                ratio,
+                ratios,
+                flags,
+                names,
+                detail,
+                tags,
+                scale,
+            },
+        )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    /// Optional float16s, arrays of float16s and of bools, vectors of
+    /// strings and a table of them read back as written, or as `None` or a
+    /// float16's default where they're absent
+    #[test]
+    fn optional_float16s_bools_and_strings_read_back_as_written_or_as_none_or_their_defaults(
+        measured in measured(),
+        placement in placements(),
+    ) {
+        let bytes = measured.serialize()?;
+        let placed = placement.place(&bytes);
+
+        let read = read_measured(&Measured::new(placed.bytes())?);
+        prop_assert_eq!(read, Ok(measured.expected()));
+    }
+
+    /// The vector of strings and the float16 that the second version added,
+    /// and those that the second revision of the detail added, are `None`
+    /// or 0
+    #[test]
+    fn a_measured_message_of_the_first_version_reads_with_the_fields_of_the_second_missing(
+        measured in measured(),
+        placement in placements(),
+    ) {
+        let bytes = measured.serialize_first_version()?;
+        let placed = placement.place(&bytes);
+
+        prop_assert_eq!(Measured::version_of(placed.bytes()), Ok(1));
+        let read = read_measured(&Measured::new(placed.bytes())?);
+        prop_assert_eq!(read, Ok(measured.expected_of_first_version()));
+
+        let first = MeasuredV1::new(placed.bytes())?;
+        prop_assert_eq!(first.id(), Ok(measured.id));
+        prop_assert_eq!(
+            first.detail()?.map(|detail| detail.count()),
+            measured.detail.as_ref().map(|detail| Ok(detail.count))
+        );
+    }
 }

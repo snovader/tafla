@@ -1,8 +1,9 @@
-"""The code generated from ``typescript/core/test/presence.tafla``: how tests
+"""The code generated from ``schemas/presence.tafla``: how tests
 read its messages back, describe them to build their tables by hand, and
 strategies of their fields, which leave each optional field out, give it as
 ``None``, or give it a value."""
 
+from array import array
 from collections.abc import Buffer, Iterable, Sequence
 from struct import pack, unpack
 
@@ -12,11 +13,14 @@ from hypothesis.strategies import (
     booleans,
     builds,
     composite,
+    floats,
+    integers,
     lists,
     none,
     one_of,
 )
 
+from tafla import float16_bits
 from tests.descriptions import STRINGS, scalar_values
 from tests.generated.descriptions import (
     boolean,
@@ -30,11 +34,17 @@ from tests.generated.descriptions import (
     vector,
 )
 from tests.generated.presence.presence import (
+    Detail,
+    DetailFields,
     EntryFields,
     EntryV1Fields,
     EntryV1Vector,
     EntryVector,
     Extent,
+    Measured,
+    MeasuredFields,
+    MeasuredV1,
+    MeasuredV1Fields,
     Point,
     PointFields,
     Record,
@@ -42,7 +52,7 @@ from tests.generated.presence.presence import (
     RecordV1,
     RecordV1Fields,
 )
-from tests.tables import Description
+from tests.tables import Description, float16_view
 
 # The defaults that the schema gives the scalars that may be missing, a
 # float32's as the float32 nearest to it
@@ -51,6 +61,7 @@ TOTAL_DEFAULT = -1
 Z_DEFAULT = -0.5
 WEIGHT_DEFAULT: float = unpack("<f", pack("<f", 0.1))[0]
 COUNT_DEFAULT = 7
+RATIO_DEFAULT = 1.5
 
 RECORD_LAYOUT: Description = layout(sized=True, versioned=True)
 """The layout of a ``Record``, from its attributes"""
@@ -362,5 +373,214 @@ def record_fields(draw: DrawFn) -> RecordFields:
         fields["total"] = draw(_optional(scalar_values("int64")))
     if draw(booleans()):
         fields["extent"] = draw(_optional(extents))
+
+    return fields
+
+
+# A measured message, of float16s, arrays of bools and vectors of strings
+# that may be missing, read through its getters as a record is: a float16 as
+# the float that it widens to, an array of float16s as their bits, an array
+# of bools as its bytes, and a vector of strings as a list
+
+
+def read_measured(measured: Measured) -> dict[str, object]:
+    tags = measured.tags()
+
+    return {
+        **read_first_measured_version(measured),
+        "detail": _read_detail(measured.detail()),
+        "tags": None if tags is None else tags.tolist(),
+        "scale": (measured.scale(), measured.has_scale()),
+    }
+
+
+def read_first_measured_version(
+    measured: Measured | MeasuredV1,
+) -> dict[str, object]:
+    """The fields of the first version, as either version's reader reads them,
+    with a detail's ``count``"""
+    ratios = measured.ratios()
+    flags = measured.flags()
+    names = measured.names()
+    detail = measured.detail()
+
+    return {
+        "id": measured.id(),
+        "ratio": (measured.ratio(), measured.has_ratio()),
+        "ratios": None if ratios is None else _bits_of_float16s(ratios),
+        "flags": None if flags is None else flags.tolist(),
+        "names": None if names is None else names.tolist(),
+        "detail": None if detail is None else {"count": detail.count()},
+    }
+
+
+def _read_detail(detail: Detail | None) -> dict[str, object] | None:
+    if detail is None:
+        return None
+
+    names = detail.names()
+    flags = detail.flags()
+
+    return {
+        "count": detail.count(),
+        "names": None if names is None else names.tolist(),
+        "flags": None if flags is None else flags.tolist(),
+        "ratio": (detail.ratio(), detail.has_ratio()),
+    }
+
+
+def _bits_of_float16s(values: Buffer) -> list[int]:
+    """The bits of a buffer of float16s in the host's byte order, as a
+    ``uint16`` holds them"""
+    return memoryview(values).cast("B").cast("H").tolist()
+
+
+def expected_measured(fields: MeasuredFields) -> dict[str, object]:
+    """A measured message's fields as its getters return them, ``None`` for
+    each that was left out but a float16, which reads as its default"""
+    detail = fields.get("detail")
+
+    return {
+        **expected_first_measured_version(first_measured_version_of(fields)),
+        "detail": None if detail is None else _expected_detail(detail),
+        "tags": list(fields["tags"]),
+        "scale": (as_float16(fields["scale"]), True),
+    }
+
+
+def expected_measured_from_first_version(
+    fields: MeasuredV1Fields,
+) -> dict[str, object]:
+    """The fields of the first version, as the second version's reader reads
+    them: those that version 2 added are ``None``, or 0.0, and so are those
+    that the second revision of the detail appended"""
+    detail = fields.get("detail")
+
+    first = expected_first_measured_version(fields)
+    if detail is not None:
+        first["detail"] = {
+            "count": detail["count"],
+            "names": None,
+            "flags": None,
+            "ratio": (0.0, False),
+        }
+
+    return {**first, "tags": None, "scale": (0.0, False)}
+
+
+def expected_first_measured_version(fields: MeasuredV1Fields) -> dict[str, object]:
+    """The fields of the first version, as either version's reader reads them,
+    with a detail's ``count``"""
+    ratio = fields.get("ratio")
+    ratios = fields.get("ratios")
+    flags = fields.get("flags")
+    names = fields.get("names")
+    detail = fields.get("detail")
+
+    return {
+        "id": fields["id"],
+        "ratio": _scalar(None if ratio is None else as_float16(ratio), RATIO_DEFAULT),
+        "ratios": None if ratios is None else _expected_float16_bits(ratios),
+        "flags": None if flags is None else [int(flag) for flag in flags],
+        "names": None if names is None else list(names),
+        "detail": None if detail is None else {"count": detail["count"]},
+    }
+
+
+def _expected_detail(detail: DetailFields) -> dict[str, object]:
+    names = detail.get("names")
+    flags = detail.get("flags")
+    ratio = detail.get("ratio")
+
+    return {
+        "count": detail["count"],
+        "names": None if names is None else list(names),
+        "flags": None if flags is None else [int(flag) for flag in flags],
+        "ratio": _scalar(None if ratio is None else as_float16(ratio), 0.0),
+    }
+
+
+def as_float16(value: float) -> float:
+    """A float written as a float16 and widened again: rounded to the nearest,
+    and a NaN to the quiet NaN of its sign"""
+    return unpack("<e", pack("<H", float16_bits(value)))[0]
+
+
+def _expected_float16_bits(values: Buffer | Iterable[float]) -> list[int]:
+    """The bits that a float16 array is written with: a buffer of float16s
+    as they are, and other floats rounded to float16s"""
+    if isinstance(values, Buffer):
+        return _bits_of_float16s(values)
+
+    return [float16_bits(value) for value in values]
+
+
+def first_measured_version_of(fields: MeasuredFields) -> MeasuredV1Fields:
+    """The fields of a measured message's first version: those of its second,
+    without ``tags`` and ``scale``, and with a detail of its first revision,
+    of its ``count``"""
+    detail = fields.get("detail")
+
+    return {
+        "id": fields["id"],
+        "ratio": fields.get("ratio"),
+        "ratios": fields.get("ratios"),
+        "flags": fields.get("flags"),
+        "names": fields.get("names"),
+        "detail": None if detail is None else {"count": detail["count"]},
+    }
+
+
+_FLOAT16S: SearchStrategy[float] = one_of(scalar_values("float16"), floats())
+"""Floats that a float16 holds, and any other floats, which writers round to
+one, NaNs of either sign among them"""
+
+
+def _float16_buffer(bits: list[int]) -> memoryview[float]:
+    """A buffer of float16s of any bits, NaNs with any payload too, which the
+    setters write as they are"""
+    return float16_view(array("H", bits))
+
+
+_FLOAT16_ARRAYS: SearchStrategy[Buffer | list[float]] = one_of(
+    lists(_FLOAT16S, max_size=4),
+    lists(integers(0, 0xFFFF), max_size=4).map(_float16_buffer),
+)
+
+_STRING_VECTORS = lists(STRINGS, max_size=4)
+
+
+@composite
+def _detail_fields(draw: DrawFn) -> DetailFields:
+    fields: DetailFields = {"count": draw(scalar_values("uint8"))}
+    if draw(booleans()):
+        fields["names"] = draw(_optional(_STRING_VECTORS))
+    if draw(booleans()):
+        fields["flags"] = draw(_optional(lists(booleans(), max_size=4)))
+    if draw(booleans()):
+        fields["ratio"] = draw(_optional(_FLOAT16S))
+
+    return fields
+
+
+@composite
+def measured_fields(draw: DrawFn) -> MeasuredFields:
+    """A measured message's fields, and its detail's, each optional one left
+    out half the time, and ``None`` or a value otherwise"""
+    fields: MeasuredFields = {
+        "id": draw(scalar_values("uint32")),
+        "tags": draw(_STRING_VECTORS),
+        "scale": draw(_FLOAT16S),
+    }
+    if draw(booleans()):
+        fields["ratio"] = draw(_optional(_FLOAT16S))
+    if draw(booleans()):
+        fields["ratios"] = draw(_optional(_FLOAT16_ARRAYS))
+    if draw(booleans()):
+        fields["flags"] = draw(_optional(lists(booleans(), max_size=4)))
+    if draw(booleans()):
+        fields["names"] = draw(_optional(_STRING_VECTORS))
+    if draw(booleans()):
+        fields["detail"] = draw(_optional(_detail_fields()))
 
     return fields

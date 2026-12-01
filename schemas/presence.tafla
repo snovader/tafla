@@ -89,3 +89,41 @@ message Graded {
     levels: [Level]?;
     floor: Level (since: 2);
 }
+
+/// A message in its second version, which reads the first too, of an
+/// optional float16 with a default, optional arrays of float16s and of
+/// bools, an optional vector of strings and an optional table of them
+message Measured (sized, version: 2, since: 1) {
+    id: uint32;
+    ratio: float16? = 1.5;
+    ratios: [float16]?;
+    flags: [bool]?;
+    names: [string]?;
+    detail: Detail?;
+    /// Added by version 2
+    tags: [string] (since: 2);
+    scale: float16 (since: 2);
+}
+
+/// The first version of a measured message
+message MeasuredV1 (sized, version: 1) {
+    id: uint32;
+    ratio: float16? = 1.5;
+    ratios: [float16]?;
+    flags: [bool]?;
+    names: [string]?;
+    detail: DetailV1?;
+}
+
+/// A table whose second revision appends an optional vector of strings, an
+/// optional array of bools and an optional float16
+table Detail {
+    count: uint8;
+    names: [string]? (since: 2);
+    flags: [bool]? (since: 2);
+    ratio: float16? (since: 2);
+}
+
+table DetailV1 {
+    count: uint8;
+}

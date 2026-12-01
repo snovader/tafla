@@ -33,6 +33,10 @@ class EntryV1;
 class Sample;
 class SampleV1;
 class Graded;
+class Detail;
+class Measured;
+class DetailV1;
+class MeasuredV1;
 struct PointFields;
 struct RecordFields;
 struct PointV1Fields;
@@ -42,6 +46,10 @@ struct EntryV1Fields;
 struct SampleFields;
 struct SampleV1Fields;
 struct GradedFields;
+struct DetailFields;
+struct MeasuredFields;
+struct DetailV1Fields;
+struct MeasuredV1Fields;
 
 struct Extent {
     float width{};
@@ -742,6 +750,332 @@ struct GradedFields {
     /**
      * Writes a `Graded` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+/**
+ * A table whose second revision appends an optional vector of strings, an
+ * optional array of bools and an optional float16
+ */
+class Detail {
+public:
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr Detail(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr Detail() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t count() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Views the strings, reading each one when it's asked for,
+     * which throws a `tafla::DecodeError` if it lies outside the bytes or isn't valid UTF-8, and `to_vector()` reads
+     * every string. Throws a `tafla::DecodeError` if the field, or the vector's count or the ends of its strings, lie
+     * outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::StringVector> names() const;
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::span<const std::uint8_t>> flags() const;
+
+    /**
+     * `0.0F` when the table doesn't hold the field, as `has_ratio()` tells. Throws a `tafla::DecodeError` if the field
+     * lies outside the bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float ratio() const;
+
+    /** Whether the table holds `ratio`, which throws a `tafla::DecodeError` as `ratio()` does */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE bool has_ratio() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `Detail`, to write */
+struct DetailFields {
+    std::uint8_t count{};
+    std::optional<std::span<const std::string_view>> names{};
+    std::optional<std::span<const bool>> flags{};
+    std::optional<float> ratio{};
+
+    /** The alignment that a parent pads a `Detail` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
+
+    /** Adds a `Detail` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /** Writes a `Detail` where its parent's writer is, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+};
+
+/**
+ * A message in its second version, which reads the first too, of an
+ * optional float16 with a default, optional arrays of float16s and of
+ * bools, an optional vector of strings and an optional table of them
+ */
+class Measured {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 2;
+
+    /**
+     * The first version of the format that the constructor reads, whose getters return `std::nullopt`, or a scalar's
+     * default, for the fields that later versions added
+     */
+    static constexpr std::uint32_t FIRST_VERSION = 1;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().sized().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads a `Measured` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in a format version
+     * before `FIRST_VERSION` or after `FORMAT_VERSION`
+     */
+    explicit Measured(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint32_t id() const;
+
+    /**
+     * `1.5F` when the table doesn't hold the field, as `has_ratio()` tells. Throws a `tafla::DecodeError` if the field
+     * lies outside the bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float ratio() const;
+
+    /** Whether the table holds `ratio`, which throws a `tafla::DecodeError` as `ratio()` does */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE bool has_ratio() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::ArrayView<::tafla::Float16>> ratios() const;
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::span<const std::uint8_t>> flags() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Views the strings, reading each one when it's asked for,
+     * which throws a `tafla::DecodeError` if it lies outside the bytes or isn't valid UTF-8, and `to_vector()` reads
+     * every string. Throws a `tafla::DecodeError` if the field, or the vector's count or the ends of its strings, lie
+     * outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::StringVector> names() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<Detail> detail() const;
+
+    /**
+     * Added by version 2
+     *
+     * `std::nullopt` when the table doesn't hold the field. Views the strings, reading each one when it's asked for,
+     * which throws a `tafla::DecodeError` if it lies outside the bytes or isn't valid UTF-8, and `to_vector()` reads
+     * every string. Throws a `tafla::DecodeError` if the field, or the vector's count or the ends of its strings, lie
+     * outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::StringVector> tags() const;
+
+    /**
+     * `0.0F` when the table doesn't hold the field, as `has_scale()` tells. Throws a `tafla::DecodeError` if the field
+     * lies outside the bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float scale() const;
+
+    /** Whether the table holds `scale`, which throws a `tafla::DecodeError` as `scale()` does */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE bool has_scale() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+    /**
+     * The version that the constructor read, from which the getters of the fields that later versions added find them
+     * missing
+     */
+    std::uint32_t version_;
+};
+
+/** The fields of a `Measured`, to write */
+struct MeasuredFields {
+    std::uint32_t id{};
+    std::optional<float> ratio{};
+    std::optional<std::span<const ::tafla::Float16>> ratios{};
+    std::optional<std::span<const bool>> flags{};
+    std::optional<std::span<const std::string_view>> names{};
+    std::optional<DetailFields> detail{};
+    /** Added by version 2 */
+    std::span<const std::string_view> tags{};
+    float scale{};
+
+    /**
+     * Writes a `Measured` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Measured` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
+     * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+class DetailV1 {
+public:
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr DetailV1(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr DetailV1() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t count() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `DetailV1`, to write */
+struct DetailV1Fields {
+    std::uint8_t count{};
+
+    /** The alignment that a parent pads a `DetailV1` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
+
+    /** Adds a `DetailV1` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /** Writes a `DetailV1` where its parent's writer is, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+
+    /** The byte length of a `DetailV1` written whole: its offsets and its fields */
+    static constexpr std::size_t SIZE = 5;
+
+    /**
+     * Writes the `SIZE` bytes of a `DetailV1`, its offsets and its fields, at `bytes_`, as its parent's writer would
+     * after its offset
+     */
+    void to_bytes(std::uint8_t* bytes_) const noexcept;
+};
+
+/** The first version of a measured message */
+class MeasuredV1 {
+public:
+    /** The version of the format, which the header carries and the constructor checks */
+    static constexpr std::uint32_t FORMAT_VERSION = 1;
+
+    /** The layout of the table, which its writer writes and its reader reads */
+    static constexpr auto LAYOUT = ::tafla::TableLayout().sized().with_version(FORMAT_VERSION);
+
+    /**
+     * Reads a `MeasuredV1` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format
+     * version
+     */
+    explicit MeasuredV1(std::span<const std::uint8_t> bytes);
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking it, so that an application can choose the
+     * reader of that version, or throws a `tafla::DecodeError` if the header doesn't fit in `bytes`
+     */
+    [[nodiscard]] static std::uint32_t version_of(std::span<const std::uint8_t> bytes);
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint32_t id() const;
+
+    /**
+     * `1.5F` when the table doesn't hold the field, as `has_ratio()` tells. Throws a `tafla::DecodeError` if the field
+     * lies outside the bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE float ratio() const;
+
+    /** Whether the table holds `ratio`, which throws a `tafla::DecodeError` as `ratio()` does */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE bool has_ratio() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::ArrayView<::tafla::Float16>> ratios() const;
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::span<const std::uint8_t>> flags() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Views the strings, reading each one when it's asked for,
+     * which throws a `tafla::DecodeError` if it lies outside the bytes or isn't valid UTF-8, and `to_vector()` reads
+     * every string. Throws a `tafla::DecodeError` if the field, or the vector's count or the ends of its strings, lie
+     * outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<::tafla::StringVector> names() const;
+
+    /**
+     * `std::nullopt` when the table doesn't hold the field. Throws a `tafla::DecodeError` if the field lies outside the
+     * bytes
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<DetailV1> detail() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of a `MeasuredV1`, to write */
+struct MeasuredV1Fields {
+    std::uint32_t id{};
+    std::optional<float> ratio{};
+    std::optional<std::span<const ::tafla::Float16>> ratios{};
+    std::optional<std::span<const bool>> flags{};
+    std::optional<std::span<const std::string_view>> names{};
+    std::optional<DetailV1Fields> detail{};
+
+    /**
+     * Writes a `MeasuredV1` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `MeasuredV1` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and
+     * returns its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
@@ -1930,6 +2264,505 @@ inline std::size_t GradedFields::serialize_into(std::span<std::uint8_t> bytes_) 
         writer_.set_absent(2);
     }
     writer_.set_uint8(3, static_cast<std::uint8_t>(floor));
+
+    return writer_.finish_into();
+}
+
+inline std::uint8_t Detail::count() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_uint8(position);
+}
+
+inline std::optional<::tafla::StringVector> Detail::names() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    if (reader.field_offset(0, 0) < 8) {
+        return std::nullopt;
+    }
+
+    const auto position = reader.field_offset(0, 1);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_string_vector(position);
+}
+
+inline std::optional<std::span<const std::uint8_t>> Detail::flags() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    if (reader.field_offset(0, 0) < 12) {
+        return std::nullopt;
+    }
+
+    const auto position = reader.field_offset(0, 2);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_uint8_array(position);
+}
+
+inline float Detail::ratio() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    if (reader.field_offset(0, 0) < 16) {
+        return 0.0F;
+    }
+
+    const auto position = reader.field_offset(0, 3);
+    if (position == 0) {
+        return 0.0F;
+    }
+
+    return reader.get_float16(position);
+}
+
+inline bool Detail::has_ratio() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    if (reader.field_offset(0, 0) < 16) {
+        return false;
+    }
+
+    return reader.field_offset(0, 3) != 0;
+}
+
+inline void DetailFields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(4);
+    sizer_.add_uint8();
+    if (names.has_value()) {
+        sizer_.add_string_vector(*names);
+    }
+    if (flags.has_value()) {
+        sizer_.add_bool_array(flags->size());
+    }
+    if (ratio.has_value()) {
+        sizer_.add_float16();
+    }
+    sizer_.end_table(parent_);
+}
+
+inline void DetailFields::write(::tafla::TableWriter& writer_) const {
+    const auto parent_ = writer_.start_table(4);
+    writer_.set_uint8(0, count);
+    if (names.has_value()) {
+        writer_.set_string_vector(1, *names);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (flags.has_value()) {
+        writer_.set_bool_array(2, *flags);
+    } else {
+        writer_.set_absent(2);
+    }
+    if (ratio.has_value()) {
+        writer_.set_float16(3, *ratio);
+    } else {
+        writer_.set_absent(3);
+    }
+    writer_.end_table(parent_);
+}
+
+inline Measured::Measured(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
+    if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t Measured::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::uint32_t Measured::id() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
+}
+
+inline float Measured::ratio() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    if (position == 0) {
+        return 1.5F;
+    }
+
+    return reader.get_float16(position);
+}
+
+inline bool Measured::has_ratio() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    return reader.root_offset(1) != 0;
+}
+
+inline std::optional<::tafla::ArrayView<::tafla::Float16>> Measured::ratios() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_float16_array(position);
+}
+
+inline std::optional<std::span<const std::uint8_t>> Measured::flags() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(3);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_uint8_array(position);
+}
+
+inline std::optional<::tafla::StringVector> Measured::names() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(4);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_string_vector(position);
+}
+
+inline std::optional<Detail> Measured::detail() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(5);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return Detail(reader.get_table(position), 0);
+}
+
+inline std::optional<::tafla::StringVector> Measured::tags() const {
+    if (version_ < 2) {
+        return std::nullopt;
+    }
+
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(6);
+    return reader.get_string_vector(position);
+}
+
+inline float Measured::scale() const {
+    if (version_ < 2) {
+        return 0.0F;
+    }
+
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(7);
+    return reader.get_float16(position);
+}
+
+inline bool Measured::has_scale() const {
+    return version_ >= 2;
+}
+
+inline ::tafla::Bytes MeasuredFields::serialize() const {
+    ::tafla::TableSizer sizer_(8, Measured::LAYOUT);
+    sizer_.add_uint32();
+    if (ratio.has_value()) {
+        sizer_.add_float16();
+    }
+    if (ratios.has_value()) {
+        sizer_.add_float16_array(ratios->size());
+    }
+    if (flags.has_value()) {
+        sizer_.add_bool_array(flags->size());
+    }
+    if (names.has_value()) {
+        sizer_.add_string_vector(*names);
+    }
+    if (detail.has_value()) {
+        sizer_.add_table(DetailFields::ALIGNMENT);
+        detail->size(sizer_);
+    }
+    sizer_.add_string_vector(tags);
+    sizer_.add_float16();
+
+    auto writer_ = sizer_.writer();
+    writer_.set_uint32(0, id);
+    if (ratio.has_value()) {
+        writer_.set_float16(1, *ratio);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (ratios.has_value()) {
+        writer_.set_float16_array(2, *ratios);
+    } else {
+        writer_.set_absent(2);
+    }
+    if (flags.has_value()) {
+        writer_.set_bool_array(3, *flags);
+    } else {
+        writer_.set_absent(3);
+    }
+    if (names.has_value()) {
+        writer_.set_string_vector(4, *names);
+    } else {
+        writer_.set_absent(4);
+    }
+    if (detail.has_value()) {
+        writer_.set_table(5, DetailFields::ALIGNMENT);
+        detail->write(writer_);
+    } else {
+        writer_.set_absent(5);
+    }
+    writer_.set_string_vector(6, tags);
+    writer_.set_float16(7, scale);
+
+    return writer_.finish();
+}
+
+inline std::size_t MeasuredFields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(8, Measured::LAYOUT);
+    sizer_.add_uint32();
+    if (ratio.has_value()) {
+        sizer_.add_float16();
+    }
+    if (ratios.has_value()) {
+        sizer_.add_float16_array(ratios->size());
+    }
+    if (flags.has_value()) {
+        sizer_.add_bool_array(flags->size());
+    }
+    if (names.has_value()) {
+        sizer_.add_string_vector(*names);
+    }
+    if (detail.has_value()) {
+        sizer_.add_table(DetailFields::ALIGNMENT);
+        detail->size(sizer_);
+    }
+    sizer_.add_string_vector(tags);
+    sizer_.add_float16();
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_uint32(0, id);
+    if (ratio.has_value()) {
+        writer_.set_float16(1, *ratio);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (ratios.has_value()) {
+        writer_.set_float16_array(2, *ratios);
+    } else {
+        writer_.set_absent(2);
+    }
+    if (flags.has_value()) {
+        writer_.set_bool_array(3, *flags);
+    } else {
+        writer_.set_absent(3);
+    }
+    if (names.has_value()) {
+        writer_.set_string_vector(4, *names);
+    } else {
+        writer_.set_absent(4);
+    }
+    if (detail.has_value()) {
+        writer_.set_table(5, DetailFields::ALIGNMENT);
+        detail->write(writer_);
+    } else {
+        writer_.set_absent(5);
+    }
+    writer_.set_string_vector(6, tags);
+    writer_.set_float16(7, scale);
+
+    return writer_.finish_into();
+}
+
+inline std::uint8_t DetailV1::count() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_uint8(position);
+}
+
+inline void DetailV1Fields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(1);
+    sizer_.add_uint8();
+    sizer_.end_table(parent_);
+}
+
+inline void DetailV1Fields::write(::tafla::TableWriter& writer_) const {
+    const auto parent_ = writer_.start_table(1);
+    writer_.set_uint8(0, count);
+    writer_.end_table(parent_);
+}
+
+inline void DetailV1Fields::to_bytes(std::uint8_t* bytes_) const noexcept {
+    ::tafla::store_le(bytes_, std::uint32_t{4});
+    ::tafla::store_le(bytes_ + 4, count);
+}
+
+inline MeasuredV1::MeasuredV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
+    const auto version = version_of(bytes);
+    if (version != FORMAT_VERSION) {
+        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+    }
+}
+
+inline std::uint32_t MeasuredV1::version_of(std::span<const std::uint8_t> bytes) {
+    return ::tafla::TableReader(bytes, LAYOUT).version();
+}
+
+inline std::uint32_t MeasuredV1::id() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
+}
+
+inline float MeasuredV1::ratio() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    if (position == 0) {
+        return 1.5F;
+    }
+
+    return reader.get_float16(position);
+}
+
+inline bool MeasuredV1::has_ratio() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    return reader.root_offset(1) != 0;
+}
+
+inline std::optional<::tafla::ArrayView<::tafla::Float16>> MeasuredV1::ratios() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_float16_array(position);
+}
+
+inline std::optional<std::span<const std::uint8_t>> MeasuredV1::flags() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(3);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_uint8_array(position);
+}
+
+inline std::optional<::tafla::StringVector> MeasuredV1::names() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(4);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return reader.get_string_vector(position);
+}
+
+inline std::optional<DetailV1> MeasuredV1::detail() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(5);
+    if (position == 0) {
+        return std::nullopt;
+    }
+
+    return DetailV1(reader.get_table(position), 0);
+}
+
+inline ::tafla::Bytes MeasuredV1Fields::serialize() const {
+    ::tafla::TableSizer sizer_(6, MeasuredV1::LAYOUT);
+    sizer_.add_uint32();
+    if (ratio.has_value()) {
+        sizer_.add_float16();
+    }
+    if (ratios.has_value()) {
+        sizer_.add_float16_array(ratios->size());
+    }
+    if (flags.has_value()) {
+        sizer_.add_bool_array(flags->size());
+    }
+    if (names.has_value()) {
+        sizer_.add_string_vector(*names);
+    }
+    if (detail.has_value()) {
+        sizer_.add_table(DetailV1Fields::ALIGNMENT);
+        detail->size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer();
+    writer_.set_uint32(0, id);
+    if (ratio.has_value()) {
+        writer_.set_float16(1, *ratio);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (ratios.has_value()) {
+        writer_.set_float16_array(2, *ratios);
+    } else {
+        writer_.set_absent(2);
+    }
+    if (flags.has_value()) {
+        writer_.set_bool_array(3, *flags);
+    } else {
+        writer_.set_absent(3);
+    }
+    if (names.has_value()) {
+        writer_.set_string_vector(4, *names);
+    } else {
+        writer_.set_absent(4);
+    }
+    if (detail.has_value()) {
+        writer_.set_table(5, DetailV1Fields::ALIGNMENT);
+        detail->write(writer_);
+    } else {
+        writer_.set_absent(5);
+    }
+
+    return writer_.finish();
+}
+
+inline std::size_t MeasuredV1Fields::serialize_into(std::span<std::uint8_t> bytes_) const {
+    ::tafla::TableSizer sizer_(6, MeasuredV1::LAYOUT);
+    sizer_.add_uint32();
+    if (ratio.has_value()) {
+        sizer_.add_float16();
+    }
+    if (ratios.has_value()) {
+        sizer_.add_float16_array(ratios->size());
+    }
+    if (flags.has_value()) {
+        sizer_.add_bool_array(flags->size());
+    }
+    if (names.has_value()) {
+        sizer_.add_string_vector(*names);
+    }
+    if (detail.has_value()) {
+        sizer_.add_table(DetailV1Fields::ALIGNMENT);
+        detail->size(sizer_);
+    }
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_uint32(0, id);
+    if (ratio.has_value()) {
+        writer_.set_float16(1, *ratio);
+    } else {
+        writer_.set_absent(1);
+    }
+    if (ratios.has_value()) {
+        writer_.set_float16_array(2, *ratios);
+    } else {
+        writer_.set_absent(2);
+    }
+    if (flags.has_value()) {
+        writer_.set_bool_array(3, *flags);
+    } else {
+        writer_.set_absent(3);
+    }
+    if (names.has_value()) {
+        writer_.set_string_vector(4, *names);
+    } else {
+        writer_.set_absent(4);
+    }
+    if (detail.has_value()) {
+        writer_.set_table(5, DetailV1Fields::ALIGNMENT);
+        detail->write(writer_);
+    } else {
+        writer_.set_absent(5);
+    }
 
     return writer_.finish_into();
 }

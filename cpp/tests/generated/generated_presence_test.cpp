@@ -1,16 +1,17 @@
-// The code generated from `typescript/core/test/presence.tafla`: optional
-// fields, which its writers leave out with the offset 0, as
-// `TableBuilder::set_absent()` does, and fields that a later version of a
-// message or a later revision of a table appends, which its readers find
-// missing from the tables that don't hold them. A getter returns
-// `std::nullopt` for a missing field, or a scalar's default, which
-// `has_<field>()` tells apart. The messages and tables named `V1` are the
-// first version or revision of the others, whose bytes the tests read with
-// them.
+// The code generated from `schemas/presence.tafla`: optional fields, which
+// its writers leave out with the offset 0, as `TableBuilder::set_absent()`
+// does, and fields that a later version of a message or a later revision of
+// a table appends, which its readers find missing from the tables that don't
+// hold them. A getter returns `std::nullopt` for a missing field, or a
+// scalar's default, which `has_<field>()` tells apart. The messages and
+// tables named `V1` are the first version or revision of the others, whose
+// bytes the tests read with them.
 
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -24,6 +25,7 @@
 #include "common/at_byte_offset.hpp"
 #include "common/build.hpp"
 #include "common/given_bytes.hpp"
+#include "common/read_bits.hpp"
 #include "common/values.hpp"
 #include "presence/presence.hpp"
 
@@ -517,6 +519,321 @@ RC_GTEST_PROP(GeneratedPresence, ArbitraryBytesReadAsASampleOfValuesOrDecodeErro
         static_cast<void>(sample.count());
     } catch (const DecodeError&) {
         // Arbitrary bytes may fail to read
+    }
+}
+
+// Messages of float16s, arrays of bools and vectors of strings that may be
+// missing, and a table of them
+
+/// The values of a detail, whose second revision appended all but `count`
+struct OwnedDetail {
+    std::uint8_t count;
+    std::optional<std::vector<std::string>> names;
+    std::optional<Bools> flags;
+    std::optional<float> ratio;
+};
+
+/// The values of a measured message, which its fields structs view
+struct OwnedMeasured {
+    std::uint32_t id;
+    std::optional<float> ratio;
+    std::optional<std::vector<Float16>> ratios;
+    std::optional<Bools> flags;
+    std::optional<std::vector<std::string>> names;
+    std::optional<OwnedDetail> detail;
+    std::vector<std::string> tags;
+    float scale;
+};
+
+rc::Gen<std::vector<std::string>> string_vectors() {
+    return values::arrays(values::strings(), 4);
+}
+
+/// Measured messages whose float16s are floats of any bits, which their
+/// writers round, and whose arrays of float16s hold float16s of any bits,
+/// which they write as they are
+rc::Gen<OwnedMeasured> measured_messages() {
+    return rc::gen::exec([] {
+        const auto details = rc::gen::exec([] {
+            return OwnedDetail{.count = *values::integers<std::uint8_t>(),
+                               .names = *optional(string_vectors()),
+                               .flags = *optional(values::bools()),
+                               .ratio = *optional(strategy::float32())};
+        });
+
+        return OwnedMeasured{
+            .id = *values::integers<std::uint32_t>(),
+            .ratio = *optional(strategy::float32()),
+            .ratios = *optional(values::arrays(strategy::float16())),
+            .flags = *optional(values::bools()),
+            .names = *optional(string_vectors()),
+            .detail = *optional(details),
+            .tags = *string_vectors(),
+            .scale = *strategy::float32(),
+        };
+    });
+}
+
+/// Views of a measured message's strings, which its fields struct views in
+/// turn
+struct MeasuredStrings {
+    std::optional<std::vector<std::string_view>> names;
+    std::optional<std::vector<std::string_view>> detail_names;
+    std::vector<std::string_view> tags;
+};
+
+std::optional<std::vector<std::string_view>> views_of(const std::optional<std::vector<std::string>>& strings) {
+    if (strings) {
+        return std::vector<std::string_view>(strings->begin(), strings->end());
+    }
+    return std::nullopt;
+}
+
+/// The fields of a measured message, which view its values, and the views of
+/// its strings, which `strings` keeps
+presence::MeasuredFields fields_of(const OwnedMeasured& measured, MeasuredStrings& strings) {
+    strings.names = views_of(measured.names);
+    strings.tags.assign(measured.tags.begin(), measured.tags.end());
+
+    std::optional<presence::DetailFields> detail;
+    if (measured.detail) {
+        strings.detail_names = views_of(measured.detail->names);
+        detail = presence::DetailFields{.count = measured.detail->count,
+                                        .names = strings.detail_names,
+                                        .flags = measured.detail->flags,
+                                        .ratio = measured.detail->ratio};
+    }
+
+    return {
+        .id = measured.id,
+        .ratio = measured.ratio,
+        .ratios = measured.ratios,
+        .flags = measured.flags,
+        .names = strings.names,
+        .detail = detail,
+        .tags = strings.tags,
+        .scale = measured.scale,
+    };
+}
+
+/// The fields of the first version of a measured message, without those that
+/// the second added, and with a detail of the first revision
+presence::MeasuredV1Fields first_version_of(const OwnedMeasured& measured, MeasuredStrings& strings) {
+    strings.names = views_of(measured.names);
+
+    std::optional<presence::DetailV1Fields> detail;
+    if (measured.detail) {
+        detail = presence::DetailV1Fields{.count = measured.detail->count};
+    }
+
+    return {
+        .id = measured.id,
+        .ratio = measured.ratio,
+        .ratios = measured.ratios,
+        .flags = measured.flags,
+        .names = strings.names,
+        .detail = detail,
+    };
+}
+
+const Layout kMeasuredLayout{true, true, OffsetType::uint32};
+
+/// A float written as a float16: rounded to the nearest, and a NaN to the
+/// quiet NaN of its sign
+Field float16_field(float value) {
+    return {Float16(value)};
+}
+
+Field float16_array_field(std::span<const Float16> values) {
+    return {std::vector<Float16>(values.begin(), values.end())};
+}
+
+Field bools_field(std::span<const bool> flags) {
+    return {Bools(flags)};
+}
+
+Field string_vector_field(std::span<const std::string_view> strings) {
+    return {StringVectorField{{strings.begin(), strings.end()}}};
+}
+
+Table describe(const presence::MeasuredFields& fields) {
+    const auto nested_detail = [](const presence::DetailFields& detail) {
+        return nested({{detail.count},
+                       described(detail.names, string_vector_field),
+                       described(detail.flags, bools_field),
+                       described(detail.ratio, float16_field)});
+    };
+
+    return {kMeasuredLayout,
+            presence::Measured::FORMAT_VERSION,
+            {
+                {fields.id},
+                described(fields.ratio, float16_field),
+                described(fields.ratios, float16_array_field),
+                described(fields.flags, bools_field),
+                described(fields.names, string_vector_field),
+                described(fields.detail, nested_detail),
+                string_vector_field(fields.tags),
+                float16_field(fields.scale),
+            }};
+}
+
+Table describe(const presence::MeasuredV1Fields& fields) {
+    return {kMeasuredLayout,
+            presence::MeasuredV1::FORMAT_VERSION,
+            {
+                {fields.id},
+                described(fields.ratio, float16_field),
+                described(fields.ratios, float16_array_field),
+                described(fields.flags, bools_field),
+                described(fields.names, string_vector_field),
+                described(fields.detail,
+                          [](const presence::DetailV1Fields& detail) { return nested({Field{detail.count}}); }),
+            }};
+}
+
+/// The description of a measured message of the first version as the reader
+/// of the second reads it: the fields that the second version added, and the
+/// second revision to its detail, are missing
+Table measured_as_second_version(Table table) {
+    auto& fields = table.fields;
+    if (auto* detail = std::get_if<TableField>(&fields[5].value)) {
+        // The detail's `names`, `flags` and `ratio`
+        detail->nested.table.fields.insert(detail->nested.table.fields.end(), 3, absent());
+    }
+
+    // `tags` and `scale`
+    fields.push_back(absent());
+    fields.push_back(absent());
+    return table;
+}
+
+/// A float16 as its getter reads it, the float that it widens to, which
+/// must be one: its bits are a float16's, which a NaN keeps as its payload
+Field float16_read(float value) {
+    const auto bits = std::bit_cast<std::uint32_t>(value);
+    const auto float16 = std::isnan(value) ? Float16::from_bits(static_cast<std::uint16_t>(
+                                                 ((bits >> 16) & 0x8000U) | 0x7c00U | ((bits >> 13) & 0x3ffU)))
+                                           : Float16(value);
+    if (widened_float16(float16.bits()) != bits) {
+        throw std::logic_error("A float16 read as a float that no float16 widens to");
+    }
+    return {float16};
+}
+
+Field float16_array_read(const ArrayView<Float16>& values) {
+    return {values.to_vector()};
+}
+
+Field bools_read(std::span<const std::uint8_t> flags) {
+    return {Bools::from_bytes(flags)};
+}
+
+Field string_vector_read(const StringVector& strings) {
+    const auto views = strings.to_vector();
+    return {StringVectorField{{views.begin(), views.end()}}};
+}
+
+Field detail_read(const presence::Detail& detail) {
+    return nested({{detail.count()},
+                   described(detail.names(), string_vector_read),
+                   described(detail.flags(), bools_read),
+                   scalar_read(float16_read(detail.ratio()), detail.has_ratio(), {Float16(0.0F)})});
+}
+
+Table read_measured(std::span<const std::uint8_t> bytes) {
+    const presence::Measured measured(bytes);
+
+    return {kMeasuredLayout,
+            presence::Measured::version_of(bytes),
+            {
+                {measured.id()},
+                scalar_read(float16_read(measured.ratio()), measured.has_ratio(), {Float16(1.5F)}),
+                described(measured.ratios(), float16_array_read),
+                described(measured.flags(), bools_read),
+                described(measured.names(), string_vector_read),
+                described(measured.detail(), detail_read),
+                described(measured.tags(), string_vector_read),
+                scalar_read(float16_read(measured.scale()), measured.has_scale(), {Float16(0.0F)}),
+            }};
+}
+
+Table read_first_version(std::span<const std::uint8_t> bytes) {
+    const presence::MeasuredV1 measured(bytes);
+
+    return {kMeasuredLayout,
+            presence::MeasuredV1::version_of(bytes),
+            {
+                {measured.id()},
+                scalar_read(float16_read(measured.ratio()), measured.has_ratio(), {Float16(1.5F)}),
+                described(measured.ratios(), float16_array_read),
+                described(measured.flags(), bools_read),
+                described(measured.names(), string_vector_read),
+                described(measured.detail(),
+                          [](const presence::DetailV1& detail) { return nested({Field{detail.count()}}); }),
+            }};
+}
+
+/// Optional float16s, arrays of float16s and of bools, vectors of strings
+/// and a table of them are written as `TableBuilder` writes them, and read
+/// back at any address as written, or as `std::nullopt` or a float16's
+/// default where they're absent
+RC_GTEST_PROP(GeneratedPresence, OptionalFloat16sBoolsAndStringsAreWrittenAsTableBuilderWritesThemAndReadBack, ()) {
+    const auto measured = *measured_messages();
+    const auto byte_offset = *rc::gen::inRange<std::size_t>(0, 8);
+    MeasuredStrings strings;
+    const auto fields = fields_of(measured, strings);
+
+    const auto bytes = fields.serialize();
+    RC_ASSERT(bytes == to_bytes(describe(fields)));
+    RC_ASSERT(written_into_any_bytes(fields, bytes.span()));
+
+    const AtByteOffset copy(bytes, byte_offset);
+    RC_ASSERT(read_measured(copy.bytes()) == describe(fields));
+}
+
+/// The vector of strings and the float16 that the second version added, and
+/// those that the second revision of the detail added, are missing from the
+/// first version's bytes, which its own reader reads back
+RC_GTEST_PROP(GeneratedPresence, AMeasuredMessageOfTheFirstVersionReadsWithTheFieldsOfTheSecondMissing, ()) {
+    const auto measured = *measured_messages();
+    const auto byte_offset = *rc::gen::inRange<std::size_t>(0, 8);
+    MeasuredStrings strings;
+    const auto first = first_version_of(measured, strings);
+
+    const auto bytes = first.serialize();
+    RC_ASSERT(bytes == to_bytes(describe(first)));
+    RC_ASSERT(written_into_any_bytes(first, bytes.span()));
+
+    const AtByteOffset copy(bytes, byte_offset);
+    RC_ASSERT(presence::Measured::version_of(copy.bytes()) == 1U);
+    RC_ASSERT(read_measured(copy.bytes()) == measured_as_second_version(describe(first)));
+    RC_ASSERT(read_first_version(copy.bytes()) == describe(first));
+}
+
+/// Corrupted measured messages of either version read as values,
+/// `std::nullopt`, defaults or decode errors with the readers of both
+RC_GTEST_PROP(GeneratedPresence, CorruptedMeasuredMessagesReadAsValuesOrDecodeErrors, ()) {
+    const auto measured = *measured_messages();
+    const auto corruption = *values::corruptions();
+    MeasuredStrings strings;
+    MeasuredStrings first_strings;
+
+    auto copies = values::corrupted(fields_of(measured, strings).serialize().to_vector(), corruption);
+    const auto first = values::corrupted(first_version_of(measured, first_strings).serialize().to_vector(), corruption);
+    copies.insert(copies.end(), first.begin(), first.end());
+
+    for (const auto& bytes : copies) {
+        try {
+            static_cast<void>(read_measured(bytes));
+        } catch (const DecodeError&) {
+            // Corrupted bytes may fail to read
+        }
+        try {
+            static_cast<void>(read_first_version(bytes));
+        } catch (const DecodeError&) {
+            // Corrupted bytes may fail to read
+        }
     }
 }
 

@@ -553,10 +553,9 @@ The tests in `tests/Tafla.Tests` are:
   values or a `DecodeException`, and writes and reads the cases of
   `conformance/generated` byte for byte, as every language's does.
   `NamesTests` runs the code of `tests/names.tafla`, of names that would
-  clash in C#, and `PresenceTests` the code of
-  `typescript/core/test/presence.tafla`, of optional fields and fields added
-  by later versions and revisions, which its readers find missing from older
-  tables.
+  clash in C#, and `PresenceTests` the code of `schemas/presence.tafla`, of
+  optional fields and fields added by later versions and revisions, which its
+  readers find missing from older tables.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.

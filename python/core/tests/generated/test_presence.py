@@ -1,4 +1,4 @@
-"""The code generated from ``typescript/core/test/presence.tafla``: optional
+"""The code generated from ``schemas/presence.tafla``: optional
 fields, which its writers leave out with an offset of 0, and fields that a
 later version of a message or a later revision of a table appends, which its
 readers return as ``None``, or a scalar's default, from the tables that don't
@@ -27,6 +27,9 @@ from tests.generated.expectations import (
 )
 from tests.generated.presence.presence import (
     Entry,
+    Measured,
+    MeasuredFields,
+    MeasuredV1,
     Point,
     Record,
     RecordFields,
@@ -37,13 +40,21 @@ from tests.generated.presence.presence import (
 from tests.generated.presence_tables import (
     COUNT_DEFAULT,
     FLAG_DEFAULT,
+    RATIO_DEFAULT,
     TOTAL_DEFAULT,
     WEIGHT_DEFAULT,
     Z_DEFAULT,
     describe_record,
+    expected_first_measured_version,
     expected_from_first_version,
+    expected_measured,
+    expected_measured_from_first_version,
     expected_record,
+    first_measured_version_of,
     first_version_of,
+    measured_fields,
+    read_first_measured_version,
+    read_measured,
     read_record,
     record_fields,
 )
@@ -73,6 +84,17 @@ class TestOptionalFields(unittest.TestCase):
         data = slice.of(Record.serialize(**fields))
 
         _same_reads(self, read_record(Record(data)), expected_record(fields))
+
+    @SETTINGS
+    @given(measured_fields(), slices)
+    def test_reads_back_float16s_arrays_of_bools_and_vectors_of_strings_and_none_or_the_default_for_each_absent_one(
+        self, fields: MeasuredFields, slice: Slice
+    ) -> None:
+        """A float16 as the float that it's rounded to, an array of float16s
+        by its bits, and the optional fields of a nested table too"""
+        data = slice.of(Measured.serialize(**fields))
+
+        _same_reads(self, read_measured(Measured(data)), expected_measured(fields))
 
     @SETTINGS
     @given(record_fields())
@@ -151,6 +173,28 @@ class TestVersions(unittest.TestCase):
                 Record(data)
         self.assertEqual(Record.version_of(data), version)
 
+    @SETTINGS
+    @given(measured_fields(), slices)
+    def test_reads_a_measured_message_of_the_first_version_with_none_or_zero_for_each_field_that_the_second_added(
+        self, fields: MeasuredFields, slice: Slice
+    ) -> None:
+        """And for each that the second revision of its detail appended, of
+        which the first version's detail is of the first revision"""
+        first = first_measured_version_of(fields)
+        data = slice.of(MeasuredV1.serialize(**first))
+
+        self.assertEqual(Measured.version_of(data), 1)
+        _same_reads(
+            self,
+            read_measured(Measured(data)),
+            expected_measured_from_first_version(first),
+        )
+        _same_reads(
+            self,
+            read_first_measured_version(MeasuredV1(data)),
+            expected_first_measured_version(first),
+        )
+
     def test_keeps_rejecting_other_versions_with_a_reader_of_one_version(
         self,
     ) -> None:
@@ -187,6 +231,17 @@ class TestUntrustedBytes(unittest.TestCase):
             data = corruption.apply(data)
 
         assert_values_or_decode_error(partial(_read_corrupted_record, self, data))
+
+    @SETTINGS
+    @given(measured_fields(), lists(corruptions, min_size=1, max_size=3))
+    def test_reads_a_corrupted_measured_message_as_values_none_defaults_or_decode_error(
+        self, fields: MeasuredFields, corrupted: list[Truncation | Overwrite]
+    ) -> None:
+        data = bytes(Measured.serialize(**fields))
+        for corruption in corrupted:
+            data = corruption.apply(data)
+
+        assert_values_or_decode_error(partial(_read_corrupted_measured, self, data))
 
     @SETTINGS
     @given(binary(max_size=48))
@@ -237,6 +292,19 @@ def _read_corrupted_record(test: unittest.TestCase, data: bytes) -> None:
 
     for entry in record.entries() or []:
         _check_default(test, entry.weight, entry.has_weight, WEIGHT_DEFAULT)
+
+
+def _read_corrupted_measured(test: unittest.TestCase, data: bytes) -> None:
+    """Reads every field of a measured message whose bytes may be corrupted,
+    as ``_read_corrupted_record()`` reads a record's"""
+    measured = Measured(data)
+    read_measured(measured)
+
+    _check_default(test, measured.ratio, measured.has_ratio, RATIO_DEFAULT)
+
+    detail = measured.detail()
+    if detail is not None:
+        _check_default(test, detail.ratio, detail.has_ratio, 0.0)
 
 
 def _check_default(

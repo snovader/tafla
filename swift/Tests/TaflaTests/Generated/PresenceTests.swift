@@ -2,7 +2,7 @@ import GeneratedPresence
 import Tafla
 import Testing
 
-// The code generated from typescript/core/test/presence.tafla: optional
+// The code generated from schemas/presence.tafla: optional
 // fields, which its writers leave out with the offset 0, and fields that a
 // later version of a message or a later revision of a table appends, which
 // its readers find missing from the tables that don't hold them, as `nil`,
@@ -59,6 +59,7 @@ let totalDefault: Int64 = -1
 let zDefault = -0.5
 let weightDefault: Float = 0.1
 let countDefault: UInt16 = 7
+let ratioDefault: Float = 1.5
 
 extension Draw {
     /// A value, or `nil` as often as not
@@ -90,6 +91,39 @@ extension Draw {
 
     mutating func presenceExtent() -> Extent {
         Extent(width: float(), height: float())
+    }
+
+    mutating func presenceMeasured() -> MeasuredFields {
+        MeasuredFields(
+            id: integer(),
+            ratio: optional { $0.presenceFloat16() },
+            ratios: optional { $0.array(most: 4) { $0.presenceFloat16() } },
+            flags: optional { $0.array(most: 4) { $0.bool() } },
+            names: optional { $0.presenceStrings() },
+            detail: optional { $0.presenceDetail() },
+            tags: presenceStrings(),
+            scale: presenceFloat16()
+        )
+    }
+
+    mutating func presenceDetail() -> DetailFields {
+        DetailFields(
+            count: integer(),
+            names: optional { $0.presenceStrings() },
+            flags: optional { $0.array(most: 4) { $0.bool() } },
+            ratio: optional { $0.presenceFloat16() }
+        )
+    }
+
+    /// A float for a float16: one that a float16 holds, or any float32,
+    /// NaNs with any payload among them, which writers round to one
+    mutating func presenceFloat16() -> Float {
+        bool() ? float16Value() : float()
+    }
+
+    /// Up to 4 strings, empty too, and of empty strings
+    mutating func presenceStrings() -> [String] {
+        array(most: 4) { $0.string(most: 6) }
     }
 }
 
@@ -287,6 +321,185 @@ extension ReadRecord {
     }
 }
 
+extension MeasuredFields {
+    /// The fields of the first version, without those that the second added,
+    /// and with a detail of the first revision
+    var firstVersion: MeasuredV1Fields {
+        MeasuredV1Fields(
+            id: id,
+            ratio: ratio,
+            ratios: ratios,
+            flags: flags,
+            names: names,
+            detail: detail.map { DetailV1Fields(count: $0.count) }
+        )
+    }
+}
+
+/// Every field of a measured message as the getters read it: a float16 as
+/// the `Float` that it widens to, an array of float16s as their bits, an
+/// array of bools as its bytes, and `nil` for each field that the table
+/// doesn't hold, but a float16, which reads as its default
+struct ReadMeasured {
+    var id: UInt32
+    var ratio: Held<Float>
+    var ratios: [UInt16]?
+    var flags: [UInt8]?
+    var names: [String]?
+    var detail: ReadDetail?
+    var tags: [String]?
+    var scale: Held<Float>
+}
+
+struct ReadDetail {
+    var count: UInt8
+    var names: [String]?
+    var flags: [UInt8]?
+    var ratio: Held<Float>
+}
+
+/// A float written as a float16 and widened again: rounded to the nearest,
+/// and a NaN to the quiet NaN of its sign
+func asFloat16(_ value: Float) -> Float {
+    Float(Float16Bits(value))
+}
+
+/// The bytes of an array of bools: 1 for true and 0 for false
+func boolBytes(_ flags: [Bool]) -> [UInt8] {
+    flags.map { $0 ? 1 : 0 }
+}
+
+extension ReadMeasured {
+    init(reading measured: borrowing Measured) throws(DecodeError) {
+        var ratios: [UInt16]?
+        if let view = try measured.ratios {
+            ratios = Array(view).map(\.bitPattern)
+        }
+        var flags: [UInt8]?
+        if let view = try measured.flags {
+            flags = Array(view)
+        }
+        var names: [String]?
+        if let view = try measured.names {
+            names = try Array(view)
+        }
+        var detail: ReadDetail?
+        if let table = try measured.detail {
+            detail = try ReadDetail(reading: table)
+        }
+        var tags: [String]?
+        if let view = try measured.tags {
+            tags = try Array(view)
+        }
+
+        try self.init(
+            id: measured.id,
+            ratio: Held(value: measured.ratio, held: measured.hasRatio),
+            ratios: ratios,
+            flags: flags,
+            names: names,
+            detail: detail,
+            tags: tags,
+            scale: Held(value: measured.scale, held: measured.hasScale)
+        )
+    }
+
+    /// A message of the first version as its own reader reads it, with
+    /// the fields that only the second version and the second revision of
+    /// the detail have missing
+    init(reading measured: borrowing MeasuredV1) throws(DecodeError) {
+        var ratios: [UInt16]?
+        if let view = try measured.ratios {
+            ratios = Array(view).map(\.bitPattern)
+        }
+        var flags: [UInt8]?
+        if let view = try measured.flags {
+            flags = Array(view)
+        }
+        var names: [String]?
+        if let view = try measured.names {
+            names = try Array(view)
+        }
+        var detail: ReadDetail?
+        if let table = try measured.detail {
+            detail = try ReadDetail(count: table.count, names: nil, flags: nil, ratio: Held(value: 0, held: false))
+        }
+
+        try self.init(
+            id: measured.id,
+            ratio: Held(value: measured.ratio, held: measured.hasRatio),
+            ratios: ratios,
+            flags: flags,
+            names: names,
+            detail: detail,
+            tags: nil,
+            scale: Held(value: 0, held: false)
+        )
+    }
+
+    /// A message of `fields` as the getters read it: each absent field `nil`,
+    /// or its default, and each float16 rounded
+    init(expected fields: MeasuredFields) {
+        self.init(
+            id: fields.id,
+            ratio: Held(value: fields.ratio.map(asFloat16) ?? ratioDefault, held: fields.ratio != nil),
+            ratios: fields.ratios?.map { Float16Bits($0).bitPattern },
+            flags: fields.flags.map(boolBytes),
+            names: fields.names,
+            detail: fields.detail.map(ReadDetail.init(expected:)),
+            tags: fields.tags,
+            scale: Held(value: asFloat16(fields.scale), held: true)
+        )
+    }
+
+    /// A message of the first version's `fields` as the getters of the
+    /// second read it: each field that the second version, or the second
+    /// revision of the detail, added missing
+    init(expectedFromFirstVersion fields: MeasuredV1Fields) {
+        self.init(
+            id: fields.id,
+            ratio: Held(value: fields.ratio.map(asFloat16) ?? ratioDefault, held: fields.ratio != nil),
+            ratios: fields.ratios?.map { Float16Bits($0).bitPattern },
+            flags: fields.flags.map(boolBytes),
+            names: fields.names,
+            detail: fields.detail.map {
+                ReadDetail(count: $0.count, names: nil, flags: nil, ratio: Held(value: 0, held: false))
+            },
+            tags: nil,
+            scale: Held(value: 0, held: false)
+        )
+    }
+}
+
+extension ReadDetail {
+    init(reading detail: borrowing Detail) throws(DecodeError) {
+        var names: [String]?
+        if let view = try detail.names {
+            names = try Array(view)
+        }
+        var flags: [UInt8]?
+        if let view = try detail.flags {
+            flags = Array(view)
+        }
+
+        try self.init(
+            count: detail.count,
+            names: names,
+            flags: flags,
+            ratio: Held(value: detail.ratio, held: detail.hasRatio)
+        )
+    }
+
+    init(expected fields: DetailFields) {
+        self.init(
+            count: fields.count,
+            names: fields.names,
+            flags: fields.flags.map(boolBytes),
+            ratio: Held(value: fields.ratio.map(asFloat16) ?? 0, held: fields.ratio != nil)
+        )
+    }
+}
+
 @Suite("Generated presence")
 struct PresenceTests {
     // At any byte offset from an aligned address
@@ -324,6 +537,38 @@ struct PresenceTests {
         } _: { fields in
             let read = try withSpan(of: fields.serialize()) { bytes throws in try ReadRecord(reading: Record(bytes)) }
             #expect(sameValues(read, ReadRecord(expectedFromFirstVersion: fields)))
+        }
+    }
+
+    // A float16 as the float that it's rounded to, an array of float16s by
+    // their bits, and an array of bools by its bytes, in the nested table too
+    @Test func readsBackFloat16sArraysOfBoolsAndVectorsOfStringsAndNilOrTheDefaultForEachAbsentOne() async {
+        await checkDrawn { draw in
+            (fields: draw.presenceMeasured(), byteOffset: draw.int(0...7))
+        } _: { drawn in
+            let bytes = try drawn.fields.serialize()
+
+            let read = try withSpan(of: bytes, atByteOffset: drawn.byteOffset) { bytes throws in
+                try ReadMeasured(reading: Measured(bytes))
+            }
+            #expect(sameValues(read, ReadMeasured(expected: drawn.fields)))
+        }
+    }
+
+    // Its detail is of the first revision, which lacks the fields that the
+    // second appended, and the reader of the first version reads the same
+    @Test func readsAMeasuredMessageOfTheFirstVersionWithTheFieldsThatTheSecondAddedMissing() async {
+        await checkDrawn { draw in
+            (fields: draw.presenceMeasured().firstVersion, byteOffset: draw.int(0...7))
+        } _: { drawn in
+            let bytes = try drawn.fields.serialize()
+            let expected = ReadMeasured(expectedFromFirstVersion: drawn.fields)
+
+            try withSpan(of: bytes, atByteOffset: drawn.byteOffset) { bytes throws in
+                #expect(try Measured.version(of: bytes) == 1)
+                #expect(sameValues(try ReadMeasured(reading: Measured(bytes)), expected))
+                #expect(sameValues(try ReadMeasured(reading: MeasuredV1(bytes)), expected))
+            }
         }
     }
 
@@ -408,6 +653,29 @@ struct PresenceTests {
             // Every error that a read throws is a decode error
             withSpan(of: bytes) { bytes in
                 _ = try? ReadRecord(reading: Record(bytes))
+            }
+        }
+    }
+
+    // Its detail's first offset too, which decides whether it holds the
+    // fields of the second revision
+    @Test func readsACorruptedMeasuredMessageAsValuesNilDefaultsOrDecodeErrors() async {
+        await checkDrawn { draw in
+            (
+                fields: draw.presenceMeasured(),
+                overwrites: draw.array(most: 4) { ($0.int(0...255), $0.integer() as UInt8) },
+                cut: draw.int(0...255)
+            )
+        } _: { drawn in
+            var bytes = try drawn.fields.serialize()
+            for (position, byte) in drawn.overwrites {
+                bytes[position % bytes.count] = byte
+            }
+            bytes.removeLast(drawn.cut % (bytes.count + 1))
+
+            // Every error that a read throws is a decode error
+            withSpan(of: bytes) { bytes in
+                _ = try? ReadMeasured(reading: Measured(bytes))
             }
         }
     }

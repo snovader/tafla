@@ -1656,3 +1656,910 @@ public readonly record struct GradedFields
         return writer.ByteLength;
     }
 }
+
+/// <summary>
+/// A message in its second version, which reads the first too, of an
+/// optional float16 with a default, optional arrays of float16s and of
+/// bools, an optional vector of strings and an optional table of them
+/// </summary>
+public readonly ref struct Measured
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 2;
+
+    /// <summary>
+    /// The first version of the format that the constructor reads, whose tables lack the fields that later
+    /// versions added.
+    /// </summary>
+    public const uint FirstVersion = 1;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+    private readonly uint _version;
+
+    /// <summary>Reads a <see cref="Measured"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">
+    /// The bytes don't hold the header, or are in a format version before <see cref="FirstVersion"/> or after
+    /// <see cref="FormatVersion"/>.
+    /// </exception>
+    public Measured(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version < FirstVersion || version > FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+
+        _version = version;
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
+
+    /// <summary><c>(global::System.Half)1.5f</c> when the table doesn't hold it, as <see cref="HasRatio"/> tells.</summary>
+    public global::System.Half Ratio
+    {
+        get
+        {
+            var offset = _reader.RootOffset(1);
+            if (offset == 0)
+            {
+                return (global::System.Half)1.5f;
+            }
+
+            return _reader.GetFloat16(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Ratio"/>.</summary>
+    public bool HasRatio => _reader.RootOffset(1) != 0;
+
+    /// <summary>Empty when the table doesn't hold it, as <see cref="HasRatios"/> tells.</summary>
+    public global::System.ReadOnlySpan<global::System.Half> Ratios
+    {
+        get
+        {
+            var offset = _reader.RootOffset(2);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetFloat16Array(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Ratios"/>.</summary>
+    public bool HasRatios => _reader.RootOffset(2) != 0;
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasFlags"/> tells.
+    /// </para>
+    /// <para>
+    /// A byte for each bool, which is true where it isn't 0
+    /// </para>
+    /// </summary>
+    public global::System.ReadOnlySpan<byte> Flags
+    {
+        get
+        {
+            var offset = _reader.RootOffset(3);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetUInt8Array(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Flags"/>.</summary>
+    public bool HasFlags => _reader.RootOffset(3) != 0;
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasNames"/> tells.
+    /// </para>
+    /// <para>
+    /// Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
+    /// </para>
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its strings don't lie within the bytes.</exception>
+    public global::Tafla.StringVector Names
+    {
+        get
+        {
+            var offset = _reader.RootOffset(4);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetStringVector(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Names"/>.</summary>
+    public bool HasNames => _reader.RootOffset(4) != 0;
+
+    /// <summary>The default reader, whose reads throw a <see cref="global::Tafla.DecodeException"/>, when the table doesn't hold it, as <see cref="HasDetail"/> tells.</summary>
+    public Detail Detail
+    {
+        get
+        {
+            var offset = _reader.RootOffset(5);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return new(_reader, offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Detail"/>.</summary>
+    public bool HasDetail => _reader.RootOffset(5) != 0;
+
+    /// <summary>
+    /// <para>
+    /// Added by version 2
+    /// </para>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasTags"/> tells.
+    /// </para>
+    /// <para>
+    /// Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
+    /// </para>
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its strings don't lie within the bytes.</exception>
+    public global::Tafla.StringVector Tags
+    {
+        get
+        {
+            if (_version < 2)
+            {
+                return default;
+            }
+
+            return _reader.GetStringVector(_reader.RootOffset(6));
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Tags"/>.</summary>
+    public bool HasTags => _version >= 2;
+
+    /// <summary><c>(global::System.Half)0.0f</c> when the table doesn't hold it, as <see cref="HasScale"/> tells.</summary>
+    public global::System.Half Scale
+    {
+        get
+        {
+            if (_version < 2)
+            {
+                return (global::System.Half)0.0f;
+            }
+
+            return _reader.GetFloat16(_reader.RootOffset(7));
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Scale"/>.</summary>
+    public bool HasScale => _version >= 2;
+}
+
+/// <summary>The fields of a <see cref="Measured"/>, to write.</summary>
+public readonly record struct MeasuredFields
+{
+    public required uint Id { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.Half? Ratio { get; init; }
+
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<global::System.Half>? Ratios { get; init; }
+
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<bool>? Flags { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.ReadOnlyMemory<string>? Names { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public DetailFields? Detail { get; init; }
+
+    /// <summary>Added by version 2</summary>
+    public required global::System.ReadOnlyMemory<string> Tags { get; init; }
+
+    public required global::System.Half Scale { get; init; }
+
+    /// <summary>Writes a <see cref="Measured"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(8, Measured.TableLayout);
+        sizer.AddUInt32();
+        if (Ratio is not null)
+        {
+            sizer.AddFloat16();
+        }
+        if (Ratios is not null)
+        {
+            sizer.AddFloat16Array(Ratios.GetValueOrDefault().Length);
+        }
+        if (Flags is not null)
+        {
+            sizer.AddBoolArray(Flags.GetValueOrDefault().Length);
+        }
+        if (Names is not null)
+        {
+            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+        }
+        if (Detail is not null)
+        {
+            sizer.AddTable(alignment: 1);
+            Detail.GetValueOrDefault().AddTo(ref sizer);
+        }
+        sizer.AddStringVector(Tags.Span);
+        sizer.AddFloat16();
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        if (Ratio is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetFloat16(1, Ratio.GetValueOrDefault());
+        }
+        if (Ratios is null)
+        {
+            writer.SetAbsent(2);
+        }
+        else
+        {
+            writer.SetFloat16Array(2, Ratios.GetValueOrDefault().Span);
+        }
+        if (Flags is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetBoolArray(3, Flags.GetValueOrDefault().Span);
+        }
+        if (Names is null)
+        {
+            writer.SetAbsent(4);
+        }
+        else
+        {
+            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+        }
+        if (Detail is null)
+        {
+            writer.SetAbsent(5);
+        }
+        else
+        {
+            writer.SetTable(5, alignment: 1);
+            Detail.GetValueOrDefault().WriteTo(ref writer);
+        }
+        writer.SetStringVector(6, Tags.Span);
+        writer.SetFloat16(7, Scale);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Measured"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(8, Measured.TableLayout);
+        sizer.AddUInt32();
+        if (Ratio is not null)
+        {
+            sizer.AddFloat16();
+        }
+        if (Ratios is not null)
+        {
+            sizer.AddFloat16Array(Ratios.GetValueOrDefault().Length);
+        }
+        if (Flags is not null)
+        {
+            sizer.AddBoolArray(Flags.GetValueOrDefault().Length);
+        }
+        if (Names is not null)
+        {
+            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+        }
+        if (Detail is not null)
+        {
+            sizer.AddTable(alignment: 1);
+            Detail.GetValueOrDefault().AddTo(ref sizer);
+        }
+        sizer.AddStringVector(Tags.Span);
+        sizer.AddFloat16();
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetUInt32(0, Id);
+        if (Ratio is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetFloat16(1, Ratio.GetValueOrDefault());
+        }
+        if (Ratios is null)
+        {
+            writer.SetAbsent(2);
+        }
+        else
+        {
+            writer.SetFloat16Array(2, Ratios.GetValueOrDefault().Span);
+        }
+        if (Flags is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetBoolArray(3, Flags.GetValueOrDefault().Span);
+        }
+        if (Names is null)
+        {
+            writer.SetAbsent(4);
+        }
+        else
+        {
+            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+        }
+        if (Detail is null)
+        {
+            writer.SetAbsent(5);
+        }
+        else
+        {
+            writer.SetTable(5, alignment: 1);
+            Detail.GetValueOrDefault().WriteTo(ref writer);
+        }
+        writer.SetStringVector(6, Tags.Span);
+        writer.SetFloat16(7, Scale);
+
+        return writer.ByteLength;
+    }
+}
+
+/// <summary>The first version of a measured message</summary>
+public readonly ref struct MeasuredV1
+{
+    /// <summary>The version of the format, which the header carries and the constructor checks.</summary>
+    public const uint FormatVersion = 1;
+
+    internal static readonly global::Tafla.TableLayout TableLayout = new() { Sized = true, Version = FormatVersion };
+
+    private readonly global::Tafla.TableReader _reader;
+
+    /// <summary>Reads a <see cref="MeasuredV1"/> from <paramref name="bytes"/>, in place, rather than copying them.</summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header, or are in another format version.</exception>
+    public MeasuredV1(global::System.ReadOnlySpan<byte> bytes)
+    {
+        _reader = new global::Tafla.TableReader(bytes, TableLayout);
+
+        var version = _reader.GetVersion();
+        if (version != FormatVersion)
+        {
+            throw global::Tafla.DecodeException.UnsupportedVersion(version, FormatVersion);
+        }
+    }
+
+    /// <summary>
+    /// Returns the format version in the header of <paramref name="bytes"/>, without checking it, so that
+    /// an application can choose the reader of that version.
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The bytes don't hold the header.</exception>
+    public static uint VersionOf(global::System.ReadOnlySpan<byte> bytes) =>
+        new global::Tafla.TableReader(bytes, TableLayout).GetVersion();
+
+    public uint Id => _reader.GetUInt32(_reader.RootOffset(0));
+
+    /// <summary><c>(global::System.Half)1.5f</c> when the table doesn't hold it, as <see cref="HasRatio"/> tells.</summary>
+    public global::System.Half Ratio
+    {
+        get
+        {
+            var offset = _reader.RootOffset(1);
+            if (offset == 0)
+            {
+                return (global::System.Half)1.5f;
+            }
+
+            return _reader.GetFloat16(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Ratio"/>.</summary>
+    public bool HasRatio => _reader.RootOffset(1) != 0;
+
+    /// <summary>Empty when the table doesn't hold it, as <see cref="HasRatios"/> tells.</summary>
+    public global::System.ReadOnlySpan<global::System.Half> Ratios
+    {
+        get
+        {
+            var offset = _reader.RootOffset(2);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetFloat16Array(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Ratios"/>.</summary>
+    public bool HasRatios => _reader.RootOffset(2) != 0;
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasFlags"/> tells.
+    /// </para>
+    /// <para>
+    /// A byte for each bool, which is true where it isn't 0
+    /// </para>
+    /// </summary>
+    public global::System.ReadOnlySpan<byte> Flags
+    {
+        get
+        {
+            var offset = _reader.RootOffset(3);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetUInt8Array(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Flags"/>.</summary>
+    public bool HasFlags => _reader.RootOffset(3) != 0;
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasNames"/> tells.
+    /// </para>
+    /// <para>
+    /// Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
+    /// </para>
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its strings don't lie within the bytes.</exception>
+    public global::Tafla.StringVector Names
+    {
+        get
+        {
+            var offset = _reader.RootOffset(4);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return _reader.GetStringVector(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Names"/>.</summary>
+    public bool HasNames => _reader.RootOffset(4) != 0;
+
+    /// <summary>The default reader, whose reads throw a <see cref="global::Tafla.DecodeException"/>, when the table doesn't hold it, as <see cref="HasDetail"/> tells.</summary>
+    public DetailV1 Detail
+    {
+        get
+        {
+            var offset = _reader.RootOffset(5);
+            if (offset == 0)
+            {
+                return default;
+            }
+
+            return new(_reader, offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Detail"/>.</summary>
+    public bool HasDetail => _reader.RootOffset(5) != 0;
+}
+
+/// <summary>The fields of a <see cref="MeasuredV1"/>, to write.</summary>
+public readonly record struct MeasuredV1Fields
+{
+    public required uint Id { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.Half? Ratio { get; init; }
+
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<global::System.Half>? Ratios { get; init; }
+
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<bool>? Flags { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.ReadOnlyMemory<string>? Names { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public DetailV1Fields? Detail { get; init; }
+
+    /// <summary>Writes a <see cref="MeasuredV1"/> with every field into new bytes of its length.</summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public byte[] Serialize()
+    {
+        var sizer = new global::Tafla.TableSizer(6, MeasuredV1.TableLayout);
+        sizer.AddUInt32();
+        if (Ratio is not null)
+        {
+            sizer.AddFloat16();
+        }
+        if (Ratios is not null)
+        {
+            sizer.AddFloat16Array(Ratios.GetValueOrDefault().Length);
+        }
+        if (Flags is not null)
+        {
+            sizer.AddBoolArray(Flags.GetValueOrDefault().Length);
+        }
+        if (Names is not null)
+        {
+            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+        }
+        if (Detail is not null)
+        {
+            sizer.AddTable(alignment: 1);
+            sizer.AddTableBytes(1, size: 5);
+        }
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        if (Ratio is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetFloat16(1, Ratio.GetValueOrDefault());
+        }
+        if (Ratios is null)
+        {
+            writer.SetAbsent(2);
+        }
+        else
+        {
+            writer.SetFloat16Array(2, Ratios.GetValueOrDefault().Span);
+        }
+        if (Flags is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetBoolArray(3, Flags.GetValueOrDefault().Span);
+        }
+        if (Names is null)
+        {
+            writer.SetAbsent(4);
+        }
+        else
+        {
+            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+        }
+        if (Detail is null)
+        {
+            writer.SetAbsent(5);
+        }
+        else
+        {
+            writer.SetTable(5, alignment: 1);
+            Detail.GetValueOrDefault().PutTo(writer.ReserveTableBytes(5));
+        }
+
+        return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="MeasuredV1"/> with every field into the start of <paramref name="bytes"/>, as
+    /// <see cref="Serialize"/> writes it into new bytes, and returns its length. The bytes needn't be zero,
+    /// and those after the message keep their values. The caller owns them: writing into them again, as the
+    /// next message does, overwrites this one, and what a reader of them reads.
+    /// </summary>
+    /// <returns>The number of bytes that hold the message, from the start of <paramref name="bytes"/>.</returns>
+    /// <exception cref="global::System.ArgumentException">The bytes are shorter than the message, before any of them is written.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeInto(byte[] bytes)
+    {
+        var sizer = new global::Tafla.TableSizer(6, MeasuredV1.TableLayout);
+        sizer.AddUInt32();
+        if (Ratio is not null)
+        {
+            sizer.AddFloat16();
+        }
+        if (Ratios is not null)
+        {
+            sizer.AddFloat16Array(Ratios.GetValueOrDefault().Length);
+        }
+        if (Flags is not null)
+        {
+            sizer.AddBoolArray(Flags.GetValueOrDefault().Length);
+        }
+        if (Names is not null)
+        {
+            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+        }
+        if (Detail is not null)
+        {
+            sizer.AddTable(alignment: 1);
+            sizer.AddTableBytes(1, size: 5);
+        }
+
+        var writer = sizer.CreateWriter(bytes);
+        writer.SetUInt32(0, Id);
+        if (Ratio is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetFloat16(1, Ratio.GetValueOrDefault());
+        }
+        if (Ratios is null)
+        {
+            writer.SetAbsent(2);
+        }
+        else
+        {
+            writer.SetFloat16Array(2, Ratios.GetValueOrDefault().Span);
+        }
+        if (Flags is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetBoolArray(3, Flags.GetValueOrDefault().Span);
+        }
+        if (Names is null)
+        {
+            writer.SetAbsent(4);
+        }
+        else
+        {
+            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+        }
+        if (Detail is null)
+        {
+            writer.SetAbsent(5);
+        }
+        else
+        {
+            writer.SetTable(5, alignment: 1);
+            Detail.GetValueOrDefault().PutTo(writer.ReserveTableBytes(5));
+        }
+
+        return writer.ByteLength;
+    }
+}
+
+/// <summary>
+/// A table whose second revision appends an optional vector of strings, an
+/// optional array of bools and an optional float16
+/// </summary>
+public readonly ref struct Detail
+{
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal Detail(global::Tafla.TableReader reader, int position)
+    {
+        _reader = reader;
+        _position = position;
+    }
+
+    public byte Count => _reader.GetUInt8(_reader.FieldOffset(_position, 0));
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasNames"/> tells.
+    /// </para>
+    /// <para>
+    /// Views the strings, reading each one when it's asked for, so that a string whose bytes are corrupt throws a <see cref="global::Tafla.DecodeException"/> when it's read, rather than here.
+    /// </para>
+    /// </summary>
+    /// <exception cref="global::Tafla.DecodeException">The vector's count or the ends of its strings don't lie within the bytes.</exception>
+    public global::Tafla.StringVector Names
+    {
+        get
+        {
+            if (_reader.FieldOffset(_position, 0) - _position < 8)
+            {
+                return default;
+            }
+
+            var offset = _reader.FieldOffset(_position, 1);
+            if (offset == _position)
+            {
+                return default;
+            }
+
+            return _reader.GetStringVector(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Names"/>.</summary>
+    public bool HasNames =>
+        _reader.FieldOffset(_position, 0) - _position >= 8 && _reader.FieldOffset(_position, 1) != _position;
+
+    /// <summary>
+    /// <para>
+    /// Empty when the table doesn't hold it, as <see cref="HasFlags"/> tells.
+    /// </para>
+    /// <para>
+    /// A byte for each bool, which is true where it isn't 0
+    /// </para>
+    /// </summary>
+    public global::System.ReadOnlySpan<byte> Flags
+    {
+        get
+        {
+            if (_reader.FieldOffset(_position, 0) - _position < 12)
+            {
+                return default;
+            }
+
+            var offset = _reader.FieldOffset(_position, 2);
+            if (offset == _position)
+            {
+                return default;
+            }
+
+            return _reader.GetUInt8Array(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Flags"/>.</summary>
+    public bool HasFlags =>
+        _reader.FieldOffset(_position, 0) - _position >= 12 && _reader.FieldOffset(_position, 2) != _position;
+
+    /// <summary><c>(global::System.Half)0.0f</c> when the table doesn't hold it, as <see cref="HasRatio"/> tells.</summary>
+    public global::System.Half Ratio
+    {
+        get
+        {
+            if (_reader.FieldOffset(_position, 0) - _position < 16)
+            {
+                return (global::System.Half)0.0f;
+            }
+
+            var offset = _reader.FieldOffset(_position, 3);
+            if (offset == _position)
+            {
+                return (global::System.Half)0.0f;
+            }
+
+            return _reader.GetFloat16(offset);
+        }
+    }
+
+    /// <summary>Whether the table holds <see cref="Ratio"/>.</summary>
+    public bool HasRatio =>
+        _reader.FieldOffset(_position, 0) - _position >= 16 && _reader.FieldOffset(_position, 3) != _position;
+}
+
+/// <summary>The fields of a <see cref="Detail"/>, to write.</summary>
+public readonly record struct DetailFields
+{
+    public required byte Count { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.ReadOnlyMemory<string>? Names { get; init; }
+
+    /// <summary>Left out of the table when it's null, rather than when it's empty.</summary>
+    public global::System.ReadOnlyMemory<bool>? Flags { get; init; }
+
+    /// <summary>Left out of the table when it's null.</summary>
+    public global::System.Half? Ratio { get; init; }
+
+    /// <summary>Adds a <see cref="Detail"/> to its parent's sizer, after the field or vector that holds it.</summary>
+    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        var parent = sizer.StartTable(4);
+        sizer.AddUInt8();
+        if (Names is not null)
+        {
+            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+        }
+        if (Flags is not null)
+        {
+            sizer.AddBoolArray(Flags.GetValueOrDefault().Length);
+        }
+        if (Ratio is not null)
+        {
+            sizer.AddFloat16();
+        }
+        sizer.EndTable(parent);
+    }
+
+    /// <summary>Writes a <see cref="Detail"/> where its parent's writer is, after the field or vector that holds it.</summary>
+    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    {
+        var parent = writer.StartTable(4);
+        writer.SetUInt8(0, Count);
+        if (Names is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetStringVector(1, Names.GetValueOrDefault().Span);
+        }
+        if (Flags is null)
+        {
+            writer.SetAbsent(2);
+        }
+        else
+        {
+            writer.SetBoolArray(2, Flags.GetValueOrDefault().Span);
+        }
+        if (Ratio is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetFloat16(3, Ratio.GetValueOrDefault());
+        }
+        writer.EndTable(parent);
+    }
+}
+
+public readonly ref struct DetailV1
+{
+    private readonly global::Tafla.TableReader _reader;
+    private readonly int _position;
+
+    internal DetailV1(global::Tafla.TableReader reader, int position)
+    {
+        _reader = reader;
+        _position = position;
+    }
+
+    public byte Count => _reader.GetUInt8(_reader.FieldOffset(_position, 0));
+}
+
+/// <summary>The fields of a <see cref="DetailV1"/>, to write.</summary>
+public readonly record struct DetailV1Fields
+{
+    public required byte Count { get; init; }
+
+    /// <summary>Writes a <see cref="DetailV1"/> whole, its offsets and its fields, into the start of <paramref name="bytes"/>, which hold its 5 bytes, where its parent's writer reserved them.</summary>
+    internal void PutTo(global::System.Span<byte> bytes)
+    {
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 4);
+        bytes[4] = Count;
+    }
+}

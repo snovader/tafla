@@ -368,7 +368,7 @@ versions from its `firstVersion` to its `formatVersion`, and throws
 `DecodeError.versionOutsideRange` for others. Its fields' struct has an
 optional property for an optional field, `nil` by default, which leaves the
 field out. With the code generated from the tests' schema of such fields,
-`typescript/core/test/presence.tafla`:
+`schemas/presence.tafla`:
 
 ```swift
 let bytes = try RecordFields(id: 7, label: "a").serialize()  // every optional field left out
@@ -468,8 +468,8 @@ The tests are:
   and rebuilds the cases of `conformance/presence` too.
 - `ExampleTests.swift`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas in
-  `schemas/` at the root of the repository, and from the schema of optional
-  fields and versions, `typescript/core/test/presence.tafla`, which lies in
+  `schemas/` at the root of the repository, among them the schema of optional
+  fields and versions, `presence.tafla`, which lies in
   `Tests/Generated`, a module of each that `Package.swift` declares. It
   writes the tables that `TableBuilder` writes from the same fields, or fails
   as it fails, reads back what it writes at any byte offset, rejects the

@@ -4,9 +4,11 @@ import {
     readFloat32,
     writeFloat32,
     writeFloat64,
+    writeUint8,
     writeUint16,
     writeUint32,
     DecodeError,
+    StringVector,
     StructWriter,
     TableLayout,
     TableReader,
@@ -1681,4 +1683,825 @@ export class Graded {
  * @property {Level} [level]
  * @property {ArrayLike<Level> | Uint8Array} [levels]
  * @property {Level} floor
+ */
+
+/**
+ * A table whose second revision appends an optional vector of strings, an
+ * optional array of bools and an optional float16
+ */
+export class Detail {
+    /**
+     * The alignment that a parent pads a `Detail` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     *
+     * @type {1}
+     */
+    static ALIGNMENT = 1;
+
+    /**
+     * Reads the table at `position`, as its parent's getter finds it
+     *
+     * @param {TableReader} reader
+     * @param {number} position
+     */
+    constructor(reader, position) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Adds a `Detail` to its parent's sizer, after the field or
+     * vector that holds it
+     *
+     * @param {TableSizer} sizer
+     * @param {DetailFields} fields
+     * @returns {void}
+     */
+    static size(sizer, fields) {
+        const parent = sizer.startTable(4);
+        sizer.addUint8();
+        if (fields.names != null) {
+            sizer.addStringVector(fields.names);
+        }
+        if (fields.flags != null) {
+            sizer.addBoolArray(fields.flags.length);
+        }
+        if (fields.ratio != null) {
+            sizer.addFloat16();
+        }
+        sizer.endTable(parent);
+    }
+
+    /**
+     * Writes a `Detail` where its parent's writer is, after the
+     * field or vector that holds it
+     *
+     * @param {TableWriter} writer
+     * @param {DetailFields} fields
+     * @returns {void}
+     */
+    static write(writer, fields) {
+        const parent = writer.startTable(4);
+        writer.setUint8(0, fields.count);
+        if (fields.names == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setStringVector(1, fields.names);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setBoolArray(2, fields.flags);
+        }
+        if (fields.ratio == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setFloat16(3, fields.ratio);
+        }
+        writer.endTable(parent);
+    }
+
+    /** @returns {number} */
+    count() {
+        return this._reader.getUint8(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    /** @returns {StringVector | undefined} */
+    names() {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 8) {
+            return undefined;
+        }
+
+        const offset = this._reader.fieldOffset(this._position, 1);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, offset);
+    }
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * @returns {Uint8Array | undefined}
+     */
+    flags() {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 12) {
+            return undefined;
+        }
+
+        const offset = this._reader.fieldOffset(this._position, 2);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return this._reader.getUint8Array(offset);
+    }
+
+    /**
+     * `0` when the table doesn't hold it, as `hasRatio()` tells
+     *
+     * @returns {number}
+     */
+    ratio() {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 16) {
+            return 0;
+        }
+
+        const offset = this._reader.fieldOffset(this._position, 3);
+        if (offset === this._position) {
+            return 0;
+        }
+
+        return this._reader.getFloat16(offset);
+    }
+
+    /**
+     * Whether the table holds `ratio`
+     *
+     * @returns {boolean}
+     */
+    hasRatio() {
+        if (this._reader.fieldOffset(this._position, 0) - this._position < 16) {
+            return false;
+        }
+
+        return this._reader.fieldOffset(this._position, 3) !== this._position;
+    }
+}
+
+/**
+ * The fields of a `Detail`, to write
+ *
+ * @typedef {object} DetailFields
+ * @property {number} count
+ * @property {readonly string[]} [names]
+ * @property {readonly boolean[]} [flags]
+ * @property {number} [ratio]
+ */
+
+/**
+ * A message in its second version, which reads the first too, of an
+ * optional float16 with a default, optional arrays of float16s and of
+ * bools, an optional vector of strings and an optional table of them
+ */
+export class Measured {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static FORMAT_VERSION = 2;
+
+    /**
+     * The first version of the format that the constructor reads, which
+     * returns `undefined` for the fields that later versions added
+     */
+    static FIRST_VERSION = 1;
+
+    static #LAYOUT = TableLayout.create({
+        sized: true,
+        version: Measured.FORMAT_VERSION
+    });
+
+    /**
+     * @param {Uint8Array} bytes
+     * @throws {DecodeError} If `bytes` are in a format version before
+     * `FIRST_VERSION` or after `FORMAT_VERSION`.
+     */
+    constructor(bytes) {
+        this._reader = new TableReader(bytes, Measured.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (
+            version < Measured.FIRST_VERSION ||
+            version > Measured.FORMAT_VERSION
+        ) {
+            throw new DecodeError(
+                `Expected format versions ${Measured.FIRST_VERSION} to ${Measured.FORMAT_VERSION} of Measured, got ${version}`
+            );
+        }
+        this._version = version;
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @param {Uint8Array} bytes
+     * @returns {number}
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes) {
+        return new TableReader(bytes, Measured.#LAYOUT).getVersion();
+    }
+
+    /**
+     * Writes a `Measured` with every field
+     *
+     * @param {MeasuredFields} fields
+     * @returns {Uint8Array}
+     */
+    static serialize(fields) {
+        const sizer = new TableSizer(8, Measured.#LAYOUT);
+        sizer.addUint32();
+        if (fields.ratio != null) {
+            sizer.addFloat16();
+        }
+        if (fields.ratios != null) {
+            sizer.addFloat16Array(fields.ratios.length);
+        }
+        if (fields.flags != null) {
+            sizer.addBoolArray(fields.flags.length);
+        }
+        if (fields.names != null) {
+            sizer.addStringVector(fields.names);
+        }
+        if (fields.detail != null) {
+            sizer.addTable(Detail.ALIGNMENT);
+            Detail.size(sizer, fields.detail);
+        }
+        sizer.addStringVector(fields.tags);
+        sizer.addFloat16();
+
+        const writer = sizer.writer();
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, Detail.ALIGNMENT);
+            Detail.write(writer, fields.detail);
+        }
+        writer.setStringVector(6, fields.tags);
+        writer.setFloat16(7, fields.scale);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Measured` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @param {MeasuredFields} fields
+     * @param {Uint8Array} bytes
+     * @returns {Uint8Array}
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields, bytes) {
+        const sizer = new TableSizer(8, Measured.#LAYOUT);
+        sizer.addUint32();
+        if (fields.ratio != null) {
+            sizer.addFloat16();
+        }
+        if (fields.ratios != null) {
+            sizer.addFloat16Array(fields.ratios.length);
+        }
+        if (fields.flags != null) {
+            sizer.addBoolArray(fields.flags.length);
+        }
+        if (fields.names != null) {
+            sizer.addStringVector(fields.names);
+        }
+        if (fields.detail != null) {
+            sizer.addTable(Detail.ALIGNMENT);
+            Detail.size(sizer, fields.detail);
+        }
+        sizer.addStringVector(fields.tags);
+        sizer.addFloat16();
+
+        const writer = sizer.writer(bytes);
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, Detail.ALIGNMENT);
+            Detail.write(writer, fields.detail);
+        }
+        writer.setStringVector(6, fields.tags);
+        writer.setFloat16(7, fields.scale);
+
+        return writer.bytes();
+    }
+
+    /** @returns {number} */
+    id() {
+        return this._reader.getUint32(this._reader.rootOffset(0));
+    }
+
+    /**
+     * `1.5` when the table doesn't hold it, as `hasRatio()` tells
+     *
+     * @returns {number}
+     */
+    ratio() {
+        const offset = this._reader.rootOffset(1);
+        if (offset === 0) {
+            return 1.5;
+        }
+
+        return this._reader.getFloat16(offset);
+    }
+
+    /**
+     * Whether the table holds `ratio`
+     *
+     * @returns {boolean}
+     */
+    hasRatio() {
+        return this._reader.rootOffset(1) !== 0;
+    }
+
+    /** @returns {Float16Array | undefined} */
+    ratios() {
+        const offset = this._reader.rootOffset(2);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return this._reader.getFloat16Array(offset);
+    }
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * @returns {Uint8Array | undefined}
+     */
+    flags() {
+        const offset = this._reader.rootOffset(3);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return this._reader.getUint8Array(offset);
+    }
+
+    /** @returns {StringVector | undefined} */
+    names() {
+        const offset = this._reader.rootOffset(4);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, offset);
+    }
+
+    /** @returns {Detail | undefined} */
+    detail() {
+        const offset = this._reader.rootOffset(5);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return new Detail(this._reader, offset);
+    }
+
+    /** @returns {StringVector | undefined} Added by version 2 */
+    tags() {
+        if (this._version < 2) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, this._reader.rootOffset(6));
+    }
+
+    /**
+     * `0` when the table doesn't hold it, as `hasScale()` tells
+     *
+     * @returns {number}
+     */
+    scale() {
+        if (this._version < 2) {
+            return 0;
+        }
+
+        return this._reader.getFloat16(this._reader.rootOffset(7));
+    }
+
+    /**
+     * Whether the table holds `scale`
+     *
+     * @returns {boolean}
+     */
+    hasScale() {
+        return this._version >= 2;
+    }
+}
+
+/**
+ * The fields of a `Measured`, to write
+ *
+ * @typedef {object} MeasuredFields
+ * @property {number} id
+ * @property {number} [ratio]
+ * @property {ArrayLike<number> | Float16Array} [ratios]
+ * @property {readonly boolean[]} [flags]
+ * @property {readonly string[]} [names]
+ * @property {DetailFields} [detail]
+ * @property {readonly string[]} tags Added by version 2
+ * @property {number} scale
+ */
+
+export class DetailV1 {
+    /**
+     * The alignment that a parent pads a `DetailV1` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     *
+     * @type {1}
+     */
+    static ALIGNMENT = 1;
+
+    /**
+     * The byte length of a `DetailV1`: its offsets and its fields, whose sizes
+     * the schema fixes, so that its parent writes it whole
+     */
+    static SIZE = 5;
+
+    /**
+     * Reads the table at `position`, as its parent's getter finds it
+     *
+     * @param {TableReader} reader
+     * @param {number} position
+     */
+    constructor(reader, position) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `DetailV1`
+     *
+     * @param {TableReader} reader
+     * @param {number} position
+     * @returns {DetailV1Fields}
+     */
+    static read(reader, position) {
+        return {
+            count: reader.getUint8(reader.fieldOffset(position, 0))
+        };
+    }
+
+    /**
+     * Adds a `DetailV1` to its parent's sizer, after the field or
+     * vector that holds it
+     *
+     * @param {TableSizer} sizer
+     * @param {DetailV1Fields} _fields
+     * @returns {void}
+     */
+    static size(sizer, _fields) {
+        sizer.addTableBytes(1, DetailV1.SIZE);
+    }
+
+    /**
+     * Writes a `DetailV1` where its parent's writer is, after the
+     * field that holds it
+     *
+     * @param {TableWriter} writer
+     * @param {DetailV1Fields} fields
+     * @returns {void}
+     */
+    static write(writer, fields) {
+        DetailV1.writeAt(
+            writer.target(),
+            writer.reserveTableBytes(DetailV1.SIZE),
+            fields
+        );
+    }
+
+    /**
+     * Writes a `DetailV1` at `offset` in `bytes`, as its parent holds it: its
+     * offsets, and then its fields at them
+     *
+     * @param {Uint8Array} bytes
+     * @param {number} offset
+     * @param {DetailV1Fields} fields
+     * @returns {void}
+     * @throws {RangeError} If `bytes` end before the `DetailV1` does.
+     */
+    static writeAt(bytes, offset, fields) {
+        bytes[offset] = 4;
+        bytes[offset + 1] = 0;
+        bytes[offset + 2] = 0;
+        bytes[offset + 3] = 0;
+
+        writeUint8(bytes, offset + 4, fields.count);
+    }
+
+    /** @returns {number} */
+    count() {
+        return this._reader.getUint8(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    /**
+     * Reads every field into the `DetailV1Fields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     *
+     * @returns {DetailV1Fields}
+     */
+    fields() {
+        return DetailV1.read(this._reader, this._position);
+    }
+}
+
+/**
+ * The fields of a `DetailV1`, to write
+ *
+ * @typedef {object} DetailV1Fields
+ * @property {number} count
+ */
+
+/** The first version of a measured message */
+export class MeasuredV1 {
+    /**
+     * The version of the format, which the header carries and the
+     * constructor checks
+     */
+    static FORMAT_VERSION = 1;
+
+    static #LAYOUT = TableLayout.create({
+        sized: true,
+        version: MeasuredV1.FORMAT_VERSION
+    });
+
+    /**
+     * @param {Uint8Array} bytes
+     * @throws {DecodeError} If `bytes` are in another format version.
+     */
+    constructor(bytes) {
+        this._reader = new TableReader(bytes, MeasuredV1.#LAYOUT);
+
+        const version = this._reader.getVersion();
+        if (version !== MeasuredV1.FORMAT_VERSION) {
+            throw new DecodeError(
+                `Expected format version ${MeasuredV1.FORMAT_VERSION} of MeasuredV1, got ${version}`
+            );
+        }
+    }
+
+    /**
+     * Returns the format version in the header of `bytes`, without checking
+     * it, so that an application can choose the reader of that version
+     *
+     * @param {Uint8Array} bytes
+     * @returns {number}
+     * @throws {DecodeError} If the header doesn't fit in `bytes`.
+     */
+    static versionOf(bytes) {
+        return new TableReader(bytes, MeasuredV1.#LAYOUT).getVersion();
+    }
+
+    /**
+     * Writes a `MeasuredV1` with every field
+     *
+     * @param {MeasuredV1Fields} fields
+     * @returns {Uint8Array}
+     */
+    static serialize(fields) {
+        const sizer = new TableSizer(6, MeasuredV1.#LAYOUT);
+        sizer.addUint32();
+        if (fields.ratio != null) {
+            sizer.addFloat16();
+        }
+        if (fields.ratios != null) {
+            sizer.addFloat16Array(fields.ratios.length);
+        }
+        if (fields.flags != null) {
+            sizer.addBoolArray(fields.flags.length);
+        }
+        if (fields.names != null) {
+            sizer.addStringVector(fields.names);
+        }
+        if (fields.detail != null) {
+            sizer.addTable(DetailV1.ALIGNMENT);
+            DetailV1.size(sizer, fields.detail);
+        }
+
+        const writer = sizer.writer();
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, DetailV1.ALIGNMENT);
+            DetailV1.write(writer, fields.detail);
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `MeasuredV1` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @param {MeasuredV1Fields} fields
+     * @param {Uint8Array} bytes
+     * @returns {Uint8Array}
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields, bytes) {
+        const sizer = new TableSizer(6, MeasuredV1.#LAYOUT);
+        sizer.addUint32();
+        if (fields.ratio != null) {
+            sizer.addFloat16();
+        }
+        if (fields.ratios != null) {
+            sizer.addFloat16Array(fields.ratios.length);
+        }
+        if (fields.flags != null) {
+            sizer.addBoolArray(fields.flags.length);
+        }
+        if (fields.names != null) {
+            sizer.addStringVector(fields.names);
+        }
+        if (fields.detail != null) {
+            sizer.addTable(DetailV1.ALIGNMENT);
+            DetailV1.size(sizer, fields.detail);
+        }
+
+        const writer = sizer.writer(bytes);
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, DetailV1.ALIGNMENT);
+            DetailV1.write(writer, fields.detail);
+        }
+
+        return writer.bytes();
+    }
+
+    /** @returns {number} */
+    id() {
+        return this._reader.getUint32(this._reader.rootOffset(0));
+    }
+
+    /**
+     * `1.5` when the table doesn't hold it, as `hasRatio()` tells
+     *
+     * @returns {number}
+     */
+    ratio() {
+        const offset = this._reader.rootOffset(1);
+        if (offset === 0) {
+            return 1.5;
+        }
+
+        return this._reader.getFloat16(offset);
+    }
+
+    /**
+     * Whether the table holds `ratio`
+     *
+     * @returns {boolean}
+     */
+    hasRatio() {
+        return this._reader.rootOffset(1) !== 0;
+    }
+
+    /** @returns {Float16Array | undefined} */
+    ratios() {
+        const offset = this._reader.rootOffset(2);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return this._reader.getFloat16Array(offset);
+    }
+
+    /**
+     * A byte for each bool, which is true where it isn't 0
+     *
+     * @returns {Uint8Array | undefined}
+     */
+    flags() {
+        const offset = this._reader.rootOffset(3);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return this._reader.getUint8Array(offset);
+    }
+
+    /** @returns {StringVector | undefined} */
+    names() {
+        const offset = this._reader.rootOffset(4);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, offset);
+    }
+
+    /** @returns {DetailV1 | undefined} */
+    detail() {
+        const offset = this._reader.rootOffset(5);
+        if (offset === 0) {
+            return undefined;
+        }
+
+        return new DetailV1(this._reader, offset);
+    }
+}
+
+/**
+ * The fields of a `MeasuredV1`, to write
+ *
+ * @typedef {object} MeasuredV1Fields
+ * @property {number} id
+ * @property {number} [ratio]
+ * @property {ArrayLike<number> | Float16Array} [ratios]
+ * @property {readonly boolean[]} [flags]
+ * @property {readonly string[]} [names]
+ * @property {DetailV1Fields} [detail]
  */
