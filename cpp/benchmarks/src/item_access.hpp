@@ -111,8 +111,12 @@ struct TaflaGenItems {
     }
 
     [[nodiscard]] double every_struct(std::span<const std::uint8_t> bytes) const {
+        // A named reader, since GCC's -Wdangling-reference otherwise takes the
+        // array, which views the bytes, for a view of a temporary reader
+        const ::workloads::Triples triples(bytes);
+
         double sum = 0;
-        for (const auto triple : ::workloads::Triples(bytes).items()) {
+        for (const auto triple : triples.items()) {
             sum += sum_of(triple);
         }
         return sum;
