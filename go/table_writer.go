@@ -280,11 +280,7 @@ func (s *TableSizer) AddString(value string) {
 // AddStringVector adds a vector of strings: its count, the end of each
 // string, and the strings' bytes, which are UTF-8 if they are.
 func (s *TableSizer) AddStringVector(values []string) {
-	length := (elements(len(values)) + 1) * s.width()
-	for _, value := range values {
-		length = min(length+uint64(len(value)), past)
-	}
-	s.add(length)
+	s.add(stringVectorBytes(values, s.width()))
 }
 
 // AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
@@ -327,8 +323,7 @@ func (s *TableSizer) AddTable(alignment Alignment) {
 // AddVector adds a vector of count tables, whose fields then follow, each
 // between [TableSizer.StartTable] and [TableSizer.EndTable].
 func (s *TableSizer) AddVector(count int) {
-	// The count, and then the end of each item
-	s.add((elements(count) + 1) * s.width())
+	s.add(vectorBytes(elements(count), s.width()))
 }
 
 // AddFields adds the first count fields of the table being sized, of
@@ -381,9 +376,7 @@ func (s *TableSizer) add(byteLength uint64) {
 // that its elements are aligned
 func (s *TableSizer) addArray(byteLength uint64, alignment Alignment) {
 	s.startField()
-
-	start := s.position + s.width()
-	s.position = min(start+alignment.padding(start-s.table)+byteLength, past)
+	s.position = min(s.position+arrayBytes(s.position-s.table, s.width(), byteLength, alignment), past)
 }
 
 // startField counts a field of the root, after checking the length that the
@@ -406,18 +399,12 @@ func (s *TableSizer) startField() {
 }
 
 // width returns the offset size, the width of offsets, lengths and header
-// slots
+// slots. It shifts as [OffsetType.Size] does, rather than calling it, which
+// costs the inliner 4 more in each adder: addArray inlines at the budget of
+// 80 so.
 func (s *TableSizer) width() uint64 {
-	return uint64(s.layout.offsetType.Size())
+	return 4 >> s.layout.offsetType
 }
-
-// past is a length past any table, which the sizer counts lengths up to, so
-// that they neither wrap nor saturate at the limit of a uint64: a count or
-// length that isn't a slice's, such as a negative one, counts as past, and
-// a sum of two lengths up to past doesn't wrap. Counting up to it rather than
-// saturating each sum keeps the methods that add fields cheap enough to
-// inline.
-const past = 1 << 62
 
 // elements returns a count of elements of up to 8 bytes, as a number whose
 // product with their size is at most past
