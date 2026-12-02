@@ -88,9 +88,7 @@ enum Field: Sendable {
         case .vectorInPlace(_, let length):
             return length
         case .stringVector(let strings, let utf8Count):
-            // The count, and the end of each string
-            let slots = saturating(width, plus: Tafla.length(of: strings.count, size: Int(width)))
-            return saturating(slots, plus: utf8Count)
+            return stringVectorBytes(count: strings.count, utf8Count: utf8Count, width: Int(width))
         case .absent:
             return 0
         }
