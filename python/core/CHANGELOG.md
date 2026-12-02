@@ -148,7 +148,14 @@ repository's first commits, for code built from its source before the release.
   level, so under CPython's default recursion limit, writing a chain of 200
   to 1,000 nested tables, by how they were nested, raised `RecursionError`:
   nested from builders, copied from builders whose layout has a header, or
-  recorded in place, as tables or as vectors' items. It still recurses, which is CPython's fastest way to write them,
-  and writes a table nested too deep for that again in a loop.
+  recorded in place, as tables or as vectors' items. It still recurses,
+  which is CPython's fastest way to write them, and writes a table nested
+  too deep for that again in a loop, which reads the table's buffers again.
+  So a `RecursionError` that a buffer raises as it's written is retried
+  once, as the builder can't tell it from its own. Recording tables in place
+  still recurses through the fills of `set_table_in_place()` and
+  `set_vector_in_place()`, two Python frames per level, so a chain of them
+  raises `RecursionError` as it's recorded, about 500 deep under CPython's
+  default limit.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/python

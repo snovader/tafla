@@ -1,4 +1,5 @@
 import sys
+import tracemalloc
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
@@ -857,7 +858,7 @@ def fields_after(depth: int) -> int:
     return 2 if depth + 1 < DEPTH else 1
 
 
-def nested_in_chain(table: TableBuilder | bytes) -> bytes:
+def nested_in_chain(table: TableBuilder | Buffer) -> bytes:
     """The bytes of a chain of 1,000 tables, more than recursion could nest
     under CPython's default limit, each of the next one, around a table of
     ``table``, nested at an alignment of 8, and a vector of it"""
@@ -877,6 +878,38 @@ def nested_in_chain(table: TableBuilder | bytes) -> bytes:
 def finalized(builder: TableBuilder) -> TableBuilder:
     builder.finalize()
     return builder
+
+
+def small_table() -> bytes:
+    table = TableBuilder(1)
+    table.set_uint16(7)
+    return bytes(table.bytes())
+
+
+class ListBuffer(list[object]):
+    """A list that is a buffer, of a table's bytes, which the builder nests
+    as bytes, as it does any buffer that isn't a list itself"""
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        return memoryview(small_table())
+
+
+class FailingBuffer:
+    """Bytes whose reads raise ``RecursionError`` once the table that holds
+    them is written, ``failures`` times, or every time, as a caller's object
+    may"""
+
+    def __init__(self, data: bytes, failures: float = inf) -> None:
+        self.__data = data
+        self.__failures = failures
+        self.writing = False
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        if self.writing and self.__failures:
+            self.__failures -= 1
+            raise RecursionError("raised by the buffer")
+
+        return memoryview(self.__data)
 
 
 class TestDeepChains(unittest.TestCase):
@@ -959,6 +992,59 @@ class TestDeepChains(unittest.TestCase):
                 self.assertEqual(
                     chain_in_place(fill).bytes(), chain(nest, as_bytes=True).bytes()
                 )
+
+    def test_nests_a_list_that_is_a_buffer_in_a_deep_chain_as_bytes(self) -> None:
+        """Recursion and the loop both take a list's subclass as bytes, and
+        only the builder's own lists as tables recorded in place"""
+        self.assertEqual(nested_in_chain(ListBuffer()), nested_in_chain(small_table()))
+
+    def test_holds_memory_in_proportion_to_a_table_nested_too_deep_to_recurse(
+        self,
+    ) -> None:
+        """The loop writes the table again without the writer that the failed
+        recursion filled, so a table of a 32 MiB array and a chain of 3,000
+        nested builders, of 33.6 MB, peaks at about its length"""
+        builder = TableBuilder(2)
+        builder.set_uint8_array(bytes(32 * 1024 * 1024))
+        builder.set_table(chain(nest_table), 1)
+
+        tracemalloc.start()
+        try:
+            length = len(builder.bytes())
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(peak, 1.5 * length)
+
+    def test_writes_a_table_again_after_a_recursion_error_that_a_buffer_raised(
+        self,
+    ) -> None:
+        """The builder can't tell a caller's RecursionError from a table
+        nested too deep, so it writes the table again in the loop, which
+        reads the buffer again"""
+        expected = TableBuilder(1)
+        expected.set_uint8_array(b"\x01\x02")
+
+        array = FailingBuffer(b"\x01\x02", failures=1)
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+    def test_raises_a_recursion_error_that_a_buffer_raises_again(self) -> None:
+        """The loop's error is raised as it is, without the error of the
+        recursion that failed as its context"""
+        array = FailingBuffer(b"\x01\x02")
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        with self.assertRaisesRegex(RecursionError, "raised by the buffer") as raised:
+            builder.bytes()
+
+        self.assertIsNone(raised.exception.__context__)
 
 
 if __name__ == "__main__":

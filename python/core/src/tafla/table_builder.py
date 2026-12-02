@@ -1,5 +1,5 @@
 from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Sequence
-from typing import Any
+from typing import Any, TypeIs
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .elements import (
@@ -137,6 +137,13 @@ class TableBuilder:
         if an array, struct or table given as a buffer changed its length since
         it was set so that the table's changed. A failed write leaves the
         builder unfinalized, with its fields set.
+
+        Tables nested too deep to write by recursion raise ``RecursionError``,
+        which the builder can't tell from one that a buffer given to it
+        raises, or that is raised as a buffer's ``__buffer__()`` is called at
+        the recursion limit. So it writes the table again, once, in a loop
+        that writes any depth, and that reads those buffers again, and passes
+        on what that write raises, a ``RecursionError`` included.
         """
         written = self.__written
         if written is None:
@@ -464,6 +471,11 @@ class TableBuilder:
         rather than its own, so ``fill`` mustn't write it or nest it in
         another table.
 
+        ``fill`` runs within this call, so tables that it records in place in
+        turn recurse through it, two Python frames per level, and raise
+        ``RecursionError`` at Python's recursion limit, about 500 levels deep
+        under CPython's default. Once recorded, they're written at any depth.
+
         Raises ``ValueError`` if ``fill`` leaves fields of the table unset, or
         wrote the builder, or as the setters do, and passes on what ``fill``
         raises, leaving the builder as it was either way.
@@ -525,7 +537,9 @@ class TableBuilder:
         of ``values``, as ``set_table_in_place()`` records a table:
         ``fill(builder, value)`` sets the fields of the value's item in order
         on this builder. Items aren't padded, as ``set_vector()`` doesn't pad
-        them, and the two write the same bytes.
+        them, and the two write the same bytes. Tables recorded in place in
+        turn, in items or in their fields, recurse through ``fill`` as
+        ``set_table_in_place()`` describes, and are written at any depth.
 
         Raises ``ValueError`` if the vector's count makes the table too long,
         before any item is recorded, if ``fill`` leaves an item's fields
@@ -688,24 +702,32 @@ class TableBuilder:
         try:
             self.__write_fields(writer, self.__records)
         except RecursionError:
-            # Nested too deep to recurse: the loop writes it all again, with
-            # a writer of its own
-            writer = _checked_writer(self.__fields, self.__layout)
-            self.__write_deep(writer, self.__records)
+            # Nested too deep to recurse: the loop below writes it all again.
+            # It runs once this block ends, which frees the recursion's
+            # traceback, and with it the writer that the recursion filled,
+            # which would otherwise stay alive while the loop writes the
+            # table again, and be the context of the loop's own errors.
+            pass
+        else:
+            # __finish(), inlined: the call took 1% of the time to write the
+            # record
+            data = writer.bytes()
 
-        # __finish(), inlined: the call took 1% of the time to write the record
-        data = writer.bytes()
+            # The writer writes each offset as it reaches its field, so a
+            # buffer whose length changed since it was set shows in the
+            # table's length
+            if len(data) != self.__offset:
+                raise self.__length_changed_error(len(data))
 
-        # The writer writes each offset as it reaches its field, so a buffer
-        # whose length changed since it was set shows in the table's length
-        if len(data) != self.__offset:
-            raise self.__length_changed_error(len(data))
+            # Release the values, which may be large arrays
+            self.__records = []
+            self.__written = data
 
-        # Release the values, which may be large arrays
-        self.__records = []
-        self.__written = data
+            return data
 
-        return data
+        writer = _checked_writer(self.__fields, self.__layout)
+        self.__write_deep(writer, self.__records)
+        return self.__finish(writer)
 
     def __finish(self, writer: TableWriter) -> memoryview[int]:
         """Takes the table's bytes from the writer that wrote its fields, and
@@ -737,7 +759,7 @@ class TableBuilder:
 
     # __write_fields() writes the tables nested in this one by recursion, one
     # to three Python frames per level, which is CPython's cheapest stack: a
-    # loop with a list of levels, as C++'s write_fields() has, took 5% to 15%
+    # loop with a list of levels, as C++'s write_fields() has, took 5% to 20%
     # longer to write the benchmarks' nested tables, since each level appended
     # and popped one, and counting the levels to switch to the loop below a
     # depth still took 1% to 4% longer. So __write() catches the
@@ -747,6 +769,12 @@ class TableBuilder:
     # recursion that failed, in place of the error that they raised.
     # Nothing that the recursion changes is kept but the bytes of builders
     # that it finished, which the loop copies, so it fails cleanly.
+    #
+    # A RecursionError that a caller's buffer raises is retried too. The
+    # limit stops whichever frame reaches it, a buffer's __buffer__()
+    # included, with the same message and a traceback that ends in the
+    # builder's frame, so only the message of an error raised on purpose
+    # could tell the two apart, and none is worth tying to CPython's wording.
     #
     # The loops over a table's fields count their index rather than
     # enumerate(), whose iteration Python 3.14 doesn't specialize: building
@@ -875,7 +903,7 @@ class TableBuilder:
                 # Items given as bytes, or as builders written already, are
                 # copied, up to the next one that's written here
                 for table in items:
-                    if isinstance(table, list):
+                    if _is_recorded_in_place(table):
                         records = table
                     elif not isinstance(table, TableBuilder):
                         writer._copy_table(table)
@@ -912,7 +940,7 @@ class TableBuilder:
                     writer.set_table(index, alignment)
                     index += 1
 
-                    if isinstance(value, list):
+                    if _is_recorded_in_place(value):
                         records = value
                     elif not isinstance(value, TableBuilder):
                         writer._copy_table(value)
@@ -968,6 +996,13 @@ class TableBuilder:
                     items, vector, item = state, position, next_index
                     writer.set_item_end(vector, item)
                     item += 1
+
+
+def _is_recorded_in_place(table: object) -> TypeIs[list[_Record]]:
+    """Whether a nested table is the records of one recorded in place, which
+    the builder holds in lists of its own: a subclass of ``list`` that a
+    caller nests is a buffer, as ``__write_fields()`` takes it"""
+    return type(table) is list
 
 
 def _set_absent(writer: TableWriter, index: int, _value: None) -> None:
