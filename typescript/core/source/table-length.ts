@@ -2,9 +2,10 @@ import { utf8Length } from './encoding.ts';
 import { padding } from './layout.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
-// How `TableBuilder` and `TableSizer` count a field's bytes. The builder
-// counts offsets from the start of the table that it's recording, and the
-// sizer counts positions, less the start of the table that it's sizing.
+// How `TableBuilder` and `TableSizer` count a field's bytes, and
+// `TableWriter` a vector's. The builder counts offsets from the start of
+// the table that it's recording, and the sizer counts positions, less the
+// start of the table that it's sizing.
 // TurboFan inlines a function of up to 30 bytes of bytecode without
 // charging it to the 920 bytes that it inlines into a caller, such as a
 // size that tafla-gen generates, so each stays within those 30 bytes, but

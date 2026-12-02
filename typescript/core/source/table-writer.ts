@@ -857,12 +857,13 @@ export class TableWriter {
      */
     setVector(index: number, count: number): number {
         assertCount(count);
-        assertFits(this._bytes, this._position + (count + 1) * this._size);
+        const vector = this._position;
+        const end = vector + vectorBytes(count, this._size);
+        assertFits(this._bytes, end);
         this.#setOffset(index);
 
-        const vector = this._position;
         this.#setLength(vector, count);
-        this._position += (count + 1) * this._size;
+        this._position = end;
 
         return vector;
     }
@@ -889,7 +890,7 @@ export class TableWriter {
         const size = this._size;
         const bytes = this._bytes;
         const vector = this._position;
-        let position = vector + (count + 1) * size;
+        let position = vector + vectorBytes(count, size);
         assertFits(bytes, position);
 
         for (let i = 0; i < count; i++) {
@@ -943,12 +944,12 @@ export class TableWriter {
         assertCount(count);
         const size = this._size;
         const vector = this._position;
-        const items = vector + (count + 1) * size;
+        const items = vector + vectorBytes(count, size);
         assertFits(this._bytes, items + count * byteLength);
         this.#setOffset(index);
 
         this.#setLength(vector, count);
-        let end = (count + 1) * size;
+        let end = vectorBytes(count, size);
         for (let item = 1; item <= count; item++) {
             end += byteLength;
             this.#setLength(vector + item * size, end);
