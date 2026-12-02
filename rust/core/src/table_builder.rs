@@ -593,7 +593,7 @@ impl<'a> TableBuilder<'a> {
         }
 
         let width = self.offset_type.size() as u64;
-        let length = u64::from(self.length) + field.byte_length(u64::from(self.length), width);
+        let length = field.length_after(u64::from(self.length), width);
 
         self.length = u32::try_from(length)
             .ok()
@@ -1179,10 +1179,33 @@ impl Field<'_> {
         }
     }
 
+    /// The table's length after the field, when it's `length` before it.
+    /// It saturates for a vector, whose byte length can reach `u64::MAX`,
+    /// and adds as it is for other kinds of field, whose byte length is at
+    /// most a slice's and a few bytes: saturating it for every kind took
+    /// two more instructions for each of the builder's arrays.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn length_after(&self, length: u64, width: u64) -> u64 {
+        let byte_length = self.byte_length(length, width);
+
+        match self {
+            Self::Vector(_) | Self::StrVector(_) => length.saturating_add(byte_length),
+            Self::Scalar(_)
+            | Self::Array(_)
+            | Self::String(_)
+            | Self::Struct(_)
+            | Self::StructArray { .. }
+            | Self::Table(_)
+            | Self::Absent => length + byte_length,
+        }
+    }
+
     /// The field's byte length when it would start at `offset`, with the
     /// padding that aligns an array's elements after its count or a nested
-    /// table's start. It's in u64, which only a vector that nests a builder
-    /// many times can overflow, saturating far past the longest table.
+    /// table's start. It's in u64, which only a vector can overflow, of a
+    /// builder nested many times or of strings that share their bytes, and
+    /// saturates for one far past the longest table.
     #[allow(clippy::inline_always)]
     #[inline(always)]
     fn byte_length(&self, offset: u64, width: u64) -> u64 {
