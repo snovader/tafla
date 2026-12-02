@@ -12,13 +12,17 @@ import {
     setUint32Elements,
     setUint64Elements
 } from './elements.ts';
-import { encodeInto, utf8Length } from './encoding.ts';
+import { encodeInto } from './encoding.ts';
 import {
+    arrayBytes,
     assertAlignment,
     assertCount,
     headerLength,
     maxLength,
     padding,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes,
     TableLayout
 } from './layout.ts';
 import {
@@ -240,7 +244,7 @@ export class TableSizer {
 
     /** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
     addString(string: string): void {
-        this._position += this._size + utf8Length(string);
+        this._position += stringBytes(string, this._size);
     }
 
     /**
@@ -290,7 +294,7 @@ export class TableSizer {
      */
     addVector(count: number): void {
         assertCount(count);
-        this._position += (count + 1) * this._size;
+        this._position += vectorBytes(count, this._size);
     }
 
     /**
@@ -298,14 +302,7 @@ export class TableSizer {
      * string as UTF-8, with lone surrogates replaced by U+FFFD
      */
     addStringVector(strings: readonly string[]): void {
-        const count = strings.length;
-
-        let length = (count + 1) * this._size;
-        for (let i = 0; i < count; i++) {
-            length += utf8Length(strings[i]);
-        }
-
-        this._position += length;
+        this._position += stringVectorBytes(strings, this._size);
     }
 
     /**
@@ -329,9 +326,12 @@ export class TableSizer {
     #addArray(count: number, size: number, alignment: ElementSize): void {
         assertCount(count);
 
-        const start = this._position + this._size;
-        this._position =
-            start + padding(start - this._table, alignment) + count * size;
+        this._position += arrayBytes(
+            this._position - this._table,
+            this._size,
+            count * size,
+            alignment
+        );
     }
 }
 
