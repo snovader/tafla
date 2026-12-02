@@ -223,11 +223,12 @@ function headerLengthError(fields: number, layout: TableLayout): RangeError {
 
 /**
  * The longest table that offsets of `size` bytes address, which is also the
- * largest number that they hold unsigned, without a power: 0xff, 0xffff or
- * 0xffff_ffff, the 32 set bits shifted right by those that `size` bytes
- * don't hold. A `switch` takes three times the bytecode for V8 to inline.
+ * largest number that they hold unsigned: 0xff, 0xffff or 0xffff_ffff, the 32
+ * set bits shifted right by those that `size` bytes don't hold. A layout
+ * works it out once, when it's created, and holds it, and the check of its
+ * version uses it.
  */
-export function maxLength(size: OffsetSize): number {
+function maxLength(size: OffsetSize): number {
     return 0xffff_ffff >>> (32 - 8 * size);
 }
 
