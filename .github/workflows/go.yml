@@ -100,6 +100,12 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
+      # Fails when a function whose inlining the runtime's speed relies on no
+      # longer inlines, which no test notices, as when a Go release costs its
+      # nodes differently
+      - name: Check inlining
+        run: ./check-inlining.sh
+
       # The tests are a module of their own, so that the runtime's module
       # needs none of their libraries nor the repository's files
       - name: Run vet on the tests
