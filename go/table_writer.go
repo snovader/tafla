@@ -30,6 +30,10 @@ import (
 // Adding a field doesn't fail: [TableSizer.Writer] returns the error of a
 // table too long for its layout's offset type, or of an array of 0-byte
 // structs, as TableBuilder's setter of the field would have.
+//
+// A sizer is one that [NewTableSizer] returned without an error. The zero
+// TableSizer, which it returns with an error, isn't a sizer: what it counts
+// is unspecified, and its writer may panic.
 type TableSizer struct {
 	// The table's length so far, which is where the next field goes. It's in
 	// uint64, so that it holds lengths past any table, and past any int on a
