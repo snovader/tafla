@@ -53,6 +53,10 @@ enum Field: Sendable {
     /// its count, and a nested table's start
     func padding(at offset: UInt64, width: UInt64) -> UInt64 {
         switch self {
+        // TableSizer.addArray(byteLength:alignment:) counts the same padding.
+        // Here `offset` is a checked table length, so the sum can't overflow,
+        // where the sizer's position saturates; each is one expression over
+        // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
         case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
@@ -79,6 +83,10 @@ enum Field: Sendable {
         case .table(let header, _), .sharedTable(_, let header, _):
             return UInt64(header.length)
         case .vector(let items):
+            // What vectorBytes(count:width:) counts, the count and the end
+            // of each item, and then the items' lengths, as
+            // TableBuilder.setVector(count:fields:_:) adds them for a vector
+            // recorded in place, in one pass over the items
             var length = width
             for item in items {
                 let (sum, overflow) = length.addingReportingOverflow(width + item.length)

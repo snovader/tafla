@@ -108,6 +108,32 @@ struct TableWriterTests {
         }
     }
 
+    // The count and the ends of Int.max tables alone are past any table:
+    // 4 + (2^63 - 1) * 4 bytes, which a wrapping count would make 0. The
+    // builder throws before recording any item, and is left as it was.
+    @Test func rejectsAVectorOfIntMaxTablesAsTableBuilderDoes() throws {
+        let tooLong = BuildError.tooLong(index: 0, length: .max, offsetType: .uint32)
+
+        var sizer = try TableSizer(fields: 1)
+        sizer.addVector(count: .max)
+        #expect(throws: tooLong) {
+            try sizer.byteLength
+        }
+
+        var builder = try TableBuilder(fields: 1)
+        #expect(throws: tooLong) {
+            try builder.setVector(count: .max, fields: 0) { _, item throws(BuildError) in
+                Issue.record("An item was recorded")
+                try item.setUInt8(1)
+            }
+        }
+
+        var expected = try TableBuilder(fields: 1)
+        try builder.setUInt8(1)
+        try expected.setUInt8(1)
+        #expect(try builder.bytes() == expected.bytes())
+    }
+
     @Test func rejectsAHeaderTooLongForItsOffsetsAsTableBuilderDoes() {
         for (fields, layout) in [
             (256, TableLayout(offsetType: .uint8)),

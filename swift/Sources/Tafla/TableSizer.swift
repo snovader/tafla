@@ -331,6 +331,9 @@ public struct TableSizer: Sendable {
     mutating func addArray(byteLength: UInt64, alignment: Alignment) {
         startField()
 
+        // The padding that Field.padding(at:width:) counts for TableBuilder,
+        // from a position that may have saturated, so the add saturates and
+        // the subtraction wraps, keeping the remainder
         let start = saturating(position, plus: UInt64(layout.offsetSize))
         let padding = alignment.padding(at: start &- table)
         position = saturating(saturating(start, plus: padding), plus: byteLength)

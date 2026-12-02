@@ -6,6 +6,14 @@
 // for its offsets when its length is more than its offset type's `maxValue`,
 // which a saturated length always is. The builder throws for such a field at
 // once, and the sizer keeps the failure for its writer, so these only count.
+//
+// A few counts stay written where they're used, each about as small as a
+// call: a string's and a struct array's count and bytes; an array's padding,
+// one expression over `Alignment.padding(at:)`, in `Field.padding(at:width:)`
+// and `TableSizer.addArray(byteLength:alignment:)`, which name each other;
+// and the fold of `Field.byteLength(width:)` over a vector of nested tables
+// from their builders, which counts what `vectorBytes(count:width:)` and the
+// items' lengths do.
 
 /// The byte length of `count` elements of `size` bytes each, neither of
 /// which may be negative, or `UInt64.max`, past any table, if it overflows
@@ -42,7 +50,8 @@ func stringVectorBytes(count: Int, utf8Count: UInt64, width: Int) -> UInt64 {
     saturating(vectorBytes(count: count, width: width), plus: utf8Count)
 }
 
-/// The byte length of the UTF-8 of `strings` together
+/// The byte length of the UTF-8 of `strings` together, or `UInt64.max`,
+/// past any table, if it overflows
 @inlinable
 @inline(__always)
 func utf8Count(of strings: [String]) -> UInt64 {
