@@ -7,6 +7,9 @@
     "core",
     "gen"
   ],
+  "resolutions": {
+    "msgpackr-extract": "link:./stubs/msgpackr-extract"
+  },
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/fields/main.ts",
     "bench:builders": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/builders/main.ts",
