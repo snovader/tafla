@@ -3,7 +3,7 @@ use std::iter;
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout,
     element::extend_elements,
-    layout::{array_start, str_vector_bytes, vector_bytes},
+    table_length::{array_head_bytes, str_vector_bytes, vector_bytes},
 };
 
 /// Counts the bytes of a table, so that a [`TableWriter`] can write it into
@@ -319,12 +319,12 @@ impl TableSizer {
     /// its elements are aligned
     #[inline]
     fn add_array(&mut self, byte_length: u64, alignment: Alignment) {
-        let start = array_start(
+        let head = array_head_bytes(
             self.position.wrapping_sub(self.table),
             self.width(),
             alignment,
         );
-        self.add(start.saturating_add(byte_length));
+        self.add(head.saturating_add(byte_length));
     }
 
     /// Counts a field of the root, after checking the length that the root's

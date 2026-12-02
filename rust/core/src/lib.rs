@@ -7,6 +7,7 @@ mod f16;
 mod layout;
 mod string_vector;
 mod table_builder;
+mod table_length;
 mod table_reader;
 mod table_writer;
 mod vector;

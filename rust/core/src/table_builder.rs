@@ -3,7 +3,7 @@ use std::{borrow::Cow, mem};
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout, TableWriter,
     f16::bits_of,
-    layout::{array_start, str_vector_bytes, vector_bytes},
+    table_length::{array_head_bytes, str_vector_bytes, vector_bytes},
 };
 
 /// Builds a table, which a `TableReader` reads back.
@@ -1189,13 +1189,13 @@ impl Field<'_> {
         match self {
             Self::Scalar(scalar) => scalar.size() as u64,
             Self::Array(array) => {
-                array_start(offset, width, array.alignment()) + array.byte_length() as u64
+                array_head_bytes(offset, width, array.alignment()) + array.byte_length() as u64
             }
             Self::String(string) => width + string.len() as u64,
             Self::Struct(bytes) => bytes.len() as u64,
             Self::StructArray {
                 bytes, alignment, ..
-            } => array_start(offset, width, *alignment) + bytes.len() as u64,
+            } => array_head_bytes(offset, width, *alignment) + bytes.len() as u64,
             Self::Table(table) => {
                 table.alignment().length_padding(offset) + table.byte_length() as u64
             }
