@@ -1,15 +1,11 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 import {
-    arrayBytes,
     assertAlignment,
     assertCount,
     headerLength,
     maxLength,
     nestedHeaderLength,
     padding,
-    stringBytes,
-    stringVectorBytes,
-    vectorBytes,
     TableLayout
 } from './layout.ts';
 import {
@@ -20,6 +16,12 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    arrayBytes,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes
+} from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
     copyTable,

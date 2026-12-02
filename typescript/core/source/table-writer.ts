@@ -14,15 +14,11 @@ import {
 } from './elements.ts';
 import { encodeInto } from './encoding.ts';
 import {
-    arrayBytes,
     assertAlignment,
     assertCount,
     headerLength,
     maxLength,
     padding,
-    stringBytes,
-    stringVectorBytes,
-    vectorBytes,
     TableLayout
 } from './layout.ts';
 import {
@@ -34,6 +30,12 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    arrayBytes,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes
+} from './table-length.ts';
 import { assertStructSize } from './table-reader.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
