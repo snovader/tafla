@@ -314,8 +314,10 @@ go test -tags tafla_portable ./...
 
 `staticcheck` installs with `go install honnef.co/go/tools/cmd/staticcheck@latest`.
 `check-inlining.sh` fails unless the compiler can still inline the functions
-that it lists, such as `TableSizer`'s adders, whose inlining the runtime's
-speed relies on, and prints each one's cost of the budget of 80.
+that it lists, the adders of `TableSizer` and the setters of `TableBuilder`
+that inline into their callers and the functions that those inline, whose
+inlining the runtime's speed relies on, and prints each one's cost of the
+budget of 80.
 The tests in `tests/` are:
 
 - `conformance_test.go`: reads and rebuilds the conformance suite, and its
