@@ -45,6 +45,9 @@ type TableSizer struct {
 	rootFields int
 	// The longest table that the offset type addresses, and an int holds
 	maxLength uint64
+	// The layout's offset size, which width returns. It fits in the padding
+	// before failure, so the sizer is no larger for it.
+	offsetSize uint8
 	// The first failure, which ByteLength reports: an array of 0-byte
 	// structs, or the root field at failedIndex that made the table
 	// failedLength bytes, too long. It's kept as values, so that the methods
@@ -75,10 +78,11 @@ func NewTableSizer(fields int, layout TableLayout) (TableSizer, error) {
 	// is counted in uint64, since a header of uint32 offsets can be longer
 	// than a 32-bit int holds.
 	return TableSizer{
-		position:  uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
-		fields:    fields,
-		maxLength: layout.maxLength(),
-		layout:    layout,
+		position:   uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
+		fields:     fields,
+		maxLength:  layout.maxLength(),
+		offsetSize: uint8(layout.offsetType.Size()),
+		layout:     layout,
 	}, nil
 }
 
@@ -399,11 +403,12 @@ func (s *TableSizer) startField() {
 }
 
 // width returns the offset size, the width of offsets, lengths and header
-// slots. It shifts as [OffsetType.Size] does, rather than calling it, which
-// costs the inliner 4 more in each adder: addArray inlines at the budget of
-// 80 so.
+// slots. It reads the size that NewTableSizer stored, rather than calling
+// [OffsetType.Size], which would cost the inliner 6 more in each adder:
+// addArray, at 78, would pass the budget of 80 and no longer inline. The load
+// is also 4 instructions shorter than Size()'s shift, whose count Go checks.
 func (s *TableSizer) width() uint64 {
-	return 4 >> s.layout.offsetType
+	return uint64(s.offsetSize)
 }
 
 // elements returns a count of elements of up to 8 bytes, as a number whose
