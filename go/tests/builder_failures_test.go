@@ -147,10 +147,14 @@ type built struct {
 func buildSettingAgain(table tables.Table, fields int, inPlace bool, call *failingCall) built {
 	root := must(tafla.NewTableBuilder(fields, table.TableLayout()))
 
-	setter := setter{offsetType: table.Layout.OffsetType, inPlace: inPlace, call: call}
+	setter := setter{offsetType: table.Layout.OffsetType, inPlace: inPlace, call: call, fields: fields}
 	setters := make([][]error, len(table.Fields))
 	for index, field := range table.Fields {
-		setters[index] = setter.setAgain(root, field)
+		errs := setter.setAgain(root, field)
+		if errs[len(errs)-1] == nil {
+			setter.index++
+		}
+		setters[index] = errs
 	}
 	if call.sets == call.before {
 		setter.makeFailingCall(root, nil)
@@ -192,12 +196,14 @@ func (s setter) setAgain(root *tafla.TableBuilder, field tables.Field) []error {
 // builders without a header and of the root's offset type recorded in place
 // when inPlace. Setting the table's fields, it makes the failing call before
 // the field where call says. Setting those of the failing call, it fails the
-// fill function where failure says.
+// fill function where failure says. The builder or item that it sets fields
+// on holds fields fields, of which index are set.
 type setter struct {
-	offsetType tafla.OffsetType
-	inPlace    bool
-	call       *failingCall
-	failure    *fillFailure
+	offsetType    tafla.OffsetType
+	inPlace       bool
+	call          *failingCall
+	failure       *fillFailure
+	index, fields int
 }
 
 func (s setter) set(on tables.Target, field tables.Field) error {
@@ -208,34 +214,34 @@ func (s setter) set(on tables.Target, field tables.Field) error {
 		s.call.sets++
 	}
 
+	if setInPlace := s.inPlaceSetter(field); setInPlace != nil {
+		return setInPlace(on)
+	}
+	return tables.Set(on, field)
+}
+
+// inPlaceSetter returns the setter of a table, or a vector of them, that
+// the setter records in place, or nil for any other field
+func (s setter) inPlaceSetter(field tables.Field) func(on tables.Target) error {
 	switch value := field.(type) {
 	case tables.TableField:
 		if value.Alignment == 0 && s.recordsInPlace(value.Nested) {
 			fields := value.Nested.Table.Fields
-			return on.SetTableFunc(len(fields), func(table tafla.Item) error { return s.fill(table, fields) })
+			return func(on tables.Target) error {
+				return on.SetTableFunc(len(fields), func(table tafla.Item) error { return s.fill(table, fields) })
+			}
 		}
 	case tables.Vector:
 		if s.vectorInPlace(value) {
-			return on.SetVectorFunc(len(value), len(value[0].Table.Fields), func(index int, item tafla.Item) error {
-				return s.fill(item, value[index].Table.Fields)
-			})
+			return func(on tables.Target) error {
+				return on.SetVectorFunc(len(value), len(value[0].Table.Fields), func(index int, item tafla.Item) error {
+					return s.fill(item, value[index].Table.Fields)
+				})
+			}
 		}
 	}
 
-	return tables.Set(on, field)
-}
-
-// fieldInPlace returns whether the field is a table, or a vector of them,
-// that the setter records in place
-func (s setter) fieldInPlace(field tables.Field) bool {
-	switch value := field.(type) {
-	case tables.TableField:
-		return value.Alignment == 0 && s.recordsInPlace(value.Nested)
-	case tables.Vector:
-		return s.vectorInPlace(value)
-	default:
-		return false
-	}
+	return nil
 }
 
 func (s setter) recordsInPlace(nested tables.Nested) bool {
@@ -262,6 +268,7 @@ func (s setter) vectorInPlace(vector tables.Vector) bool {
 // fill sets the fields of a table recorded in place, unless it's the call
 // that fails, and keeps the first error of a setter
 func (s setter) fill(table tafla.Item, fields []tables.Field) error {
+	s.fields = len(fields)
 	if s.failure == nil {
 		return setAll(s, table, fields)
 	}
@@ -278,7 +285,8 @@ func (s setter) fill(table tafla.Item, fields []tables.Field) error {
 }
 
 func setAll(s setter, table tafla.Item, fields []tables.Field) error {
-	for _, field := range fields {
+	for index, field := range fields {
+		s.index = index
 		if err := s.set(table, field); err != nil {
 			return err
 		}
@@ -307,16 +315,19 @@ const (
 // number before, counting the setters that its fill functions call too, on
 // the builder or item that that setter is called on, or on the builder
 // after the last of them. It's never made when before is -1. sets counts
-// the setters called so far.
+// the setters called so far. It was made on a table of offsetType that
+// holds fields fields, of which index were set.
 type failingCall struct {
 	t      *rapid.T
 	before int
 	kind   callKind
 	sets   int
 
-	made    bool
-	failure *fillFailure
-	err     error
+	made          bool
+	offsetType    tafla.OffsetType
+	index, fields int
+	failure       *fillFailure
+	err           error
 }
 
 // zeros are the bytes of the fields that the failing call makes too long,
@@ -347,6 +358,7 @@ func drawFailingCall(t *rapid.T, offsetType tafla.OffsetType, sets int) *failing
 func (s setter) makeFailingCall(on tables.Target, next tables.Field) {
 	c := s.call
 	c.made = true
+	c.offsetType, c.index, c.fields = s.offsetType, s.index, s.fields
 	maxLength := int(s.offsetType.MaxValue())
 
 	switch c.kind {
@@ -365,7 +377,7 @@ func (s setter) makeFailingCall(on tables.Target, next tables.Field) {
 		}
 	default:
 		field := next
-		if !s.fieldInPlace(next) || !rapid.Bool().Draw(c.t, "failing the next field") {
+		if s.inPlaceSetter(next) == nil || !rapid.Bool().Draw(c.t, "failing the next field") {
 			field = drawRecordedInPlace(c.t, s.offsetType)
 		}
 
@@ -402,27 +414,23 @@ func drawRecordedInPlace(t *rapid.T, offsetType tafla.OffsetType) tables.Field {
 	return tables.TableField{Nested: nested(t)}
 }
 
-// failedAsExpected returns whether the call failed with the error of its
-// kind, or with that of the fill function that failed, or of a setter that
-// it called: with TooManyFields on a builder that holds all its fields, or
-// any error on one that fails before it calls the fill function, such as
-// for a vector too long
+// failedAsExpected returns whether the call failed with its error: with
+// TooManyFields on a table that holds all its fields, before it calls a
+// fill function; with the error that its fill functions failed with, that
+// of the fill function that failed or of a setter that one called; or,
+// before the fill function that fails is called, as too long at its index,
+// longer than its table's offsets address
 func (c *failingCall) failedAsExpected() bool {
-	var err *tafla.BuildError
-	if c.failure != nil && c.failure.err != nil {
+	switch {
+	case c.index == c.fields:
+		return sameError(c.err, &tafla.BuildError{Kind: tafla.TooManyFields, Fields: c.fields})
+	case c.failure != nil && c.failure.err != nil:
 		return sameError(c.err, c.failure.err)
 	}
-	if !errors.As(c.err, &err) {
-		return c.failure != nil && c.err != nil
-	}
 
-	switch c.kind {
-	case tooLongAField, tooLongAParent:
-		return err.Kind == tafla.TooManyFields ||
-			err.Kind == tafla.TooLong && err.Length > uint64(err.OffsetType.MaxValue())
-	default:
-		return true
-	}
+	var err *tafla.BuildError
+	return errors.As(c.err, &err) && err.Kind == tafla.TooLong && err.OffsetType == c.offsetType &&
+		err.Index == c.index && err.Length > uint64(c.offsetType.MaxValue())
 }
 
 // failing is how a fill function fails
