@@ -269,25 +269,38 @@ public:
 
 /// A vector recorded in place whose first item is far longer than the
 /// others, here a vector of 5,000 strings of 200 bytes before 9,999 items of
-/// one byte, allocates in proportion to the table of 1.15 MB, rather than
-/// making room for 9,999 more items as long as the first. Recording the
-/// table and writing it allocate at most 4 times its bytes in all, 2.95
-/// times on a 64-bit host when this test was written.
+/// one byte, allocates in proportion to the fields that it records, rather
+/// than making room for 9,999 more items as long as the first. The budget is
+/// this table's: recording and writing its 1.15 MB allocated 2.95 times its
+/// bytes in all on a 64-bit host when this test was written, so that 4
+/// times them fails an over-reservation of 2 or 4 times. It's no bound of
+/// the builder's, whose allocations follow the fields recorded rather than
+/// the bytes written: the same vector of shorter strings takes more times
+/// its table's bytes.
 TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
     constexpr std::size_t length = 1'150'011;
+    constexpr std::size_t allowed = 4 * length;
     const std::string string(200, 's');
-    const AllocationBudget budget(4 * length);
 
-    TableBuilder builder(1, TableLayout());
-    builder.set_vector(10'000, 1, [&](std::size_t index, TableBuilder::Item& item) {
-        if (index == 0) {
-            item.set_vector(
-                5'000, 1, [&](std::size_t, TableBuilder::Item& inner) { inner.set_string(std::string_view(string)); });
-        } else {
-            item.set_uint8(1);
-        }
-    });
-    EXPECT_EQ(builder.to_bytes().size(), length);
+    std::size_t written = 0;
+    try {
+        const AllocationBudget budget(allowed);
+
+        TableBuilder builder(1, TableLayout());
+        builder.set_vector(10'000, 1, [&](std::size_t index, TableBuilder::Item& item) {
+            if (index == 0) {
+                item.set_vector(5'000, 1, [&](std::size_t, TableBuilder::Item& inner) {
+                    inner.set_string(std::string_view(string));
+                });
+            } else {
+                item.set_uint8(1);
+            }
+        });
+        written = builder.to_bytes().size();
+    } catch (const std::bad_alloc&) {
+        FAIL() << "Recording and writing the table allocated more than " << allowed << " bytes in all";
+    }
+    EXPECT_EQ(written, length);
 }
 
 }  // namespace

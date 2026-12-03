@@ -529,12 +529,10 @@ public:
     /// fields of item `index`, for each in order. Items aren't padded, as
     /// `set_vector()` doesn't pad them.
     ///
-    /// Once the first item is recorded, the builder makes room for the
-    /// others as long as the first, so that items alike record theirs
-    /// without growing its storage, but for no more than twice what the
-    /// items would record holding only their `fields` scalars. A first item
-    /// far longer than the others, such as one that nests tables, so takes
-    /// memory in proportion to the table, as growing by doubling would.
+    /// The builder takes memory in proportion to the fields that the items
+    /// record, rather than to `count` times the first item's, so a first
+    /// item far longer than the others, such as one that nests tables, costs
+    /// no more for the vector's count.
     ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its
