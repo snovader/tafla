@@ -590,16 +590,21 @@ describe('builders written at the same time', () => {
         nested.setUint8(1);
         parent.setTable(nested);
 
-        const own = nested.bytes();
+        const own = nested.bytes().slice();
         for (let i = 0; i < 3; i++) {
             const other = new TableBuilder(1);
             other.setString('x'.repeat(1200));
             other.bytes();
         }
 
-        const expected = new TableBuilder(1);
-        expected.setTable(own, 1);
-        expect(parent.bytes()).toStrictEqual(expected.bytes());
+        const nestedTable = tableOf([
+            { type: 'string', value: 'n'.repeat(1500) },
+            { type: 'uint8', value: 1 }
+        ]);
+        expect(own).toStrictEqual(writeTable(nestedTable));
+        expect(parent.bytes()).toStrictEqual(
+            writeTable(tableOf([{ type: 'table', from: 'builder', table: nestedTable }]))
+        );
     });
 
     it('should write the tables of 60 builders whose fields are set in turns, and written in another order', () => {
