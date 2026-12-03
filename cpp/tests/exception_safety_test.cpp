@@ -1,9 +1,10 @@
 // A setter that throws leaves its builder as it was, even when an allocation
 // fails partway through it, and a builder allocates in proportion to its
 // table. The test replaces the global `operator new`, so that it can fail
-// each allocation of a setter in turn, or every allocation larger than a
-// limit, and every other unaligned form of `new` and `delete`, so that memory
-// from any of them is freed by its own, as AddressSanitizer checks.
+// each allocation of a setter in turn, or the allocation that takes more
+// bytes in all than a budget, and every other unaligned form of `new` and
+// `delete`, so that memory from any of them is freed by its own, as
+// AddressSanitizer checks.
 
 #include <gtest/gtest.h>
 
@@ -23,14 +24,18 @@ namespace {
 /// The allocations left before one fails, or -1 while none is to fail
 long allocations_left = -1;
 
-/// The most bytes that an allocation may ask for before it fails
-std::size_t largest_allocation = SIZE_MAX;
+/// The bytes that allocations may yet ask for in all before one fails, or
+/// `SIZE_MAX` while they're unlimited
+std::size_t bytes_left = SIZE_MAX;
 
 }  // namespace
 
 void* operator new(std::size_t size) {
-    if (size > largest_allocation) {
-        throw std::bad_alloc();
+    if (bytes_left != SIZE_MAX) {
+        if (size > bytes_left) {
+            throw std::bad_alloc();
+        }
+        bytes_left -= size;
     }
     if (allocations_left == 0) {
         allocations_left = -1;
@@ -246,28 +251,32 @@ TEST(ExceptionSafety, ASetterWhoseAllocationFailsLeavesTheBuilderAsItWas) {
     }
 }
 
-/// Fails the allocations of more than `bytes` while it lives
-class AllocationsUpTo {
+/// Fails the allocation that takes the bytes allocated while it lives past
+/// `bytes`, freed or not
+class AllocationBudget {
 public:
-    explicit AllocationsUpTo(std::size_t bytes) noexcept {
-        largest_allocation = bytes;
+    explicit AllocationBudget(std::size_t bytes) noexcept {
+        bytes_left = bytes;
     }
 
-    AllocationsUpTo(const AllocationsUpTo&) = delete;
-    AllocationsUpTo& operator=(const AllocationsUpTo&) = delete;
+    AllocationBudget(const AllocationBudget&) = delete;
+    AllocationBudget& operator=(const AllocationBudget&) = delete;
 
-    ~AllocationsUpTo() {
-        largest_allocation = SIZE_MAX;
+    ~AllocationBudget() {
+        bytes_left = SIZE_MAX;
     }
 };
 
 /// A vector recorded in place whose first item is far longer than the
 /// others, here a vector of 5,000 strings of 200 bytes before 9,999 items of
 /// one byte, allocates in proportion to the table of 1.15 MB, rather than
-/// making room for 9,999 more items as long as the first
+/// making room for 9,999 more items as long as the first. Recording the
+/// table and writing it allocate at most 4 times its bytes in all, 2.95
+/// times on a 64-bit host when this test was written.
 TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
+    constexpr std::size_t length = 1'150'011;
     const std::string string(200, 's');
-    const AllocationsUpTo limit(8 << 20);
+    const AllocationBudget budget(4 * length);
 
     TableBuilder builder(1, TableLayout());
     builder.set_vector(10'000, 1, [&](std::size_t index, TableBuilder::Item& item) {
@@ -278,7 +287,7 @@ TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
             item.set_uint8(1);
         }
     });
-    EXPECT_EQ(builder.to_bytes().size(), 1'150'011U);
+    EXPECT_EQ(builder.to_bytes().size(), length);
 }
 
 }  // namespace

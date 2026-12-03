@@ -540,9 +540,19 @@ TEST(TableBuilder, AMovedFromBuilderIsLeftWithoutFields) {
     }
 }
 
-/// A builder that was moved from, after any of its fields were set, writes
-/// the table that a new builder writes once its fields are set again, from
-/// the first, whether or not the move took them
+/// The bytes of a parent that nests `nested` from its builder after a byte,
+/// padded to the nested table's alignment
+Bytes nested_after_a_byte(const TableBuilder& nested) {
+    TableBuilder parent(2, TableLayout());
+    parent.set_uint8(1);
+    parent.set_table(nested);
+    return parent.to_bytes();
+}
+
+/// A builder that was moved from, after any of its fields were set, is a
+/// builder just started, of the same length and alignment as a new one, and
+/// writes the table that a new builder writes once its fields are set again,
+/// from the first, whether or not the move took them, nested or not
 RC_GTEST_PROP(TableBuilder, ABuilderMovedFromWritesWhatANewOneWrites, ()) {
     const auto table = *strategy::table();
     const auto set = *rc::gen::inRange<std::size_t>(0, table.fields.size() + 1);
@@ -553,10 +563,19 @@ RC_GTEST_PROP(TableBuilder, ABuilderMovedFromWritesWhatANewOneWrites, ()) {
     }
     const TableBuilder moved(std::move(from));
 
+    // NOLINTBEGIN(bugprone-use-after-move): the state after it is the point
+    const auto started = builder_of(table);
+    RC_ASSERT(from.byte_length() == started.byte_length());
+    RC_ASSERT(from.alignment() == started.alignment());
+
     for (const auto& field : table.fields) {
-        set_field(field, from);  // NOLINT(bugprone-use-after-move): the state after it is the point
+        set_field(field, from);
     }
-    RC_ASSERT(from.to_bytes() == to_bytes(table));
+    const auto built = build(table);
+    RC_ASSERT(from.to_bytes() == built.to_bytes());
+    RC_ASSERT(from.alignment() == built.alignment());
+    RC_ASSERT(nested_after_a_byte(from) == nested_after_a_byte(built));
+    // NOLINTEND(bugprone-use-after-move)
 }
 
 TEST(TableBuilder, RejectsAFieldThatMakesTheTableTooLong) {
@@ -656,11 +675,17 @@ TEST(TableBuilder, RejectsATableOf32BitOffsetsPast4GiBBeforeWritingIt) {
 // Tables recorded in place whose borrowed arrays add up past 4 GiB, more than
 // a 32-bit host addresses, are rejected as too long for their parent, which
 // a 32-bit host checks in 64 bits too: a vector's 65 items of 64 MiB each,
-// and a table of 33 such items after a vector of as many
+// and a table of a vector of 63 such items, which fits in its own 4 GiB,
+// after a table of 2. Either leaves its builder as it was, so that it then
+// writes what a builder that never recorded it writes, here 134 MB.
 TEST(TableBuilder, RejectsTablesRecordedInPlaceThatMakeTheirParentLongerThan4GiB) {
     const std::vector<std::uint8_t> bytes(std::size_t{1} << 26, 0);
-    const auto items = [&bytes](TableBuilder::Item& table, std::size_t count) {
-        table.set_vector(count, 1, [&bytes](std::size_t, TableBuilder::Item& item) { item.set_uint8_array(bytes); });
+    const std::vector<std::uint8_t> byte{7};
+    const auto items_of = [](const std::vector<std::uint8_t>& item_bytes, std::size_t count) {
+        return [&item_bytes, count](TableBuilder::Item& table) {
+            table.set_vector(
+                count, 1, [&item_bytes](std::size_t, TableBuilder::Item& item) { item.set_uint8_array(item_bytes); });
+        };
     };
 
     TableBuilder vector(1, TableLayout());
@@ -671,13 +696,25 @@ TEST(TableBuilder, RejectsTablesRecordedInPlaceThatMakeTheirParentLongerThan4GiB
     EXPECT_EQ(in_vector.index(), 0U);
     EXPECT_GT(in_vector.length(), std::uint64_t{1} << 32);
 
+    TableBuilder vector_unfailed(1, TableLayout());
+    for (auto* builder : {&vector, &vector_unfailed}) {
+        builder->set_vector(2, 1, [&byte](std::size_t, TableBuilder::Item& item) { item.set_uint8_array(byte); });
+    }
+    EXPECT_EQ(vector.to_bytes(), vector_unfailed.to_bytes());
+
     TableBuilder table(2, TableLayout());
-    table.set_table(1, [&](TableBuilder::Item& first) { items(first, 33); });
-    const auto in_table =
-        build_error_of([&] { table.set_table(1, [&](TableBuilder::Item& second) { items(second, 33); }); });
+    table.set_table(1, items_of(bytes, 2));
+    const auto in_table = build_error_of([&] { table.set_table(1, items_of(bytes, 63)); });
     EXPECT_EQ(in_table.kind(), BuildError::Kind::too_long);
     EXPECT_EQ(in_table.index(), 1U);
     EXPECT_GT(in_table.length(), std::uint64_t{1} << 32);
+
+    TableBuilder table_unfailed(2, TableLayout());
+    table_unfailed.set_table(1, items_of(bytes, 2));
+    for (auto* builder : {&table, &table_unfailed}) {
+        builder->set_table(1, items_of(byte, 2));
+    }
+    EXPECT_EQ(table.to_bytes(), table_unfailed.to_bytes());
 }
 
 TEST(TableBuilder, RejectsAVersionTooLargeForItsSlot) {

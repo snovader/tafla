@@ -19,6 +19,11 @@ constexpr unsigned kDepth = 2;
 
 constexpr std::array kOffsetTypes = {OffsetType::uint8, OffsetType::uint16, OffsetType::uint32};
 
+/// The fewest and the most bytes of a long value, far longer than the others,
+/// as tables hold in ordinary use
+constexpr std::size_t kLongValueMin = 128;
+constexpr std::size_t kLongValueMax = 1024;
+
 /// The most fields, array elements, characters, structs in an array, vector
 /// items and strings in a vector of strings that a table holds, and whether
 /// it holds long values. A table of `uint8` offsets, or nested in one, holds
@@ -157,28 +162,36 @@ void append_utf8(std::string& string, char32_t character) {
     }
 }
 
-}  // namespace
-
-rc::Gen<std::string> strings(std::size_t characters) {
+/// Characters of ASCII, of two, three and four bytes in UTF-8, and U+FEFF
+rc::Gen<char32_t> character() {
     // Three bytes, skipping the surrogates, which aren't characters
     const auto three_bytes = rc::gen::map(rc::gen::inRange<char32_t>(0x800, 0x10000 - 0x800), [](char32_t code) {
         return code >= 0xd800 ? static_cast<char32_t>(code + 0x800) : code;
     });
-    const auto character = rc::gen::weightedOneOf<char32_t>({
+    return rc::gen::weightedOneOf<char32_t>({
         {3, rc::gen::inRange<char32_t>(U'a', U'z' + 1)},
         {1, rc::gen::just(U'﻿')},
         {1, rc::gen::inRange<char32_t>(0x80, 0x800)},
         {1, three_bytes},
         {1, rc::gen::inRange<char32_t>(0x10000, 0x110000)},
     });
+}
 
-    return rc::gen::map(vectors(characters, character), [](const std::vector<char32_t>& codes) {
+/// Strings of `min` to `max` characters
+rc::Gen<std::string> strings_of(std::size_t min, std::size_t max) {
+    return rc::gen::map(vectors(min, max, character()), [](const std::vector<char32_t>& codes) {
         std::string string;
         for (auto code : codes) {
             append_utf8(string, code);
         }
         return string;
     });
+}
+
+}  // namespace
+
+rc::Gen<std::string> strings(std::size_t characters) {
+    return strings_of(0, characters);
 }
 
 namespace {
@@ -202,35 +215,63 @@ rc::Gen<std::vector<Field>> struct_scalars(const std::vector<ScalarType>& types)
     });
 }
 
-/// Structs of `min` to `max` scalars of any types, one to four by default
-rc::Gen<Field> struct_field(std::size_t min = 1, std::size_t max = 4) {
-    return rc::gen::mapcat(struct_scalar_types(min, max), [](const std::vector<ScalarType>& types) {
-        return rc::gen::map(struct_scalars(types),
+/// Structs of the scalars of the types that `types` generates
+rc::Gen<Field> structs_of(rc::Gen<std::vector<ScalarType>> types) {
+    return rc::gen::mapcat(std::move(types), [](const std::vector<ScalarType>& scalar_types) {
+        return rc::gen::map(struct_scalars(scalar_types),
                             [](std::vector<Field> scalars) { return Field{Struct{std::move(scalars)}}; });
+    });
+}
+
+/// Structs of one to four scalars of any types
+rc::Gen<Field> struct_field() {
+    return structs_of(struct_scalar_types());
+}
+
+/// Arrays of `min` to `max` structs of `types`
+rc::Gen<Field> struct_array_of(const std::vector<ScalarType>& types, std::size_t min, std::size_t max) {
+    return rc::gen::map(vectors(min, max, struct_scalars(types)), [types](std::vector<std::vector<Field>> items) {
+        return Field{StructArray{types, std::move(items)}};
     });
 }
 
 /// Arrays of up to `structs` structs of the same scalars, empty too
 rc::Gen<Field> struct_array(std::size_t structs) {
     return rc::gen::mapcat(struct_scalar_types(), [structs](const std::vector<ScalarType>& types) {
-        return rc::gen::map(vectors(structs, struct_scalars(types)), [types](std::vector<std::vector<Field>> items) {
-            return Field{StructArray{types, std::move(items)}};
-        });
+        return struct_array_of(types, 0, structs);
     });
 }
 
-/// Arrays of 128 to 1,024 bytes of `values`
+/// Arrays of `values` of a long value's bytes
 template <class T>
 rc::Gen<Field> long_array(rc::Gen<T> values) {
-    return fields_of(vectors(128 / sizeof(T), 1024 / sizeof(T), std::move(values)));
+    return fields_of(vectors(kLongValueMin / sizeof(T), kLongValueMax / sizeof(T), std::move(values)));
 }
 
-/// Arrays, strings, structs, arrays of structs and vectors of strings of up
-/// to about a kilobyte, far longer than the other values, as tables hold in
-/// ordinary use: a struct of 64 to 160 scalars, of 4.2 bytes on average, is
-/// about 270 to 670 bytes
+/// Arrays of structs of the same one to four scalars, of a long value's bytes
+rc::Gen<Field> long_struct_array() {
+    return rc::gen::mapcat(struct_scalar_types(), [](const std::vector<ScalarType>& types) {
+        const auto size = struct_size(types);
+        return struct_array_of(types, (kLongValueMin + size - 1) / size, kLongValueMax / size);
+    });
+}
+
+/// Structs of 64 to 160 scalars and of a long value's bytes: of 4.2 bytes on
+/// average, they're about 270 to 670 bytes, so that next to none are
+/// discarded
+rc::Gen<Field> long_struct() {
+    return structs_of(rc::gen::suchThat(struct_scalar_types(64, 160), [](const std::vector<ScalarType>& types) {
+        const auto size = struct_size(types);
+        return size >= kLongValueMin && size <= kLongValueMax;
+    }));
+}
+
+/// Values of 128 to 1,024 bytes, arrays, strings, structs and arrays of
+/// structs, and vectors of one to four such strings. A string of 128 to 256
+/// characters, of one to four bytes each, is that long.
 rc::Gen<Field> long_value() {
-    const auto string_vectors = rc::gen::map(vectors(1, 4, strings(256)), [](std::vector<std::string> strings) {
+    const auto long_strings = strings_of(kLongValueMin, kLongValueMax / 4);
+    const auto string_vectors = rc::gen::map(vectors(1, 4, long_strings), [](std::vector<std::string> strings) {
         return Field{StringVectorField{std::move(strings)}};
     });
 
@@ -238,8 +279,8 @@ rc::Gen<Field> long_value() {
                           long_array(integers<std::int16_t>()), long_array(integers<std::uint16_t>()),
                           long_array(integers<std::int32_t>()), long_array(integers<std::uint32_t>()),
                           long_array(integers<std::int64_t>()), long_array(integers<std::uint64_t>()),
-                          long_array(float16()), long_array(float32()), long_array(float64()), fields_of(strings(256)),
-                          struct_field(64, 160), struct_array(48), string_vectors);
+                          long_array(float16()), long_array(float32()), long_array(float64()), fields_of(long_strings),
+                          long_struct(), long_struct_array(), string_vectors);
 }
 
 /// Scalars, arrays, strings and structs, which hold values rather than tables
