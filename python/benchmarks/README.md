@@ -733,11 +733,12 @@ aligned. Each row written in place checks that it writes the bytes of the
 shape's builders too. `tests/test_builders.py` checks every row, the longest
 included.
 
-`TableBuilder` writes nested builders in `bytes()`, and records tables in
-place through their fills, recursively, in two Python frames per level, so
-under CPython's default recursion limit of 1,000 a chain reaches 497 tables,
-and padded nesting a depth of 494, before raising `RecursionError`. The
-deepest rows, of 400, run at the default limit.
+`TableBuilder` writes nested tables in `bytes()` at any depth: it recurses,
+and writes a table nested too deep for that again in a loop. Tables recorded
+in place recurse through their fills, in two Python frames per level, so
+under CPython's default recursion limit of 1,000 a chain of them reaches 497
+tables, and padded nesting a depth of 494, before raising `RecursionError`.
+The deepest rows, of 400, recurse in both ways at the default limit.
 
 The suite runs as the comparison does, as [Method](#method) describes, with
 the options of the lists suite, and a row's variant is named after the

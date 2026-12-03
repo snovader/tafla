@@ -1,3 +1,4 @@
+import sys
 import tracemalloc
 import unittest
 from array import array
@@ -814,6 +815,260 @@ class TestTablesInPlace(unittest.TestCase):
             builder.set_vector_in_place([1], fill, fields=0)
 
         self.assertEqual(filled, [])
+
+
+# Deeper than Python's default recursion limit of 1,000 frames, which a
+# builder that wrote nested tables by recursion exceeded
+DEPTH = 3_000
+
+type Nest = Callable[[TableBuilder, TableBuilder | bytes], None]
+
+
+def chain(
+    nest: Nest, layout: TableLayout = TableLayout.DEFAULT, *, as_bytes: bool = False
+) -> TableBuilder:
+    """A chain of ``DEPTH`` + 1 tables, each of a uint16 of its depth and, but
+    for the last, the next one, which ``nest`` nests from its builder, or from
+    its bytes, which writes each table before its parent nests it"""
+    table = TableBuilder(1, layout)
+    table.set_uint16(DEPTH)
+
+    for depth in reversed(range(DEPTH)):
+        parent = TableBuilder(2, layout)
+        parent.set_uint16(depth)
+        nest(parent, bytes(table.bytes()) if as_bytes else table)
+        table = parent
+
+    return table
+
+
+def nest_table(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_table(table, 1)
+
+
+def nest_vector(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_vector([table])
+
+
+def chain_in_place(fill: Callable[[TableBuilder, int], None]) -> TableBuilder:
+    """The chain that ``chain()`` builds, with each nested table recorded in
+    place by ``fill``, which recurses as it records them, and so runs with a
+    recursion limit that allows it"""
+    root = TableBuilder(2)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(limit + 3 * DEPTH)
+    try:
+        fill(root, 0)
+    finally:
+        sys.setrecursionlimit(limit)
+
+    return root
+
+
+def fill_table(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_table_in_place(fill_table, depth + 1, fields=fields_after(depth))
+
+
+def fill_item(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_vector_in_place([depth + 1], fill_item, fields=fields_after(depth))
+
+
+def fields_after(depth: int) -> int:
+    """The fields of the table nested in that of ``depth``"""
+    return 2 if depth + 1 < DEPTH else 1
+
+
+def nested_in_chain(table: TableBuilder | Buffer) -> bytes:
+    """The bytes of a chain of 1,000 tables, more than recursion could nest
+    under CPython's default limit, each of the next one, around a table of
+    ``table``, nested at an alignment of 8, and a vector of it"""
+    innermost = TableBuilder(2)
+    innermost.set_table(table, 8)
+    innermost.set_vector([table])
+
+    parent = innermost
+    for _ in range(1_000):
+        parent = TableBuilder(1)
+        parent.set_table(innermost, 8)
+        innermost = parent
+
+    return bytes(parent.bytes())
+
+
+def finalized(builder: TableBuilder) -> TableBuilder:
+    builder.finalize()
+    return builder
+
+
+def small_table() -> bytes:
+    table = TableBuilder(1)
+    table.set_uint16(7)
+    return bytes(table.bytes())
+
+
+class ListBuffer(list[object]):
+    """A list that is a buffer, of a table's bytes, which the builder nests
+    as bytes, as it does any buffer that isn't a list itself"""
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        return memoryview(small_table())
+
+
+class FailingBuffer:
+    """Bytes whose reads raise ``RecursionError`` once the table that holds
+    them is written, ``failures`` times, or every time, as a caller's object
+    may"""
+
+    def __init__(self, data: bytes, failures: float = inf) -> None:
+        self.__data = data
+        self.__failures = failures
+        self.writing = False
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        if self.writing and self.__failures:
+            self.__failures -= 1
+            raise RecursionError("raised by the buffer")
+
+        return memoryview(self.__data)
+
+
+class TestDeepChains(unittest.TestCase):
+    @given(tables())
+    def test_writes_any_table_nested_deeper_than_recursion_could_as_its_bytes(
+        self, table: Description
+    ) -> None:
+        own = nested_in_chain(bytes(build_table(table).bytes()))
+
+        for build in (build_table, build_table_in_place):
+            with self.subTest(build=build.__name__):
+                self.assertEqual(nested_in_chain(build(table)), own)
+                self.assertEqual(nested_in_chain(finalized(build(table))), own)
+
+    def test_writes_a_chain_of_nested_builders_deeper_than_the_recursion_limit(
+        self,
+    ) -> None:
+        reader = chain(nest_table).finalize()
+
+        depths = [reader.get_uint16(reader.root_offset(0))]
+        table = reader.root_offset(1)
+        while len(depths) < DEPTH:
+            depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+            table = reader.field_offset(table, 1)
+        depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+
+        self.assertEqual(depths, list(range(DEPTH + 1)))
+
+    def test_writes_deep_chains_as_the_bytes_of_each_table_nested_in_turn(
+        self,
+    ) -> None:
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest).bytes(), chain(nest, as_bytes=True).bytes()
+                )
+
+    def test_writes_deep_chains_of_builders_that_it_copies(self) -> None:
+        """Builders whose layout has a header are written by writers of their
+        own, and copied"""
+        sized = TableLayout(sized=True)
+
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest, sized).bytes(),
+                    chain(nest, sized, as_bytes=True).bytes(),
+                )
+
+    def test_copies_the_builders_that_recursion_wrote_before_a_deep_table(
+        self,
+    ) -> None:
+        """Recursion writes a builder whose layout has a header with a writer
+        of its own, before it reaches a table nested too deep for it, and the
+        loop that then writes the whole table copies that builder's bytes"""
+
+        def copied() -> TableBuilder:
+            table = TableBuilder(1, TableLayout(sized=True))
+            table.set_uint32(7)
+            return table
+
+        def root(first: TableBuilder | bytes, deep: TableBuilder | bytes) -> bytes:
+            table = TableBuilder(3)
+            table.set_table(first, 8)
+            table.set_vector([first])
+            table.set_table(deep, 1)
+            return bytes(table.bytes())
+
+        first = copied()
+        written = root(first, chain(nest_table))
+
+        self.assertEqual(first.bytes(), copied().bytes())
+        self.assertEqual(
+            written, root(bytes(copied().bytes()), bytes(chain(nest_table).bytes()))
+        )
+
+    def test_writes_deep_chains_of_tables_nested_in_place(self) -> None:
+        for fill, nest in ((fill_table, nest_table), (fill_item, nest_vector)):
+            with self.subTest(fill=fill.__name__):
+                self.assertEqual(
+                    chain_in_place(fill).bytes(), chain(nest, as_bytes=True).bytes()
+                )
+
+    def test_nests_a_list_that_is_a_buffer_in_a_deep_chain_as_bytes(self) -> None:
+        """Recursion and the loop both take a list's subclass as bytes, and
+        only the builder's own lists as tables recorded in place"""
+        self.assertEqual(nested_in_chain(ListBuffer()), nested_in_chain(small_table()))
+
+    def test_holds_memory_in_proportion_to_a_table_nested_too_deep_to_recurse(
+        self,
+    ) -> None:
+        """The loop writes the table again without the writer that the failed
+        recursion filled, so a table of a 32 MiB array and a chain of 3,000
+        nested builders, of 33.6 MB, peaks at about its length"""
+        builder = TableBuilder(2)
+        builder.set_uint8_array(bytes(32 * 1024 * 1024))
+        builder.set_table(chain(nest_table), 1)
+
+        tracemalloc.start()
+        try:
+            length = len(builder.bytes())
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(peak, 1.5 * length)
+
+    def test_writes_a_table_again_after_a_recursion_error_that_a_buffer_raised(
+        self,
+    ) -> None:
+        """The builder can't tell a caller's RecursionError from a table
+        nested too deep, so it writes the table again in the loop, which
+        reads the buffer again"""
+        expected = TableBuilder(1)
+        expected.set_uint8_array(b"\x01\x02")
+
+        array = FailingBuffer(b"\x01\x02", failures=1)
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+    def test_raises_a_recursion_error_that_a_buffer_raises_again(self) -> None:
+        """The loop's error is raised as it is, without the error of the
+        recursion that failed as its context"""
+        array = FailingBuffer(b"\x01\x02")
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        with self.assertRaisesRegex(RecursionError, "raised by the buffer") as raised:
+            builder.bytes()
+
+        self.assertIsNone(raised.exception.__context__)
 
 
 if __name__ == "__main__":
