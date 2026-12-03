@@ -20,20 +20,27 @@ import (
 	"pgregory.net/rapid"
 )
 
-// Any table, with a long field anywhere, in a builder of a field fewer, as
-// many or a field more, with its nested tables recorded in place or not:
-// each setter that fails fails again when it's set again. A setter that
-// fails, called before any of the table's setters or after the last, on the
-// builder or on a table recorded in place, fails with its error, and leaves
-// the builder as it was: each of the table's setters fails as it fails
-// without the call, and the table's bytes, and those of a parent that it's
-// nested in, which pads it to its alignment, are the same.
+// Any table, with a long field anywhere, in a builder of a field more, as
+// many or a field fewer, with its nested tables recorded in place or not,
+// and the fields that the builder has left absent: each setter that fails
+// fails again when it's set again. A setter that fails, called before any of
+// the table's setters or after the last, on the builder or on a table
+// recorded in place, fails with its error, and leaves the builder as it was:
+// each of the table's setters fails as it fails without the call, and the
+// table's bytes, and those of a parent that it's nested in, which pads it to
+// its alignment, are the same.
 func TestASetterThatFailsLeavesTheBuilderAsItWas(t *testing.T) {
 	rapid.Check(t, checkSettersThatFail)
 }
 
 // FuzzTableBuilder checks the property of
-// TestASetterThatFailsLeavesTheBuilderAsItWas on the fuzzer's bytes.
+// TestASetterThatFailsLeavesTheBuilderAsItWas on the fuzzer's bytes, which
+// rapid reads as its draws, 8 bytes each. It has no seeds, and a case often
+// draws more than a hundred values, so the fuzzer first has to grow inputs
+// that long. A builder that the property test finds wrong in every run of 100
+// cases, the fuzzer may not find wrong in a minute from an empty corpus: the
+// property test is the check of a change, and the fuzzer looks further from
+// the corpus that it keeps.
 func FuzzTableBuilder(f *testing.F) {
 	f.Fuzz(rapid.MakeFuzz(checkSettersThatFail))
 }
@@ -47,7 +54,11 @@ func checkSettersThatFail(t *rapid.T) {
 	if rapid.Bool().Draw(t, "long") {
 		table = withLongField(t, table)
 	}
-	fields := max(len(table.Fields)+rapid.IntRange(-1, 1).Draw(t, "more fields"), 0)
+	// Mostly a field more, which leaves room for the failing call wherever
+	// it's made: in a builder that holds all its fields, it fails with
+	// TooManyFields before it records anything
+	more := rapid.SampledFrom([]int{1, 1, 1, 1, 0, -1}).Draw(t, "more fields")
+	fields := max(len(table.Fields)+more, 0)
 
 	none := &failingCall{before: -1}
 	expected := buildSettingAgain(table, fields, inPlace, none)
@@ -139,11 +150,11 @@ type built struct {
 }
 
 // buildSettingAgain builds the table in a builder of fields fields, setting
-// each field again once after it fails, and makes the failing call where it
-// says. The tables nested from builders without a header and of the table's
-// offset type are recorded in place when inPlace, as
-// tables.Table.BytesInPlace records them. The table's header and offsets
-// fit in its offset type with a field more.
+// each field again once after it fails, makes the failing call where it
+// says, and sets the fields left as absent. The tables nested from builders
+// without a header and of the table's offset type are recorded in place
+// when inPlace, as tables.Table.BytesInPlace records them. The table's
+// header and offsets fit in its offset type with a field more.
 func buildSettingAgain(table tables.Table, fields int, inPlace bool, call *failingCall) built {
 	root := must(tafla.NewTableBuilder(fields, table.TableLayout()))
 
@@ -159,6 +170,7 @@ func buildSettingAgain(table tables.Table, fields int, inPlace bool, call *faili
 	if call.sets == call.before {
 		setter.makeFailingCall(root, nil)
 	}
+	setter.setAbsent(root)
 
 	written, err := root.Bytes()
 	parent, parentErr := nestedAfterAByte(root)
@@ -175,6 +187,17 @@ func nestedAfterAByte(table *tafla.TableBuilder) ([]byte, error) {
 	}
 
 	return parent.Bytes()
+}
+
+// setAbsent sets the fields that the root has left as absent, those whose
+// setters failed and the one more that it holds, so that it's written, and
+// its bytes compared, whichever of its setters fail
+func (s setter) setAbsent(root *tafla.TableBuilder) {
+	for range s.fields - s.index {
+		if err := root.SetAbsent(); err != nil {
+			panic(err)
+		}
+	}
 }
 
 // setAgain sets a field of the root, and again once if it fails, and
@@ -302,8 +325,9 @@ const (
 	// A field longer than the offset type addresses on its own, aligned to
 	// up to 8
 	tooLongAField callKind = iota
-	// A table or vector recorded in place, of a field that makes it as long
-	// as the offset type addresses, which makes its parent too long
+	// A table or vector recorded in place, of a struct aligned to up to 8
+	// and an array that makes it as long as the offset type addresses,
+	// which makes its parent too long
 	tooLongAParent
 	// A table or vector recorded in place whose fill function fails, or that
 	// of a table recorded in place in it, however it fails: the field that
@@ -363,17 +387,15 @@ func (s setter) makeFailingCall(on tables.Target, next tables.Field) {
 
 	switch c.kind {
 	case tooLongAField:
-		alignment := rapid.SampledFrom([]tafla.Alignment{tafla.Align1, tafla.Align2, tafla.Align4, tafla.Align8}).
-			Draw(c.t, "too long a field's alignment")
+		alignment := drawAlignment(c.t)
 		size := int(alignment)
 		c.err = on.SetStructArray(zeros[:(maxLength/size+1)*size], size, alignment)
 	case tooLongAParent:
-		// Its offset, the array's count and its bytes
-		fill := func(table tafla.Item) error { return table.SetUint8Array(zeros[:maxLength-2*s.offsetType.Size()]) }
+		fill := asLongAsAddressed(s.offsetType, drawAlignment(c.t))
 		if rapid.Bool().Draw(c.t, "too long a vector") {
-			c.err = on.SetVectorFunc(1, 1, func(_ int, item tafla.Item) error { return fill(item) })
+			c.err = on.SetVectorFunc(1, 2, func(_ int, item tafla.Item) error { return fill(item) })
 		} else {
-			c.err = on.SetTableFunc(1, fill)
+			c.err = on.SetTableFunc(2, fill)
 		}
 	default:
 		field := next
@@ -394,6 +416,28 @@ func (s setter) makeFailingCall(on tables.Target, next tables.Field) {
 
 		c.failure = failing.failure
 		c.err = failing.set(on, field)
+	}
+}
+
+func drawAlignment(t *rapid.T) tafla.Alignment {
+	return rapid.SampledFrom([]tafla.Alignment{tafla.Align1, tafla.Align2, tafla.Align4, tafla.Align8}).
+		Draw(t, "failing call's alignment")
+}
+
+// asLongAsAddressed returns the fill function of a table of 2 fields that's
+// as long as offsetType addresses, and aligned to alignment, which a table
+// that it fails in mustn't keep: an array of a struct of the alignment, and
+// an array of bytes up to the limit
+func asLongAsAddressed(offsetType tafla.OffsetType, alignment tafla.Alignment) func(table tafla.Item) error {
+	width, size := offsetType.Size(), int(alignment)
+
+	// The offsets and the struct's count, padded, the struct, and the
+	// bytes' count
+	structAt := (3*width + size - 1) / size * size
+	bytes := int(offsetType.MaxValue()) - structAt - size - width
+
+	return func(table tafla.Item) error {
+		return errors.Join(table.SetStructArray(zeros[:size], size, alignment), table.SetUint8Array(zeros[:bytes]))
 	}
 }
 
@@ -528,6 +572,73 @@ func TestATableRecordedInPlaceThatMakesItsParentTooLongLeavesTheBuilderAsItWas(t
 	check(t, expected.SetTableFunc(1, nested(123)))
 	if built, want := must(builder.Bytes()), must(expected.Bytes()); !bytes.Equal(built, want) {
 		t.Errorf("wrote % x\nrather than % x", built, want)
+	}
+}
+
+// A table or vector recorded in place that fails, in its fill function or
+// for its parent's length, leaves the builder's alignment as it was, rather
+// than that of the table that failed: nested after a byte, the builder's
+// table is padded as it is without the call
+func TestATableRecordedInPlaceThatFailsLeavesTheAlignmentAsItWas(t *testing.T) {
+	// A table aligned to 8, of 248 bytes: its offset, the array's count, 6
+	// bytes of padding and the values. It fits in uint8 offsets, but not
+	// after its parent's offset and padding, nor twice in a vector.
+	float64s := func(table tafla.Item) error { return table.SetFloat64Array(make([]float64, 30)) }
+	failing := func(table tafla.Item) error {
+		check(t, float64s(table))
+		return errFill
+	}
+	items := func(fill func(table tafla.Item) error) func(index int, item tafla.Item) error {
+		return func(_ int, item tafla.Item) error { return fill(item) }
+	}
+	tooLong := func(length uint64) error {
+		return &tafla.BuildError{Kind: tafla.TooLong, Length: length, OffsetType: tafla.Uint8}
+	}
+
+	calls := []struct {
+		name     string
+		fail     func(builder *tafla.TableBuilder) error
+		expected error
+	}{
+		{
+			"a table too long for its parent",
+			func(builder *tafla.TableBuilder) error { return builder.SetTableFunc(1, float64s) },
+			tooLong(256),
+		},
+		{
+			"items too long for their parent",
+			func(builder *tafla.TableBuilder) error { return builder.SetVectorFunc(2, 1, items(float64s)) },
+			tooLong(500),
+		},
+		{
+			"a table whose fill function fails",
+			func(builder *tafla.TableBuilder) error { return builder.SetTableFunc(1, failing) },
+			errFill,
+		},
+		{
+			"an item whose fill function fails",
+			func(builder *tafla.TableBuilder) error { return builder.SetVectorFunc(2, 1, items(failing)) },
+			errFill,
+		},
+	}
+
+	start := func() *tafla.TableBuilder {
+		return must(tafla.NewTableBuilder(1, tafla.TableLayout{}.WithOffsetType(tafla.Uint8)))
+	}
+	withoutTheCall := start()
+	check(t, withoutTheCall.SetUint8(7))
+	expected := must(nestedAfterAByte(withoutTheCall))
+
+	for _, call := range calls {
+		t.Run(call.name, func(t *testing.T) {
+			builder := start()
+			expectError(t, call.fail(builder), call.expected)
+			check(t, builder.SetUint8(7))
+
+			if built := must(nestedAfterAByte(builder)); !bytes.Equal(built, expected) {
+				t.Errorf("nested, wrote % x\nrather than % x", built, expected)
+			}
+		})
 	}
 }
 
