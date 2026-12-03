@@ -75,6 +75,15 @@ impl Alignment {
     pub(crate) const fn padding(self, offset: usize) -> usize {
         offset.wrapping_neg() % self.bytes()
     }
+
+    /// The padding of [`Alignment::padding()`] before an offset counted in
+    /// u64, as table lengths are
+    // Only the remainder matters, which the offset's low bits keep in usize
+    // of any width, so a 32-bit usize divides in 32 bits
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) const fn length_padding(self, offset: u64) -> u64 {
+        self.padding(offset as usize) as u64
+    }
 }
 
 /// The header and offset type of a table.

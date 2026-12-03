@@ -186,6 +186,12 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
+  strings or items whose bytes sum past `u64::MAX`, such as strings that
+  share their bytes, with `BuildError::TooLong`, and leave the builder as it
+  was, as `TableSizer` rejects them. The table's length wrapped: a release
+  build accepted the vector and then failed to write the table, and a debug
+  build panicked.
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
 
