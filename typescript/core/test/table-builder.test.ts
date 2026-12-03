@@ -419,7 +419,7 @@ describe('tables recorded in place', () => {
     // Each table follows a uint8, and the deepest holds a float64[], so that
     // each is padded to start at a multiple of 8
     it.each([1, 10, 100])(
-        'should write tables %i deep, each padded, as their builders write them',
+        'should write tables %i deep, each padded, as the writer does, and read them back',
         depth => {
             let table = tableOf([{ type: 'float64[]', value: [1.5, 2.5] }]);
             for (let i = 0; i < depth; i++) {
@@ -429,7 +429,9 @@ describe('tables recorded in place', () => {
                 ]);
             }
 
-            expect(buildTableInPlace(table).bytes()).toStrictEqual(writeTable(table));
+            const bytes = buildTableInPlace(table).bytes();
+            expect(bytes).toStrictEqual(writeTable(table));
+            expect(readTable(bytes, table)).toStrictEqual(table);
         }
     );
 
@@ -788,7 +790,9 @@ function interleavings(leavingSome: boolean): fc.Arbitrary<Interleaving> {
  * the table that a builder on its own writes
  */
 function expectInterleaved({ tables: all, turns, written }: Interleaving): void {
-    const expected = all.map(table => buildTable(table).bytes());
+    // Copies, so that tables written into one buffer that a later table
+    // overwrites wouldn't compare equal through it
+    const expected = all.map(table => buildTable(table).bytes().slice());
 
     const builders: Array<TableBuilder | undefined> = [];
     const set = all.map(() => 0);
