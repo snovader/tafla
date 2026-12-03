@@ -588,6 +588,37 @@ public class TableBuilderTest {
         assertEquals(expected.length - nested, reader.getUint32(nested));
     }
 
+    /**
+     * A table nested about as deep as tables are written by recursion writes the same parent from
+     * its builder, with the tables that it nests from builders or in place, as from its bytes,
+     * which were written on their own. From a depth of 31, the loop writes the tables nested in it,
+     * and from 32 the table too, among them the items of vectors, those copied from written
+     * builders, and those of another layout, which are written to their own bytes. The chain
+     * around it nests each table in the next as {@code chain} says, among other items in a vector,
+     * from its builder, and for the bytes expected from its bytes, which no table is nested deep in.
+     */
+    @Property
+    void a_table_nested_about_as_deep_as_recursion_goes_writes_the_same_from_its_builder_as_from_its_bytes(
+        @ForAll("anyTables") TableDescription table,
+        @ForAll boolean inPlace,
+        @ForAll @IntRange(min = 29, max = 34) int depth,
+        @ForAll Chain chain
+    ) {
+        var bytes = Tables.build(table).bytes();
+        var builder = inPlace ? new InPlaceTables().build(table) : Tables.build(table);
+
+        var fromBuilder = parentBefore(0, TableLayout.DEFAULT);
+        fromBuilder.setTable(builder, Long.BYTES);
+        fromBuilder.setVector(List.of(builder, builder));
+
+        var fromBytes = parentBefore(0, TableLayout.DEFAULT);
+        fromBytes.setTable(bytes, Long.BYTES);
+        fromBytes.setVector(new byte[][] {bytes, bytes});
+
+        var expected = chainAround(fromBytes, depth, chain, true);
+        assertArrayEquals(expected, chainAround(fromBuilder, depth, chain, false));
+    }
+
     private static final long SMALL_STACK = 256 * 1024;
     private static final long LARGE_STACK = 1L << 30;
 
@@ -696,6 +727,84 @@ public class TableBuilderTest {
         }
 
         return writer.bytes();
+    }
+
+    /**
+     * {@return the bytes of the outermost of a chain of builders around {@code innermost}}, whose
+     * table is padded to 8 bytes, which nests it at least {@code depth} tables deep. Each builder
+     * holds {@link #CHAIN_VALUES} and the next: as a field, as the second item of a vector, between
+     * a new builder and a written one, or as a field of a table recorded in place, which is its
+     * field or the second of the three items of its vector. Each is nested from its builder, or if
+     * {@code fromBytes} from its bytes, so that every table is written before the next nests it.
+     */
+    private static byte[] chainAround(TableBuilder innermost, int depth, Chain chain, boolean fromBytes) {
+        var table = innermost;
+        var alignment = Long.BYTES;
+        // A table recorded in place, and the builder that it holds, are a table deeper each
+        var tables = chain == Chain.FIELDS_IN_PLACE || chain == Chain.ITEMS_IN_PLACE ? 2 : 1;
+
+        for (int i = 0; i < depth; i += tables) {
+            var parent = new TableBuilder(2);
+            parent.setInt8Array(CHAIN_VALUES);
+            nest(parent, table, alignment, chain, fromBytes);
+
+            // A field pads a table to its alignment, which is then its own, and a vector pads no item
+            if (chain.asItems()) {
+                alignment = Byte.BYTES;
+            }
+            table = parent;
+        }
+
+        return table.bytes();
+    }
+
+    /**
+     * Nests the table, whose largest alignment is {@code alignment}, in the builder: a link of the
+     * chain that {@link #chainAround} makes
+     */
+    private static void nest(TableBuilder parent, TableBuilder table, int alignment, Chain chain, boolean fromBytes) {
+        switch (chain) {
+            case FIELDS -> setTable(parent, table, alignment, fromBytes);
+            case ITEMS -> {
+                var written = chainItem();
+                written.bytes();
+                if (fromBytes) {
+                    parent.setVector(new byte[][] {chainItem().bytes(), table.bytes(), written.bytes()});
+                } else {
+                    parent.setVector(List.of(chainItem(), table, written));
+                }
+            }
+            // An item's setters are the builder's, so the fields are set on the builder
+            case FIELDS_IN_PLACE -> parent.setTable(2, item -> {
+                parent.setInt8Array(CHAIN_VALUES);
+                setTable(parent, table, alignment, fromBytes);
+            });
+            case ITEMS_IN_PLACE -> parent.setVector(3, 2, (item, index) -> {
+                parent.setInt8((byte) index);
+                if (index == 1) {
+                    setTable(parent, table, alignment, fromBytes);
+                } else {
+                    parent.setInt8Array(CHAIN_VALUES);
+                }
+            });
+        }
+    }
+
+    /** Sets a table from its builder, or from its bytes at the alignment that its builder has */
+    private static void setTable(TableBuilder parent, TableBuilder table, int alignment, boolean fromBytes) {
+        if (fromBytes) {
+            parent.setTable(table.bytes(), alignment);
+        } else {
+            parent.setTable(table);
+        }
+    }
+
+    /** {@return a builder of {@link #CHAIN_VALUES} alone} */
+    private static TableBuilder chainItem() {
+        var item = new TableBuilder(1);
+        item.setInt8Array(CHAIN_VALUES);
+
+        return item;
     }
 
     /**
