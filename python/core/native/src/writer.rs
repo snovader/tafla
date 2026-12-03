@@ -294,6 +294,13 @@ struct SlotFailure;
 /// way, each followed by ``set_item_end()``, which writes where it ends. Each
 /// field's offset is written as the writer reaches the field.
 ///
+/// An array from a list or tuple of ``int``, ``float`` and ``bool`` values
+/// holds them as they are at one moment, whatever another thread does to the
+/// list meanwhile, except from the pure-Python writer on a free-threaded
+/// build, as ``tafla``'s documentation describes. Values of other types,
+/// such as a subclass of ``float``, may run Python code as they're
+/// converted, while another thread changes the list.
+///
 /// ``set_fields()`` writes a table's leading fields whose offsets depend on no
 /// value, which a ``FixedFields`` describes, in one call. ``write_table()``
 /// writes a nested table of only those fields whole. Both write the bytes

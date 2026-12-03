@@ -142,25 +142,43 @@ class TestThreads(unittest.TestCase):
     ) -> None:
         """A list's elements are written as they are at one moment, whatever
         another thread does to the list meanwhile: each state of this one
-        holds a single value, and a length that the value gives"""
+        holds a single value, and a length that the value gives.
+
+        With the GIL, a thread runs for 5 ms by default before another may,
+        which is longer than each writer's calls take, so the replacer would
+        never run while one wrote. A switch interval of 1 µs lets it run
+        between any two of a writer's bytecodes, as it runs alongside the
+        writers on a free-threaded build, and the test checks that it did.
+        """
         values = [0.0] * 1000
+        replacements = 0
+        overlapping_writes: list[int] = []
         stop = threading.Event()
 
         def replace() -> None:
-            count = 0
+            nonlocal replacements
             while not stop.is_set():
-                count += 1
+                count = replacements + 1
                 values[:] = [float(count)] * (1000 + count % 3)
+                replacements = count
 
         def write() -> None:
+            overlapping = 0
             for _ in range(200):
                 writer = TableWriter(1)
+                before = replacements
                 writer.set_float64_array(0, values)
+                if replacements != before:
+                    overlapping += 1
+
                 reader = TableReader(bytes(writer.bytes()))
                 written = reader.get_float64_array(reader.root_offset(0))
                 assert len(set(written)) == 1, "the elements of two states"
                 assert len(written) == 1000 + int(written[0]) % 3, "another length"
+            overlapping_writes.append(overlapping)
 
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
         replacer = threading.Thread(target=replace)
         replacer.start()
         try:
@@ -168,6 +186,9 @@ class TestThreads(unittest.TestCase):
         finally:
             stop.set()
             replacer.join()
+            sys.setswitchinterval(interval)
+
+        self.assertGreater(sum(overlapping_writes), 0, "no replacement while writing")
 
 
 if __name__ == "__main__":
