@@ -367,16 +367,17 @@ describe('tables nested from their builders', () => {
     });
 
     // Each builder is written into its parent, which is written into its
-    // own in turn
+    // own in turn. Each nested table follows a uint8 and holds a float64[],
+    // so that each is padded to start at a multiple of 8
     it.each([2, 128])(
-        'should write tables nested from builders 64 deep, each with a float64[] of %i, as the writer does, and read them back',
+        'should write tables nested from builders 64 deep, each padded, with a float64[] of %i, as the writer does, and read them back',
         elements => {
-            let table = tableOf([{ type: 'uint8', value: 0 }]);
+            let table = tableOf([{ type: 'float64[]', value: [0] }]);
             for (let depth = 1; depth <= 64; depth++) {
                 table = tableOf([
                     { type: 'uint8', value: depth },
-                    { type: 'float64[]', value: new Array<number>(elements).fill(depth) },
-                    { type: 'table', from: 'builder', table }
+                    { type: 'table', from: 'builder', table },
+                    { type: 'float64[]', value: new Array<number>(elements).fill(depth) }
                 ]);
             }
 
