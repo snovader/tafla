@@ -146,5 +146,10 @@ repository's first commits, for code built from its source before the release.
 
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
+- `TableBuilder.setTable(TableBuilder)` and `setVector(List<TableBuilder>)`
+  reject a builder while a fill records a table in it, with
+  `IllegalArgumentException`, as they reject a builder with fields left to
+  set. They accepted it once that table's fields were set, and the parent's
+  `bytes()` failed later.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/java

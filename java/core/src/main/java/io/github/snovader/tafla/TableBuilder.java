@@ -326,7 +326,8 @@ public final class TableBuilder {
      * Embeds a table from its builder, padded to the largest alignment of its arrays, arrays of
      * structs and nested tables, or not at all if it has none of them.
      *
-     * @throws IllegalArgumentException if the builder has fields left to set
+     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
+     *     recording a table in it
      * @see #setTable(TableBuilder, int)
      */
     public void setTable(TableBuilder table) {
@@ -345,7 +346,8 @@ public final class TableBuilder {
      * written to its own bytes, which are copied.</p>
      *
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
-     * @throws IllegalArgumentException if the builder has fields left to set
+     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
+     *     recording a table in it
      */
     public void setTable(TableBuilder table, int alignment) {
         var padding = TableLayout.padding(offset, alignment);
@@ -393,7 +395,8 @@ public final class TableBuilder {
      * that were written already, or whose layout has a header or another offset type, which are
      * written to their own bytes and copied. Items aren't padded.
      *
-     * @throws IllegalArgumentException if a builder has fields left to set
+     * @throws IllegalArgumentException if a builder has fields left to set, or a fill is
+     *     recording a table in it
      */
     public void setVector(List<TableBuilder> tables) {
         // A copy, so that the items can't change before the table is written
@@ -550,14 +553,26 @@ public final class TableBuilder {
     /**
      * The byte length of a table to nest, which a builder knows once all its fields are set
      *
-     * @throws IllegalArgumentException if the builder has fields left to set
+     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
+     *     recording a table in it, whose fields it counts rather than its own
      */
     private static int lengthOf(TableBuilder table) {
-        if (table.fieldsSet != table.fields) {
-            throw new IllegalArgumentException(incomplete(table.fieldsSet, table.fields));
+        // One check, and the error from a call, keep it within the 35 bytes of bytecode that C2
+        // inlines into a setter called as rarely as once for each nested table
+        if (table.tableStart != 0 || table.fieldsSet != table.fields) {
+            throw notNestable(table);
         }
 
         return table.offset;
+    }
+
+    /** {@return the error of nesting a table that {@link #lengthOf} rejects} */
+    private static IllegalArgumentException notNestable(TableBuilder table) {
+        if (table.tableStart != 0) {
+            return new IllegalArgumentException("The table can't be nested while a fill records a table in it");
+        }
+
+        return new IllegalArgumentException(incomplete(table.fieldsSet, table.fields));
     }
 
     private static String incomplete(int fieldsSet, int fields) {
