@@ -536,17 +536,18 @@ public class TableBuilderTest {
 
     /**
      * A chain of builders writes what a writer writes for the same tables nested in one another,
-     * whether each is written after the next nests it or not at all
+     * whether each is written after the next nests it or not at all. The tables recorded in place
+     * are recorded on a large stack, since their fills call one another.
      */
     @Property(generation = GenerationMode.EXHAUSTIVE)
     void a_chain_of_nested_builders_writes_what_a_writer_writes_whether_some_were_written_or_not(
         @ForAll Chain chain,
         @ForAll boolean writeSome
-    ) {
+    ) throws Exception {
         var depth = 2_000;
         Assume.that(!writeSome || chain == Chain.FIELDS || chain == Chain.ITEMS);
 
-        var table = chainOf(depth, chain, writeSome);
+        var table = onStack(LARGE_STACK, () -> chainOf(depth, chain, writeSome));
 
         assertArrayEquals(writtenChain(depth, chain.asItems()), table.bytes());
     }
