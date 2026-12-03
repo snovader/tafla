@@ -7,6 +7,7 @@ import net.jqwik.api.constraints.*;
 import net.jqwik.api.statistics.*;
 
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -515,6 +516,206 @@ public class TableBuilderTest {
             ? new VectorField(List.of(new NestedTable(Source.BUILDER, nested)))
             : new TableField(Source.BUILDER, nested, OptionalInt.empty());
         return new TableDescription(layout, OptionalLong.empty(), List.of(field));
+    }
+
+    /** How a chain of tables nests each in the next */
+    enum Chain {
+        /** Builders, each nested as a field of the next */
+        FIELDS,
+        /** Builders, each nested as the one item of a vector in the next */
+        ITEMS,
+        /** Tables recorded in place, each as a field of the next */
+        FIELDS_IN_PLACE,
+        /** Tables recorded in place, each as the one item of a vector in the next */
+        ITEMS_IN_PLACE;
+
+        boolean asItems() {
+            return this == ITEMS || this == ITEMS_IN_PLACE;
+        }
+    }
+
+    /**
+     * A chain of builders writes what a writer writes for the same tables nested in one another,
+     * whether each is written after the next nests it or not at all
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE)
+    void a_chain_of_nested_builders_writes_what_a_writer_writes_whether_some_were_written_or_not(
+        @ForAll Chain chain,
+        @ForAll boolean writeSome
+    ) {
+        var depth = 2_000;
+        Assume.that(!writeSome || chain == Chain.FIELDS || chain == Chain.ITEMS);
+
+        var table = chainOf(depth, chain, writeSome);
+
+        assertArrayEquals(writtenChain(depth, chain.asItems()), table.bytes());
+    }
+
+    /**
+     * A chain deeper than a small thread stack holds, if each table were written from within the
+     * next, writes what a writer writes. The tables recorded in place are recorded on a large
+     * stack, since their fills call one another.
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE, tries = 4)
+    void a_chain_deeper_than_the_stack_allows_writes_what_a_writer_writes(@ForAll Chain chain) throws Exception {
+        var depth = 50_000;
+        var table = onStack(LARGE_STACK, () -> chainOf(depth, chain, false));
+
+        var bytes = onStack(SMALL_STACK, table::bytes);
+
+        assertArrayEquals(writtenChain(depth, chain.asItems()), bytes);
+    }
+
+    /**
+     * A deep chain of builders whose layouts alternate between one without a header, which is
+     * written straight into its parent, and one with a length, whose bytes are written on their own
+     * and copied, writes on a small stack what it writes on a large one. Each table with a length
+     * holds the bytes of those it nests, so the chain takes memory in proportion to the square of
+     * its depth, and is shorter than the others.
+     */
+    @Example
+    void should_write_a_deep_chain_of_builders_of_alternating_layouts() throws Exception {
+        var depth = 3_000;
+        var deep = alternatingChain(depth);
+        var expected = onStack(LARGE_STACK, () -> alternatingChain(depth).bytes());
+
+        assertArrayEquals(expected, onStack(SMALL_STACK, deep::bytes));
+
+        // The outermost table, and the start of the one with a length that it nests
+        var reader = new TableReader(expected);
+        assertArrayEquals(CHAIN_VALUES, reader.getInt8Array(reader.rootOffset(0)));
+        var nested = reader.rootOffset(1);
+        assertEquals(expected.length - nested, reader.getUint32(nested));
+    }
+
+    private static final long SMALL_STACK = 256 * 1024;
+    private static final long LARGE_STACK = 1L << 30;
+
+    /** The array in each table of a chain */
+    private static final byte[] CHAIN_VALUES = {1, 2, 3, 4, 5, 6, 7};
+
+    /** {@return what {@code write} returns}, from a thread of a stack of {@code stackSize} bytes */
+    private static <T> T onStack(long stackSize, Callable<T> write) throws Exception {
+        var task = new FutureTask<>(write);
+        new Thread(null, task, "chain", stackSize).start();
+
+        return task.get();
+    }
+
+    /**
+     * {@return a chain of {@code depth} tables after the innermost} from its outermost, each of
+     * {@link #CHAIN_VALUES} and the next, but for the innermost, which holds the values alone, with
+     * every third builder written after the next nests it if {@code writeSome}
+     */
+    private static TableBuilder chainOf(int depth, Chain chain, boolean writeSome) {
+        if (chain == Chain.FIELDS_IN_PLACE || chain == Chain.ITEMS_IN_PLACE) {
+            var root = new TableBuilder(2);
+            root.setInt8Array(CHAIN_VALUES);
+            recordChain(root, depth - 1, chain.asItems());
+            return root;
+        }
+
+        var table = new TableBuilder(1);
+        table.setInt8Array(CHAIN_VALUES);
+        for (int i = 0; i < depth; i++) {
+            var parent = new TableBuilder(2);
+            parent.setInt8Array(CHAIN_VALUES);
+            if (chain.asItems()) {
+                parent.setVector(List.of(table));
+            } else {
+                parent.setTable(table);
+            }
+            if (writeSome && i % 3 == 0) {
+                table.bytes();
+            }
+            table = parent;
+        }
+
+        return table;
+    }
+
+    /**
+     * Records a chain of {@code remaining} tables and the innermost in place in the builder, whose
+     * item's setters are the builder's
+     */
+    private static void recordChain(TableBuilder builder, int remaining, boolean asItems) {
+        var fields = remaining == 0 ? 1 : 2;
+        Runnable fill = () -> {
+            builder.setInt8Array(CHAIN_VALUES);
+            if (remaining > 0) {
+                recordChain(builder, remaining - 1, asItems);
+            }
+        };
+
+        if (asItems) {
+            builder.setVector(1, fields, (item, index) -> fill.run());
+        } else {
+            builder.setTable(fields, table -> fill.run());
+        }
+    }
+
+    /**
+     * {@return a chain of {@code depth} tables after the innermost} from its outermost table, each
+     * of {@link #CHAIN_VALUES} and the next, but for the innermost, which holds the values alone
+     */
+    private static byte[] writtenChain(int depth, boolean asItems) {
+        var sizer = new TableSizer(2);
+        var sized = new long[depth];
+        for (int i = 0; i < depth; i++) {
+            sizer.addInt8Array(CHAIN_VALUES.length);
+            if (asItems) {
+                sizer.addVector(1);
+            } else {
+                sizer.addTable(1);
+            }
+            sized[i] = sizer.startTable(i == depth - 1 ? 1 : 2);
+        }
+        sizer.addInt8Array(CHAIN_VALUES.length);
+        for (int i = depth - 1; i >= 0; i--) {
+            sizer.endTable(sized[i]);
+        }
+
+        var writer = sizer.writer();
+        var vectors = new int[depth];
+        var written = new int[depth];
+        for (int i = 0; i < depth; i++) {
+            writer.setInt8Array(0, CHAIN_VALUES);
+            if (asItems) {
+                vectors[i] = writer.setVector(1, 1);
+            } else {
+                writer.setTable(1, 1);
+            }
+            written[i] = writer.startTable(i == depth - 1 ? 1 : 2);
+        }
+        writer.setInt8Array(0, CHAIN_VALUES);
+        for (int i = depth - 1; i >= 0; i--) {
+            writer.endTable(written[i]);
+            if (asItems) {
+                writer.setItemEnd(vectors[i], 0);
+            }
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * {@return a chain of {@code depth} builders after the innermost}, as {@link #chainOf} builds,
+     * of {@link TableLayout#DEFAULT} and of a layout with a length, in turn, from the outermost,
+     * which is of the default layout
+     */
+    private static TableBuilder alternatingChain(int depth) {
+        var sized = TableLayout.builder().sized(true).build();
+
+        var table = new TableBuilder(1, sized);
+        table.setInt8Array(CHAIN_VALUES);
+        for (int i = 0; i < depth; i++) {
+            var parent = new TableBuilder(2, (depth - 1 - i) % 2 == 0 ? TableLayout.DEFAULT : sized);
+            parent.setInt8Array(CHAIN_VALUES);
+            parent.setTable(table);
+            table = parent;
+        }
+
+        return table;
     }
 
     /** {@return a builder of a uint8 and then a vector} */
