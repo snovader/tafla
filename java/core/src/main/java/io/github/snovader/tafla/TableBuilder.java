@@ -792,6 +792,23 @@ public final class TableBuilder {
     }
 
     /**
+     * Writes a nested builder as field {@code index}, for {@link NestedBuilder#write}, which only
+     * calls this, as a lambda's method only calls its body. C2 then keeps this out of the loop
+     * that writes the fields of the table that the builder is nested in, where it's one field of
+     * many: with this as the body of the class's own method, which C2 inlined there, a table of
+     * 2,000 strings nested from a builder took 5 to 7% longer to write.
+     */
+    private void writeNestedBuilder(NestedBuilder nested, TableWriter writer, int index, int depth) {
+        if (depth >= RECURSION_DEPTH) {
+            nested.writeInLoop(this, writer, index);
+            return;
+        }
+
+        writer.setTable(index, nested.alignment);
+        writeTable(writer, nested.table, depth + 1);
+    }
+
+    /**
      * A field that nests tables, from builders or recorded in place: a builder, a vector of
      * builders, or a table or a vector of tables recorded in place. Up to {@link #RECURSION_DEPTH}
      * tables deep, writing it writes the tables nested in it by recursion. Deeper, it writes every
@@ -834,13 +851,7 @@ public final class TableBuilder {
 
         @Override
         public void write(TableWriter writer, int index, int depth) {
-            if (depth >= RECURSION_DEPTH) {
-                writeInLoop(TableBuilder.this, writer, index);
-                return;
-            }
-
-            writer.setTable(index, alignment);
-            writeTable(writer, table, depth + 1);
+            writeNestedBuilder(this, writer, index, depth);
         }
 
         @Override
