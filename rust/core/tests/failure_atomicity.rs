@@ -532,9 +532,20 @@ enum Nesting {
     /// place, as [`Table::nested_in_place()`] makes them
     InPlace,
     /// With its fields split between two tables that can be nested in
-    /// place, its only fields but for a long array, so that fills set
-    /// them, the first even in a table started with a field fewer
+    /// place, its only fields but for the field of a long array, so that
+    /// fills set them, the first even in a table started with a field fewer
     Wrapped,
+}
+
+/// What holds a long array among the root's fields
+#[derive(Clone, Copy, Debug)]
+enum Holder {
+    /// The root itself
+    Root,
+    /// A table nested in place, of the array alone
+    Table,
+    /// The only item of a vector nested in place, of the array alone
+    Item,
 }
 
 /// Generated tables, nesting tables as described or so that a plan nests
@@ -548,7 +559,8 @@ fn table() -> impl Strategy<Value = Table> {
         3 => Just(Nesting::Wrapped),
     ];
     let offset_type = option::weighted(0.75, strategy::offset_type());
-    let long_array = option::weighted(0.4, (any::<Index>(), -2..=1_i64));
+    let holder = select(vec![Holder::Root, Holder::Table, Holder::Item]);
+    let long_array = option::weighted(0.4, (any::<Index>(), -2..=1_i64, holder));
 
     (strategy::table(), nesting, offset_type, long_array).prop_map(
         |(table, nesting, offset_type, long_array)| {
@@ -563,7 +575,7 @@ fn table() -> impl Strategy<Value = Table> {
             };
 
             match long_array {
-                Some((at, beyond)) => with_long_array(table, at, beyond),
+                Some((at, beyond, holder)) => with_long_array(table, at, beyond, holder),
                 None => table,
             }
         },
@@ -572,19 +584,29 @@ fn table() -> impl Strategy<Value = Table> {
 
 /// The table with an array of uint64s inserted among its fields at `at`,
 /// in a table of `uint8` or `uint16` offsets: of as many elements as fill
-/// the offsets' range, and `beyond` more or fewer. The builder rejects it
-/// more often than not, set on the root itself, so that an alignment of 8
-/// that it left counted shows, in a parent, where the table's other fields
-/// need less.
-fn with_long_array(mut table: Table, at: Index, beyond: i64) -> Table {
-    let max_value = table.layout.offset_type.max_value();
+/// the offsets' range, and `beyond` more or fewer, in `holder`. The builder
+/// rejects it more often than not, as a field of the root itself, or as a
+/// table or a vector in place that fits on its own but not in the root, so
+/// that an alignment of 8 that it left counted shows, in a parent, where
+/// the table's other fields need less.
+fn with_long_array(mut table: Table, at: Index, beyond: i64, holder: Holder) -> Table {
+    let offset_type = table.layout.offset_type;
+    let max_value = offset_type.max_value();
     if max_value > u32::from(u16::MAX) {
         return table;
     }
 
     let elements = usize::try_from(i64::from(max_value) / 8 + beyond).unwrap();
     let array = Field::U64Array(vec![u64::MAX; elements]);
-    table.fields.insert(at.index(table.fields.len() + 1), array);
+    let field = match holder {
+        Holder::Root => array,
+        Holder::Table => Field::Table {
+            nested: in_place(offset_type, vec![array]),
+            alignment: None,
+        },
+        Holder::Item => Field::Vector(vec![in_place(offset_type, vec![array])]),
+    };
+    table.fields.insert(at.index(table.fields.len() + 1), field);
 
     table
 }
