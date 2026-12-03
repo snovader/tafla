@@ -1,32 +1,38 @@
 //! A builder whose setter fails is left as it was, whatever fails: a field
 //! that the table has no room for, or the fill of a table nested in place,
 //! which returns an error, panics or leaves fields unset. Setting the field
-//! again, without the failure, sets it as a builder that never failed does.
+//! again, without the failure, sets it as a builder that never failed does,
+//! and a builder whose field was rejected writes, on its own and nested in a
+//! parent, what a builder that never set the field writes.
 //!
 //! Generated tables are built in their own offset types, or all in one, so
 //! that their fields often pass its limits, with a field more or fewer than
 //! they hold, from borrowed or owned values, and with the tables nested in
-//! them from builders or in place. A table built whole reads back the values
-//! that it was built from. Vectors in place that make their tables too long,
-//! with vectors in place in their items, fail as from builders, whatever
-//! fails while their items run.
+//! them from builders or in place, or with their fields in tables nested in
+//! place, so that most builds call a fill to fail. A table built whole reads
+//! back the values that it was built from. Vectors in place that make their
+//! tables too long, with vectors in place in their items, fail as from
+//! builders, whatever fails while their items run.
 
 mod common;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     panic::{self, AssertUnwindSafe},
     sync::Once,
 };
 
 use common::{
-    description::{
-        Field, Layout, Nested, Source, Table, struct_alignment, struct_bytes, struct_size,
-    },
+    description::{Field, Layout, Nested, Source, Table},
     read::read_table,
     strategy,
 };
-use proptest::{collection::vec, option, prelude::*, sample::select};
+use proptest::{
+    collection::vec,
+    option,
+    prelude::*,
+    sample::{Index, select},
+};
 use tafla::{BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout};
 
 /// The message of the panics that a test's fill raises, which the panic hook
@@ -54,6 +60,44 @@ struct Failure {
     how: Fails,
 }
 
+/// A failure of one of the fills that a build calls, chosen once a build
+/// without failures has shown them, so that a fill fails whenever the build
+/// calls one
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    fill: Index,
+    before: Index,
+    how: Fails,
+}
+
+impl Choice {
+    /// The failure of the chosen fill of those that set `fills` fields
+    /// each, as a build without failures calls them, before the chosen
+    /// field or after the last. A fill that returns early fails only before
+    /// a field, which it leaves unset, so there's none when no fill sets
+    /// one.
+    fn failure(self, fills: &[usize]) -> Option<Failure> {
+        let returns = matches!(self.how, Fails::Returns);
+        let candidates = || {
+            let can_fail = move |(_, fields): &(usize, &usize)| **fields > 0 || !returns;
+            fills.iter().enumerate().filter(can_fail)
+        };
+
+        let count = candidates().count();
+        if count == 0 {
+            return None;
+        }
+        let (fill, fields) = candidates().nth(self.fill.index(count))?;
+
+        let places = if returns { *fields } else { fields + 1 };
+        Some(Failure {
+            fill,
+            before: self.before.index(places),
+            how: self.how,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Fails {
     /// The fill returns an error of its own
@@ -78,20 +122,29 @@ impl From<BuildError> for Error {
 }
 
 /// What a builder did with a table: the result of each of the root's
-/// setters, or of the constructor, and of `to_bytes()`, and the result of
-/// the setter that the plan's failure failed, before it was set again
+/// setters, or of the constructor, of `to_bytes()`, and of `to_bytes()` of
+/// a parent that nests the table after a uint8, the result of the setter
+/// that the plan's failure failed, before it was set again, and whether the
+/// failure failed a fill, the indexes of the root's fields that were
+/// replaced by a uint8, and the number of fields of each fill that was
+/// called
 #[derive(Debug)]
 struct Outcome {
     started: bool,
     steps: Vec<Result<(), Error>>,
     bytes: Result<Vec<u8>, BuildError>,
+    nested: Result<Vec<u8>, BuildError>,
     failed: Option<Result<(), Error>>,
+    fired: bool,
+    replaced: Vec<usize>,
+    fills: Vec<usize>,
 }
 
 /// The plan, and the fills called so far, as a table is built
 struct Context {
     plan: Plan,
-    fills: Cell<usize>,
+    /// The number of fields of each fill called so far
+    fills: RefCell<Vec<usize>>,
     /// Whether the plan's failure has failed a fill
     failed: Cell<bool>,
 }
@@ -100,37 +153,29 @@ impl Context {
     const fn new(plan: Plan) -> Self {
         Self {
             plan,
-            fills: Cell::new(0),
+            fills: RefCell::new(Vec::new()),
             failed: Cell::new(false),
         }
     }
 
     /// Whether a table is nested in place in a table of `offset_type`
-    /// offsets, as `Table::to_bytes_in_place()` nests it: from a builder
-    /// without a header and of those offsets
+    /// offsets, when the plan nests tables in place, as
+    /// `Table::to_bytes_in_place()` nests it
     fn in_place(&self, nested: &Nested, offset_type: OffsetType) -> bool {
-        let layout = nested.table.layout;
-        self.plan.in_place
-            && nested.from == Source::Builder
-            && !layout.sized
-            && !layout.versioned
-            && layout.offset_type == offset_type
+        self.plan.in_place && nested.records_in_place(Some(offset_type))
     }
 
-    /// Whether a vector of `items` is nested in place: each of them is, and
-    /// they hold as many fields
+    /// Whether a vector of `items` is nested in place, when the plan nests
+    /// tables in place, as `Table::to_bytes_in_place()` nests it
     fn all_in_place(&self, items: &[Nested], offset_type: OffsetType) -> bool {
-        let fields = items.first().map(|item| item.table.fields.len());
-        items
-            .iter()
-            .all(|item| self.in_place(item, offset_type) && Some(item.table.fields.len()) == fields)
+        self.plan.in_place && Nested::all_record_in_place(items, Some(offset_type))
     }
 
-    /// Counts a call of a fill
-    fn next_fill(&self) -> usize {
-        let fill = self.fills.get();
-        self.fills.set(fill + 1);
-        fill
+    /// Counts a call of a fill of `fields` fields, and returns its index
+    fn next_fill(&self, fields: usize) -> usize {
+        let mut fills = self.fills.borrow_mut();
+        fills.push(fields);
+        fills.len() - 1
     }
 
     /// Fails as the plan says, before fill call `call` sets field `index`
@@ -158,61 +203,19 @@ impl Context {
 
 /// Sets `$field` on `$target`, a builder or a table nested in place, of
 /// `$offset_type` offsets, with the plan of `$context`, and evaluates to the
-/// setter's result
+/// setter's result. It nests tables itself, so that their fills fail as
+/// the plan says, and sets values given owned, and `Field::$shared()`, the
+/// tests' setter, sets the other values, borrowed.
 macro_rules! set_field {
-    ($target:ident, $offset_type:expr, $field:ident, $context:ident) => {{
+    ($target:ident, $shared:ident, $offset_type:expr, $field:ident, $context:ident) => {{
         let owned = $context.plan.owned;
-        macro_rules! array {
+        macro_rules! owned {
             ($setter:ident, $values:expr) => {
-                if owned {
-                    $target.$setter($values.clone())
-                } else {
-                    $target.$setter($values.as_slice())
-                }
+                Ok($target.$setter($values.clone())?)
             };
         }
 
         let result: Result<(), Error> = match $field {
-            Field::Absent => Ok($target.set_absent()?),
-            Field::I8(value) => Ok($target.set_i8(*value)?),
-            Field::U8(value) => Ok($target.set_u8(*value)?),
-            Field::I16(value) => Ok($target.set_i16(*value)?),
-            Field::U16(value) => Ok($target.set_u16(*value)?),
-            Field::I32(value) => Ok($target.set_i32(*value)?),
-            Field::U32(value) => Ok($target.set_u32(*value)?),
-            Field::I64(value) => Ok($target.set_i64(*value)?),
-            Field::U64(value) => Ok($target.set_u64(*value)?),
-            Field::F16(value) => Ok($target.set_f16(value.to_f32())?),
-            Field::F32(value) => Ok($target.set_f32(*value)?),
-            Field::F64(value) => Ok($target.set_f64(*value)?),
-            Field::Bool(value) => Ok($target.set_u8(u8::from(*value))?),
-            Field::I8Array(values) => Ok(array!(set_i8_array, values)?),
-            Field::U8Array(values) => Ok(array!(set_u8_array, values)?),
-            Field::I16Array(values) => Ok(array!(set_i16_array, values)?),
-            Field::U16Array(values) => Ok(array!(set_u16_array, values)?),
-            Field::I32Array(values) => Ok(array!(set_i32_array, values)?),
-            Field::U32Array(values) => Ok(array!(set_u32_array, values)?),
-            Field::I64Array(values) => Ok(array!(set_i64_array, values)?),
-            Field::U64Array(values) => Ok(array!(set_u64_array, values)?),
-            Field::F16Array(values) => Ok(array!(set_f16_array, values)?),
-            Field::F32Array(values) => Ok(array!(set_f32_array, values)?),
-            Field::F64Array(values) => Ok(array!(set_f64_array, values)?),
-            Field::BoolArray(values) => Ok(array!(set_bool_array, values)?),
-            Field::String(string) => {
-                if owned {
-                    Ok($target.set_str(string.clone())?)
-                } else {
-                    Ok($target.set_str(string.as_str())?)
-                }
-            }
-            Field::Struct(scalars) => Ok($target.set_struct(struct_bytes(scalars))?),
-            Field::StructArray { types, items } => {
-                let bytes = items.iter().flat_map(|scalars| struct_bytes(scalars));
-                let size = struct_size(types.iter().copied());
-                let alignment = struct_alignment(types.iter().copied());
-
-                Ok($target.set_struct_array(bytes.collect::<Vec<_>>(), size, alignment)?)
-            }
             Field::Table {
                 nested,
                 alignment: None,
@@ -242,34 +245,46 @@ macro_rules! set_field {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok($target.set_vector(items)?)
             }
-            // The list of strings is owned, as only the builder holds it,
-            // and the strings borrowed
-            Field::StringVector(strings) => {
-                let strings: Vec<&str> = strings.iter().map(String::as_str).collect();
-                Ok($target.set_str_vector(strings)?)
-            }
+            Field::I8Array(values) if owned => owned!(set_i8_array, values),
+            Field::U8Array(values) if owned => owned!(set_u8_array, values),
+            Field::I16Array(values) if owned => owned!(set_i16_array, values),
+            Field::U16Array(values) if owned => owned!(set_u16_array, values),
+            Field::I32Array(values) if owned => owned!(set_i32_array, values),
+            Field::U32Array(values) if owned => owned!(set_u32_array, values),
+            Field::I64Array(values) if owned => owned!(set_i64_array, values),
+            Field::U64Array(values) if owned => owned!(set_u64_array, values),
+            Field::F16Array(values) if owned => owned!(set_f16_array, values),
+            Field::F32Array(values) if owned => owned!(set_f32_array, values),
+            Field::F64Array(values) if owned => owned!(set_f64_array, values),
+            Field::BoolArray(values) if owned => owned!(set_bool_array, values),
+            Field::String(string) if owned => owned!(set_str, string),
+            // Scalars, structs and vectors of strings, and values borrowed
+            field => Ok(field.$shared($target, None)?),
         };
 
         result
     }};
 }
 
-/// Builds `table` as `plan` says, and returns what the builder did
-fn build(table: &Table, plan: Plan) -> Outcome {
+/// Builds `table` as `plan` says, with a uint8 in place of the root's
+/// fields of the indexes in `skipped`, and returns what the builder did
+fn build(table: &Table, plan: Plan, skipped: &[usize]) -> Outcome {
     let context = Context::new(plan);
     let fields = table.fields.len().saturating_add_signed(plan.extra_fields);
     let offset_type = table.layout.offset_type;
 
-    let mut builder = match start(table, fields) {
+    let mut builder = match table.builder_of(fields) {
         Ok(builder) => builder,
         Err(error) => {
-            let steps = vec![Err(Error::Build(error))];
-            let bytes = Err(error);
             return Outcome {
                 started: false,
-                steps,
-                bytes,
+                steps: vec![Err(Error::Build(error))],
+                bytes: Err(error),
+                nested: Err(error),
                 failed: None,
+                fired: false,
+                replaced: Vec::new(),
+                fills: Vec::new(),
             };
         }
     };
@@ -280,7 +295,14 @@ fn build(table: &Table, plan: Plan) -> Outcome {
     // failure left the builder as it was.
     let mut steps = Vec::with_capacity(table.fields.len());
     let mut failed = None;
-    for field in &table.fields {
+    let mut replaced = Vec::new();
+    for (index, field) in table.fields.iter().enumerate() {
+        if skipped.contains(&index) {
+            replaced.push(index);
+            steps.push(builder.set_u8(0).map_err(Error::from));
+            continue;
+        }
+
         let mut set = || {
             let set = || set_on_builder(&mut builder, offset_type, field, &context);
             panic::catch_unwind(AssertUnwindSafe(set)).unwrap_or(Err(Error::Panicked))
@@ -296,29 +318,35 @@ fn build(table: &Table, plan: Plan) -> Outcome {
         let replace = step.is_err();
         steps.push(step);
         if replace {
+            replaced.push(index);
             steps.push(builder.set_u8(0).map_err(Error::from));
         }
     }
 
     let bytes = builder.to_bytes();
+    let nested = nest_after_u8(&builder);
     Outcome {
         started: true,
         steps,
         bytes,
+        nested,
         failed,
+        fired: context.failed.get(),
+        replaced,
+        fills: context.fills.take(),
     }
 }
 
-/// Starts a builder of `fields` fields in the table's layout
-fn start<'a>(table: &Table, fields: usize) -> Result<TableBuilder<'a>, BuildError> {
-    let layout = table.layout.unversioned();
+/// The bytes of a parent of `uint32` offsets that holds a uint8 and then
+/// the table, which it pads to the alignment that the table's fields need,
+/// so that they show an alignment that a rejected field left counted
+fn nest_after_u8(builder: &TableBuilder) -> Result<Vec<u8>, BuildError> {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint32);
+    let mut parent = TableBuilder::new(2, layout)?;
+    parent.set_u8(0)?;
+    parent.set_table(builder)?;
 
-    match table.version {
-        Some(version) if table.layout.versioned => {
-            TableBuilder::new(fields, layout.with_version(version))
-        }
-        _ => TableBuilder::new(fields, layout),
-    }
+    parent.to_bytes()
 }
 
 fn set_on_builder<'a>(
@@ -327,7 +355,7 @@ fn set_on_builder<'a>(
     field: &'a Field,
     context: &Context,
 ) -> Result<(), Error> {
-    set_field!(builder, offset_type, field, context)
+    set_field!(builder, set_on, offset_type, field, context)
 }
 
 fn set_in_place<'a>(
@@ -336,7 +364,7 @@ fn set_in_place<'a>(
     field: &'a Field,
     context: &Context,
 ) -> Result<(), Error> {
-    set_field!(table, offset_type, field, context)
+    set_field!(table, set_in_place, offset_type, field, context)
 }
 
 /// Sets `fields` on a table nested in place in a table of `offset_type`
@@ -347,7 +375,7 @@ fn fill<'a>(
     fields: &'a [Field],
     context: &Context,
 ) -> Result<(), Error> {
-    let call = context.next_fill();
+    let call = context.next_fill(fields.len());
     for (index, field) in fields.iter().enumerate() {
         if context.stops(call, index, fields.len())? {
             return Ok(());
@@ -361,7 +389,7 @@ fn fill<'a>(
 /// Builds a nested table, as its builder or its bytes
 fn nest<'a>(nested: &'a Nested, context: &Context) -> Result<NestedTable<'a>, Error> {
     let table = &nested.table;
-    let mut builder = start(table, table.fields.len())?;
+    let mut builder = table.builder()?;
     for field in &table.fields {
         set_on_builder(&mut builder, table.layout.offset_type, field, context)?;
     }
@@ -373,7 +401,8 @@ fn nest<'a>(nested: &'a Nested, context: &Context) -> Result<NestedTable<'a>, Er
 }
 
 /// The table with it and every table nested in it of `offset_type`
-/// offsets, which reads as the table does
+/// offsets, which reads as the table does, and their versions cut to the
+/// largest that the offsets hold, so that the builder starts
 fn of_offset_type(table: &Table, offset_type: OffsetType) -> Table {
     let nested = |nested: &Nested| Nested {
         from: nested.from,
@@ -395,7 +424,9 @@ fn of_offset_type(table: &Table, offset_type: OffsetType) -> Table {
     layout.offset_type = offset_type;
     Table {
         layout,
-        version: table.version,
+        version: table
+            .version
+            .map(|version| version.min(offset_type.max_value())),
         fields: fields.collect(),
         missing: table.missing,
     }
@@ -420,43 +451,38 @@ fn quiet_injected_panics() {
     });
 }
 
+/// Plans without a failure, which nest tables in place where they can, so
+/// that a fill can fail, more often than not
 fn plan() -> impl Strategy<Value = Plan> {
-    let failure = (
-        0..4_usize,
-        0..4_usize,
-        select(vec![Fails::Error, Fails::Panics, Fails::Returns]),
-    )
-        .prop_map(|(fill, before, how)| Failure { fill, before, how });
-
-    (
-        -1..=1_isize,
-        any::<bool>(),
-        any::<bool>(),
-        option::of(failure),
-    )
-        .prop_map(|(extra_fields, in_place, owned, failure)| Plan {
+    (-1..=1_isize, prop::bool::weighted(0.95), any::<bool>()).prop_map(
+        |(extra_fields, in_place, owned)| Plan {
             extra_fields,
             in_place,
             owned,
-            failure,
-        })
+            failure: None,
+        },
+    )
 }
 
-/// Plans that build tables in place, and fail one of the first 80 fills,
-/// mostly once a vector has made its table too long
-fn in_place_plan() -> impl Strategy<Value = Plan> {
-    let failure = (
-        0..80_usize,
-        0..3_usize,
-        select(vec![Fails::Error, Fails::Panics, Fails::Returns]),
-    )
-        .prop_map(|(fill, before, how)| Failure { fill, before, how });
+/// Failures of a fill, more often than not
+fn choice() -> impl Strategy<Value = Option<Choice>> {
+    let how = select(vec![Fails::Error, Fails::Panics, Fails::Returns]);
+    let choice = (any::<Index>(), any::<Index>(), how).prop_map(|(fill, before, how)| Choice {
+        fill,
+        before,
+        how,
+    });
 
-    (any::<bool>(), option::of(failure)).prop_map(|(owned, failure)| Plan {
+    option::weighted(0.95, choice)
+}
+
+/// Plans without a failure that build tables in place
+fn in_place_plan() -> impl Strategy<Value = Plan> {
+    any::<bool>().prop_map(|owned| Plan {
         extra_fields: 0,
         in_place: true,
         owned,
-        failure,
+        failure: None,
     })
 }
 
@@ -487,16 +513,10 @@ fn long_vectors() -> impl Strategy<Value = Table> {
 
 /// A table of `fields` to nest in place in a table of `offset_type` offsets
 const fn in_place(offset_type: OffsetType, fields: Vec<Field>) -> Nested {
-    let layout = Layout {
-        sized: false,
-        versioned: false,
-        offset_type,
-    };
-
     Nested {
         from: Source::Builder,
         table: Table {
-            layout,
+            layout: Layout::headerless(offset_type),
             version: None,
             fields,
             missing: None,
@@ -504,35 +524,71 @@ const fn in_place(offset_type: OffsetType, fields: Vec<Field>) -> Nested {
     }
 }
 
-/// Generated tables, as described or with tables nested from builders that
-/// can be nested in place, in their own offset types or all in one, more
-/// often than not, so that their fields often pass its limits
-fn table() -> impl Strategy<Value = Table> {
-    let offset_type = option::weighted(0.75, strategy::offset_type());
-
-    (strategy::table(), any::<bool>(), offset_type).prop_map(
-        |(table, nested_in_place, offset_type)| {
-            let table = if nested_in_place {
-                table.nested_in_place()
-            } else {
-                table
-            };
-
-            match offset_type {
-                Some(offset_type) => of_offset_type(&table, offset_type),
-                None => table,
-            }
-        },
-    )
+/// How a generated table nests tables
+#[derive(Clone, Copy, Debug)]
+enum Nesting {
+    AsDescribed,
+    /// With every table nested in it from a builder that can be nested in
+    /// place, as [`Table::nested_in_place()`] makes them
+    InPlace,
+    /// With its fields split between two tables that can be nested in
+    /// place, its only fields, so that fills set them, the first even in a
+    /// table started with a field fewer
+    Wrapped,
 }
 
-/// Checks that the plan's failure, and values given owned, change nothing
-/// that the builder does with `table`, but the failed setter's result,
-/// which is the failure's
+/// Generated tables, nesting tables as described or so that a plan nests
+/// them in place, mostly, in their own offset types or all in one, more
+/// often than not, so that their fields often pass its limits
+fn table() -> impl Strategy<Value = Table> {
+    let nesting = prop_oneof![
+        1 => Just(Nesting::AsDescribed),
+        1 => Just(Nesting::InPlace),
+        3 => Just(Nesting::Wrapped),
+    ];
+    let offset_type = option::weighted(0.75, strategy::offset_type());
+
+    (strategy::table(), nesting, offset_type).prop_map(|(table, nesting, offset_type)| {
+        let table = match nesting {
+            Nesting::AsDescribed => table,
+            Nesting::InPlace => table.nested_in_place(),
+            Nesting::Wrapped => wrapped(table.nested_in_place()),
+        };
+
+        match offset_type {
+            Some(offset_type) => of_offset_type(&table, offset_type),
+            None => table,
+        }
+    })
+}
+
+/// A table of the layout and version of `table`, whose fields are two
+/// tables to nest in place, of its first half of fields and of the rest
+fn wrapped(mut table: Table) -> Table {
+    let offset_type = table.layout.offset_type;
+    let rest = table.fields.split_off(table.fields.len() / 2);
+    let nested = |fields| Field::Table {
+        nested: in_place(offset_type, fields),
+        alignment: None,
+    };
+
+    Table {
+        fields: vec![nested(table.fields), nested(rest)],
+        ..table
+    }
+}
+
+/// Checks that a failure that `choose` picks from the fills of a build
+/// without failures, and values given owned, change nothing that the
+/// builder does with `table`, but the failed setter's result, which is the
+/// failure's, and that the fields that the builder rejected change nothing
+/// that it writes, on its own or nested, from what a builder that never set
+/// them writes. Returns what the builder did with the failure.
 fn check_failure_leaves_the_builder_as_it_was(
     table: &Table,
     plan: Plan,
-) -> Result<(), TestCaseError> {
+    choose: impl FnOnce(&[usize]) -> Option<Failure>,
+) -> Result<Outcome, TestCaseError> {
     quiet_injected_panics();
     let unfailing = Plan {
         owned: false,
@@ -540,32 +596,65 @@ fn check_failure_leaves_the_builder_as_it_was(
         ..plan
     };
 
-    let expected = build(table, unfailing);
-    let outcome = build(table, plan);
+    let expected = build(table, unfailing, &[]);
+    let plan = Plan {
+        failure: choose(&expected.fills),
+        ..plan
+    };
+    let outcome = build(table, plan, &[]);
+    let skipping = build(table, unfailing, &expected.replaced);
 
     prop_assert_eq!(&outcome.steps, &expected.steps);
-    prop_assert_eq!(&outcome.bytes, &expected.bytes);
+    prop_assert_eq!(&expected.bytes, &skipping.bytes);
+    prop_assert_eq!(&expected.nested, &skipping.nested);
+    prop_assert_eq!(&outcome.bytes, &skipping.bytes);
+    prop_assert_eq!(&outcome.nested, &skipping.nested);
+    // A fill that failed fails its setter, with the failure's error. One
+    // that returns early leaves the fields before the failure set, of the
+    // fields that it was called with, which the build without failures
+    // called it with too.
+    prop_assert_eq!(outcome.failed.is_some(), outcome.fired);
     if let (Some(failed), Some(failure)) = (&outcome.failed, plan.failure) {
-        let as_planned = match failure.how {
-            Fails::Error => *failed == Err(Error::Injected),
-            Fails::Panics => *failed == Err(Error::Panicked),
-            Fails::Returns => matches!(failed, Err(Error::Build(BuildError::Incomplete { .. }))),
+        let expected_error = match failure.how {
+            Fails::Error => Error::Injected,
+            Fails::Panics => Error::Panicked,
+            Fails::Returns => Error::Build(BuildError::Incomplete {
+                set: failure.before,
+                fields: expected.fills[failure.fill],
+            }),
         };
-        prop_assert!(as_planned, "{:?}", failed);
+        prop_assert_eq!(failed, &Err(expected_error));
     }
 
-    Ok(())
+    Ok(outcome)
+}
+
+/// The plan with the failure that `choice` picks from the fills of a build
+/// of `table` without failures
+fn with_failure(table: &Table, plan: Plan, choice: Option<Choice>) -> Plan {
+    let fills = build(table, plan, &[]).fills;
+    Plan {
+        failure: choice.and_then(|choice| choice.failure(&fills)),
+        ..plan
+    }
 }
 
 proptest! {
     #![proptest_config(common::config())]
 
-    /// The plan's failure, a fill that fails, panics or returns early, and
-    /// values given owned rather than borrowed, change nothing that the
-    /// builder does, but the failed setter's result, which is the failure's
+    /// A fill that fails, panics or returns early, and values given owned
+    /// rather than borrowed, change nothing that the builder does, but the
+    /// failed setter's result, which is the failure's, and a field that the
+    /// builder rejects changes nothing that it writes
     #[test]
-    fn test_a_failure_leaves_the_builder_as_it_was(table in table(), plan in plan()) {
-        check_failure_leaves_the_builder_as_it_was(&table, plan)?;
+    fn test_a_failure_leaves_the_builder_as_it_was(
+        table in table(),
+        plan in plan(),
+        choice in choice(),
+    ) {
+        check_failure_leaves_the_builder_as_it_was(&table, plan, |fills| {
+            choice.and_then(|choice| choice.failure(fills))
+        })?;
     }
 
     /// A table whose fields were all set, whatever failed on the way, reads
@@ -573,9 +662,14 @@ proptest! {
     /// more is incomplete, and one started with a field fewer holds all but
     /// the last.
     #[test]
-    fn test_a_table_built_after_failures_reads_back_its_values(table in table(), plan in plan()) {
+    fn test_a_table_built_after_failures_reads_back_its_values(
+        table in table(),
+        plan in plan(),
+        choice in choice(),
+    ) {
         quiet_injected_panics();
-        let outcome = build(&table, plan);
+        let plan = with_failure(&table, plan, choice);
+        let outcome = build(&table, plan, &[]);
 
         let fields = table.fields.len();
         // Whether the first `count` fields were each set by their first
@@ -619,31 +713,24 @@ proptest! {
             ..in_place
         };
 
-        let expected = build(&table, from_builders);
-        let outcome = build(&table, in_place);
+        let expected = build(&table, from_builders, &[]);
+        let outcome = build(&table, in_place, &[]);
         prop_assert_eq!(&outcome.steps, &expected.steps);
         prop_assert_eq!(&outcome.bytes, &expected.bytes);
     }
 
     /// A fill that fails, panics or returns early while a vector in place
-    /// runs its items, after they made the table too long too, changes
-    /// nothing but the failed setter's result
+    /// runs its items, mostly after they made the table too long, changes
+    /// nothing but the failed setter's result, which is the failure's
     #[test]
     fn test_a_failure_in_a_vector_too_long_leaves_the_builder_as_it_was(
         table in long_vectors(),
         plan in in_place_plan(),
+        choice in choice(),
     ) {
-        quiet_injected_panics();
-        let unfailing = Plan {
-            owned: false,
-            failure: None,
-            ..plan
-        };
-
-        let expected = build(&table, unfailing);
-        let outcome = build(&table, plan);
-        prop_assert_eq!(&outcome.steps, &expected.steps);
-        prop_assert_eq!(&outcome.bytes, &expected.bytes);
+        check_failure_leaves_the_builder_as_it_was(&table, plan, |fills| {
+            choice.and_then(|choice| choice.failure(fills))
+        })?;
     }
 }
 
@@ -651,7 +738,8 @@ proptest! {
 /// doesn't fail its table, even when the table that holds it fails for
 /// another reason: here, a string too long for the root's uint8 offsets.
 /// The setter's error is the string's, rather than the incomplete table's
-/// that a fill returning early makes.
+/// that a fill returning early makes. Proptest shrank a failure to this
+/// case when the harness took that error for the planned failure's.
 #[test]
 fn test_a_fill_that_returns_after_its_last_field_is_no_failure() {
     let inner = in_place(OffsetType::Uint8, vec![Field::I8(-128)]);
@@ -689,7 +777,19 @@ fn test_a_fill_that_returns_after_its_last_field_is_no_failure() {
         failure: Some(failure),
     };
 
-    check_failure_leaves_the_builder_as_it_was(&table, plan).unwrap();
+    let outcome = check_failure_leaves_the_builder_as_it_was(&table, plan, |_| plan.failure);
+    let outcome = outcome.unwrap();
+
+    // The outer table's fill fails with its string, which would make it 305
+    // bytes long: its header's 2 offsets, the inner table's offset and int8,
+    // and the string's count and 300 characters
+    let too_long = BuildError::TooLong {
+        index: 1,
+        length: 305,
+        offset_type: OffsetType::Uint8,
+    };
+    assert_eq!(outcome.steps[0], Err(Error::Build(too_long)));
+    assert_eq!(outcome.failed, None);
 }
 
 /// A float64 array of 40 elements: 320 bytes

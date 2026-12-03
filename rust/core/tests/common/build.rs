@@ -11,8 +11,14 @@ impl Table {
     /// Starts a builder of the table's layout, version and number of
     /// fields, with no field set
     pub fn builder<'a>(&self) -> Result<TableBuilder<'a>, BuildError> {
+        self.builder_of(self.fields.len())
+    }
+
+    /// Starts a builder of the table's layout and version, of `fields`
+    /// fields, which may be more or fewer than the table's, with no field
+    /// set
+    pub fn builder_of<'a>(&self, fields: usize) -> Result<TableBuilder<'a>, BuildError> {
         let layout = self.layout.unversioned();
-        let fields = self.fields.len();
 
         if self.layout.versioned {
             let version = self.version.expect("A versioned table has a version");
@@ -184,7 +190,7 @@ impl Nested {
     /// Whether the table is recorded in place in a table of `in_place`
     /// offsets: from a builder without a header and of those offsets, which
     /// is a builder that `set_table()` writes in place
-    fn records_in_place(&self, in_place: Option<OffsetType>) -> bool {
+    pub fn records_in_place(&self, in_place: Option<OffsetType>) -> bool {
         let layout = self.table.layout;
         self.from == Source::Builder
             && !layout.sized
@@ -194,7 +200,7 @@ impl Nested {
 
     /// Whether a vector of `items` is recorded in place: each of them is,
     /// and they hold as many fields
-    fn all_record_in_place(items: &[Self], in_place: Option<OffsetType>) -> bool {
+    pub fn all_record_in_place(items: &[Self], in_place: Option<OffsetType>) -> bool {
         let fields = items.first().map(|item| item.table.fields.len());
         items
             .iter()
