@@ -532,14 +532,15 @@ enum Nesting {
     /// place, as [`Table::nested_in_place()`] makes them
     InPlace,
     /// With its fields split between two tables that can be nested in
-    /// place, its only fields, so that fills set them, the first even in a
-    /// table started with a field fewer
+    /// place, its only fields but for a long array, so that fills set
+    /// them, the first even in a table started with a field fewer
     Wrapped,
 }
 
 /// Generated tables, nesting tables as described or so that a plan nests
 /// them in place, mostly, in their own offset types or all in one, more
-/// often than not, so that their fields often pass its limits
+/// often than not, so that their fields often pass its limits, and often
+/// with a long array among them
 fn table() -> impl Strategy<Value = Table> {
     let nesting = prop_oneof![
         1 => Just(Nesting::AsDescribed),
@@ -547,19 +548,45 @@ fn table() -> impl Strategy<Value = Table> {
         3 => Just(Nesting::Wrapped),
     ];
     let offset_type = option::weighted(0.75, strategy::offset_type());
+    let long_array = option::weighted(0.4, (any::<Index>(), -2..=1_i64));
 
-    (strategy::table(), nesting, offset_type).prop_map(|(table, nesting, offset_type)| {
-        let table = match nesting {
-            Nesting::AsDescribed => table,
-            Nesting::InPlace => table.nested_in_place(),
-            Nesting::Wrapped => wrapped(table.nested_in_place()),
-        };
+    (strategy::table(), nesting, offset_type, long_array).prop_map(
+        |(table, nesting, offset_type, long_array)| {
+            let table = match nesting {
+                Nesting::AsDescribed => table,
+                Nesting::InPlace => table.nested_in_place(),
+                Nesting::Wrapped => wrapped(table.nested_in_place()),
+            };
+            let table = match offset_type {
+                Some(offset_type) => of_offset_type(&table, offset_type),
+                None => table,
+            };
 
-        match offset_type {
-            Some(offset_type) => of_offset_type(&table, offset_type),
-            None => table,
-        }
-    })
+            match long_array {
+                Some((at, beyond)) => with_long_array(table, at, beyond),
+                None => table,
+            }
+        },
+    )
+}
+
+/// The table with an array of uint64s inserted among its fields at `at`,
+/// in a table of `uint8` or `uint16` offsets: of as many elements as fill
+/// the offsets' range, and `beyond` more or fewer. The builder rejects it
+/// more often than not, set on the root itself, so that an alignment of 8
+/// that it left counted shows, in a parent, where the table's other fields
+/// need less.
+fn with_long_array(mut table: Table, at: Index, beyond: i64) -> Table {
+    let max_value = table.layout.offset_type.max_value();
+    if max_value > u32::from(u16::MAX) {
+        return table;
+    }
+
+    let elements = usize::try_from(i64::from(max_value) / 8 + beyond).unwrap();
+    let array = Field::U64Array(vec![u64::MAX; elements]);
+    table.fields.insert(at.index(table.fields.len() + 1), array);
+
+    table
 }
 
 /// A table of the layout and version of `table`, whose fields are two
