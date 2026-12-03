@@ -1,8 +1,8 @@
 # Changelog
 
-The changes in each release of `tafla` on npm, tafla's runtime for
-TypeScript. Each of tafla's packages has a version and a changelog of its own,
-as [RELEASING.md](https://github.com/snovader/tafla/blob/main/RELEASING.md)
+The changes in each release of `tafla` on npm, tafla's runtime for TypeScript.
+Each of tafla's packages has a version and a changelog of its own, as
+[RELEASING.md](https://github.com/snovader/tafla/blob/main/RELEASING.md)
 describes. The format is that of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -14,21 +14,21 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
-- `TableBuilder.setAbsent()` and `TableWriter.setAbsent()`, which leave a
-  field out of a table with the offset 0 and no value, for a format that
-  lets it be absent, as
+- `TableBuilder.setAbsent()` and `TableWriter.setAbsent()`, which leave a field
+  out of a table with the offset 0 and no value, for a format that lets it be
+  absent, as
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#absent-fields)
-  describes. The cases of absent fields and of tables of later revisions lie
-  in `conformance/presence/`.
+  describes. The cases of absent fields and of tables of later revisions lie in
+  `conformance/presence/`.
 - The runtime, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,
   structs and arrays of structs, with a layout that sets the header and the
-  offset type (`uint8`, `uint16` or `uint32`). `TableBuilder` and
-  `TableWriter` write tables, and `TableReader` reads them.
+  offset type (`uint8`, `uint16` or `uint32`). `TableBuilder` and `TableWriter`
+  write tables, and `TableReader` reads them.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
-- The runtime reads and rebuilds the golden tables of tafla's conformance
-  suite byte for byte, as every implementation of the format does.
+- The runtime reads and rebuilds the golden tables of tafla's conformance suite
+  byte for byte, as every implementation of the format does.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -37,14 +37,14 @@ repository's first commits, for code built from its source before the release.
 - Arrays of bools, stored as `uint8` arrays of 1 and 0:
   `TableBuilder.setBoolArray()`, `TableSizer.addBoolArray()`,
   `TableWriter.setBoolArray()` and `TableReader.getBoolArray()`.
-- `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16()`
-  and `setFloat16Array()`, `TableSizer.addFloat16()` and `addFloat16Array()`,
-  `TableWriter.setFloat16()` and `setFloat16Array()`,
-  `TableReader.getFloat16()` and `getFloat16Array()`, which reads a
-  `Float16Array`, `StructWriter.setFloat16()`, `readFloat16()` and
-  `writeFloat16()`. A number is rounded to the nearest float16, ties to even,
-  and a NaN written as the quiet NaN `0x7e00`, whatever its sign and
-  payload, in every engine. A `Float16Array` is copied as its bytes.
+- `float16`, which `SPEC.md` adds to the format: `TableBuilder.setFloat16()` and
+  `setFloat16Array()`, `TableSizer.addFloat16()` and `addFloat16Array()`,
+  `TableWriter.setFloat16()` and `setFloat16Array()`, `TableReader.getFloat16()`
+  and `getFloat16Array()`, which reads a `Float16Array`,
+  `StructWriter.setFloat16()`, `readFloat16()` and `writeFloat16()`. A number is
+  rounded to the nearest float16, ties to even, and a NaN written as the quiet
+  NaN `0x7e00`, whatever its sign and payload, in every engine. A `Float16Array`
+  is copied as its bytes.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.setStringVector()`, `TableSizer.addStringVector()` and
   `TableWriter.setStringVector()` write one from an array of strings,
@@ -53,210 +53,205 @@ repository's first commits, for code built from its source before the release.
   views one.
 - API for the code that tafla-gen generates, which lays out the fields whose
   sizes the schema fixes itself, and may change with it:
-  `TableSizer.addTableBytes()`, which adds a nested table or a vector's items
-  of fixed length in one call; `TableWriter.reserveTableBytes()`,
+  `TableSizer.addTableBytes()`, which adds a nested table or a vector's items of
+  fixed length in one call; `TableWriter.reserveTableBytes()`,
   `reserveTableVector()` and `reserveStructArray()`, which write a field's
   offset, and a vector's count and item ends or an array's count, and return
   where in `target()`, the writer's bytes, the caller writes the table, the
   items or the structs; `TableWriter.tableBytes()`, the bytes of a message
-  written without a sizer and a writer, with its header, which checks it as
-  a sizer does; `utf8Length()` and `writeUtf8()`, for a string after such
-  fields; and `viewOf()`, a `DataView` of a range of bytes, for a long run
-  of structs or tables.
+  written without a sizer and a writer, with its header, which checks it as a
+  sizer does; `utf8Length()` and `writeUtf8()`, for a string after such fields;
+  and `viewOf()`, a `DataView` of a range of bytes, for a long run of structs or
+  tables.
 - `TableBuilder.setTableInPlace(fields, fill)` and
-  `setVectorInPlace(count, fields, fill)`, which record a nested table, or
-  each item of a vector, among the builder's own fields, through the
-  `TableItem` that `fill` sets its fields on, rather than from a builder of
-  its own. They write the bytes that nested builders write, and leave the
-  builder as it was if `fill` throws or leaves fields unset. The comparison
-  suite's vector of 100 nested tables took 11.5 µs rather than 13.7 µs, and
-  allocated 31 KB on V8's heap rather than 47 KB.
+  `setVectorInPlace(count, fields, fill)`, which record a nested table, or each
+  item of a vector, among the builder's own fields, through the `TableItem` that
+  `fill` sets its fields on, rather than from a builder of its own. They write
+  the bytes that nested builders write, and leave the builder as it was if
+  `fill` throws or leaves fields unset. The comparison suite's vector of 100
+  nested tables took 11.5 µs rather than 13.7 µs, and allocated 31 KB on V8's
+  heap rather than 47 KB.
 
 ### Changed
 
-- The classes hold their fields as TypeScript's `private` fields, named with
-  a `_`, rather than as `#` fields, which V8 holds as mutable and of any
-  type, since they're defined before the constructor assigns them. Reads of
-  nested tables, strings and typed arrays, and writes of scalars, take 4 to
-  17% less time in Node 24, 26 and 27. The declarations still mark the
-  fields private, but JavaScript can reach them: they aren't part of the API.
+- The classes hold their fields as TypeScript's `private` fields, named with a
+  `_`, rather than as `#` fields, which V8 holds as mutable and of any type,
+  since they're defined before the constructor assigns them. Reads of nested
+  tables, strings and typed arrays, and writes of scalars, take 4 to 17% less
+  time in Node 24, 26 and 27. The declarations still mark the fields private,
+  but JavaScript can reach them: they aren't part of the API.
 - A layout holds its table's version, `TableLayout.create({ version: 1 })`,
   rather than only whether the header has a slot for one, and the option
-  `versioned` is gone. `TableBuilder`, `TableSizer` and `TableWriter` take
-  the version from the layout rather than as an argument of their own,
-  `TableWriter.tableBytes()` writes it too, in place of
-  `versionedTableBytes()`, and `TableLayout` has no type parameter. A version
-  that doesn't fit the offset type throws from `TableLayout.create()`, so a
-  version missing from or given for a layout can no longer be written.
-  `withVersion()` returns a layout for another version of the same format,
-  and `version()` the layout's own. Readers read tables of any version, as
-  before.
+  `versioned` is gone. `TableBuilder`, `TableSizer` and `TableWriter` take the
+  version from the layout rather than as an argument of their own,
+  `TableWriter.tableBytes()` writes it too, in place of `versionedTableBytes()`,
+  and `TableLayout` has no type parameter. A version that doesn't fit the offset
+  type throws from `TableLayout.create()`, so a version missing from or given
+  for a layout can no longer be written. `withVersion()` returns a layout for
+  another version of the same format, and `version()` the layout's own. Readers
+  read tables of any version, as before.
 - The project is named tafla rather than buffy, and the package is `tafla`
   rather than `@buffy/core`.
 - The class that reads a table is `TableReader` rather than `ByteBuffer`.
-- A layout's offset width is its offset type, `uint8`, `uint16` or `uint32`,
-  in the API and its errors.
+- A layout's offset width is its offset type, `uint8`, `uint16` or `uint32`, in
+  the API and its errors.
 - `TableReader` reads a vector item in place within its message, as the format
   now specifies, including an item whose offsets point past its end.
 - `TableReader.getVectorOffsets()` returns a `number[]` rather than a
   `Uint32Array`, so that positions past 4 GiB are exact.
 - `TableReader` checks each read against its bytes' length at the time of the
-  read, so bytes made over a resizable buffer without a length follow the
-  buffer as it's resized. A read past them still throws a `DecodeError`.
-- `TableReader` reads offsets, field offsets and vector items in less
-  bytecode, with their failures out of line, so that V8 inlines them into
-  their callers: a loop that reads a vector's nested tables through a
-  generated view's `get(i)` inlines every read. It throws the same errors. In
-  the comparison suite in Node 27, `TableReader`'s getters summed the vector of
-  100 nested tables in 0.75 µs rather than 1.19, and tafla-gen's view in
-  0.91 µs rather than 1.85. `getVectorLength()` and `getVectorItemOffset()`
-  check a vector's ends with one comparison, which takes the vector's position
-  to be an integer, as `rootOffset()` and `fieldOffset()` find it.
-- `TableReader.getString()` reads a string of up to 32 bytes of ASCII a byte
-  at a time, without a view of its bytes or a `TextDecoder`, and any other
-  string with the fatal decoder as before, so it reads the same strings and
-  throws the same `DecodeError`. The comparison suite read its record, whose
-  name is 16 bytes, in 0.116 µs rather than 0.159 in Node 26, and 0.108 µs
-  rather than 0.158 in Node 27, and the document of 100 rows in 0.222 µs
-  rather than 0.261 in Node 26. A string of 32 bytes that ends in a character
-  outside ASCII takes about 37 ns longer, and one that starts with one 8 ns.
+  read, so bytes made over a resizable buffer without a length follow the buffer
+  as it's resized. A read past them still throws a `DecodeError`.
+- `TableReader` reads offsets, field offsets and vector items in less bytecode,
+  with their failures out of line, so that V8 inlines them into their callers: a
+  loop that reads a vector's nested tables through a generated view's `get(i)`
+  inlines every read. It throws the same errors. In the comparison suite in Node
+  27, `TableReader`'s getters summed the vector of 100 nested tables in 0.75 µs
+  rather than 1.19, and tafla-gen's view in 0.91 µs rather than 1.85.
+  `getVectorLength()` and `getVectorItemOffset()` check a vector's ends with one
+  comparison, which takes the vector's position to be an integer, as
+  `rootOffset()` and `fieldOffset()` find it.
+- `TableReader.getString()` reads a string of up to 32 bytes of ASCII a byte at
+  a time, without a view of its bytes or a `TextDecoder`, and any other string
+  with the fatal decoder as before, so it reads the same strings and throws the
+  same `DecodeError`. The comparison suite read its record, whose name is 16
+  bytes, in 0.116 µs rather than 0.159 in Node 26, and 0.108 µs rather than
+  0.158 in Node 27, and the document of 100 rows in 0.222 µs rather than 0.261
+  in Node 26. A string of 32 bytes that ends in a character outside ASCII takes
+  about 37 ns longer, and one that starts with one 8 ns.
 - Short strings with characters outside ASCII, ASCII strings of up to 8 bytes,
   and long strings take less time to read, write and count, with the same
-  strings, bytes and errors as before. `TableReader.getString()` reads up to
-  32 bytes of any valid UTF-8 a byte at a time, and up to 8 bytes of ASCII as
-  the arguments of one `String.fromCharCode()`, and leaves the rest, and what
-  isn't valid, to the fatal decoder: a table of 16 strings of 8 to 16
-  characters with characters outside ASCII took 0.32–0.48 times as long to
-  read in Node 24, 26 and 27, and one of 16 strings of 8 characters of ASCII
-  0.74–0.86. `TableWriter.setString()`, `TableBuilder` and `writeUtf8()` write
-  up to 32 UTF-16 code units of any string a unit at a time, rather than only
-  ASCII: `writeUtf8()` took 0.34–0.45 times as long for 8 characters, and
+  strings, bytes and errors as before. `TableReader.getString()` reads up to 32
+  bytes of any valid UTF-8 a byte at a time, and up to 8 bytes of ASCII as the
+  arguments of one `String.fromCharCode()`, and leaves the rest, and what isn't
+  valid, to the fatal decoder: a table of 16 strings of 8 to 16 characters with
+  characters outside ASCII took 0.32–0.48 times as long to read in Node 24, 26
+  and 27, and one of 16 strings of 8 characters of ASCII 0.74–0.86.
+  `TableWriter.setString()`, `TableBuilder` and `writeUtf8()` write up to 32
+  UTF-16 code units of any string a unit at a time, rather than only ASCII:
+  `writeUtf8()` took 0.34–0.45 times as long for 8 characters, and
   `TableBuilder` 0.48–0.82 for up to 32. `utf8Length()`, and so
   `TableSizer.addString()` and `TableBuilder.setString()`, count a string of
-  more than 32 code units by encoding it into 4,096 bytes that the module
-  keeps, rather than a unit at a time: 1,024 characters of ASCII took 54 ns
-  rather than 1,205 to count in Node 27, and 0.14 times as long to build a
-  table of, and a table of 16 strings of 64 characters about 0.75 times as
-  long. Strings of ASCII of 9 to 32 characters, and the comparison suite's
-  record, took as long as before. `writeUtf8()` takes 3–6 ns longer for 33 to
-  64 characters of ASCII, and in Node 24, whose `TextEncoder` is slower, a
-  string of more than 32 characters outside Latin-1 takes longer to count: a
-  table of 16 strings of 48 characters of 3 bytes took 1.18 times as long to
-  build, and of longer ones 1.09–1.22, where Node 26 and 27 take 0.47–0.97. A
-  string of up to 32 code units that doesn't fit in the bytes still throws its
-  `RangeError`, with what fits of it written, which may now end with the first
-  bytes of a character, where `TextEncoder` stopped before it.
+  more than 32 code units by encoding it into 4,096 bytes that the module keeps,
+  rather than a unit at a time: 1,024 characters of ASCII took 54 ns rather than
+  1,205 to count in Node 27, and 0.14 times as long to build a table of, and a
+  table of 16 strings of 64 characters about 0.75 times as long. Strings of
+  ASCII of 9 to 32 characters, and the comparison suite's record, took as long
+  as before. `writeUtf8()` takes 3–6 ns longer for 33 to 64 characters of ASCII,
+  and in Node 24, whose `TextEncoder` is slower, a string of more than 32
+  characters outside Latin-1 takes longer to count: a table of 16 strings of 48
+  characters of 3 bytes took 1.18 times as long to build, and of longer ones
+  1.09–1.22, where Node 26 and 27 take 0.47–0.97. A string of up to 32 code
+  units that doesn't fit in the bytes still throws its `RangeError`, with what
+  fits of it written, which may now end with the first bytes of a character,
+  where `TextEncoder` stopped before it.
 - A string of up to 48 UTF-16 code units that starts with ASCII is written a
-  byte at a time up to its first character outside ASCII, and from there a
-  unit at a time when no more than 32 units are left, rather than written
-  again from its start by the loop of up to 32 units or by `TextEncoder`.
-  `TableBuilder` and the code that tafla-gen generates wrote tables of 16
-  strings of 24 characters, the last of 2 bytes, in 0.70–0.73 times the time
-  in Node 24, 26 and 27, of 15 characters with one of 4 bytes in 0.86–0.90, of
-  8 with one of 2 bytes in 0.91–0.94, and of 40 characters of ASCII in
-  0.91–0.96. A short string that starts with a character outside ASCII takes
-  longer: tables of 16 strings of 8 to 48 characters of 3 bytes took 1.00–1.07
-  times as long, up to 11 ns a string.
-- `TableReader.getString()` reads a short string of 9 to 32 bytes into an
-  array of its length that the module keeps, rather than a new one, which it
-  also allocated for a string that it then left to another read at its first
-  character outside ASCII. Tables of 16 strings of 16 and 32 characters of
-  ASCII took 0.84–0.96 times as long to read in Node 24, 26 and 27, of 8 to
-  16 characters with characters outside ASCII 0.86–0.94, and the comparison
-  suite's record 0.96–0.98. A string of more than 32 bytes is still read by
-  the decoder: reading ASCII of up to 40 or 48 bytes a byte at a time made
-  strings of 33 bytes that end in a character of 2 bytes take 1.14–1.20
-  times as long.
-- The package is one module, `dist/index.js`, which rolldown bundles, with
-  the value of each constant, such as `SIZEOF_64`, written where it's used.
-  V8 loads an imported binding from its module at every use, even in
-  optimized code. `StructWriter`'s setters write 100 scalars in 0.45–0.55×
-  the time, and `TableBuilder` writes the comparison suite's vector of 100
-  nested tables in 0.91–0.93×.
-- `dist/index.js` leaves out the comments, which the declarations still
-  carry, and has no character outside Latin-1. V8 keeps a module's source on
-  its heap, at two bytes per character if one is outside Latin-1, as three en
-  dashes in comments made it. Importing the package grows the heap by 184 KB
-  rather than 331 KB in Node 26, and by 183 KB rather than 330 KB in Node 27.
-  The module is 56,203 bytes rather than 101,602, and 9,817 gzipped rather
-  than 22,384.
+  byte at a time up to its first character outside ASCII, and from there a unit
+  at a time when no more than 32 units are left, rather than written again from
+  its start by the loop of up to 32 units or by `TextEncoder`. `TableBuilder`
+  and the code that tafla-gen generates wrote tables of 16 strings of 24
+  characters, the last of 2 bytes, in 0.70–0.73 times the time in Node 24, 26
+  and 27, of 15 characters with one of 4 bytes in 0.86–0.90, of 8 with one of 2
+  bytes in 0.91–0.94, and of 40 characters of ASCII in 0.91–0.96. A short string
+  that starts with a character outside ASCII takes longer: tables of 16 strings
+  of 8 to 48 characters of 3 bytes took 1.00–1.07 times as long, up to 11 ns a
+  string.
+- `TableReader.getString()` reads a short string of 9 to 32 bytes into an array
+  of its length that the module keeps, rather than a new one, which it also
+  allocated for a string that it then left to another read at its first
+  character outside ASCII. Tables of 16 strings of 16 and 32 characters of ASCII
+  took 0.84–0.96 times as long to read in Node 24, 26 and 27, of 8 to 16
+  characters with characters outside ASCII 0.86–0.94, and the comparison suite's
+  record 0.96–0.98. A string of more than 32 bytes is still read by the decoder:
+  reading ASCII of up to 40 or 48 bytes a byte at a time made strings of 33
+  bytes that end in a character of 2 bytes take 1.14–1.20 times as long.
+- The package is one module, `dist/index.js`, which rolldown bundles, with the
+  value of each constant, such as `SIZEOF_64`, written where it's used. V8 loads
+  an imported binding from its module at every use, even in optimized code.
+  `StructWriter`'s setters write 100 scalars in 0.45–0.55× the time, and
+  `TableBuilder` writes the comparison suite's vector of 100 nested tables in
+  0.91–0.93×.
+- `dist/index.js` leaves out the comments, which the declarations still carry,
+  and has no character outside Latin-1. V8 keeps a module's source on its heap,
+  at two bytes per character if one is outside Latin-1, as three en dashes in
+  comments made it. Importing the package grows the heap by 184 KB rather than
+  331 KB in Node 26, and by 183 KB rather than 330 KB in Node 27. The module is
+  56,203 bytes rather than 101,602, and 9,817 gzipped rather than 22,384.
 - `TableWriter.tableBytes()`, the write functions, `writeUtf8()` and
-  `utf8Length()` take less bytecode on their common paths, so that V8 inlines a serializer that tafla-gen generates whole: TurboFan
-  inlines up to 920 bytes of bytecode into a function, and a record's
-  serializer and what it calls took about 2,100. Their checks are one
-  condition each, which finds the error to throw out of line, a string's
-  characters outside ASCII and strings past 32 characters are encoded and
-  counted out of line, a table without header slots doesn't call the
-  function that writes them, and a write of 8 bytes copies two 32-bit words
-  in a loop that V8 unrolls. They throw the same errors, in the same order.
-  In the comparison suite, with the package bundled, tafla-gen's record
-  took 0.062 µs to write rather than 0.088 in Node 26, and 0.060 µs rather
-  than 0.080 in Node 27. Records that aren't constants, which V8 can't fold
-  into the benchmark's loop, took 0.094 µs rather than 0.112 in Node 26, and
-  0.087 µs rather than 0.108 in Node 27. `writeFloat64()`, `writeInt64()`
-  and `writeUint64()` took 3% to 4% less, and `TableBuilder`'s setters 4% to
-  9% less.
-- `readInt64()` and `readUint64()` copy a value's bytes to a scratch
-  `DataView` and read it from there, as `readFloat64()` does, rather than
-  adding its two 32-bit words as bigints, which allocated a bigint for each.
-  They return the same values and throw the same `DecodeError`. With the
-  package bundled in Node 26, 100 reads at unaligned offsets took 4.8 ns
-  each rather than 26.2 for `readInt64()`, and 9.7 ns rather than 26.3 for
-  `readUint64()`. `readFloat64()` took 2.75 ns, as before. The code that
-  tafla-gen generates for a struct of every scalar type, which has one field
-  of each, read its fields in 0.050 µs rather than 0.089.
+  `utf8Length()` take less bytecode on their common paths, so that V8 inlines a
+  serializer that tafla-gen generates whole: TurboFan inlines up to 920 bytes of
+  bytecode into a function, and a record's serializer and what it calls took
+  about 2,100. Their checks are one condition each, which finds the error to
+  throw out of line, a string's characters outside ASCII and strings past 32
+  characters are encoded and counted out of line, a table without header slots
+  doesn't call the function that writes them, and a write of 8 bytes copies two
+  32-bit words in a loop that V8 unrolls. They throw the same errors, in the
+  same order. In the comparison suite, with the package bundled, tafla-gen's
+  record took 0.062 µs to write rather than 0.088 in Node 26, and 0.060 µs
+  rather than 0.080 in Node 27. Records that aren't constants, which V8 can't
+  fold into the benchmark's loop, took 0.094 µs rather than 0.112 in Node 26,
+  and 0.087 µs rather than 0.108 in Node 27. `writeFloat64()`, `writeInt64()`
+  and `writeUint64()` took 3% to 4% less, and `TableBuilder`'s setters 4% to 9%
+  less.
+- `readInt64()` and `readUint64()` copy a value's bytes to a scratch `DataView`
+  and read it from there, as `readFloat64()` does, rather than adding its two
+  32-bit words as bigints, which allocated a bigint for each. They return the
+  same values and throw the same `DecodeError`. With the package bundled in Node
+  26, 100 reads at unaligned offsets took 4.8 ns each rather than 26.2 for
+  `readInt64()`, and 9.7 ns rather than 26.3 for `readUint64()`. `readFloat64()`
+  took 2.75 ns, as before. The code that tafla-gen generates for a struct of
+  every scalar type, which has one field of each, read its fields in 0.050 µs
+  rather than 0.089.
 - The write functions, `writeInt8()` to `writeFloat64()`, and `TableWriter`'s
   scalar setters, offsets and lengths write through one set of little-endian
   stores, and write the same bytes. A write that doesn't fit now throws its
   `RangeError` before converting its value, so a value of the wrong type at an
-  offset outside the bytes throws a `RangeError` rather than a `TypeError`,
-  and its `valueOf()` isn't called. `TableWriter`'s int64 and float setters
-  copy their value's 32-bit words, as the write functions do, rather than its
-  bytes. In Node 26 and 27, 100 integers of up to 32 bits took 0.55–0.89
-  times as long to write with the write functions, and 0.85–0.99 with
-  `TableWriter`; 100 float32s took 0.89–1.02 with `writeFloat32()`, and 100
-  int64s and floats 0.95–1.02 with `TableWriter`. `TableBuilder`'s setters,
-  which write through `TableWriter`, took 0.86–1.06 by median, and its int8
-  setter up to 1.15: V8 inlines only some of `TableWriter`'s setters into the
-  function that writes `TableBuilder`'s fields, and the others are now small
-  enough to fit ahead of it. Main's int64 setter took 1.2–1.3 times as long as
-  its uint64 setter for the same reason. The 64-bit write functions check
-  their offset in a function of their own, so that V8 inlines them into
-  tafla-gen's serializers without counting them against its budget. In Node 26
-  the comparison suite's record then took as long to write as before, 78 ns,
-  and 100 64-bit writes in a loop 1.04–1.07 times as long; in Node 27 the
-  record took 0.99–1.02, and the 64-bit writes as long as before. In Node 26,
-  an integer held as a double could make the write functions take 3.7–4.3
-  times as long for the rest of the process, as V8 stopped inlining the
-  `DataView` setter that they called; the stores call none.
-- `TableBuilder` writes its scalars with less bytecode, so that V8 inlines
-  the write of every type into its loop over the fields, rather than only
-  some of the ten `TableWriter` setters that it called. One internal step of
-  the writer's reserves a scalar of any type, as a setter does: it checks
-  that the scalar fits and writes its offset. The builder then stores the
-  value with the store of its type. It writes the same bytes and throws the
-  same errors as the setters, in the same order. With the package bundled,
-  tables of 100 scalars of one type took 0.80–0.96 times as long to build in
-  Node 26 and 27, whether their integers were held as Smis or as doubles: 100
-  `setInt32()`s took 1.60 µs rather than 1.98 in Node 26, and 1.40 µs rather
-  than 1.76 in Node 27.
+  offset outside the bytes throws a `RangeError` rather than a `TypeError`, and
+  its `valueOf()` isn't called. `TableWriter`'s int64 and float setters copy
+  their value's 32-bit words, as the write functions do, rather than its bytes.
+  In Node 26 and 27, 100 integers of up to 32 bits took 0.55–0.89 times as long
+  to write with the write functions, and 0.85–0.99 with `TableWriter`; 100
+  float32s took 0.89–1.02 with `writeFloat32()`, and 100 int64s and floats
+  0.95–1.02 with `TableWriter`. `TableBuilder`'s setters, which write through
+  `TableWriter`, took 0.86–1.06 by median, and its int8 setter up to 1.15: V8
+  inlines only some of `TableWriter`'s setters into the function that writes
+  `TableBuilder`'s fields, and the others are now small enough to fit ahead of
+  it. Main's int64 setter took 1.2–1.3 times as long as its uint64 setter for
+  the same reason. The 64-bit write functions check their offset in a function
+  of their own, so that V8 inlines them into tafla-gen's serializers without
+  counting them against its budget. In Node 26 the comparison suite's record
+  then took as long to write as before, 78 ns, and 100 64-bit writes in a loop
+  1.04–1.07 times as long; in Node 27 the record took 0.99–1.02, and the 64-bit
+  writes as long as before. In Node 26, an integer held as a double could make
+  the write functions take 3.7–4.3 times as long for the rest of the process, as
+  V8 stopped inlining the `DataView` setter that they called; the stores call
+  none.
+- `TableBuilder` writes its scalars with less bytecode, so that V8 inlines the
+  write of every type into its loop over the fields, rather than only some of
+  the ten `TableWriter` setters that it called. One internal step of the
+  writer's reserves a scalar of any type, as a setter does: it checks that the
+  scalar fits and writes its offset. The builder then stores the value with the
+  store of its type. It writes the same bytes and throws the same errors as the
+  setters, in the same order. With the package bundled, tables of 100 scalars of
+  one type took 0.80–0.96 times as long to build in Node 26 and 27, whether
+  their integers were held as Smis or as doubles: 100 `setInt32()`s took 1.60 µs
+  rather than 1.98 in Node 26, and 1.40 µs rather than 1.76 in Node 27.
 - `TableBuilder`'s scalar setters take 27 bytes of bytecode rather than 31,
-  since the step that records a field takes its bytes with their padding
-  rather than the two apart, and takes no alignment for a field that isn't
-  padded. TurboFan inlines a function of up to 30 bytes in Node 26, and 27
-  in Node 24, without counting it against the 920 bytes that it inlines into
-  a caller, so the setters no longer count against it. In the builders
-  suite, run whole with the package bundled, the deep and wide trees took
-  0.74 and 0.65 times as long to build from nested builders in Node 26, and
-  0.75 and 0.65 in place, but 1.08–1.10 and 1.14 times as long in Node 24,
-  where the setters' size isn't the cause. In a process that built only the
-  trees, they took as long as before in both, within 3%. The bytes written
-  and the errors thrown don't change.
+  since the step that records a field takes its bytes with their padding rather
+  than the two apart, and takes no alignment for a field that isn't padded.
+  TurboFan inlines a function of up to 30 bytes in Node 26, and 27 in Node 24,
+  without counting it against the 920 bytes that it inlines into a caller, so
+  the setters no longer count against it. In the builders suite, run whole with
+  the package bundled, the deep and wide trees took 0.74 and 0.65 times as long
+  to build from nested builders in Node 26, and 0.75 and 0.65 in place, but
+  1.08–1.10 and 1.14 times as long in Node 24, where the setters' size isn't the
+  cause. In a process that built only the trees, they took as long as before in
+  both, within 3%. The bytes written and the errors thrown don't change.
 
 ### Removed
 
-- `TableReader` only reads tables, and its setters are removed, with
-  `reset()`. Tables are written with `TableBuilder`, or with `TableWriter` and
+- `TableReader` only reads tables, and its setters are removed, with `reset()`.
+  Tables are written with `TableBuilder`, or with `TableWriter` and
   `TableSizer`, and structs and other records at fixed offsets with
   `StructWriter`.
 
@@ -269,12 +264,12 @@ repository's first commits, for code built from its source before the release.
   rather than padding to it or dividing by zero.
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
-- `TableWriter.setString()`, `TableBuilder.setString()` and `writeUtf8()`
-  write a string that ends their bytes, as a table's last field or the end of
-  a message that tafla-gen's code writes, rather than throwing `RangeError`
-  for some strings of more than 256 UTF-16 code units that aren't all ASCII.
-  Node 26.13 and 27's `TextEncoder.encodeInto()` stops a code unit short of
-  about 1% of such strings with lone surrogates, and of some well-formed
-  ones, and the rest of the string is now written after it.
+- `TableWriter.setString()`, `TableBuilder.setString()` and `writeUtf8()` write
+  a string that ends their bytes, as a table's last field or the end of a
+  message that tafla-gen's code writes, rather than throwing `RangeError` for
+  some strings of more than 256 UTF-16 code units that aren't all ASCII. Node
+  26.13 and 27's `TextEncoder.encodeInto()` stops a code unit short of about 1%
+  of such strings with lone surrogates, and of some well-formed ones, and the
+  rest of the string is now written after it.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/typescript
