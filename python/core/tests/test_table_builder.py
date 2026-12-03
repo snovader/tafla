@@ -569,16 +569,22 @@ class TestNestedBuilders(unittest.TestCase):
         of 8 bytes, a table of 3.6 MB"""
         items = [bytes(8)] * 100_000
 
-        tracemalloc.start()
+        # Traces already started, as by python -X tracemalloc, go on after it
+        started = not tracemalloc.is_tracing()
+        if started:
+            tracemalloc.start()
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
         try:
             builder = TableBuilder(1)
             builder.set_vector(items)
             length = len(builder.bytes())
             _, peak = tracemalloc.get_traced_memory()
         finally:
-            tracemalloc.stop()
+            if started:
+                tracemalloc.stop()
 
-        self.assertLess(peak, 2 * length + 64 * 1024)
+        self.assertLess(peak - before, 2 * length + 64 * 1024)
 
 
 def with_offset_type(table: Description, offset_type: OffsetType) -> Description:
