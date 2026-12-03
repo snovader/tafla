@@ -48,6 +48,7 @@ export class TableLayout {
     declare private readonly _offsetType: OffsetType;
     declare private readonly _offsetSize: OffsetSize;
     declare private readonly _headerSize: number;
+    declare private readonly _maxLength: number;
 
     private constructor(
         sized: boolean,
@@ -61,6 +62,7 @@ export class TableLayout {
         this._headerSize =
             ((sized ? 1 : 0) + (version === undefined ? 0 : 1)) *
             this._offsetSize;
+        this._maxLength = maxLength(this._offsetSize);
     }
 
     /**
@@ -139,6 +141,14 @@ export class TableLayout {
     headerSize(): number {
         return this._headerSize;
     }
+
+    /**
+     * The longest table that the offset type addresses, in bytes, which is
+     * also the largest number that it holds: 255, 65,535 or 4,294,967,295
+     */
+    maxLength(): number {
+        return this._maxLength;
+    }
 }
 
 /**
@@ -154,10 +164,9 @@ export class TableLayout {
  * header alone is longer than the layout addresses.
  */
 export function headerLength(fields: number, layout: TableLayout): number {
-    const size = layout.offsetSize();
-    const length = layout.headerSize() + fields * size;
+    const length = layout.headerSize() + fields * layout.offsetSize();
 
-    if (!(isCount(fields) && length <= maxLength(size))) {
+    if (!(isCount(fields) && length <= layout.maxLength())) {
         throw headerError(fields, layout);
     }
 
@@ -198,10 +207,8 @@ function fittedHeaderLength(
     fields: number,
     layout: TableLayout
 ): number {
-    const size = layout.offsetSize();
-
-    const length = slots + fields * size;
-    if (!(length <= maxLength(size))) {
+    const length = slots + fields * layout.offsetSize();
+    if (!(length <= layout.maxLength())) {
         throw headerLengthError(fields, layout);
     }
 
@@ -216,11 +223,12 @@ function headerLengthError(fields: number, layout: TableLayout): RangeError {
 
 /**
  * The longest table that offsets of `size` bytes address, which is also the
- * largest number that they hold unsigned, without a power: 0xff, 0xffff or
- * 0xffff_ffff, the 32 set bits shifted right by those that `size` bytes
- * don't hold. A `switch` takes three times the bytecode for V8 to inline.
+ * largest number that they hold unsigned: 0xff, 0xffff or 0xffff_ffff, the 32
+ * set bits shifted right by those that `size` bytes don't hold. A layout
+ * works it out once, when it's created, and holds it, and the check of its
+ * version uses it.
  */
-export function maxLength(size: OffsetSize): number {
+function maxLength(size: OffsetSize): number {
     return 0xffff_ffff >>> (32 - 8 * size);
 }
 
@@ -254,14 +262,12 @@ function countError(count: number): RangeError {
  * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
  */
 export function assertAlignment(alignment: ElementSize): void {
-    if (
-        !(
-            alignment === SIZEOF_8 ||
-            alignment === SIZEOF_16 ||
-            alignment === SIZEOF_32 ||
-            alignment === SIZEOF_64
-        )
-    ) {
+    if (!(
+        alignment === SIZEOF_8 ||
+        alignment === SIZEOF_16 ||
+        alignment === SIZEOF_32 ||
+        alignment === SIZEOF_64
+    )) {
         throw new RangeError(
             `An alignment of ${alignment} isn't 1, 2, 4 or 8 bytes`
         );

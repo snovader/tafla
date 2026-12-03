@@ -100,6 +100,12 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
+      # Fails when a function whose inlining the runtime's speed relies on no
+      # longer inlines, which no test notices, as when a Go release costs its
+      # nodes differently
+      - name: Check inlining
+        run: ./check-inlining.sh
+
       # The tests are a module of their own, so that the runtime's module
       # needs none of their libraries nor the repository's files
       - name: Run vet on the tests
@@ -222,7 +228,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzTableReader, FuzzConformance]
+        target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -236,9 +242,10 @@ jobs:
           go-version: stable
           cache: false
 
-      # Briefly, from the conformance suite's tables, so that a change that
-      # breaks a target, or that it finds quickly, fails here. Go writes a
-      # failing input to testdata/fuzz, which the step uploads.
+      # Briefly, the readers' targets from the conformance suite's tables and
+      # the builder's from no seeds, so that a change that breaks a target,
+      # or that it finds quickly, fails here. Go writes a failing input to
+      # testdata/fuzz, which the step uploads.
       - name: Run the fuzz target
         run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s .
 

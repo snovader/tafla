@@ -13,6 +13,7 @@ describe('TableLayout', () => {
             expect(layout.offsetType()).toBe('uint32');
             expect(layout.offsetSize()).toBe(4);
             expect(layout.headerSize()).toBe(0);
+            expect(layout.maxLength()).toBe(0xffff_ffff);
         }
     });
 
@@ -28,6 +29,7 @@ describe('TableLayout', () => {
             expect(layout.offsetType()).toBe(offsetType);
             expect(layout.offsetSize()).toBe(OFFSET_SIZES[offsetType]);
             expect(layout.headerSize()).toBe(headerSizeOf({ sized, versioned, offsetType }));
+            expect(layout.maxLength()).toBe(2 ** (8 * OFFSET_SIZES[offsetType]) - 1);
         }
     );
 

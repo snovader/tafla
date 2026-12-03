@@ -188,6 +188,131 @@ public class TableBuilderTest {
         }
     }
 
+    /**
+     * Each root field is set, in place where it can be, and set again without the fault if it
+     * throws. The table then holds what a builder whose fills never failed holds only if each
+     * failure left the builder as it was: fills that throw, leave a field unset or set one too
+     * many, in tables and vectors recorded in place at any depth, in tables of every offset type,
+     * with long arrays and strings too, and tables declared with a field more or fewer than set.
+     *
+     * <p>Setting the field again would restore what its failure left of the field's own, such as
+     * the alignment that it raised, so the fields are also set once, each that throws, a field too
+     * long included, set absent in its stead. The table, and the parent that pads it to its
+     * alignment, then hold what a builder that set those fields absent and never called their
+     * setters holds.</p>
+     */
+    @Property(tries = 1000)
+    void a_fill_that_fails_leaves_the_builder_as_it_was(
+        @ForAll("tablesToFail") TableDescription described,
+        @ForAll @IntRange(min = -1, max = 1) int extraFields,
+        @ForAll FillFaults.Kind fault,
+        @ForAll @IntRange(max = 3) int faultAt
+    ) {
+        var table = Tables.nestedInPlace(described);
+        var fields = table.fields().size() + extraFields;
+        Assume.that(fields >= 0);
+
+        var expected = settings(table, fields, FillFaults.none(), Retry.AGAIN, Set.of());
+        var actual = settings(table, fields, new FillFaults(fault, faultAt), Retry.AGAIN, Set.of());
+        var failedOnce = settings(table, fields, new FillFaults(fault, faultAt), Retry.ABSENT, Set.of());
+        var neverCalled = settings(table, fields, FillFaults.none(), Retry.ABSENT, failedOnce.failed());
+
+        var failed = actual.failed().size() > expected.failed().size();
+        Statistics.label("fill").collect(failed ? "failed" : "didn't fail");
+        var written = expected.outcomes().get(expected.outcomes().size() - 2);
+        Statistics.label("table").collect(written.startsWith("java") ? "exception" : "bytes");
+        Statistics.label("fill").coverage(coverage -> coverage.check("failed").percentage(p -> p > 10));
+        Statistics.label("table").coverage(coverage -> coverage.check("bytes").percentage(p -> p > 30));
+
+        assertEquals(expected.outcomes(), actual.outcomes());
+        assertEquals(neverCalled.outcomes(), failedOnce.outcomes());
+    }
+
+    @Provide
+    Arbitrary<TableDescription> tablesToFail() {
+        // Tables that fit their layout, with long arrays and strings too, and their fields in
+        // tables of uint8 offsets, which they often make too long, from a field of a nested table
+        // or item too
+        var tables = Descriptions.nestingTables();
+        return Arbitraries.oneOf(
+            tables,
+            tables.map(table -> Descriptions.lengthened(table, 40)),
+            tables.map(TableBuilderTest::withUint8Offsets),
+            Descriptions.narrowTables()
+        );
+    }
+
+    /** What a field whose setter throws is followed by */
+    private enum Retry {
+        /** The setter again, without faults */
+        AGAIN,
+        /** An absent field in its stead */
+        ABSENT
+    }
+
+    /**
+     * What setting each of a table's fields did, "set" or the exception that it threw, then what
+     * {@link Retry} did if it threw, followed by the table's bytes in hexadecimal or the exception
+     * that writing them threw, then those of a parent that nests its builder after a byte, which
+     * pads it to its alignment, and the indexes of the fields that threw the first time
+     */
+    private record Settings(List<String> outcomes, Set<Integer> failed) {}
+
+    /** {@return the {@link Settings} of the table's fields}, those {@code absent} set absent */
+    private static Settings settings(
+        TableDescription table,
+        int fields,
+        FillFaults faults,
+        Retry retry,
+        Set<Integer> absent
+    ) {
+        var builder = Tables.createBuilder(table, fields);
+        var setters = new InPlaceTables(faults);
+        var offsetType = table.layout().offsetType();
+
+        var outcomes = new ArrayList<String>();
+        var failed = new HashSet<Integer>();
+        for (int i = 0; i < table.fields().size(); i++) {
+            var field = table.fields().get(i);
+            Supplier<String> set = () -> settingOutcome(() -> setters.setField(builder, field, offsetType));
+            Supplier<String> setAbsent = () -> "absent: " + settingOutcome(builder::setAbsent);
+
+            if (absent.contains(i)) {
+                outcomes.add(setAbsent.get());
+                continue;
+            }
+
+            var outcome = set.get();
+            if (!outcome.equals("set")) {
+                failed.add(i);
+                outcome = switch (retry) {
+                    case AGAIN -> faults.paused(set);
+                    case ABSENT -> setAbsent.get();
+                };
+            }
+            outcomes.add(outcome);
+        }
+
+        outcomes.add(outcome(builder::bytes));
+        outcomes.add(outcome(() -> {
+            var parent = new TableBuilder(2);
+            parent.setUint8((short) 1);
+            parent.setTable(builder);
+            return parent.bytes();
+        }));
+
+        return new Settings(outcomes, failed);
+    }
+
+    private static String settingOutcome(Runnable set) {
+        try {
+            set.run();
+            return "set";
+        } catch (RuntimeException e) {
+            return e.toString();
+        }
+    }
+
     @Example
     void should_pass_on_what_a_fill_throws_and_leave_the_builder_as_it_was() {
         var failure = new IllegalStateException("The fill failed");
@@ -285,6 +410,111 @@ public class TableBuilderTest {
 
         builder.setTable(0, table -> {});
         assertArrayEquals(new byte[] {4, 0, 0, 0}, builder.bytes());
+    }
+
+    private static final String NESTED_IN_FILL = "The table can't be nested while a fill records a table in it";
+
+    /**
+     * A builder whose fill is recording a table in it holds that table's fields so far, and only
+     * some of its own, so it can't be nested, as it can't be written, even once that table has all
+     * its fields
+     */
+    @Example
+    void should_reject_nesting_a_builder_while_a_fill_records_a_table_in_it() {
+        var builder = new TableBuilder(2);
+        var parent = new TableBuilder(2);
+
+        builder.setTable(1, table -> {
+            table.setInt8((byte) 7);
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setTable(builder));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+        builder.setVector(1, 1, (item, index) -> {
+            item.setInt8((byte) 8);
+            var items = List.of(builder);
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setVector(items));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+
+        parent.setTable(builder);
+        parent.setVector(List.of(builder));
+        var reader = new TableReader(parent.bytes());
+        assertArrayEquals(new byte[][] {builder.bytes()}, reader.getVector(reader.rootOffset(1)));
+    }
+
+    /**
+     * A builder is rejected before, between and after the fields that a fill records in it, and
+     * leaves its parent as it was. Once the fill returns, the builder nests the same whether it's
+     * new, written or read as its bytes.
+     */
+    @Property
+    void a_builder_is_rejected_while_a_fill_records_a_table_in_it_and_then_nests_the_same_new_written_or_as_bytes(
+        @ForAll("headerlessTables") TableDescription table,
+        @ForAll boolean asItem
+    ) {
+        var parent = parentBefore(0, TableLayout.DEFAULT);
+        var fresh = recordedInPlace(table, asItem, builder -> {
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setTable(builder, Long.BYTES));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+
+            var items = List.of(builder, builder);
+            exception = assertThrows(IllegalArgumentException.class, () -> parent.setVector(items));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+        parent.setTable(fresh, Long.BYTES);
+        parent.setVector(List.of(fresh, fresh));
+        var fromFresh = parent.bytes();
+
+        var written = recordedInPlace(table, asItem, builder -> {});
+        var bytes = written.bytes();
+        var fromWritten = parentOf(written, 0, TableLayout.DEFAULT);
+        var fromBytes = parentOf(bytes, 0, TableLayout.DEFAULT);
+
+        assertArrayEquals(Tables.build(inPlaceIn(table, asItem)).bytes(), bytes);
+        assertArrayEquals(bytes, fresh.bytes());
+        assertArrayEquals(fromBytes, fromFresh);
+        assertArrayEquals(fromBytes, fromWritten);
+    }
+
+    /**
+     * {@return a builder of {@link TableLayout#DEFAULT} that records the table's fields in place},
+     * as its one field or the one item of its vector, and gives itself to {@code duringFill} before
+     * each field and after the last
+     */
+    private static TableBuilder recordedInPlace(
+        TableDescription table,
+        boolean asItem,
+        Consumer<TableBuilder> duringFill
+    ) {
+        var builder = new TableBuilder(1);
+        var fields = table.fields();
+
+        // An item's setters are the builder's, so the fields are set on the builder
+        Runnable fill = () -> {
+            for (var field : fields) {
+                duringFill.accept(builder);
+                Tables.setField(builder, field);
+            }
+            duringFill.accept(builder);
+        };
+        if (asItem) {
+            builder.setVector(1, fields.size(), (item, index) -> fill.run());
+        } else {
+            builder.setTable(fields.size(), item -> fill.run());
+        }
+
+        return builder;
+    }
+
+    /** {@return the table that {@link #recordedInPlace} records, nested from a builder} */
+    private static TableDescription inPlaceIn(TableDescription table, boolean asItem) {
+        var layout = LayoutDescription.headerless(OffsetType.UINT32);
+        var nested = new TableDescription(layout, OptionalLong.empty(), table.fields());
+
+        FieldDescription field = asItem
+            ? new VectorField(List.of(new NestedTable(Source.BUILDER, nested)))
+            : new TableField(Source.BUILDER, nested, OptionalInt.empty());
+        return new TableDescription(layout, OptionalLong.empty(), List.of(field));
     }
 
     /** {@return a builder of a uint8 and then a vector} */

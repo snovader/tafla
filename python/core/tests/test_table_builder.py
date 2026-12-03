@@ -563,6 +563,30 @@ class TestNestedBuilders(unittest.TestCase):
 
         self.assertEqual(reader.get_float32_array(position).tolist(), [3, 2])
 
+    def test_holds_memory_in_proportion_to_a_vector_of_bytes(self) -> None:
+        """A vector of items given as bytes holds memory in proportion to the
+        table, rather than, say, a view of each item, which takes a few
+        hundred bytes: a builder that held one held 102 MB for 300,000 items
+        of 8 bytes, a table of 3.6 MB"""
+        items = [bytes(8)] * 100_000
+
+        # Traces already started, as by python -X tracemalloc, go on after it
+        started = not tracemalloc.is_tracing()
+        if started:
+            tracemalloc.start()
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        try:
+            builder = TableBuilder(1)
+            builder.set_vector(items)
+            length = len(builder.bytes())
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            if started:
+                tracemalloc.stop()
+
+        self.assertLess(peak - before, 2 * length + 64 * 1024)
+
 
 def with_offset_type(table: Description, offset_type: OffsetType) -> Description:
     """Returns a table's description with every table in it, nested ones

@@ -1,7 +1,9 @@
 use std::{borrow::Cow, mem};
 
 use crate::{
-    Alignment, BuildError, Element, F16, OffsetType, TableLayout, TableWriter, f16::bits_of,
+    Alignment, BuildError, Element, F16, OffsetType, TableLayout, TableWriter,
+    f16::bits_of,
+    table_length::{array_head_bytes, str_vector_bytes, vector_bytes},
 };
 
 /// Builds a table, which a `TableReader` reads back.
@@ -471,9 +473,11 @@ impl<'a> TableBuilder<'a> {
         let table = recording.record_table(fields, header, fill)?;
 
         // Padded from this table's length, as a nested builder is
-        let padding = table.alignment.padding(recording.parent.length as usize);
+        let padding = table
+            .alignment
+            .length_padding(u64::from(recording.parent.length));
         recording.set_alignment(table.alignment);
-        recording.finish(padding as u64 + u64::from(table.length), table.alignment)?;
+        recording.finish(padding + u64::from(table.length), table.alignment)?;
 
         Ok(())
     }
@@ -522,10 +526,7 @@ impl<'a> TableBuilder<'a> {
     {
         // The count and the items' ends, which fail before any item is
         // recorded, and which leave room for fewer than 2^32 items
-        let width = self.offset_type.size();
-        let slots = (count as u64)
-            .saturating_add(1)
-            .saturating_mul(width as u64);
+        let slots = vector_bytes(count, self.offset_type.size() as u64);
         let length = self.check_field(slots)?;
         let header = self.in_place_header(fields)?;
 
@@ -591,9 +592,8 @@ impl<'a> TableBuilder<'a> {
             });
         }
 
-        let width = self.offset_type.size();
-        let padding = field.padding(self.length as usize, width);
-        let length = u64::from(self.length) + padding as u64 + field.byte_length(width);
+        let width = self.offset_type.size() as u64;
+        let length = field.length_after(u64::from(self.length), width);
 
         self.length = u32::try_from(length)
             .ok()
@@ -1161,7 +1161,7 @@ impl Field<'_> {
     }
 
     /// The alignment that the field needs from the table's start
-    // Inlined, as its padding and length are, into `add_field()`, which is
+    // Inlined, as its byte length is, into `add_field()`, which is
     // inlined into each setter, so that they fold for its kind of field
     #[allow(clippy::inline_always)]
     #[inline(always)]
@@ -1179,48 +1179,57 @@ impl Field<'_> {
         }
     }
 
-    /// The padding before the field when it would start at `offset`, which
-    /// aligns an array's elements after its count and a nested table's start
+    /// The table's length after the field, when it's `length` before it.
+    /// It saturates for a vector, whose byte length can reach `u64::MAX`,
+    /// and adds as it is for other kinds of field, whose byte length is at
+    /// most a slice's and a few bytes: saturating it for every kind took
+    /// two more instructions for each of the builder's arrays.
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    fn padding(&self, offset: usize, width: usize) -> usize {
+    fn length_after(&self, length: u64, width: u64) -> u64 {
+        let byte_length = self.byte_length(length, width);
+
         match self {
-            // Wrapping, since only the remainder matters
-            Self::Array(array) => array.alignment().padding(offset.wrapping_add(width)),
-            Self::StructArray { alignment, .. } => alignment.padding(offset.wrapping_add(width)),
-            Self::Table(table) => table.alignment().padding(offset),
+            Self::Vector(_) | Self::StrVector(_) => length.saturating_add(byte_length),
             Self::Scalar(_)
+            | Self::Array(_)
             | Self::String(_)
             | Self::Struct(_)
-            | Self::Vector(_)
-            | Self::StrVector(_)
-            | Self::Absent => 0,
+            | Self::StructArray { .. }
+            | Self::Table(_)
+            | Self::Absent => length + byte_length,
         }
     }
 
-    /// The field's byte length after its padding, in u64, which only a
-    /// vector that nests a builder many times can overflow, saturating far
-    /// past the longest table
+    /// The field's byte length when it would start at `offset`, with the
+    /// padding that aligns an array's elements after its count or a nested
+    /// table's start. It's in u64, which only a vector can overflow, of a
+    /// builder nested many times or of strings that share their bytes, and
+    /// saturates for one far past the longest table.
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    fn byte_length(&self, width: usize) -> u64 {
-        let width = width as u64;
-
+    fn byte_length(&self, offset: u64, width: u64) -> u64 {
         match self {
             Self::Scalar(scalar) => scalar.size() as u64,
-            Self::Array(array) => width + array.byte_length() as u64,
+            Self::Array(array) => {
+                array_head_bytes(offset, width, array.alignment()) + array.byte_length() as u64
+            }
             Self::String(string) => width + string.len() as u64,
             Self::Struct(bytes) => bytes.len() as u64,
-            Self::StructArray { bytes, .. } => width + bytes.len() as u64,
-            Self::Table(table) => table.byte_length() as u64,
-            Self::Vector(items) => items.iter().fold(width, |length, item| {
-                length.saturating_add(width + item.byte_length() as u64)
-            }),
+            Self::StructArray {
+                bytes, alignment, ..
+            } => array_head_bytes(offset, width, *alignment) + bytes.len() as u64,
+            Self::Table(table) => {
+                table.alignment().length_padding(offset) + table.byte_length() as u64
+            }
+            Self::Vector(items) => {
+                let slots = vector_bytes(items.len(), width);
+                items.iter().fold(slots, |length, item| {
+                    length.saturating_add(item.byte_length() as u64)
+                })
+            }
             Self::Absent => 0,
-            // The count, and an end for each string beside its bytes
-            Self::StrVector(strings) => strings.as_slice().iter().fold(width, |length, string| {
-                length.saturating_add(width + string.len() as u64)
-            }),
+            Self::StrVector(strings) => str_vector_bytes(strings.as_slice(), width),
         }
     }
 

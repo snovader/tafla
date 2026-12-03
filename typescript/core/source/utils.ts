@@ -304,13 +304,11 @@ export function viewOf(
     offset: number,
     byteLength: number
 ): DataView {
-    if (
-        !(
-            Number.isSafeInteger(byteLength) &&
-            byteLength >= 0 &&
-            within(bytes, offset, byteLength)
-        )
-    ) {
+    if (!(
+        Number.isSafeInteger(byteLength) &&
+        byteLength >= 0 &&
+        within(bytes, offset, byteLength)
+    )) {
         throw writeOutOfRange(offset, byteLength, bytes.length);
     }
 

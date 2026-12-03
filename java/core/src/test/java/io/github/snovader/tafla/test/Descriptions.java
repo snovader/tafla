@@ -206,6 +206,59 @@ final class Descriptions {
         return new TableDescription(layout, header.version(), fields);
     }
 
+    /**
+     * {@return the table with the elements of each array, array of structs and string, and each
+     * string of a vector of strings, repeated {@code times} times}, in its nested tables and vector
+     * items too, each table's offsets widened as far as its fields need. Descriptions' arrays and
+     * strings are mostly short, and this makes long ones, and tables that they make too long for
+     * their offsets, common.
+     */
+    static TableDescription lengthened(TableDescription table, int times) {
+        var fields = table.fields().stream().map(field -> lengthened(field, times)).toList();
+        return fitted(new Header(table.layout(), table.version()), fields);
+    }
+
+    private static FieldDescription lengthened(FieldDescription field, int times) {
+        return switch (field) {
+            case ArrayField array -> new ArrayField(array.type(), repeated(array.values(), times));
+            case BoolArrayField array -> new BoolArrayField(repeated(array.values(), times));
+            case StringField string -> new StringField(string.value().repeat(times));
+            case StringVectorField vector -> new StringVectorField(vector.values().stream()
+                .map(string -> string.repeat(times))
+                .toList());
+            case StructArrayField array -> new StructArrayField(
+                array.fields(),
+                Collections.nCopies(times, array.items()).stream().flatMap(List::stream).toList()
+            );
+            case TableField nested -> new TableField(nested.from(), lengthened(nested.table(), times), nested.alignment());
+            case VectorField vector -> new VectorField(vector.items().stream()
+                .map(item -> new NestedTable(item.from(), lengthened(item.table(), times)))
+                .toList());
+            case ScalarField scalar -> scalar;
+            case BoolField bool -> bool;
+            case StructField struct -> struct;
+            case AbsentField absent -> absent;
+        };
+    }
+
+    private static long[] repeated(long[] values, int times) {
+        var repeated = new long[values.length * times];
+        for (int i = 0; i < times; i++) {
+            System.arraycopy(values, 0, repeated, i * values.length, values.length);
+        }
+
+        return repeated;
+    }
+
+    private static boolean[] repeated(boolean[] values, int times) {
+        var repeated = new boolean[values.length * times];
+        for (int i = 0; i < times; i++) {
+            System.arraycopy(values, 0, repeated, i * values.length, values.length);
+        }
+
+        return repeated;
+    }
+
     private static OffsetType wider(OffsetType offsetType) {
         return switch (offsetType) {
             case UINT8 -> OffsetType.UINT16;

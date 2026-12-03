@@ -1,7 +1,9 @@
 use std::iter;
 
 use crate::{
-    Alignment, BuildError, Element, F16, OffsetType, TableLayout, element::extend_elements,
+    Alignment, BuildError, Element, F16, OffsetType, TableLayout,
+    element::extend_elements,
+    table_length::{array_head_bytes, str_vector_bytes, vector_bytes},
 };
 
 /// Counts the bytes of a table, so that a [`TableWriter`] can write it into
@@ -265,31 +267,22 @@ impl TableSizer {
     #[inline]
     pub fn add_table(&mut self, alignment: Alignment) {
         self.start_field();
-        self.position = self
-            .position
-            .saturating_add(padding(self.position.wrapping_sub(self.table), alignment));
+        let padding = alignment.length_padding(self.position.wrapping_sub(self.table));
+        self.position = self.position.saturating_add(padding);
     }
 
     /// Adds a vector of `count` tables, whose fields then follow, each
     /// between [`TableSizer::start_table()`] and [`TableSizer::end_table()`]
     #[inline]
     pub fn add_vector(&mut self, count: usize) {
-        // The count, and then the end of each item
-        let slots = (count as u64).saturating_add(1);
-        self.add(slots.saturating_mul(self.width()));
+        self.add(vector_bytes(count, self.width()));
     }
 
     /// Adds a vector of strings: its count, the end of each string, and the
     /// strings' UTF-8 bytes, without padding
     #[inline]
     pub fn add_str_vector<S: AsRef<str>>(&mut self, strings: &[S]) {
-        // The count, and then the end of each string
-        let slots = (strings.len() as u64).saturating_add(1);
-        let utf8 = strings.iter().fold(0_u64, |length, string| {
-            length.saturating_add(string.as_ref().len() as u64)
-        });
-
-        self.add(slots.saturating_mul(self.width()).saturating_add(utf8));
+        self.add(str_vector_bytes(strings, self.width()));
     }
 
     /// Adds `count` nested tables of `byte_length` bytes each, whose
@@ -326,11 +319,12 @@ impl TableSizer {
     /// its elements are aligned
     #[inline]
     fn add_array(&mut self, byte_length: u64, alignment: Alignment) {
-        self.start_field();
-
-        let start = self.position.saturating_add(self.width());
-        let padding = padding(start.wrapping_sub(self.table), alignment);
-        self.position = start.saturating_add(padding).saturating_add(byte_length);
+        let head = array_head_bytes(
+            self.position.wrapping_sub(self.table),
+            self.width(),
+            alignment,
+        );
+        self.add(head.saturating_add(byte_length));
     }
 
     /// Counts a field of the root, after checking the length that the root's
@@ -1083,9 +1077,4 @@ fn set_le<const N: usize>(bytes: &mut [u8], value: [u8; N]) -> bool {
         .first_chunk_mut::<N>()
         .map(|slot| *slot = value)
         .is_some()
-}
-
-/// The bytes that bring `offset` to a multiple of `alignment`
-const fn padding(offset: u64, alignment: Alignment) -> u64 {
-    offset.wrapping_neg() % alignment.bytes() as u64
 }
