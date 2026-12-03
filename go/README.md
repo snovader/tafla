@@ -327,8 +327,8 @@ The tests in `tests/` are:
   the writer as `TableBuilder` writes them, and of the fields that a reader
   of a later revision finds missing.
 - `round_trip_test.go`, `format_test.go`, `decode_error_test.go`,
-  `string_vector_test.go`, `table_builder_test.go` and
-  `table_writer_test.go`: properties of tables
+  `string_vector_test.go`, `table_builder_test.go`,
+  `builder_failures_test.go` and `table_writer_test.go`: properties of tables
   built from the conformance suite's descriptions, which
   `tests/internal/tables` parses, generates with rapid, builds and reads, as Rust's `tests/common`
   does, and examples of the errors and of every boundary: signed zero, NaN,
@@ -371,8 +371,10 @@ docker run --rm --platform linux/386 -v "$root:$root" -w "$PWD" alpine ./tafla-3
 
 ### Fuzzing
 
-`tests/fuzz_test.go` holds the fuzz targets. A panic, a hang, a run out of memory
-or a read that disagrees with `SPEC.md` is a finding:
+`tests/fuzz_test.go` holds the readers' fuzz targets, and
+`tests/builder_failures_test.go` the builder's. A panic, a hang, a run out of
+memory, a read that disagrees with `SPEC.md` or a table that the builder
+writes otherwise than its property says is a finding:
 
 - `FuzzTableReader` reads arbitrary bytes with every getter of `TableReader`,
   at every position and past the end, in every offset type and header, and
@@ -382,6 +384,9 @@ or a read that disagrees with `SPEC.md` is a finding:
 - `FuzzConformance` mutates the conformance suite's tables, and those of its
   cases of presence, and reads them as
   every valid case's description, as the conformance test reads them.
+- `FuzzTableBuilder` generates tables from the fuzzer's bytes, as the
+  property tests generate them, and checks that a setter that fails, or
+  whose fill function fails, leaves the builder as it was.
 
 Run each from `tests/` with `-fuzz`, and stop it with Ctrl-C or `-fuzztime`. Go writes an
 input that fails to `testdata/fuzz/<target>/`, where `go test` runs it again
@@ -392,6 +397,7 @@ for five minutes, from the corpus that its earlier runs grew.
 ```sh
 go test -run '^$' -fuzz FuzzTableReader -fuzztime 5m
 go test -run '^$' -fuzz FuzzConformance -fuzztime 5m
+go test -run '^$' -fuzz FuzzTableBuilder -fuzztime 5m
 ```
 
 The generator's fuzz target, `gen` in `rust/fuzz`, generates Go too.

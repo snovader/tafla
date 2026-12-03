@@ -315,11 +315,21 @@ enum ScalarType {
         return array;
     }
 
-    /** {@return the floats that the bits of float16s widen to} */
+    /**
+     * {@return the floats that the bits of float16s widen to}, narrowed to shorts in a loop of
+     * their own. HotSpot 21's C2 on x86-64 vectorizes a loop of
+     * {@code Float.float16ToFloat((short) values[i])}, from longs or ints, into one that widens
+     * some of them wrong, once it has compiled it, which JDK 25 doesn't, nor a loop from shorts.
+     */
     static float[] fromFloat16Bits(long[] values) {
+        var bits = new short[values.length];
+        for (int i = 0; i < values.length; i++) {
+            bits[i] = (short) values[i];
+        }
+
         var array = new float[values.length];
         for (int i = 0; i < values.length; i++) {
-            array[i] = Float.float16ToFloat((short) values[i]);
+            array[i] = Float.float16ToFloat(bits[i]);
         }
 
         return array;

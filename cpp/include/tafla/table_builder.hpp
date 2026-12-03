@@ -529,6 +529,11 @@ public:
     /// fields of item `index`, for each in order. Items aren't padded, as
     /// `set_vector()` doesn't pad them.
     ///
+    /// The builder takes memory in proportion to the fields that the items
+    /// record, rather than to `count` times the first item's, so a first
+    /// item far longer than the others, such as one that nests tables, costs
+    /// no more for the vector's count.
+    ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its
     /// items' ends make it, if `fill` leaves an item's fields unset, or as

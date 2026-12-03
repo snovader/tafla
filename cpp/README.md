@@ -352,7 +352,12 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   corrupted bytes as reading each string reads them, failing with the error
   of the first string that fails.
 - `exception_safety_test`: each allocation of each setter fails in turn,
-  through a replaced `operator new`, and leaves its builder as it was.
+  through a replaced `operator new`, and leaves its builder as it was, and a
+  vector recorded in place whose first item is far longer than the others
+  allocates in proportion to the fields that it records, rather than to its
+  count of items as long as the first: the test's table of 1.15 MB is
+  recorded and written within allocations of 4 times its bytes in all, a
+  budget for that table rather than a bound of the builder's.
 - `nesting_test` and `macros_test`: the C++ that tafla-gen generates from the
   tests' own schemas, `nesting.tafla` and `macros.tafla`, into a directory of
   each one's name: tables nested as deep as they nest, each in three fields,

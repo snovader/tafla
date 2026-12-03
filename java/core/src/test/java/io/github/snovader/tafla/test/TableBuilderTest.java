@@ -188,6 +188,131 @@ public class TableBuilderTest {
         }
     }
 
+    /**
+     * Each root field is set, in place where it can be, and set again without the fault if it
+     * throws. The table then holds what a builder whose fills never failed holds only if each
+     * failure left the builder as it was: fills that throw, leave a field unset or set one too
+     * many, in tables and vectors recorded in place at any depth, in tables of every offset type,
+     * with long arrays and strings too, and tables declared with a field more or fewer than set.
+     *
+     * <p>Setting the field again would restore what its failure left of the field's own, such as
+     * the alignment that it raised, so the fields are also set once, each that throws, a field too
+     * long included, set absent in its stead. The table, and the parent that pads it to its
+     * alignment, then hold what a builder that set those fields absent and never called their
+     * setters holds.</p>
+     */
+    @Property(tries = 1000)
+    void a_fill_that_fails_leaves_the_builder_as_it_was(
+        @ForAll("tablesToFail") TableDescription described,
+        @ForAll @IntRange(min = -1, max = 1) int extraFields,
+        @ForAll FillFaults.Kind fault,
+        @ForAll @IntRange(max = 3) int faultAt
+    ) {
+        var table = Tables.nestedInPlace(described);
+        var fields = table.fields().size() + extraFields;
+        Assume.that(fields >= 0);
+
+        var expected = settings(table, fields, FillFaults.none(), Retry.AGAIN, Set.of());
+        var actual = settings(table, fields, new FillFaults(fault, faultAt), Retry.AGAIN, Set.of());
+        var failedOnce = settings(table, fields, new FillFaults(fault, faultAt), Retry.ABSENT, Set.of());
+        var neverCalled = settings(table, fields, FillFaults.none(), Retry.ABSENT, failedOnce.failed());
+
+        var failed = actual.failed().size() > expected.failed().size();
+        Statistics.label("fill").collect(failed ? "failed" : "didn't fail");
+        var written = expected.outcomes().get(expected.outcomes().size() - 2);
+        Statistics.label("table").collect(written.startsWith("java") ? "exception" : "bytes");
+        Statistics.label("fill").coverage(coverage -> coverage.check("failed").percentage(p -> p > 10));
+        Statistics.label("table").coverage(coverage -> coverage.check("bytes").percentage(p -> p > 30));
+
+        assertEquals(expected.outcomes(), actual.outcomes());
+        assertEquals(neverCalled.outcomes(), failedOnce.outcomes());
+    }
+
+    @Provide
+    Arbitrary<TableDescription> tablesToFail() {
+        // Tables that fit their layout, with long arrays and strings too, and their fields in
+        // tables of uint8 offsets, which they often make too long, from a field of a nested table
+        // or item too
+        var tables = Descriptions.nestingTables();
+        return Arbitraries.oneOf(
+            tables,
+            tables.map(table -> Descriptions.lengthened(table, 40)),
+            tables.map(TableBuilderTest::withUint8Offsets),
+            Descriptions.narrowTables()
+        );
+    }
+
+    /** What a field whose setter throws is followed by */
+    private enum Retry {
+        /** The setter again, without faults */
+        AGAIN,
+        /** An absent field in its stead */
+        ABSENT
+    }
+
+    /**
+     * What setting each of a table's fields did, "set" or the exception that it threw, then what
+     * {@link Retry} did if it threw, followed by the table's bytes in hexadecimal or the exception
+     * that writing them threw, then those of a parent that nests its builder after a byte, which
+     * pads it to its alignment, and the indexes of the fields that threw the first time
+     */
+    private record Settings(List<String> outcomes, Set<Integer> failed) {}
+
+    /** {@return the {@link Settings} of the table's fields}, those {@code absent} set absent */
+    private static Settings settings(
+        TableDescription table,
+        int fields,
+        FillFaults faults,
+        Retry retry,
+        Set<Integer> absent
+    ) {
+        var builder = Tables.createBuilder(table, fields);
+        var setters = new InPlaceTables(faults);
+        var offsetType = table.layout().offsetType();
+
+        var outcomes = new ArrayList<String>();
+        var failed = new HashSet<Integer>();
+        for (int i = 0; i < table.fields().size(); i++) {
+            var field = table.fields().get(i);
+            Supplier<String> set = () -> settingOutcome(() -> setters.setField(builder, field, offsetType));
+            Supplier<String> setAbsent = () -> "absent: " + settingOutcome(builder::setAbsent);
+
+            if (absent.contains(i)) {
+                outcomes.add(setAbsent.get());
+                continue;
+            }
+
+            var outcome = set.get();
+            if (!outcome.equals("set")) {
+                failed.add(i);
+                outcome = switch (retry) {
+                    case AGAIN -> faults.paused(set);
+                    case ABSENT -> setAbsent.get();
+                };
+            }
+            outcomes.add(outcome);
+        }
+
+        outcomes.add(outcome(builder::bytes));
+        outcomes.add(outcome(() -> {
+            var parent = new TableBuilder(2);
+            parent.setUint8((short) 1);
+            parent.setTable(builder);
+            return parent.bytes();
+        }));
+
+        return new Settings(outcomes, failed);
+    }
+
+    private static String settingOutcome(Runnable set) {
+        try {
+            set.run();
+            return "set";
+        } catch (RuntimeException e) {
+            return e.toString();
+        }
+    }
+
     @Example
     void should_pass_on_what_a_fill_throws_and_leave_the_builder_as_it_was() {
         var failure = new IllegalStateException("The fill failed");

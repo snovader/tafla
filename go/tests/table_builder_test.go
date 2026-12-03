@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -355,6 +356,98 @@ func TestRejectsAVectorTooLongForItsOffsetType(t *testing.T) {
 	if table := must(builder.Bytes()); len(table) != 255 {
 		t.Errorf("wrote %d bytes", len(table))
 	}
+}
+
+// Builders nested at any depth are written once, rather than once for each
+// level that they're nested in, and allocate in proportion to their table:
+// here a chain of 2,000 builders, each of a string of 100 bytes and the
+// builder before it
+func TestBuildersNestedDeeplyAllocateInProportionToTheirTable(t *testing.T) {
+	const depth = 2_000
+	value := strings.Repeat("a", 100)
+
+	var table []byte
+	allocated := allocatedBy(func() {
+		inner := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, inner.SetString(value))
+		for range depth {
+			outer := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+			check(t, outer.SetString(value))
+			check(t, outer.SetTable(inner))
+			inner = outer
+		}
+		table = must(inner.Bytes())
+	})
+	if allocated > 16*uint64(len(table)) {
+		t.Errorf("allocated %d bytes for a table of %d", allocated, len(table))
+	}
+
+	reader := tafla.NewTableReader(table, tafla.TableLayout{})
+	position := 0
+	for level := range depth + 1 {
+		read := must(reader.GetString(must(reader.FieldOffset(position, 0))))
+		if read != value {
+			t.Fatalf("read %q at level %d", read, level)
+		}
+		if level < depth {
+			position = must(reader.FieldOffset(position, 1))
+		}
+	}
+}
+
+// Tables recorded in place at any depth allocate in proportion to their
+// table, as their builders do: here 2,000 tables, each of a string of 100
+// bytes and the table nested in it
+func TestTablesNestedDeeplyInPlaceAllocateInProportionToTheirTable(t *testing.T) {
+	const depth = 2_000
+	value := strings.Repeat("a", 100)
+
+	// The innermost table holds the string alone
+	fields := func(depth int) int { return min(depth, 1) + 1 }
+	var level func(table tafla.Item, depth int) error
+	level = func(table tafla.Item, depth int) error {
+		if err := table.SetString(value); err != nil || depth == 0 {
+			return err
+		}
+		return table.SetTableFunc(fields(depth-1), func(inner tafla.Item) error { return level(inner, depth-1) })
+	}
+
+	var table []byte
+	allocated := allocatedBy(func() {
+		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+		check(t, builder.SetTableFunc(fields(depth), func(outer tafla.Item) error { return level(outer, depth) }))
+		table = must(builder.Bytes())
+	})
+	if allocated > 16*uint64(len(table)) {
+		t.Errorf("allocated %d bytes for a table of %d", allocated, len(table))
+	}
+
+	reader := tafla.NewTableReader(table, tafla.TableLayout{})
+	position := must(reader.RootOffset(0))
+	for level := range depth + 1 {
+		read := must(reader.GetString(must(reader.FieldOffset(position, 0))))
+		if read != value {
+			t.Fatalf("read %q at level %d", read, level)
+		}
+		if level < depth {
+			position = must(reader.FieldOffset(position, 1))
+		}
+	}
+}
+
+// allocatedBy returns the bytes that call allocates on the heap. It reads the
+// process's count, which other goroutines add to, so it runs call on one
+// processor, as testing.AllocsPerRun does, and the tests that call it mustn't
+// call t.Parallel, which would run them alongside other tests.
+func allocatedBy(call func()) uint64 {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	call()
+	runtime.ReadMemStats(&after)
+
+	return after.TotalAlloc - before.TotalAlloc
 }
 
 // A vector recorded in place whose count and item ends alone make its table
