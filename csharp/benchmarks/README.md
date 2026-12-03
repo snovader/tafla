@@ -645,14 +645,48 @@ The shapes:
   around it, to 8 bytes, so each is padded where it's nested, and in place
   each table moves the tables in it by its padding once it's recorded.
 
+The shapes of `TableShapes.cs` follow, those that later changes to
+`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
+root of one field, but for the padded document, in the default layout but for
+the last, and its rows are named after it, **from builders** and
+**in place**:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes
+  of 9, one array shared, at the sizes where a builder could switch between
+  copying a value and keeping it.
+- **table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **table of 100 float64 arrays of 1,000**: a uint8, 1, then the arrays,
+  each element its index + 0.5, so that the first is padded.
+- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
+- **padded document of 1,000 rows**: a root of a uint8 array of one byte
+  and a document of a uint32, its count of rows, an int32 column, each
+  row's index, and a float64 column, each row's index + 0.5, which the
+  array before it leaves unaligned, so it's padded.
+- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 bytes.
+- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
+  float32 array of 124 elements, each its index + 0.25.
+- **table of 20,000 uint32s**: each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets
+  of a vector of tables of uint16 offsets, each of a uint8 array of 996
+  bytes, which make it far too long. Each way checks that the
+  builder throws its `BuildException` for a table too long for uint16
+  offsets, for the root's field at 2,004,004 bytes, and nothing else, and
+  writes no bytes. In place, the builder
+  records every item, about 2 MB, before it rejects the vector.
+
 Before timing, each row writes its shape once, and checks that its bytes
 are those of the shape's builders, and that they read back as the shape:
 the string of every table of a chain, the level and count of every node of
 a tree and the values of every leaf, the count of a vector and every item's
 values, and the uint8 of every level of the padded nesting, and its
 innermost table, at a multiple of 8 bytes, with every value of its arrays.
-`dotnet test` runs the same checks, and `BuildersTests` checks that the
-rows are the other languages', and the bytes that each shape takes. The
+Of the shapes of `TableShapes.cs`, it reads every field's value, a float64
+array's elements at a multiple of 8 bytes, and the padded document at a
+multiple of 8 bytes. `dotnet test` runs the same checks, and
+`BuildersTests` checks that the rows are the other languages', and the
+bytes that each shape takes. The
 suite runs with the comparison's harness and method, the fastest of 30
 rounds after 3 warm-up rounds and 4 tiering passes, each row with its
 **A/A** copy, and each way of writing a shape is marked `NoInlining`. The

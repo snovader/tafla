@@ -251,12 +251,7 @@ public struct TableBuilder: Sendable {
     /// table's offset and the string's count too. Throws as ``setInt8(_:)``
     /// does.
     public mutating func setStringVector(_ strings: [String]) throws(BuildError) {
-        var utf8Count: UInt64 = 0
-        for string in strings {
-            utf8Count = saturating(utf8Count, plus: UInt64(string.utf8.count))
-        }
-
-        try add(.stringVector(strings, utf8Count: utf8Count))
+        try add(.stringVector(strings, utf8Count: utf8Count(of: strings)))
     }
 
     /// Sets the next field as absent: an offset of 0 and no value. A reader
@@ -418,7 +413,7 @@ public struct TableBuilder: Sendable {
 
         // The count and the ends of the items, which fail before any item is
         // recorded, and only an item for its header, as its builder would
-        var length = saturating(UInt64(layout.offsetSize), plus: Tafla.length(of: count, size: layout.offsetSize))
+        var length = vectorBytes(count: count, width: layout.offsetSize)
         _ = try checked(saturating(UInt64(header.length), plus: length))
         let itemHeader = try nestedHeader(fields: count > 0 ? fields : 0)
 

@@ -208,4 +208,22 @@ internal static class Bits
 
         return true;
     }
+
+    public static bool Same(ReadOnlySpan<double> a, ReadOnlySpan<double> b)
+    {
+        if (a.Length != b.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < a.Length; index++)
+        {
+            if (!Same(a[index], b[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

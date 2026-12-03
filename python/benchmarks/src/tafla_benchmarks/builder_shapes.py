@@ -25,6 +25,10 @@ LEAF_STRING = "d" * 20
 ITEM_STRING = "e" * 300
 """The string of every item of the vector of tables of a string"""
 
+OFFSET_SIZE = TableLayout.DEFAULT.offset_size()
+"""The width of the default layout's offsets, and of the count before an
+array's elements"""
+
 # The innermost table of padded nesting: an array of four float64, which
 # makes every table around it need 8-byte alignment, and so be padded, and
 # 500 arrays of 200 bytes
@@ -32,10 +36,6 @@ _COLUMN = array("d", [1.5] * 4)
 _SMALL_ARRAYS = 500
 _SMALL = bytes([7] * 200)
 _INNERMOST_FIELDS = 1 + _SMALL_ARRAYS
-
-# The width of the default layout's offsets, and of the count before an
-# array's elements
-_OFFSET_SIZE = TableLayout.DEFAULT.offset_size()
 
 # Chains: a table of the string, and ``depth`` tables of the string and the
 # table before, the last of which is the root
@@ -93,7 +93,7 @@ def check_chain(data: Buffer, chain: Chain) -> None:
 
         # The string, which needs no padding, follows the table's offsets:
         # one in the innermost table, and two in a table that nests another
-        if reader.field_offset(position, 0) != position + _OFFSET_SIZE:
+        if reader.field_offset(position, 0) != position + OFFSET_SIZE:
             raise RoundTripError(f"The chain of {chain.depth} has more tables")
 
     if strings != [CHAIN_STRING] * (chain.depth + 1):
@@ -382,7 +382,7 @@ def check_nesting(data: Buffer, nesting: Nesting) -> None:
         position = reader.field_offset(position, 1)
 
     column_offset = reader.field_offset(position, 0)
-    if (column_offset + _OFFSET_SIZE) % _COLUMN.itemsize:
+    if (column_offset + OFFSET_SIZE) % _COLUMN.itemsize:
         raise RoundTripError(f"The float64s of depth {nesting.depth} aren't aligned")
 
     column = reader.get_float64_array(column_offset)

@@ -1,5 +1,4 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
-import { utf8Length } from './encoding.ts';
 import {
     assertAlignment,
     assertCount,
@@ -16,6 +15,12 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    arrayBytes,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes
+} from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
     copyTable,
@@ -140,7 +145,7 @@ export class TableBuilder {
 
     // A record of three slots per field, in one plain array sized up front
     // for the table's own fields: its kind, the alignment that it's padded
-    // to or 0, and its value. The writer pads each field and writes its
+    // to, if it is, and its value. The writer pads each field and writes its
     // offset as it reaches it, so the record needn't hold either. A table
     // recorded in place holds its number of fields, and its fields' records
     // follow, and a vector recorded in place holds its count, and its items'
@@ -211,35 +216,35 @@ export class TableBuilder {
     }
 
     setInt8(value: number): void {
-        this.#addField(INT8, value, SIZEOF_8, 0, 0);
+        this.#addField(INT8, value, SIZEOF_8);
     }
 
     setUint8(value: number): void {
-        this.#addField(UINT8, value, SIZEOF_8, 0, 0);
+        this.#addField(UINT8, value, SIZEOF_8);
     }
 
     setInt16(value: number): void {
-        this.#addField(INT16, value, SIZEOF_16, 0, 0);
+        this.#addField(INT16, value, SIZEOF_16);
     }
 
     setUint16(value: number): void {
-        this.#addField(UINT16, value, SIZEOF_16, 0, 0);
+        this.#addField(UINT16, value, SIZEOF_16);
     }
 
     setInt32(value: number): void {
-        this.#addField(INT32, value, SIZEOF_32, 0, 0);
+        this.#addField(INT32, value, SIZEOF_32);
     }
 
     setUint32(value: number): void {
-        this.#addField(UINT32, value, SIZEOF_32, 0, 0);
+        this.#addField(UINT32, value, SIZEOF_32);
     }
 
     setInt64(value: bigint): void {
-        this.#addField(INT64, value, SIZEOF_64, 0, 0);
+        this.#addField(INT64, value, SIZEOF_64);
     }
 
     setUint64(value: bigint): void {
-        this.#addField(UINT64, value, SIZEOF_64, 0, 0);
+        this.#addField(UINT64, value, SIZEOF_64);
     }
 
     /**
@@ -247,15 +252,15 @@ export class TableBuilder {
      * as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
-        this.#addField(FLOAT16, value, SIZEOF_16, 0, 0);
+        this.#addField(FLOAT16, value, SIZEOF_16);
     }
 
     setFloat32(value: number): void {
-        this.#addField(FLOAT32, value, SIZEOF_32, 0, 0);
+        this.#addField(FLOAT32, value, SIZEOF_32);
     }
 
     setFloat64(value: number): void {
-        this.#addField(FLOAT64, value, SIZEOF_64, 0, 0);
+        this.#addField(FLOAT64, value, SIZEOF_64);
     }
 
     // The array setters compute their byte lengths each for one element
@@ -419,7 +424,7 @@ export class TableBuilder {
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
-        this.#addField(STRING, string, this._size + utf8Length(string), 0, 0);
+        this.#addField(STRING, string, stringBytes(string, this._size));
     }
 
     /**
@@ -435,13 +440,11 @@ export class TableBuilder {
     setStringVector(strings: readonly string[]): void {
         // The writer encodes them in place, so only their lengths are
         // counted here
-        const count = strings.length;
-        let byteLength = (count + 1) * this._size;
-        for (let i = 0; i < count; i++) {
-            byteLength += utf8Length(strings[i]);
-        }
-
-        this.#addField(STRING_VECTOR, strings, byteLength, 0, 0);
+        this.#addField(
+            STRING_VECTOR,
+            strings,
+            stringVectorBytes(strings, this._size)
+        );
     }
 
     /**
@@ -452,7 +455,7 @@ export class TableBuilder {
      * format whose readers make that check for the field can leave it out.
      */
     setAbsent(): void {
-        this.#addField(ABSENT, undefined, 0, 0, 0);
+        this.#addField(ABSENT, undefined, 0);
     }
 
     /**
@@ -460,7 +463,7 @@ export class TableBuilder {
      * after another, which are written as they are, without padding.
      */
     setStruct(bytes: Uint8Array): void {
-        this.#addField(STRUCT, bytes, bytes.length, 0, 0);
+        this.#addField(STRUCT, bytes, bytes.length);
     }
 
     /**
@@ -483,8 +486,7 @@ export class TableBuilder {
         this.#addField(
             STRUCT_ARRAY,
             [bytes, size],
-            this._size + bytes.length,
-            padding(this._offset + this._size, alignment),
+            arrayBytes(this._offset, this._size, bytes.length, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -523,8 +525,7 @@ export class TableBuilder {
         this.#addField(
             TABLE,
             table,
-            TableBuilder.#lengthOf(table),
-            padding(this._offset, alignment),
+            padding(this._offset, alignment) + TableBuilder.#lengthOf(table),
             alignment
         );
         this.#alignTo(alignment);
@@ -543,12 +544,12 @@ export class TableBuilder {
      * @throws {RangeError} If a builder has fields left to set.
      */
     setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
-        let byteLength = this._size + vector.length * this._size;
+        let byteLength = vectorBytes(vector.length, this._size);
         for (let i = 0; i < vector.length; i++) {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
 
-        this.#addField(VECTOR, vector, byteLength, 0, 0);
+        this.#addField(VECTOR, vector, byteLength);
     }
 
     /**
@@ -645,7 +646,7 @@ export class TableBuilder {
         const header = nestedHeaderLength(fields, this._layout);
         const index = this._count;
         const offset = this._offset;
-        const start = offset + this._size + count * this._size;
+        const start = offset + vectorBytes(count, this._size);
         const headers = start + count * header;
         if (!(headers <= this._maxLength)) {
             throw tooLong(index, headers, this._layout.offsetType());
@@ -777,8 +778,7 @@ export class TableBuilder {
         this.#addField(
             kind,
             values,
-            this._size + byteLength,
-            padding(this._offset + this._size, alignment),
+            arrayBytes(this._offset, this._size, byteLength, alignment),
             alignment
         );
         this.#alignTo(alignment);
@@ -848,11 +848,12 @@ export class TableBuilder {
     }
 
     /**
-     * Records a field of `byteLength` bytes after `padding` bytes, which pad
-     * it to `alignment`. Checking the table's length here, rather than in
-     * finalize(), reports a field too long for the layout from its own setter
-     * and leaves the builder as it was. Every offset and length is shorter
-     * than the table, so the table's length is the one value to check.
+     * Records a field of `byteLength` bytes, which include the padding that
+     * aligns it to `alignment`, if it's padded. Checking the table's length
+     * here, rather than in finalize(), reports a field too long for the
+     * layout from its own setter and leaves the builder as it was. Every
+     * offset and length is shorter than the table, so the table's length is
+     * the one value to check.
      *
      * @throws {RangeError} If the table already holds all its fields, or the
      * field would make it longer than the layout addresses.
@@ -862,8 +863,7 @@ export class TableBuilder {
         kind: number,
         value: unknown,
         byteLength: number,
-        padding: number,
-        alignment: ElementSize | 0
+        alignment?: ElementSize
     ): void {
         if (this._written !== undefined) {
             throw new TypeError('The table was already finalized');
@@ -874,7 +874,7 @@ export class TableBuilder {
             throw tooManyFields(this._fields);
         }
 
-        const length = this._offset + padding + byteLength;
+        const length = this._offset + byteLength;
         if (!(length <= this._maxLength)) {
             throw tooLong(index, length, this._layout.offsetType());
         }

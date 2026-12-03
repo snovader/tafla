@@ -252,16 +252,10 @@ func (b *TableBuilder) SetString(value string) error {
 // until the table is written, so neither it nor its strings must change in
 // between. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetStringVector(values []string) error {
-	// Up to a length past any table, which fails
-	length := uint64(0)
-	for _, value := range values {
-		length = min(length+uint64(len(value)), past)
-	}
-
 	return b.addField(field{
 		data:   unsafe.Pointer(unsafe.SliceData(values)),
 		length: len(values),
-		bits:   length,
+		bits:   stringVectorBytes(values, uint64(b.layout.offsetType.Size())),
 		kind:   stringVectorField,
 	})
 }
@@ -466,7 +460,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	width := uint64(b.layout.offsetType.Size())
 	length := uint64(math.MaxUint64)
 	if uint64(count) < math.MaxUint32 {
-		length = uint64(b.length) + (uint64(count)+1)*width
+		length = uint64(b.length) + vectorBytes(uint64(count), width)
 	}
 	if err := b.checkLength(b.set(), length); err != nil {
 		return err
@@ -563,7 +557,7 @@ func (b *TableBuilder) addField(f field) error {
 	}
 
 	width := uint64(b.layout.offsetType.Size())
-	length := uint64(b.length) + f.padding(uint64(b.length), width) + f.byteLength(width)
+	length := uint64(b.length) + f.byteLength(uint64(b.length), width)
 	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
 		return b.tooLong(b.set(), length)
 	}
@@ -814,8 +808,8 @@ const (
 	bytesField
 	// data and length hold the items, a []NestedTable
 	vectorField
-	// data and length hold the strings, a []string, and bits the sum of
-	// their byte lengths
+	// data and length hold the strings, a []string, and bits the vector's
+	// byte length
 	stringVectorField
 	// A field left out, which takes an offset of 0 and no bytes
 	absentField
@@ -866,41 +860,32 @@ func (f *field) alignmentFromStart() Alignment {
 	}
 }
 
-// padding returns the padding before the field when it would start at
-// offset, which aligns an array's elements after its count and a nested
-// table's start
-func (f *field) padding(offset, width uint64) uint64 {
-	switch f.kind {
-	case arrayField:
-		return Alignment(f.size).padding(offset + width)
-	case structArrayField:
-		return f.alignment.padding(offset + width)
-	case builderField, bytesField:
-		return f.alignment.padding(offset)
-	default:
-		return 0
-	}
-}
-
-// byteLength returns the field's byte length after its padding, which a
-// vector that nests a table many times can make longer than any table
-func (f *field) byteLength(width uint64) uint64 {
+// byteLength returns the field's byte length when it would start at offset,
+// with the padding that aligns an array's elements after its count and a
+// nested table's start, which a vector that nests a table many times can
+// make longer than any table
+func (f *field) byteLength(offset, width uint64) uint64 {
 	switch f.kind {
 	case scalarField:
 		return uint64(f.size)
-	case arrayField, stringField, structArrayField:
+	case arrayField:
+		return arrayBytes(offset, width, uint64(f.length), Alignment(f.size))
+	case structArrayField:
+		return arrayBytes(offset, width, uint64(f.length), f.alignment)
+	case stringField:
 		return width + uint64(f.length)
 	case builderField:
-		return uint64((*TableBuilder)(f.data).length)
+		return f.alignment.padding(offset) + uint64((*TableBuilder)(f.data).length)
+	case bytesField:
+		return f.alignment.padding(offset) + uint64(f.length)
 	case vectorField:
-		length := width
+		length := vectorBytes(uint64(f.length), width)
 		for _, item := range f.items() {
-			length += width + nestedLength(item)
+			length += nestedLength(item)
 		}
 		return length
 	case stringVectorField:
-		// The count, the end of each string, and the strings
-		return (uint64(f.length)+1)*width + f.bits
+		return f.bits
 	default:
 		return uint64(f.length)
 	}

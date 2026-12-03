@@ -291,7 +291,9 @@ jobs:
     name: Benchmark
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: macos-latest
+    # On Linux, whose runners GitHub has more of than macOS's, and with Clang,
+    # as on macOS
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -300,8 +302,15 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
+      # Homebrew's libraries, the versions that the published figures use,
+      # since Ubuntu's protobuf 3 lacks the setters of string_view that the
+      # protobuf codec calls. The runner's image includes Homebrew, off the
+      # PATH.
       - name: Install the libraries of the comparison
-        run: brew install ninja ccache flatbuffers protobuf msgpack-cxx
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ninja-build ccache
+          /home/linuxbrew/.linuxbrew/bin/brew install flatbuffers protobuf msgpack-cxx
 
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
@@ -314,7 +323,8 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_BUILD_BENCHMARKS=ON -DTAFLA_WARNINGS_AS_ERRORS=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_PREFIX_PATH=/home/linuxbrew/.linuxbrew -DTAFLA_BUILD_BENCHMARKS=ON -DTAFLA_WARNINGS_AS_ERRORS=ON
           ${{ steps.dependencies.outputs.options }}
 
       # Once they're fetched, so that a failing build doesn't discard them

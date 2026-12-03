@@ -14,6 +14,16 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder::into_bytes()`, which writes the table as `to_bytes()`
+  does and consumes the builder. Unless a field owns its values, it frees
+  the builder's records of its fields as a whole, rather than dropping each
+  one, which only found that it owned nothing. `TableBuilder` has no `Drop`
+  of its own, so what it borrows still needs to outlive only its last use.
+  Written with it, the benchmarks' record took 62 ns rather than 71 ns,
+  their document of 100 rows 119 ns rather than 133 ns, the vector of 100
+  nested tables recorded in place 3.2 µs rather than 3.9 µs, and tables of
+  16 strings 0.82 to 0.92 of the time. The array of 100 structs, which owns
+  its field, and the document of 100,000 rows took as long as before.
 - `TableBuilder::set_absent()`, `InPlaceTable::set_absent()` and
   `TableWriter::set_absent()`, which leave a field out of a table with the
   offset 0 and no value, for a format that lets it be absent, as
@@ -176,6 +186,12 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
+  strings or items whose bytes sum past `u64::MAX`, such as strings that
+  share their bytes, with `BuildError::TooLong`, and leave the builder as it
+  was, as `TableSizer` rejects them. The table's length wrapped: a release
+  build accepted the vector and then failed to write the table, and a debug
+  build panicked.
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
 

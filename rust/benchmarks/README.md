@@ -107,10 +107,12 @@ comparison uses its counterpart:
 - **tafla** records nested tables in place among their parent builder's
   fields, with `set_table_with()` and `set_vector_with()`. The builders
   borrow the columns and write each array in bulk into a table of its exact
-  size. Readers check the document's version, and read columns as
-  `ArrayView`s, whose `to_cow()` borrows them. The array of structs is written with `to_le_bytes()` into a `Vec`, which the
-  builder takes with `set_struct_array()`, and read from
-  `get_struct_array()`'s bytes with `as_chunks()` and `from_le_bytes()`.
+  size, with `into_bytes()`, which frees a builder's records as a whole when
+  none of its fields owns its values. Readers check the document's version,
+  and read columns as `ArrayView`s, whose `to_cow()` borrows them. The array
+  of structs is written with `to_le_bytes()` into a `Vec`, which the builder
+  takes with `set_struct_array()`, and read from `get_struct_array()`'s
+  bytes with `as_chunks()` and `from_le_bytes()`.
   tafla-gen's code converts each struct in the same way, but writes them
   straight into the table.
 - **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
@@ -957,6 +959,40 @@ such as #378's. `src/builders/` holds them:
   and so does every level table around it, so each is padded after its
   uint8.
 
+Then come the shapes of #422, which later changes to the builder must hold,
+in `src/builders/tables.rs`: tables of arrays and strings at the sizes where a
+builder could switch between copying and keeping a value, many short strings
+and scalars, vectors of many small tables, and a vector too long for its
+table. Each is a root of 1 field, a nested table or a vector of tables,
+except the padded document:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: each array of
+  that many bytes of 9.
+- **table of 100 int16 arrays of 1,000**: element _j_ of each is _j_ − 500.
+- **table of 100 float64 arrays of 1,000**: a uint8, 1, and then the arrays,
+  element _j_ of each being _j_ + 0.5, so that the first is padded. Their
+  elements lie at a multiple of 8 bytes from the root's start.
+- **table of 2,000 strings of 63 B**, **64 B**, **255 B** and **256 B**: each
+  string that many bytes of ASCII.
+- **padded document of 1,000 rows**: a root of 2 fields, a uint8 array of one
+  byte, 1, and a document of 3 fields: its rows as a uint32, an int32 column,
+  each row's index, and a float64 column, each row's index + 0.5. The column
+  makes the document need 8-byte alignment, which the array before it
+  doesn't leave, so it's padded.
+- **table of 16 strings of 8 B**, **100** and **20,000**: each string 8 bytes
+  of ASCII.
+- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 bytes.
+- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
+  float32 array of 124 elements, element _j_ being _j_ + 0.25.
+- **table of 20,000 uint32s**: field _i_ is _i_.
+- **rejected vector of 2,000 tables of 1,000 B**: a root and items of uint16
+  offsets, each item a uint8 array of 996 bytes of 9. The items make the
+  table far longer than uint16 offsets reach, so every way fails, with the
+  builder's `BuildError::TooLong`, for the root's field at 2,004,004 bytes,
+  and returns no bytes once it has checked that it got that error and no
+  other: each times its way up to the builder's rejection.
+
 Each shape is written in each of these ways, all of which write the same
 bytes:
 
@@ -965,9 +1001,9 @@ bytes:
   the parent's offset type and without a header is written straight into
   the root's table when its `to_bytes()` writes it.
 - **builders, by reference**: the same builders, borrowed with
-  `set_table(&inner)` or `set_vector(items.iter())`, for the chain and the
-  vectors. The chain nests each level in a call of its own, so that every
-  builder lives until the root is written.
+  `set_table(&inner)` or `set_vector(items.iter())`, for every shape but
+  the trees and the padded nestings. The chain nests each level in a call
+  of its own, so that every builder lives until the root is written.
 - **in place**: each nested table recorded among the root builder's fields,
   in its parent's `set_table_with()` or `set_vector_with()`, without a
   builder of its own.
@@ -982,7 +1018,10 @@ bytes, which Criterion drops within its loop. Before timing, every way must
 write the same bytes as the builders, which must read back as the shape: the
 chain's string at every level, the tree's leaves and their values, every item
 of the vectors, and every level of the nesting, with the innermost table's
-arrays and its float64s at a multiple of 8 bytes from the root's start.
+arrays and its float64s at a multiple of 8 bytes from the root's start, and
+every value of the later shapes, with the float64 arrays' elements and the
+padded document at a multiple of 8 bytes from the root's start. The rejected
+vector's ways must each have got the builder's error, and return no bytes.
 `cargo test -p tafla-benchmarks --test builders` checks every shape, the long
 one included.
 
@@ -1002,7 +1041,9 @@ cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --ba
 
 The report's ratios are to the builders' time. A round of the 27
 benchmarks before the A/A pairs, the long shape's included, took about 50
-seconds once it was built, so a round of all 38 should take about 70.
+seconds once it was built, so a round of all 38 should take about 70. That
+predates the later shapes, which add 48 benchmarks, and 64 with their A/A
+pairs.
 `cargo test -p tafla-benchmarks --bench builders` writes every shape but the
 long one once, without optimizations, and the long one too with
 `BUILDERS_LONG=1`.

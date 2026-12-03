@@ -7,6 +7,9 @@
     "core",
     "gen"
   ],
+  "resolutions": {
+    "msgpackr-extract": "link:./stubs/msgpackr-extract"
+  },
   "scripts": {
     "bench": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/fields/main.ts",
     "bench:builders": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/builders/main.ts",
@@ -24,18 +27,18 @@
     "test": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle --test --test-isolation=none 'core/test/**/!(big-endian).test.ts' && node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source --import hypotes/register --test core/test/big-endian.test.ts",
     "test:gen": "yarn workspace @tafla/gen build && node --no-strip-types --import @snovader/node-hooks/register --import hypotes/register --test 'gen/test/**/*.test.ts'",
     "test:watch": "node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source --import hypotes/register --test --watch 'core/test/**/*.test.ts'",
-    "typecheck": "tsc -b"
+    "typecheck": "tsrs -b --fast"
   },
   "devDependencies": {
-    "@snovader/node-hooks": "^0.2.0",
-    "@snovader/oxc-config": "^0.3.0",
+    "@snovader/node-hooks": "^0.2.1",
+    "@snovader/oxc-config": "^0.4.0",
     "@snovader/tsconfig": "^0.1.0",
     "@types/node": "^26.6.11",
     "hypotes": "^0.3.1",
-    "oxfmt": "^0.79.0",
-    "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2008",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "rolldown": "^1.3.4",
+    "tsrs": "^7.1.0-beta",
     "typescript": "^7.0.2"
   }
 }

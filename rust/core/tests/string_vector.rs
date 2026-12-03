@@ -411,6 +411,37 @@ fn test_fills_a_table_of_short_offsets_and_rejects_a_byte_more() {
     }
 }
 
+// Strings whose bytes sum to 2^64 share them: 2^20 of one string of 16 TiB,
+// from a read-only mapping of zero pages, which takes address space but no
+// memory. A 32-bit target can't address it, and Miri can't map it.
+#[test]
+#[cfg(all(
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+#[cfg_attr(miri, ignore = "maps 16 TiB")]
+fn test_rejects_strings_whose_bytes_sum_past_u64_max_and_leaves_the_builder_as_it_was() {
+    let zeros = zero_pages::ZeroPages::map(1 << 44);
+    let strings = vec![zeros.as_str(); 1 << 20];
+    let too_long = BuildError::TooLong {
+        index: 0,
+        length: u64::MAX,
+        offset_type: OffsetType::Uint32,
+    };
+
+    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    assert_eq!(builder.set_str_vector(strings.as_slice()), Err(too_long));
+    builder.set_str_vector(vec!["a"]).unwrap();
+    assert_eq!(
+        builder.to_bytes(),
+        table_of(&["a".to_owned()], TableLayout::DEFAULT)
+    );
+
+    let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+    sizer.add_str_vector(&strings);
+    assert_eq!(sizer.byte_length(), Err(too_long));
+}
+
 #[test]
 fn test_fails_for_strings_longer_or_more_than_those_sized() {
     let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
@@ -466,4 +497,76 @@ fn test_writes_strings_borrowed_owned_and_of_any_type_alike() {
     let mut writer = sizer.writer().unwrap();
     writer.set_str_vector(0, &borrowed);
     assert_eq!(writer.into_bytes(), Ok(expected));
+}
+
+#[cfg(all(
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos")
+))]
+mod zero_pages {
+    use std::ffi::c_void;
+
+    /// A read-only mapping of zero pages, which are valid UTF-8
+    pub struct ZeroPages {
+        address: *mut c_void,
+        length: usize,
+    }
+
+    impl ZeroPages {
+        const PROT_READ: i32 = 1;
+        const MAP_PRIVATE: i32 = 2;
+        #[cfg(target_os = "linux")]
+        const MAP_ANONYMOUS: i32 = 0x20;
+        #[cfg(target_os = "macos")]
+        const MAP_ANONYMOUS: i32 = 0x1000;
+
+        pub fn map(length: usize) -> Self {
+            unsafe extern "C" {
+                fn mmap(
+                    address: *mut c_void,
+                    length: usize,
+                    protection: i32,
+                    flags: i32,
+                    file: i32,
+                    offset: i64,
+                ) -> *mut c_void;
+            }
+
+            // SAFETY: an anonymous mapping at an address the system chooses
+            let address = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    length,
+                    Self::PROT_READ,
+                    Self::MAP_PRIVATE | Self::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            // MAP_FAILED
+            assert_ne!(address.addr(), usize::MAX, "can't map {length} bytes");
+
+            Self { address, length }
+        }
+
+        pub const fn as_str(&self) -> &str {
+            // SAFETY: the mapping is readable for its length while `self` lives,
+            // and its zero bytes are UTF-8
+            unsafe {
+                let bytes = std::slice::from_raw_parts(self.address.cast::<u8>(), self.length);
+                std::str::from_utf8_unchecked(bytes)
+            }
+        }
+    }
+
+    impl Drop for ZeroPages {
+        fn drop(&mut self) {
+            unsafe extern "C" {
+                fn munmap(address: *mut c_void, length: usize) -> i32;
+            }
+
+            // SAFETY: the mapping that `map()` made, which nothing borrows now
+            unsafe { munmap(self.address, self.length) };
+        }
+    }
 }

@@ -212,10 +212,10 @@ uptime
 ./gradlew :benchmarks:jmh
 ```
 
-The full run takes about 2 hours and 40 minutes: 33 minutes for the
+The full run takes about 2 hours and 53 minutes: 33 minutes for the
 workloads, 90 for the [strings](#strings), which `--jmhArgs="-e Strings"`
 leaves out, 30 for the [lists of strings](#lists-of-strings), which
-`-e StringLists` leaves out, and `-e String` with the strings, and 8 for the
+`-e StringLists` leaves out, and `-e String` with the strings, and 20 for the
 [nested builders](#nested-builders), which `-e Builder` leaves out.
 `--jmhArgs` passes JMH's own options, which override those in
 `build.gradle.kts`: a regular expression selects benchmarks, `-e` excludes
@@ -228,7 +228,7 @@ them, and `-p` sets a parameter.
 A quick run of one fork, with one warm-up and one measured iteration of
 100 ms, checks that every benchmark works in about 30 seconds, the 240 of
 the strings in another 100, the 81 of the lists of strings in another 60,
-and the 20 of the [nested builders](#nested-builders) in another 10. It
+and the 52 of the [nested builders](#nested-builders) in another 20. It
 leaves out the nested builders' longest table, `LongBuilderBenchmark`, with
 `-e LongBuilder`, which a quick run of its own checks in a few seconds. CI
 runs both after the round-trip test, on Java 25, the first with three of the
@@ -985,23 +985,56 @@ timed against them:
   100 KB. The float64 array makes every table around it need 8-byte
   alignment, so each is padded after its uint8.
 
+The shapes of `TableShapes` follow, which later changes to `TableBuilder`
+must hold, where a builder that wrote each field when it was set was slower
+than one that records them. Each nests one table, or a vector of tables, in
+a root of one field, unless it says otherwise:
+
+- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of
+  bytes of 9, at the sizes where a builder could switch between copying a
+  value and keeping it.
+- **table of 100 int16 arrays of 1,000**: each element its index − 500.
+- **table of 100 float64 arrays of 1,000**: the uint8 1, then the arrays,
+  each element its index + 0.5, so that the first is padded.
+- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
+- **padded document of 1,000 rows**: a root of a uint8 array of one byte
+  and a document of a uint32, its count of rows, an int32 column and a
+  float64 column, which the array before it leaves unaligned, so it's
+  padded.
+- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
+- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
+  string of 16 `r`s.
+- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and
+  a float32 array of 124 elements.
+- **table of 20,000 uint32s**: each its index.
+- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16
+  offsets, whose vector's items, each a uint8 array of 996 bytes, make it
+  far too long. Each way checks that the builder rejects it with its error for
+  a table too long for its offsets, for the root's field at 2,004,004 bytes,
+  and returns no bytes.
+
 Each shape is written in two ways, which write the same bytes: from a
 builder of each nested table, which `setTable(TableBuilder)` or
 `setVector(List<TableBuilder>)` nests in its parent, and in place, with
 `setTable(int, Consumer)` and `setVector(int, int, ObjIntConsumer)`. The
 benchmarks' `table` parameter takes the variants' names, such as
-`chain of 10 builders` and `chain of 10 tables in place`. Java's builders
-nest a builder by reference, so there are no rows of builders moved into
-their parents, as Rust's and C++'s benchmarks have. `BuilderShapes` writes
-the tables, and each call returns the root's bytes, which JMH consumes.
+`chain of 10 builders` and `chain of 10 tables in place`, or
+`table of 1000 uint8 arrays of 63 B from builders` and
+`table of 1000 uint8 arrays of 63 B in place`, without the commas that
+separate thousands, since JMH's `-p` splits values at commas. Java's
+builders nest a builder by reference, so there are no rows of builders
+moved into their parents, as Rust's and C++'s benchmarks have.
+`BuilderShapes` and `TableShapes` write the tables, and each call returns
+the root's bytes, which JMH consumes.
 
 Before timing, each variant's bytes must read back as its shape: the
 chain's depth and strings, the trees' levels, leaf count and leaf values,
-the vectors' items, and the padded nestings' depth, alignment and innermost
-arrays. A fork checks only the variant that it times, so that its profile
-holds no other, and the round-trip test checks that each shape's two
-variants write the same bytes. JMH times the suite as it times the others,
-as Method describes.
+the vectors' items, the padded nestings' depth, alignment and innermost
+arrays, and the values and alignment of `TableShapes`' fields. A fork
+checks only the variant that it times, so that its profile holds no other,
+and the round-trip test checks that each shape's two variants write the
+same bytes, of the length that every language's suite writes. JMH times
+the suite as it times the others, as Method describes.
 
 `LongBuilderBenchmark` holds the longest table, the vector of 100,000
 builders, which the quick run leaves out and a quick run of its own checks.
@@ -1011,7 +1044,7 @@ uptime
 ./gradlew :benchmarks:jmh --jmhArgs="Builder"
 ```
 
-The run of its 22 rows takes about 8 minutes, and
+The run of its 54 rows takes about 20 minutes, and
 `--jmhArgs="Builder -e LongBuilder"` leaves out the longest. The variants'
 names hold spaces, at which the JMH plugin splits `--jmhArgs`, so `-p`
 can't select them.

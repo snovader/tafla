@@ -271,15 +271,7 @@ public struct TableSizer: Sendable {
     /// string's UTF-8.
     @inlinable
     public mutating func addStringVector(_ strings: [String]) {
-        // The count, and then the end of each string
-        let width = layout.offsetSize
-        var length = saturating(UInt64(width), plus: Tafla.length(of: strings.count, size: width))
-
-        for string in strings {
-            length = saturating(length, plus: UInt64(string.utf8.count))
-        }
-
-        add(length)
+        add(stringVectorBytes(count: strings.count, utf8Count: utf8Count(of: strings), width: layout.offsetSize))
     }
 
     /// Adds a struct field of `size` bytes, which mustn't be negative.
@@ -323,8 +315,7 @@ public struct TableSizer: Sendable {
     /// ``endTable(_:)``.
     @inlinable
     public mutating func addVector(count: Int) {
-        // The count, and then the end of each item
-        add(saturating(UInt64(layout.offsetSize), plus: length(of: count, size: layout.offsetSize)))
+        add(vectorBytes(count: count, width: layout.offsetSize))
     }
 
     /// Adds a field of `byteLength` bytes, without padding
@@ -340,6 +331,9 @@ public struct TableSizer: Sendable {
     mutating func addArray(byteLength: UInt64, alignment: Alignment) {
         startField()
 
+        // The padding that Field.padding(at:width:) counts for TableBuilder,
+        // from a position that may have saturated, so the add saturates and
+        // the subtraction wraps, keeping the remainder
         let start = saturating(position, plus: UInt64(layout.offsetSize))
         let padding = alignment.padding(at: start &- table)
         position = saturating(saturating(start, plus: padding), plus: byteLength)
@@ -376,22 +370,4 @@ public struct SizerParent: Sendable {
     init(table: UInt64) {
         self.table = table
     }
-}
-
-/// The byte length of `count` elements of `size` bytes each, neither of
-/// which may be negative, or `UInt64.max`, past any table, if it overflows
-@inlinable
-func length(of count: Int, size: Int) -> UInt64 {
-    precondition(count >= 0, "A negative count")
-    precondition(size >= 0, "A negative size")
-
-    let (length, overflow) = UInt64(count).multipliedReportingOverflow(by: UInt64(size))
-    return overflow ? .max : length
-}
-
-/// The sum of two lengths, or `UInt64.max`, past any table, if it overflows
-@inlinable
-func saturating(_ length: UInt64, plus other: UInt64) -> UInt64 {
-    let (sum, overflow) = length.addingReportingOverflow(other)
-    return overflow ? .max : sum
 }

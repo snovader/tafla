@@ -734,3 +734,40 @@ fn test_vector_too_long_before_its_items_reports_its_length_without_them() {
         })
     );
 }
+
+/// A builder borrows its values only until its last use, as the borrow
+/// checker allows of a type without a `Drop` of its own: what it borrows,
+/// and the builders that it nests by reference, may be declared after it,
+/// and so dropped before it. An explicit `Drop`, which a builder doesn't
+/// have, so that `into_bytes()` frees its records instead, would make them
+/// outlive it, and this test wouldn't compile.
+#[test]
+fn test_what_a_builder_borrows_may_be_declared_after_it() {
+    let mut parent = TableBuilder::new(4, TableLayout::DEFAULT).unwrap();
+    let string = String::from("borrowed");
+    let values = vec![1_u32, 2];
+    let table = [0_u8; 4];
+    let mut nested = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    nested.set_str(string.as_str()).unwrap();
+
+    parent.set_str(string.as_str()).unwrap();
+    parent.set_u32_array(&values).unwrap();
+    parent.set_table(&table).unwrap();
+    parent.set_table(&nested).unwrap();
+    let bytes = parent.to_bytes().unwrap();
+
+    let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
+    let nested = reader.root_offset(3).unwrap();
+    assert_eq!(
+        reader.get_str(reader.root_offset(0).unwrap()),
+        Ok("borrowed")
+    );
+    let read = reader
+        .get_u32_array(reader.root_offset(1).unwrap())
+        .unwrap();
+    assert_eq!(read.to_cow().as_ref(), [1, 2]);
+    assert_eq!(
+        reader.get_str(reader.field_offset(nested, 0).unwrap()),
+        Ok("borrowed")
+    );
+}

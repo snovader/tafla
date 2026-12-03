@@ -12,7 +12,7 @@ import {
     setUint32Elements,
     setUint64Elements
 } from './elements.ts';
-import { encodeInto, utf8Length } from './encoding.ts';
+import { encodeInto } from './encoding.ts';
 import {
     assertAlignment,
     assertCount,
@@ -29,6 +29,12 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    arrayBytes,
+    stringBytes,
+    stringVectorBytes,
+    vectorBytes
+} from './table-length.ts';
 import { assertStructSize } from './table-reader.ts';
 import type { ElementSize, OffsetSize } from './types.ts';
 
@@ -239,7 +245,7 @@ export class TableSizer {
 
     /** Adds a string, as UTF-8 with lone surrogates replaced by U+FFFD */
     addString(string: string): void {
-        this._position += this._size + utf8Length(string);
+        this._position += stringBytes(string, this._size);
     }
 
     /**
@@ -289,7 +295,7 @@ export class TableSizer {
      */
     addVector(count: number): void {
         assertCount(count);
-        this._position += (count + 1) * this._size;
+        this._position += vectorBytes(count, this._size);
     }
 
     /**
@@ -297,14 +303,7 @@ export class TableSizer {
      * string as UTF-8, with lone surrogates replaced by U+FFFD
      */
     addStringVector(strings: readonly string[]): void {
-        const count = strings.length;
-
-        let length = (count + 1) * this._size;
-        for (let i = 0; i < count; i++) {
-            length += utf8Length(strings[i]);
-        }
-
-        this._position += length;
+        this._position += stringVectorBytes(strings, this._size);
     }
 
     /**
@@ -328,9 +327,12 @@ export class TableSizer {
     #addArray(count: number, size: number, alignment: ElementSize): void {
         assertCount(count);
 
-        const start = this._position + this._size;
-        this._position =
-            start + padding(start - this._table, alignment) + count * size;
+        this._position += arrayBytes(
+            this._position - this._table,
+            this._size,
+            count * size,
+            alignment
+        );
     }
 }
 
@@ -854,12 +856,13 @@ export class TableWriter {
      */
     setVector(index: number, count: number): number {
         assertCount(count);
-        assertFits(this._bytes, this._position + (count + 1) * this._size);
+        const vector = this._position;
+        const end = vector + vectorBytes(count, this._size);
+        assertFits(this._bytes, end);
         this.#setOffset(index);
 
-        const vector = this._position;
         this.#setLength(vector, count);
-        this._position += (count + 1) * this._size;
+        this._position = end;
 
         return vector;
     }
@@ -886,7 +889,7 @@ export class TableWriter {
         const size = this._size;
         const bytes = this._bytes;
         const vector = this._position;
-        let position = vector + (count + 1) * size;
+        let position = vector + vectorBytes(count, size);
         assertFits(bytes, position);
 
         for (let i = 0; i < count; i++) {
@@ -940,12 +943,12 @@ export class TableWriter {
         assertCount(count);
         const size = this._size;
         const vector = this._position;
-        const items = vector + (count + 1) * size;
+        const items = vector + vectorBytes(count, size);
         assertFits(this._bytes, items + count * byteLength);
         this.#setOffset(index);
 
         this.#setLength(vector, count);
-        let end = (count + 1) * size;
+        let end = vectorBytes(count, size);
         for (let item = 1; item <= count; item++) {
             end += byteLength;
             this.#setLength(vector + item * size, end);

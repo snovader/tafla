@@ -30,6 +30,10 @@ import (
 // Adding a field doesn't fail: [TableSizer.Writer] returns the error of a
 // table too long for its layout's offset type, or of an array of 0-byte
 // structs, as TableBuilder's setter of the field would have.
+//
+// A sizer is one that [NewTableSizer] returned without an error. The zero
+// TableSizer, which it returns with an error, isn't a sizer: what it counts
+// is unspecified, and its writer may panic.
 type TableSizer struct {
 	// The table's length so far, which is where the next field goes. It's in
 	// uint64, so that it holds lengths past any table, and past any int on a
@@ -45,6 +49,9 @@ type TableSizer struct {
 	rootFields int
 	// The longest table that the offset type addresses, and an int holds
 	maxLength uint64
+	// The layout's offset size, which width returns. It fits in the padding
+	// before failure, so the sizer is no larger for it.
+	offsetSize uint8
 	// The first failure, which ByteLength reports: an array of 0-byte
 	// structs, or the root field at failedIndex that made the table
 	// failedLength bytes, too long. It's kept as values, so that the methods
@@ -75,10 +82,11 @@ func NewTableSizer(fields int, layout TableLayout) (TableSizer, error) {
 	// is counted in uint64, since a header of uint32 offsets can be longer
 	// than a 32-bit int holds.
 	return TableSizer{
-		position:  uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
-		fields:    fields,
-		maxLength: layout.maxLength(),
-		layout:    layout,
+		position:   uint64(layout.HeaderSize()) + uint64(fields)*uint64(layout.offsetType.Size()),
+		fields:     fields,
+		maxLength:  layout.maxLength(),
+		offsetSize: uint8(layout.offsetType.Size()),
+		layout:     layout,
 	}, nil
 }
 
@@ -280,11 +288,7 @@ func (s *TableSizer) AddString(value string) {
 // AddStringVector adds a vector of strings: its count, the end of each
 // string, and the strings' bytes, which are UTF-8 if they are.
 func (s *TableSizer) AddStringVector(values []string) {
-	length := (elements(len(values)) + 1) * s.width()
-	for _, value := range values {
-		length = min(length+uint64(len(value)), past)
-	}
-	s.add(length)
+	s.add(stringVectorBytes(values, s.width()))
 }
 
 // AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
@@ -327,8 +331,7 @@ func (s *TableSizer) AddTable(alignment Alignment) {
 // AddVector adds a vector of count tables, whose fields then follow, each
 // between [TableSizer.StartTable] and [TableSizer.EndTable].
 func (s *TableSizer) AddVector(count int) {
-	// The count, and then the end of each item
-	s.add((elements(count) + 1) * s.width())
+	s.add(vectorBytes(elements(count), s.width()))
 }
 
 // AddFields adds the first count fields of the table being sized, of
@@ -381,9 +384,7 @@ func (s *TableSizer) add(byteLength uint64) {
 // that its elements are aligned
 func (s *TableSizer) addArray(byteLength uint64, alignment Alignment) {
 	s.startField()
-
-	start := s.position + s.width()
-	s.position = min(start+alignment.padding(start-s.table)+byteLength, past)
+	s.position = min(s.position+arrayBytes(s.position-s.table, s.width(), byteLength, alignment), past)
 }
 
 // startField counts a field of the root, after checking the length that the
@@ -406,18 +407,13 @@ func (s *TableSizer) startField() {
 }
 
 // width returns the offset size, the width of offsets, lengths and header
-// slots
+// slots. It reads the size that NewTableSizer stored, rather than calling
+// [OffsetType.Size], which would cost the inliner 6 more in each adder:
+// addArray, at 78, would pass the budget of 80 and no longer inline. The load
+// is also 4 instructions shorter than Size()'s shift, whose count Go checks.
 func (s *TableSizer) width() uint64 {
-	return uint64(s.layout.offsetType.Size())
+	return uint64(s.offsetSize)
 }
-
-// past is a length past any table, which the sizer counts lengths up to, so
-// that they neither wrap nor saturate at the limit of a uint64: a count or
-// length that isn't a slice's, such as a negative one, counts as past, and
-// a sum of two lengths up to past doesn't wrap. Counting up to it rather than
-// saturating each sum keeps the methods that add fields cheap enough to
-// inline.
-const past = 1 << 62
 
 // elements returns a count of elements of up to 8 bytes, as a number whose
 // product with their size is at most past

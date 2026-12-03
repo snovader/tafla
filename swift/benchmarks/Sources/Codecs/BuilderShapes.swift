@@ -33,6 +33,9 @@ public struct BuilderShape: Sendable {
         /// Tables of a uint8 and the next, `depth + 1` deep, around a table
         /// of a float64 array and 500 uint8 arrays, so that each is padded
         case padded(depth: Int)
+        /// A table of `TableShapes.swift`: of arrays, strings or scalars,
+        /// nested in a root, or a vector of tables in it
+        case table(TableShape)
     }
 
     /// Writes the table from a builder of each table, as the suite times it
@@ -43,6 +46,7 @@ public struct BuilderShape: Sendable {
         case .uint32Vector(let count): try uint32VectorFromBuilders(count: count)
         case .stringVector(let count): try stringVectorFromBuilders(count: count)
         case .padded(let depth): try paddedFromBuilders(depth: depth)
+        case .table(let shape): try shape.fromBuilders()
         }
     }
 
@@ -54,12 +58,13 @@ public struct BuilderShape: Sendable {
         case .uint32Vector(let count): try uint32VectorInPlace(count: count)
         case .stringVector(let count): try stringVectorInPlace(count: count)
         case .padded(let depth): try paddedInPlace(depth: depth)
+        case .table(let shape): try shape.inPlace()
         }
     }
 }
 
-/// The shapes, in the order of the report. The vector of 100,000 tables is
-/// long.
+/// The shapes, in the order of the report, with those of `TableShapes.swift`
+/// last. The vector of 100,000 tables is long.
 public let builderShapes: [BuilderShape] =
     [10, 200, 400].map { depth in
         BuilderShape(name: "chain of \(thousands(depth)) tables", kind: .chain(depth: depth), isLong: false)
@@ -72,6 +77,7 @@ public let builderShapes: [BuilderShape] =
     + [1, 10, 100, 400].map { depth in
         BuilderShape(name: "padded nesting of depth \(thousands(depth))", kind: .padded(depth: depth), isLong: false)
     }
+    + tableShapes
 
 /// The string of each table of a chain
 private let chainString = String(repeating: "c", count: 100)
@@ -299,8 +305,10 @@ private func paddedLevelInPlace(_ table: inout TableBuilder.Item, level: Int) th
 /// Checks that a shape's builders and its writing in place write the same
 /// bytes, and that they read back as the shape: each table of a chain and
 /// its string, each node of a tree and its leaves' values, each item of a
-/// vector, and each table of a padded nesting and the innermost one's arrays,
-/// aligned in place. Returns the bytes.
+/// vector, each table of a padded nesting and the innermost one's arrays,
+/// aligned in place, and the values of `TableShapes.swift`'s tables. A shape
+/// whose table the builder rejects returns no bytes from either way. Returns
+/// the bytes.
 @discardableResult
 public func checkBuilderShape(_ shape: BuilderShape) throws -> [UInt8] {
     let bytes = try shape.fromBuilders()
@@ -315,6 +323,7 @@ public func checkBuilderShape(_ shape: BuilderShape) throws -> [UInt8] {
     case .uint32Vector(let count): try checkUInt32Vector(reader, count: count, shape.name)
     case .stringVector(let count): try checkStringVector(reader, count: count, shape.name)
     case .padded(let depth): try checkPadded(reader, depth: depth, shape.name)
+    case .table(let table): try table.check(reader, shape.name)
     }
 
     return bytes
@@ -416,7 +425,7 @@ private func checkPadded(_ reader: borrowing TableReader, depth: Int, _ name: St
 }
 
 /// Throws unless `condition` holds, naming the shape and what it read
-private func expect(_ condition: Bool, _ name: String, _ read: @autoclosure () -> String) throws {
+func expect(_ condition: Bool, _ name: String, _ read: @autoclosure () -> String) throws {
     guard condition else {
         throw ReadBackError(description: "\(name): \(read()) reads back wrong")
     }

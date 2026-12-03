@@ -185,7 +185,23 @@ public class RoundTripTest {
         Map.entry("padded nesting of depth 1 from builders", 104_080),
         Map.entry("padded nesting of depth 10 from builders", 104_224),
         Map.entry("padded nesting of depth 100 from builders", 105_664),
-        Map.entry("padded nesting of depth 400 from builders", 110_464)
+        Map.entry("padded nesting of depth 400 from builders", 110_464),
+        Map.entry("table of 1000 uint8 arrays of 63 B from builders", 71_004),
+        Map.entry("table of 1000 uint8 arrays of 255 B from builders", 263_004),
+        Map.entry("table of 100 int16 arrays of 1000 from builders", 200_804),
+        Map.entry("table of 100 float64 arrays of 1000 from builders", 801_216),
+        Map.entry("table of 2000 strings of 63 B from builders", 142_004),
+        Map.entry("table of 2000 strings of 64 B from builders", 144_004),
+        Map.entry("table of 2000 strings of 255 B from builders", 526_004),
+        Map.entry("table of 2000 strings of 256 B from builders", 528_004),
+        Map.entry("padded document of 1000 rows from builders", 12_040),
+        Map.entry("table of 16 strings of 8 B from builders", 260),
+        Map.entry("table of 100 strings of 8 B from builders", 1_604),
+        Map.entry("table of 20000 strings of 8 B from builders", 320_004),
+        Map.entry("vector of 5000 tables of 32 B from builders", 180_008),
+        Map.entry("vector of 1000 tables of 512 B from builders", 516_008),
+        Map.entry("table of 20000 uint32s from builders", 160_004),
+        Map.entry("rejected vector of 2000 tables of 1000 B from builders", 0)
     );
 
     @Property(generation = GenerationMode.EXHAUSTIVE)

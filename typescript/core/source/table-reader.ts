@@ -1094,6 +1094,7 @@ export class TableReader {
      */
     #lost(): boolean {
         try {
+            // oxlint-disable-next-line typescript/no-meaningless-void-operator -- reads the getter only for the TypeError it throws
             void this._view.byteLength;
             return false;
         } catch {

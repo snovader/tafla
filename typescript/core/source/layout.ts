@@ -262,14 +262,12 @@ function countError(count: number): RangeError {
  * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
  */
 export function assertAlignment(alignment: ElementSize): void {
-    if (
-        !(
-            alignment === SIZEOF_8 ||
-            alignment === SIZEOF_16 ||
-            alignment === SIZEOF_32 ||
-            alignment === SIZEOF_64
-        )
-    ) {
+    if (!(
+        alignment === SIZEOF_8 ||
+        alignment === SIZEOF_16 ||
+        alignment === SIZEOF_32 ||
+        alignment === SIZEOF_64
+    )) {
         throw new RangeError(
             `An alignment of ${alignment} isn't 1, 2, 4 or 8 bytes`
         );

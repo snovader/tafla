@@ -26,6 +26,21 @@ from tafla_benchmarks.builders import (
     check_row,
 )
 from tafla_benchmarks.check import RoundTripError
+from tafla_benchmarks.table_shapes import (
+    SHORT_STRING,
+    STRING_CHARACTER,
+    Float64Arrays,
+    Int16Arrays,
+    LargeTables,
+    PaddedDocument,
+    RejectedVector,
+    SmallTables,
+    Strings,
+    Uint8Arrays,
+    Uint32s,
+    rejected_vector_from_builders,
+    rejected_vector_in_place,
+)
 
 # Every language's rows, in order, with the longest marked
 ROWS = [
@@ -51,6 +66,38 @@ ROWS = [
     ("padded nesting of depth 100 in place", False),
     ("padded nesting of depth 400 from builders", False),
     ("padded nesting of depth 400 in place", False),
+    ("table of 1,000 uint8 arrays of 63 B from builders", False),
+    ("table of 1,000 uint8 arrays of 63 B in place", False),
+    ("table of 1,000 uint8 arrays of 255 B from builders", False),
+    ("table of 1,000 uint8 arrays of 255 B in place", False),
+    ("table of 100 int16 arrays of 1,000 from builders", False),
+    ("table of 100 int16 arrays of 1,000 in place", False),
+    ("table of 100 float64 arrays of 1,000 from builders", False),
+    ("table of 100 float64 arrays of 1,000 in place", False),
+    ("table of 2,000 strings of 63 B from builders", False),
+    ("table of 2,000 strings of 63 B in place", False),
+    ("table of 2,000 strings of 64 B from builders", False),
+    ("table of 2,000 strings of 64 B in place", False),
+    ("table of 2,000 strings of 255 B from builders", False),
+    ("table of 2,000 strings of 255 B in place", False),
+    ("table of 2,000 strings of 256 B from builders", False),
+    ("table of 2,000 strings of 256 B in place", False),
+    ("padded document of 1,000 rows from builders", False),
+    ("padded document of 1,000 rows in place", False),
+    ("table of 16 strings of 8 B from builders", False),
+    ("table of 16 strings of 8 B in place", False),
+    ("table of 100 strings of 8 B from builders", False),
+    ("table of 100 strings of 8 B in place", False),
+    ("table of 20,000 strings of 8 B from builders", False),
+    ("table of 20,000 strings of 8 B in place", False),
+    ("vector of 5,000 tables of 32 B from builders", False),
+    ("vector of 5,000 tables of 32 B in place", False),
+    ("vector of 1,000 tables of 512 B from builders", False),
+    ("vector of 1,000 tables of 512 B in place", False),
+    ("table of 20,000 uint32s from builders", False),
+    ("table of 20,000 uint32s in place", False),
+    ("rejected vector of 2,000 tables of 1,000 B from builders", False),
+    ("rejected vector of 2,000 tables of 1,000 B in place", False),
 ]
 
 # The length of each shape's table, which every language's suite writes
@@ -66,6 +113,23 @@ LENGTHS = {
     Nesting(10): 104_224,
     Nesting(100): 105_664,
     Nesting(400): 110_464,
+    Uint8Arrays(1_000, 63): 71_004,
+    Uint8Arrays(1_000, 255): 263_004,
+    Int16Arrays(100): 200_804,
+    Float64Arrays(100): 801_216,
+    Strings(2_000, STRING_CHARACTER * 63): 142_004,
+    Strings(2_000, STRING_CHARACTER * 64): 144_004,
+    Strings(2_000, STRING_CHARACTER * 255): 526_004,
+    Strings(2_000, STRING_CHARACTER * 256): 528_004,
+    PaddedDocument(1_000): 12_040,
+    Strings(16, SHORT_STRING): 260,
+    Strings(100, SHORT_STRING): 1_604,
+    Strings(20_000, SHORT_STRING): 320_004,
+    SmallTables(5_000): 180_008,
+    LargeTables(1_000): 516_008,
+    Uint32s(20_000): 160_004,
+    # The builder rejects it, and each way returns no bytes
+    RejectedVector(2_000): 0,
 }
 
 
@@ -115,6 +179,21 @@ def tree_in_place_of(other: Tree, _: Tree) -> Buffer:
     return tree_in_place(other)
 
 
+REJECTED_ROWS = [row for row in builder_rows() if row.name.startswith("rejected")]
+"""The rejected vector from builders and in place"""
+
+ACCEPTED_ITEMS = 60
+"""A number of the rejected vector's items that uint16 offsets reach"""
+
+
+def accepted_vector_from_builders(_: RejectedVector) -> Buffer:
+    return rejected_vector_from_builders(RejectedVector(ACCEPTED_ITEMS))
+
+
+def accepted_vector_in_place(_: RejectedVector) -> Buffer:
+    return rejected_vector_in_place(RejectedVector(ACCEPTED_ITEMS))
+
+
 class TestBuilderRows(unittest.TestCase):
     def test_has_every_languages_rows_in_order(self) -> None:
         rows = builder_rows(long=True)
@@ -157,6 +236,17 @@ class TestBuilderRows(unittest.TestCase):
         for other in (Tree(tree.depth - 1, tree.fanout), Tree(tree.depth, 1)):
             with self.subTest(other), self.assertRaises(RoundTripError):
                 check_row(written_by(TREE_ROW, partial(tree_in_place_of, other)))
+
+    def test_rejects_a_rejected_vector_that_the_builder_writes(self) -> None:
+        ways = (accepted_vector_from_builders, accepted_vector_in_place)
+
+        self.assertEqual(len(REJECTED_ROWS), len(ways))
+        for row, write in zip(REJECTED_ROWS, ways, strict=True):
+            with (
+                self.subTest(row.name),
+                self.assertRaisesRegex(RoundTripError, "wrote a vector"),
+            ):
+                check_row(written_by(row, write))
 
     def test_rejects_a_row_that_writes_other_bytes_than_its_builders(self) -> None:
         in_place = builder_rows()[1]
