@@ -240,6 +240,18 @@ repository's first commits, for code built from its source before the release.
   Node 26 and 27, whether their integers were held as Smis or as doubles: 100
   `setInt32()`s took 1.60 µs rather than 1.98 in Node 26, and 1.40 µs rather
   than 1.76 in Node 27.
+- `TableBuilder`'s scalar setters take 27 bytes of bytecode rather than 31,
+  since the step that records a field takes its bytes with their padding
+  rather than the two apart, and takes no alignment for a field that isn't
+  padded. TurboFan inlines a function of up to 30 bytes in Node 26, and 27
+  in Node 24, without counting it against the 920 bytes that it inlines into
+  a caller, so the setters no longer count against it. In the builders
+  suite, run whole with the package bundled, the deep and wide trees took
+  0.74 and 0.65 times as long to build from nested builders in Node 26, and
+  0.75 and 0.65 in place, but 1.08–1.10 and 1.14 times as long in Node 24,
+  where the setters' size isn't the cause. In a process that built only the
+  trees, they took as long as before in both, within 3%. The bytes written
+  and the errors thrown don't change.
 
 ### Removed
 
