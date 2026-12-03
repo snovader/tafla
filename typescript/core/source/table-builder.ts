@@ -146,7 +146,7 @@ export class TableBuilder {
 
     // A record of three slots per field, in one plain array sized up front
     // for the table's own fields: its kind, the alignment that it's padded
-    // to or 0, and its value. The writer pads each field and writes its
+    // to, if it is, and its value. The writer pads each field and writes its
     // offset as it reaches it, so the record needn't hold either. A table
     // recorded in place holds its number of fields, and its fields' records
     // follow, and a vector recorded in place holds its count, and its items'
@@ -219,35 +219,35 @@ export class TableBuilder {
     }
 
     setInt8(value: number): void {
-        this.#addField(INT8, value, SIZEOF_8, 0);
+        this.#addField(INT8, value, SIZEOF_8);
     }
 
     setUint8(value: number): void {
-        this.#addField(UINT8, value, SIZEOF_8, 0);
+        this.#addField(UINT8, value, SIZEOF_8);
     }
 
     setInt16(value: number): void {
-        this.#addField(INT16, value, SIZEOF_16, 0);
+        this.#addField(INT16, value, SIZEOF_16);
     }
 
     setUint16(value: number): void {
-        this.#addField(UINT16, value, SIZEOF_16, 0);
+        this.#addField(UINT16, value, SIZEOF_16);
     }
 
     setInt32(value: number): void {
-        this.#addField(INT32, value, SIZEOF_32, 0);
+        this.#addField(INT32, value, SIZEOF_32);
     }
 
     setUint32(value: number): void {
-        this.#addField(UINT32, value, SIZEOF_32, 0);
+        this.#addField(UINT32, value, SIZEOF_32);
     }
 
     setInt64(value: bigint): void {
-        this.#addField(INT64, value, SIZEOF_64, 0);
+        this.#addField(INT64, value, SIZEOF_64);
     }
 
     setUint64(value: bigint): void {
-        this.#addField(UINT64, value, SIZEOF_64, 0);
+        this.#addField(UINT64, value, SIZEOF_64);
     }
 
     /**
@@ -255,15 +255,15 @@ export class TableBuilder {
      * as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
-        this.#addField(FLOAT16, value, SIZEOF_16, 0);
+        this.#addField(FLOAT16, value, SIZEOF_16);
     }
 
     setFloat32(value: number): void {
-        this.#addField(FLOAT32, value, SIZEOF_32, 0);
+        this.#addField(FLOAT32, value, SIZEOF_32);
     }
 
     setFloat64(value: number): void {
-        this.#addField(FLOAT64, value, SIZEOF_64, 0);
+        this.#addField(FLOAT64, value, SIZEOF_64);
     }
 
     // The array setters compute their byte lengths each for one element
@@ -427,7 +427,7 @@ export class TableBuilder {
     /** Writes `string` as UTF-8, with lone surrogates replaced by U+FFFD */
     setString(string: string): void {
         // The writer encodes it in place, so only its length is counted here
-        this.#addField(STRING, string, stringBytes(string, this._size), 0);
+        this.#addField(STRING, string, stringBytes(string, this._size));
     }
 
     /**
@@ -446,8 +446,7 @@ export class TableBuilder {
         this.#addField(
             STRING_VECTOR,
             strings,
-            stringVectorBytes(strings, this._size),
-            0
+            stringVectorBytes(strings, this._size)
         );
     }
 
@@ -459,7 +458,7 @@ export class TableBuilder {
      * format whose readers make that check for the field can leave it out.
      */
     setAbsent(): void {
-        this.#addField(ABSENT, undefined, 0, 0);
+        this.#addField(ABSENT, undefined, 0);
     }
 
     /**
@@ -467,7 +466,7 @@ export class TableBuilder {
      * after another, which are written as they are, without padding.
      */
     setStruct(bytes: Uint8Array): void {
-        this.#addField(STRUCT, bytes, bytes.length, 0);
+        this.#addField(STRUCT, bytes, bytes.length);
     }
 
     /**
@@ -553,7 +552,7 @@ export class TableBuilder {
             byteLength += TableBuilder.#lengthOf(vector[i]);
         }
 
-        this.#addField(VECTOR, vector, byteLength, 0);
+        this.#addField(VECTOR, vector, byteLength);
     }
 
     /**
@@ -853,10 +852,11 @@ export class TableBuilder {
 
     /**
      * Records a field of `byteLength` bytes, which include the padding that
-     * aligns it to `alignment`. Checking the table's length here, rather than
-     * in finalize(), reports a field too long for the layout from its own
-     * setter and leaves the builder as it was. Every offset and length is
-     * shorter than the table, so the table's length is the one value to check.
+     * aligns it to `alignment`, if it's padded. Checking the table's length
+     * here, rather than in finalize(), reports a field too long for the
+     * layout from its own setter and leaves the builder as it was. Every
+     * offset and length is shorter than the table, so the table's length is
+     * the one value to check.
      *
      * @throws {RangeError} If the table already holds all its fields, or the
      * field would make it longer than the layout addresses.
@@ -866,7 +866,7 @@ export class TableBuilder {
         kind: number,
         value: unknown,
         byteLength: number,
-        alignment: ElementSize | 0
+        alignment?: ElementSize
     ): void {
         if (this._written !== undefined) {
             throw new TypeError('The table was already finalized');
