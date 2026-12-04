@@ -469,6 +469,61 @@ func TestAVectorTooLongBeforeItsItemsReportsItsLengthWithoutThem(t *testing.T) {
 	expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 262, OffsetType: tafla.Uint8})
 }
 
+// Items that make a vector too long fail it once every item is recorded, with
+// the vector's whole length, or with an item's own error if one fails later,
+// without the builder keeping their fields: here 30,000 items of 30 strings
+// of 200 bytes, which make 184 MB in a table of uint16 offsets. The first
+// item makes it too long on its own, or, when its strings are empty, fits,
+// and the items after it make the vector too long.
+func TestAVectorOfItemsTooLongFailsWithoutKeepingThem(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+	value := strings.Repeat("a", 200)
+	callers := errors.New("the caller's")
+	fill := func(firstEmpty bool, failing int) func(index int, item tafla.Item) error {
+		return func(index int, item tafla.Item) error {
+			if index == failing {
+				return callers
+			}
+			for range 30 {
+				var err error
+				if firstEmpty && index == 0 {
+					err = item.SetString("")
+				} else {
+					err = item.SetString(value)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+
+	for _, firstEmpty := range []bool{false, true} {
+		builder := must(tafla.NewTableBuilder(1, layout))
+		var err error
+		allocated := allocatedBy(func() { err = builder.SetVectorFunc(30_000, 30, fill(firstEmpty, -1)) })
+		// The offset, the count and the ends, then 30,000 items of 30 offsets
+		// and 30 strings of a count and 200 bytes, or none in the first
+		length := 2 + 2 + 30_000*2 + 30_000*30*(2+2+200)
+		if firstEmpty {
+			length -= 30 * 200
+		}
+		expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: uint64(length), OffsetType: tafla.Uint16})
+		if allocated > 1<<20 {
+			t.Errorf("allocated %d bytes", allocated)
+		}
+
+		if err := builder.SetVectorFunc(30_000, 30, fill(firstEmpty, 29_999)); err != callers {
+			t.Errorf("returned %v", err)
+		}
+		check(t, builder.SetVectorFunc(0, 0, nil))
+		if table := must(builder.Bytes()); !bytes.Equal(table, []byte{2, 0, 0, 0}) {
+			t.Errorf("wrote % x", table)
+		}
+	}
+}
+
 func TestPanicsForANegativeCountOrNumberOfFields(t *testing.T) {
 	builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
 	expectPanic(t, "a table of -1 fields", func() { _ = builder.SetTableFunc(-1, nil) })

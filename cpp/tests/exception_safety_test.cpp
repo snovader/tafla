@@ -2,16 +2,19 @@
 // fails partway through it, and a builder allocates in proportion to its
 // table. The test replaces the global `operator new`, so that it can fail
 // each allocation of a setter in turn, or the allocation that takes more
-// bytes in all than a budget, and every other unaligned form of `new` and
-// `delete`, so that memory from any of them is freed by its own, as
-// AddressSanitizer checks.
+// bytes in all than a budget, and count the allocations still live. It
+// replaces every other unaligned form of `new` and `delete` too, so that
+// memory from any of them is freed by its own, as AddressSanitizer checks.
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <new>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +30,9 @@ long allocations_left = -1;
 /// The bytes that allocations may yet ask for in all before one fails, or
 /// `SIZE_MAX` while they're unlimited
 std::size_t bytes_left = SIZE_MAX;
+
+/// The allocations not yet freed
+long live_allocations = 0;
 
 }  // namespace
 
@@ -47,6 +53,7 @@ void* operator new(std::size_t size) {
 
     // NOLINTNEXTLINE(cppcoreguidelines-no-malloc): this is the allocator
     if (void* allocated = std::malloc(size == 0 ? 1 : size)) {
+        ++live_allocations;
         return allocated;
     }
     throw std::bad_alloc();
@@ -75,6 +82,9 @@ void* operator new[](std::size_t size, const std::nothrow_t& nothrow) noexcept {
 }
 
 void operator delete(void* allocated) noexcept {
+    if (allocated != nullptr) {
+        --live_allocations;
+    }
     std::free(allocated);  // NOLINT(cppcoreguidelines-no-malloc)
 }
 
@@ -301,6 +311,92 @@ TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
         FAIL() << "Recording and writing the table allocated more than " << allowed << " bytes in all";
     }
     EXPECT_EQ(written, length);
+}
+
+/// Items that make a vector too long throw once every item is recorded, with
+/// the vector's whole length, or what an item throws later, without the
+/// builder keeping their fields: here 30,000 items of 30 strings of 200 bytes,
+/// which make 184 MB in a table of `uint16` offsets. The first item makes it
+/// too long on its own, or, when its strings are empty, fits, and the items
+/// after it make the vector too long.
+TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
+    constexpr std::size_t count = 30'000;
+    constexpr std::size_t fields = 30;
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+    const std::string value(200, 'a');
+
+    for (const bool first_empty : {false, true}) {
+        const auto fill = [&value, first_empty](std::size_t throwing) {
+            return [&value, first_empty, throwing](std::size_t index, TableBuilder::Item& item) {
+                if (index == throwing) {
+                    throw std::runtime_error("The caller's");
+                }
+                const auto string = first_empty && index == 0 ? std::string_view() : std::string_view(value);
+                for (std::size_t field = 0; field < fields; ++field) {
+                    item.set_string(string);
+                }
+            };
+        };
+
+        TableBuilder builder(1, layout);
+        std::optional<BuildError> error;
+        try {
+            const AllocationBudget budget(std::size_t{1} << 20U);
+            builder.set_vector(count, fields, fill(count));
+        } catch (const BuildError& thrown) {
+            error = thrown;
+        } catch (const std::bad_alloc&) {
+            FAIL() << "Recording the items allocated more than 1 MiB in all, first empty: " << first_empty;
+        }
+
+        // The offset, the count and the ends, then the items of 30 offsets
+        // and 30 strings of a count and 200 bytes, or none in the first
+        const std::uint64_t length =
+            2 + 2 + (count * 2) + (count * fields * (2 + 2 + 200)) - (first_empty ? fields * 200 : 0);
+        ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
+        EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
+        EXPECT_EQ(error->index(), 0U) << "first empty: " << first_empty;
+        EXPECT_EQ(error->length(), length) << "first empty: " << first_empty;
+
+        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), std::runtime_error);
+        builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
+        EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
+    }
+}
+
+/// Items that make a vector too long don't keep the values that they move
+/// into the builder either: here the same 30,000 items, whose strings each
+/// take two allocations, their bytes and the builder's hold of them, which
+/// the vector would keep 1.8 million of. Each string is allocated anew, so
+/// the allocations still live, rather than a budget of them all, show it.
+TEST(Allocation, AVectorOfOwnedItemsTooLongThrowsWithoutKeepingTheirValues) {
+    constexpr std::size_t count = 30'000;
+    constexpr std::size_t fields = 30;
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+
+    for (const bool first_empty : {false, true}) {
+        TableBuilder builder(1, layout);
+        const auto before = live_allocations;
+        long most_live = 0;
+        const auto fill = [&](std::size_t index, TableBuilder::Item& item) {
+            most_live = (std::max)(most_live, live_allocations - before);
+            const std::size_t length = first_empty && index == 0 ? 0 : 200;
+            for (std::size_t field = 0; field < fields; ++field) {
+                item.set_string(std::string(length, 'a'));
+            }
+        };
+
+        std::optional<BuildError> error;
+        try {
+            builder.set_vector(count, fields, fill);
+        } catch (const BuildError& thrown) {
+            error = thrown;
+        }
+
+        ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
+        EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
+        EXPECT_LT(most_live, 1'000) << "first empty: " << first_empty;
+    }
 }
 
 }  // namespace

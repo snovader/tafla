@@ -532,13 +532,18 @@ public:
     /// The builder takes memory in proportion to the fields that the items
     /// record, rather than to `count` times the first item's, so a first
     /// item far longer than the others, such as one that nests tables, costs
-    /// no more for the vector's count.
+    /// no more for the vector's count. It stops keeping their fields once
+    /// they make the table too long, so however long such a vector is, it
+    /// allocates no more than the longest table that fits would, and the
+    /// item that makes it too long, whose fields and owned values it keeps
+    /// until `fill` has set it.
     ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its
     /// items' ends make it, if `fill` leaves an item's fields unset, or as
     /// the setters do, and passes on what `fill` throws, leaving the builder
-    /// as it was either way.
+    /// as it was either way. Items that make the table too long throw once
+    /// `fill` has set every one, with the length that they make it.
     template <std::invocable<std::size_t, Item&> Fill>
     void set_vector(std::size_t count, std::size_t fields, Fill&& fill);
 
@@ -742,16 +747,36 @@ private:
     /// record theirs without growing the fields, but no more than twice the
     /// `least` that each records, its table and each of its fields, so that
     /// the room is never more than twice the fields that the items record,
-    /// as growing by doubling would leave it
-    void reserve_items_like(std::size_t first, std::size_t count, std::uint64_t least) {
+    /// as growing by doubling would leave it. Nor is it more than the others
+    /// can record in the `bytes_left` that the table holds after the first:
+    /// each records its table, after its `header` of offsets, and each other
+    /// field is one of their offsets.
+    void reserve_items_like(std::size_t first, std::size_t count, std::uint64_t least, std::uint32_t header,
+                            std::uint64_t bytes_left) {
         const auto others = count - 1;
         const auto like_first = detail::saturating_product(others, first);
         const auto at_most =
             detail::saturating_product(2, detail::saturating_sum(first, detail::saturating_product(others, least)));
-        const auto room = (std::min)(like_first, at_most - first);
+        auto room = (std::min)(like_first, at_most - first);
+        // Room whose fields would each take an offset of the bytes left fits.
+        // Checking that first leaves the divisions to a vector near the
+        // limit, out of line: inline, they kept this function from inlining
+        // into `set_vector()`.
+        if (detail::saturating_product(room, width()) > bytes_left) [[unlikely]] {
+            room = (std::min)(room, records_that_fit(others, header, bytes_left, width()));
+        }
         if (room < SIZE_MAX - values_.size()) {
             values_.reserve(values_.size() + static_cast<std::size_t>(room));
         }
+    }
+
+    /// The most fields that `items` tables recorded in place, after `header`
+    /// bytes of offsets each, record in `bytes_left` bytes: each its table,
+    /// and each other field is one of their offsets, of `width` bytes
+    TAFLA_COLD static std::uint64_t records_that_fit(std::uint64_t items, std::uint64_t header,
+                                                     std::uint64_t bytes_left, std::uint64_t width) noexcept {
+        const auto tables = header == 0 ? items : (std::min)(items, bytes_left / header);
+        return detail::saturating_sum(tables, bytes_left / width);
     }
 
     /// Records a table of `fields` fields in place, whose header, of
@@ -1467,9 +1492,11 @@ void TableBuilder::set_table(std::size_t fields, Fill&& fill) {
 
 template <std::invocable<std::size_t, TableBuilder::Item&> Fill>
 void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill) {
-    // The count and the items' ends, which fail before any item is recorded
+    // The count and the items' ends, which fail before any item is recorded,
+    // and the most bytes that the vector may take
     const auto slots = detail::vector_bytes(count, width());
     static_cast<void>(check_field(slots));
+    const std::uint64_t limit = max_value(offset_type_) - length_;
     const auto header = detail::header_length(fields, false, false, offset_type_);
 
     const auto values = values_.size();
@@ -1485,21 +1512,37 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
         }
         values_.push_back({Kind::vector, 0, Alignment::one, static_cast<std::uint32_t>(count), 0, 0, nullptr});
 
-        std::uint64_t nested_bytes = 0;
+        std::uint64_t bytes = slots;
         for (std::size_t index = 0; index < count; ++index) {
             start_in_place(fields, header);
             Item item(*this);
             std::invoke(fill, index, item);
             check_complete();
 
-            nested_bytes = detail::saturating_sum(nested_bytes, length_);
+            // The first item reserves room for the others, unless it makes
+            // the vector too long, as each after it may. Such a vector throws
+            // once every item is counted, so it keeps none of their fields.
+            // Clang peels the first item off the loop, which leaves the others
+            // one comparison. With a threshold that only the first item passed
+            // in the loop, it didn't, and the deep tree of the benchmarks, of
+            // vectors of 2 items, took 3% longer. GCC 15 doesn't peel it, and
+            // compares each item's index too, but peeling it by hand made
+            // GCC's trees 3-7% slower, by inlining `fill` twice, and its
+            // vectors no faster.
+            bytes = detail::saturating_sum(bytes, length_);
             restore(parent);
             if (index == 0) {
-                reserve_items_like(values_.size() - values - 1, count, least);
+                if (bytes > limit) {
+                    truncate(values + 1, owned);
+                } else {
+                    reserve_items_like(values_.size() - values - 1, count, least, header, limit - bytes);
+                }
+            } else if (bytes > limit) [[unlikely]] {
+                truncate(values + 1, owned);
             }
         }
 
-        const auto length = check_field(detail::saturating_sum(slots, nested_bytes));
+        const auto length = check_field(bytes);
         set(length, Alignment::one);
     } catch (...) {
         restore(parent);
