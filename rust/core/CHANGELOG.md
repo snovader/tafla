@@ -24,6 +24,12 @@ first commits, for code built from its source before the release.
   nested tables recorded in place 3.2 µs rather than 3.9 µs, and tables of
   16 strings 0.82 to 0.92 of the time. The array of 100 structs, which owns
   its field, and the document of 100,000 rows took as long as before.
+- `TableBuilder::with_room()`, which starts a builder as `new()` does,
+  with room to record a given number of fields, its own and those of the
+  tables that it records in place, rather than at least 8. With room for
+  just their own fields, the benchmarks' chain of 200 tables from builders
+  of their own was written in 0.92 of the time, their trees in 0.95, a
+  vector of 5,000 tables of a string in 0.96, and their record in 0.98.
 - `TableBuilder::set_absent()`, `InPlaceTable::set_absent()` and
   `TableWriter::set_absent()`, which leave a field out of a table with the
   offset 0 and no value, for a format that lets it be absent, as
