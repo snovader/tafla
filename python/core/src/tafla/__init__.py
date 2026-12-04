@@ -182,7 +182,9 @@ and the pure-Python classes:
   an ``array`` of the type code and a numpy array of the type. Anything else,
   such as a list or an array of another type, is converted as ``array()``
   converts an iterable, at about 13 ns per element: a table of 27,028 floats
-  took 5 µs to write from an ``array("f")`` and 0.36 ms from a list.
+  took 5 µs to write from an ``array("f")`` and 0.36 ms from a list. The
+  native classes convert an exact list or tuple of ints, floats and bools
+  themselves, at about 0.5 ns per element.
 - **Array reads return views.** A view shares the bytes' storage, so it's free
   and reflects later changes to the bytes. Unlike typed arrays in JavaScript,
   a ``memoryview`` reads elements at any alignment, so arrays received at an

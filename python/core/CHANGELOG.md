@@ -107,6 +107,19 @@ repository's first commits, for code built from its source before the release.
   100, with the native module built for the Python it runs on, and 55% and
   48% less with the abi3 wheels', whose stable ABI makes a call for each
   element.
+- With the native module, `TableBuilder` converts an array from an exact
+  `list` or `tuple` of `int`s, `float`s and `bool`s natively too, into bytes
+  that it holds until it writes them, with the values and errors of
+  `array()`. It still converts when the field is set, so a value that
+  doesn't convert raises from its setter, as with the pure-Python classes,
+  which convert as before. In CPython 3.14, the benchmarks' documents
+  written from lists through `TableBuilder` took 87% less time for 100,000
+  rows and 36% less for 100, and the builders suite's tables of 1,000 uint8
+  arrays 32% less.
+- `TableBuilder.set_vector()` counts and writes items given as `bytes`
+  without a view of each. The builders suite's new row of a vector of 5,000
+  tables of 32 B from bytes took 65% less time with the native classes, and
+  50% less with the pure-Python ones, and its vectors of builders 1% less.
 
 ### Removed
 

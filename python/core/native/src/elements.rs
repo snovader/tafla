@@ -3,12 +3,13 @@
 
 use std::ffi::{CStr, c_int, c_long};
 use std::mem::MaybeUninit;
+use std::{ptr, slice};
 
 use pyo3::exceptions::PyValueError;
-use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyList, PyTuple};
+use pyo3::{ffi, intern};
 
 use crate::float16;
 use crate::python::{Int, buffer_bytes, objects, with_buffer, with_bytes};
@@ -129,6 +130,94 @@ pub unsafe fn convert_sequence<'a>(
     } else {
         convert()
     }
+}
+
+/// Converts `values` to elements of the array type code `code` for
+/// `TableBuilder`, which holds them until it writes them: an exact list or
+/// tuple that `convert_sequence()` converts, into new `bytes`, returned as
+/// they are for the codes `B` and `?` and as a view of the code's elements
+/// otherwise, a buffer of the code's elements in the host's byte order as it
+/// is, as `as_elements()` returns one, but for the code `?`, and anything
+/// else by `convert`, the pure-Python runtime's conversion, with its errors.
+/// Raises `MemoryError` if the bytes can't be allocated.
+///
+/// The bytes are allocated uninitialized, since the conversion writes every
+/// one before they're returned. An `array` of 100,000 float32s, which is
+/// zeroed when it's repeated from one element, took 11 µs to create, where
+/// recording a list of them took 54 µs in all, against 971 µs through
+/// `array()`.
+pub fn builder_elements<'py>(
+    values: &Bound<'py, PyAny>,
+    code: char,
+    convert: impl FnOnce() -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    // Checked here rather than by convert's call: through it, recording an
+    // array("d") of 4 elements took 7% longer than through as_elements()
+    // alone, and with this check as long
+    if code != '?' && is_host_elements(values, code) {
+        return Ok(values.clone());
+    }
+
+    let py = values.py();
+    let mut bytes = None;
+    let mut failed = false;
+    let destination = |byte_length: usize| {
+        let length = isize::try_from(byte_length).ok()?;
+        let object = unsafe { ffi::PyBytes_FromStringAndSize(ptr::null(), length) };
+        if object.is_null() {
+            failed = true;
+            return None;
+        }
+        // SAFETY: new bytes of `byte_length`, which nothing else holds until
+        // the conversion has written them, and which outlive the conversion
+        let start = unsafe { ffi::PyBytes_AsString(object) };
+        bytes = Some(unsafe { Bound::from_owned_ptr(py, object) });
+        Some(unsafe { slice::from_raw_parts_mut(start.cast::<MaybeUninit<u8>>(), byte_length) })
+    };
+
+    // SAFETY: allocating bytes runs no Python code, since they aren't tracked
+    // by the garbage collector, and keeps the thread attached
+    let converted = unsafe { convert_sequence(values, code, destination) };
+    if converted.is_none() {
+        if failed {
+            return Err(PyErr::fetch(py));
+        }
+        return convert();
+    }
+
+    let bytes = bytes.expect("the conversion allocated the bytes");
+    if matches!(code, 'B' | '?') {
+        return Ok(bytes);
+    }
+    let view =
+        unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyMemoryView_FromObject(bytes.as_ptr()))? };
+    let mut letter = [0; 4];
+    view.call_method1(intern!(py, "cast"), (&*code.encode_utf8(&mut letter),))
+}
+
+/// Whether `values` is a one-dimensional, C-contiguous buffer of the array
+/// type code `code`'s elements, in the host's byte order, which
+/// `as_elements()` and `as_float16_elements()` return as they are
+fn is_host_elements(values: &Bound<'_, PyAny>, code: char) -> bool {
+    if unsafe { ffi::PyObject_CheckBuffer(values.as_ptr()) } == 0 {
+        return false;
+    }
+    let item_size = match code {
+        'b' | 'B' => 1,
+        'h' | 'H' | 'e' => 2,
+        'i' | 'I' | 'f' => 4,
+        _ => 8,
+    };
+
+    // An exporter that refuses the request, as for bytes that aren't
+    // C-contiguous, is left to the conversion, which raises its error
+    let flags = ffi::PyBUF_C_CONTIGUOUS | ffi::PyBUF_FORMAT;
+    with_buffer(values, flags, |view| {
+        Ok(view.ndim == 1
+            && usize::try_from(view.itemsize) == Ok(item_size)
+            && is_host_format(format_of(view), code, item_size))
+    })
+    .unwrap_or(false)
 }
 
 /// The items of an exact list or tuple, borrowed from it

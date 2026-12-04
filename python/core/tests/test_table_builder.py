@@ -562,6 +562,44 @@ class TestNestedBuilders(unittest.TestCase):
 
         self.assertEqual(reader.get_float32_array(position).tolist(), [3, 2])
 
+    def test_writes_vector_items_given_as_any_buffer_as_their_bytes(self) -> None:
+        """Bytes, which the builder counts by their length, and any other
+        buffer, which it counts by a view of it, and builders"""
+
+        class Bytes(bytes):
+            pass
+
+        nested = TableBuilder(2)
+        nested.set_uint32(7)
+        nested.set_string("item")
+        table = bytes(nested.bytes())
+        items: list[TableBuilder | Buffer] = [
+            table,
+            Bytes(table),
+            bytearray(table),
+            memoryview(table),
+            nested,
+            b"",
+        ]
+
+        builder = TableBuilder(1)
+        builder.set_vector(items)
+
+        self.assertEqual(root_vector(builder.finalize(), 0), [table] * 5 + [b""])
+
+    def test_rejects_vector_items_given_as_bytes_too_long_from_the_setter(
+        self,
+    ) -> None:
+        builder = TableBuilder(1, TableLayout(offset_type="uint8"))
+        message = "Field 1 makes the table 305 bytes, too long for uint8 offsets"
+
+        with self.assertRaises(ValueError) as raised:
+            builder.set_vector([bytes(100)] * 3)
+        self.assertEqual(str(raised.exception), message)
+        builder.set_vector([bytes(4)])
+
+        self.assertEqual(root_vector(builder.finalize(), 0), [bytes(4)])
+
     def test_holds_memory_in_proportion_to_a_vector_of_bytes(self) -> None:
         """A vector of items given as bytes holds memory in proportion to the
         table, rather than, say, a view of each item, which takes a few

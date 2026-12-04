@@ -31,6 +31,7 @@ from tafla_benchmarks.table_shapes import (
     STRING_CHARACTER,
     Float64Arrays,
     Int16Arrays,
+    ItemBytes,
     LargeTables,
     PaddedDocument,
     RejectedVector,
@@ -92,6 +93,8 @@ ROWS = [
     ("table of 20,000 strings of 8 B in place", False),
     ("vector of 5,000 tables of 32 B from builders", False),
     ("vector of 5,000 tables of 32 B in place", False),
+    # Python's alone
+    ("vector of 5,000 tables of 32 B from bytes", False),
     ("vector of 1,000 tables of 512 B from builders", False),
     ("vector of 1,000 tables of 512 B in place", False),
     ("table of 20,000 uint32s from builders", False),
@@ -126,6 +129,7 @@ LENGTHS = {
     Strings(100, SHORT_STRING): 1_604,
     Strings(20_000, SHORT_STRING): 320_004,
     SmallTables(5_000): 180_008,
+    ItemBytes(SmallTables(5_000)): 180_008,
     LargeTables(1_000): 516_008,
     Uint32s(20_000): 160_004,
     # The builder rejects it, and each way returns no bytes

@@ -52,6 +52,7 @@ from tafla_benchmarks.table_shapes import (
     STRING_CHARACTER,
     Float64Arrays,
     Int16Arrays,
+    ItemBytes,
     LargeTables,
     NestedTable,
     PaddedDocument,
@@ -61,10 +62,12 @@ from tafla_benchmarks.table_shapes import (
     TableVector,
     Uint8Arrays,
     Uint32s,
+    check_item_bytes,
     check_nested_table,
     check_padded_document,
     check_rejected_vector,
     check_vector,
+    item_bytes_from_builders,
     nested_table_from_builders,
     nested_table_in_place,
     padded_document_from_builders,
@@ -72,6 +75,7 @@ from tafla_benchmarks.table_shapes import (
     rejected_vector_from_builders,
     rejected_vector_in_place,
     vector_from_builders,
+    vector_from_bytes,
     vector_in_place,
 )
 
@@ -204,7 +208,9 @@ def _table_shape_rows() -> list[BuilderRow[Any]]:
 
     for count in _SHORT_STRINGS:
         rows += _nested_table_pair(Strings(count, SHORT_STRING))
-    rows += _vector_pair(SmallTables(_SMALL_TABLES))
+    small_tables = SmallTables(_SMALL_TABLES)
+    rows += _vector_pair(small_tables)
+    rows.append(_item_bytes_row(ItemBytes(small_tables)))
     rows += _vector_pair(LargeTables(_LARGE_TABLES))
     rows += _nested_table_pair(Uint32s(_UINT32S))
 
@@ -237,6 +243,19 @@ def _vector_pair(shape: TableVector) -> list[BuilderRow[TableVector]]:
         check_vector,
         builders=vector_from_builders,
         in_place=vector_in_place,
+    )
+
+
+def _item_bytes_row(shape: ItemBytes) -> BuilderRow[ItemBytes]:
+    """The row of a vector from its items' bytes, which writes the bytes of
+    its items' builders"""
+    return BuilderRow(
+        shape.name(),
+        shape,
+        vector_from_bytes,
+        item_bytes_from_builders,
+        check_item_bytes,
+        long=False,
     )
 
 
