@@ -65,7 +65,7 @@ impl Shape for Uint32Items {
 #[allow(clippy::cast_possible_truncation)]
 #[inline]
 fn uint32_item(index: usize) -> Result<TableBuilder<'static>, BuildError> {
-    let mut item = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut item = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     item.set_u32(index as u32)?;
 
     Ok(item)
@@ -79,7 +79,7 @@ fn uint32_builders(input: &Uint32Items) -> Result<Vec<u8>, BuildError> {
         items.push(uint32_item(index)?);
     }
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items)?;
 
     root.to_bytes()
@@ -93,7 +93,7 @@ fn uint32_by_reference(input: &Uint32Items) -> Result<Vec<u8>, BuildError> {
         items.push(uint32_item(index)?);
     }
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items.iter())?;
 
     root.to_bytes()
@@ -172,7 +172,7 @@ impl Shape for StringItems {
 /// The builder of an item of the vector of strings
 #[inline]
 fn string_item(input: &StringItems) -> Result<TableBuilder<'_>, BuildError> {
-    let mut item = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut item = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     item.set_u32(1)?;
     item.set_str(input.value.as_str())?;
 
@@ -187,7 +187,7 @@ fn string_builders(input: &StringItems) -> Result<Vec<u8>, BuildError> {
         items.push(string_item(input)?);
     }
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items)?;
 
     root.to_bytes()
@@ -201,7 +201,7 @@ fn string_by_reference(input: &StringItems) -> Result<Vec<u8>, BuildError> {
         items.push(string_item(input)?);
     }
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items.iter())?;
 
     root.to_bytes()

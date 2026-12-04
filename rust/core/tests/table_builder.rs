@@ -167,6 +167,29 @@ proptest! {
             prop_assert_eq!(in_place, from_builders);
         }
     }
+
+    /// Room is only room: a builder with any, more or fewer than it
+    /// records, writes the bytes that
+    /// one from `new()` writes, or fails as it fails, whether it records
+    /// the tables nested in it in place or from their builders
+    #[test]
+    fn test_a_builder_with_any_room_writes_what_one_from_new_writes(
+        table in prop_oneof![strategy::table(), tables_of_short_offsets()],
+        room in 0..64_usize,
+        nested_in_place in any::<bool>(),
+    ) {
+        let in_place = nested_in_place.then_some(table.layout.offset_type);
+        let write = |builder: Result<TableBuilder<'_>, BuildError>| {
+            let mut builder = builder?;
+            for field in &table.fields {
+                field.set_on(&mut builder, in_place)?;
+            }
+
+            builder.into_bytes()
+        };
+
+        prop_assert_eq!(write(table.builder_with_room(room)), write(table.builder()));
+    }
 }
 
 /// Whether a table recorded in place failed for a vector whose count and
@@ -513,7 +536,16 @@ fn test_reject_version_too_large_for_slot() {
             format!("Version {version} doesn't fit in a {offset_type} slot")
         );
         assert!(TableBuilder::new(1, layout.with_version(version - 1)).is_ok());
+
+        let with_room = TableBuilder::with_room(1, 8, layout.with_version(version));
+        assert_eq!(with_room.unwrap_err(), error);
     }
+}
+
+#[test]
+#[should_panic(expected = "capacity overflow")]
+fn test_room_too_large_to_allocate_panics() {
+    let _ = TableBuilder::with_room(1, usize::MAX, TableLayout::DEFAULT);
 }
 
 #[test]

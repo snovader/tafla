@@ -79,16 +79,16 @@ impl Shape for Chain {
 fn builders(input: &Chain) -> Result<Vec<u8>, BuildError> {
     let value = input.value.as_str();
 
-    let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut inner = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     inner.set_str(value)?;
     for _ in 1..input.depth {
-        let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+        let mut outer = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
         outer.set_str(value)?;
         outer.set_table(inner)?;
         inner = outer;
     }
 
-    let mut root = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     root.set_str(value)?;
     root.set_table(inner)?;
 
@@ -102,7 +102,7 @@ fn builders(input: &Chain) -> Result<Vec<u8>, BuildError> {
 fn by_reference(input: &Chain) -> Result<Vec<u8>, BuildError> {
     let value = input.value.as_str();
 
-    let mut inner = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut inner = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     inner.set_str(value)?;
 
     by_reference_level(input.depth - 1, &inner, value)
@@ -115,7 +115,7 @@ fn by_reference_level<'a>(
     inner: &TableBuilder<'a>,
     value: &'a str,
 ) -> Result<Vec<u8>, BuildError> {
-    let mut outer = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut outer = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     outer.set_str(value)?;
     outer.set_table(inner)?;
 

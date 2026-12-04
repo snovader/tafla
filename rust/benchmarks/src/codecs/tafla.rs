@@ -48,7 +48,7 @@ impl Workload<RecordShape> for Tafla {
     type Bytes = Vec<u8>;
 
     fn serialize(self, input: &Record<'_>) -> Result<Vec<u8>, Error> {
-        let mut builder = TableBuilder::new(4, TableLayout::DEFAULT)?;
+        let mut builder = TableBuilder::with_room(4, 4, TableLayout::DEFAULT)?;
         builder.set_f64(input.x)?;
         builder.set_f64(input.y)?;
         builder.set_i64(input.id)?;
@@ -155,7 +155,7 @@ impl Workload<StructsShape> for Tafla {
             structs.extend_from_slice(&item_struct(item));
         }
 
-        let mut builder = TableBuilder::new(1, TableLayout::DEFAULT)?;
+        let mut builder = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
         builder.set_struct_array(structs, ITEM_SIZE, ITEM_ALIGNMENT)?;
 
         Ok(builder.into_bytes()?)
