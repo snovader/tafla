@@ -576,6 +576,55 @@ class TestImplementations(unittest.TestCase):
 
         self.assert_same_writes(arguments, leading + 1, None, (0, [], False), calls)
 
+    @given(data())
+    def test_convert_the_same_arrays_for_the_builder_from_any_values(
+        self, draw: DataObject
+    ) -> None:
+        """``TableBuilder`` converts an array when it's set, through the
+        writer's conversions, which convert an exact list or tuple of ints,
+        floats and bools natively, and anything else as the pure-Python ones
+        do: each returns the same elements, or raises the same error"""
+        kind = draw.draw(sampled_from(SCALARS))
+        if kind == "bool":
+            values = draw.draw(
+                one_of(
+                    sequences(booleans(), max_size=40),
+                    sequences(BOOL_ELEMENTS, max_size=6),
+                )
+            )
+        else:
+            values = draw.draw(
+                one_of(
+                    sequences(convertible(kind), max_size=40),
+                    sequences(one_of(convertible(kind), ELEMENTS), max_size=6),
+                )
+            )
+
+        pure, native = (
+            outcome(partial(builder_elements, implementation, kind, values))
+            for implementation in (PURE, self.native)
+        )
+
+        self.assertEqual(native, pure)
+
+    def test_convert_for_the_builder_as_the_pure_python_classes_whatever_the_type_code(
+        self,
+    ) -> None:
+        for type_code in ["e", "x", "ff", "", 1, None]:
+            for values in [[1], array("d", [1.0]), b"\x01"]:
+                with self.subTest(type_code=type_code, values=values):
+                    pure, native = (
+                        outcome(
+                            partial(
+                                implementation.TableWriter._as_elements,
+                                type_code,
+                                values,
+                            )
+                        )
+                        for implementation in (PURE, self.native)
+                    )
+                    self.assertEqual(native, pure)
+
     def test_write_a_list_as_it_was_before_the_tables_start_changes_it(self) -> None:
         """Regression: the native writer subtracted from the table's start
         while it read a list's items, so a start from ``end_table()`` whose
@@ -1096,11 +1145,31 @@ def describe_call(method: str, args: tuple[Any, ...]) -> str:
 
 # The writer's private methods that TableBuilder calls
 BUILDER_METHODS = {
+    "_as_elements",
+    "_as_float16_elements",
+    "_bool_bytes",
     "_checked",
     "_copy_table",
     "_set_encoded_string",
     "_set_encoded_string_vector",
 }
+
+
+def builder_elements(
+    implementation: Implementation, kind: str, values: Any
+) -> tuple[str, bytes]:
+    """The format and bytes of the elements that ``TableBuilder`` records
+    for an array of ``kind`` set from ``values``"""
+    writer = implementation.TableWriter
+    if kind == "bool":
+        elements = writer._bool_bytes(values)
+    elif kind == "float16":
+        elements = writer._as_float16_elements(values)
+    else:
+        elements = writer._as_elements(FORMATS[kind], values)
+
+    view = memoryview(elements)
+    return view.format, view.tobytes()
 
 
 def parameters(method: Callable[..., object]) -> list[str]:

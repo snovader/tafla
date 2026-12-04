@@ -695,7 +695,8 @@ same bytes, and each row ends with the root's `bytes()`.
 The shapes of `table_shapes.py` are the ones that later changes to
 `TableBuilder` must hold. Each nests one table, or a vector of tables, in a
 root, written in the same two ways, and each row's name ends in "from
-builders" or "in place":
+builders" or "in place". The vector of 5,000 tables of 32 B is written a
+third way too, from bytes, which only Python's suite has:
 
 - **Table of 1,000 uint8 arrays of 63 B and of 255 B**: arrays of bytes of 9,
   at the sizes where a builder could switch between copying a value and
@@ -709,7 +710,8 @@ builders" or "in place":
   column, which the array before it leaves unaligned, so it's padded.
 - **Table of 16, 100 and 20,000 strings of 8 B**: many short strings.
 - **Vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 `r`s.
+  string of 16 `r`s. From bytes, each item is the bytes that its builder
+  wrote before the row is timed, nested with `set_vector()`.
 - **Vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
   float32 array of 124 elements, each its index + 0.25.
 - **Table of 20,000 uint32s**: each its index.

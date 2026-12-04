@@ -174,6 +174,14 @@ class TableWriter:
 
         return writer
 
+    # The conversions of arrays that TableBuilder makes when it records them,
+    # as the array setters convert them. The native writer's convert an exact
+    # list or tuple of ints, floats and bools natively, as its setters do,
+    # and anything else through these.
+    _as_elements = staticmethod(as_elements)
+    _as_float16_elements = staticmethod(as_float16_elements)
+    _bool_bytes = staticmethod(bool_bytes)
+
     @staticmethod
     def write_fields(
         fields: FixedFields,

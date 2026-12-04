@@ -1377,6 +1377,57 @@ impl TableWriter {
         Self::create(shape, length)
     }
 
+    /// Returns ``values`` as elements of ``type_code``, as
+    /// ``tafla.elements.as_elements()`` does, for ``TableBuilder``, which
+    /// converts an array when it's set: an exact list or tuple of ints,
+    /// floats and bools natively, as the array setters write one, into new
+    /// bytes, and anything else, or elements that don't convert, as
+    /// ``as_elements()`` does, with its errors.
+    #[staticmethod]
+    fn _as_elements<'py>(
+        type_code: &Bound<'py, PyAny>,
+        values: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let py = values.py();
+        let convert = || objects(py)?.as_elements.bind(py).call1((type_code, values));
+
+        // The codes of the array setters other than float16s', which
+        // as_elements() converts as array() does, unlike the setter
+        let code = type_code
+            .cast::<PyString>()
+            .ok()
+            .and_then(|code| code.to_str().ok())
+            .filter(|code| code.len() == 1 && "bBhHiIqQfd".contains(*code))
+            .and_then(|code| code.chars().next());
+        let Some(code) = code else {
+            return convert();
+        };
+        elements::builder_elements(values, code, convert)
+    }
+
+    /// Returns ``values`` as float16s, as
+    /// ``tafla.elements.as_float16_elements()`` does, for ``TableBuilder``,
+    /// converting an exact list or tuple of ints, floats and bools natively,
+    /// as ``_as_elements()`` does.
+    #[staticmethod]
+    fn _as_float16_elements<'py>(values: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let py = values.py();
+        elements::builder_elements(values, 'e', || {
+            objects(py)?.as_float16_elements.bind(py).call1((values,))
+        })
+    }
+
+    /// Returns the bytes of an array of bools, as
+    /// ``tafla.elements.bool_bytes()`` does, for ``TableBuilder``, converting
+    /// an exact list or tuple of bools natively, as ``_as_elements()`` does.
+    #[staticmethod]
+    fn _bool_bytes<'py>(values: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let py = values.py();
+        elements::builder_elements(values, '?', || {
+            objects(py)?.bool_bytes.bind(py).call1((values,))
+        })
+    }
+
     /// Returns a view of the table's bytes, without copying them. While
     /// it's held, a field that would change their length raises
     /// ``BufferError``, as a ``bytearray``'s does. ``memoryview(writer)``
