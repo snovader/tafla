@@ -534,7 +534,9 @@ public:
     /// item far longer than the others, such as one that nests tables, costs
     /// no more for the vector's count. It stops keeping their fields once
     /// they make the table too long, so however long such a vector is, it
-    /// allocates no more than the longest table that fits would.
+    /// allocates no more than the longest table that fits would, and the
+    /// item that makes it too long, whose fields and owned values it keeps
+    /// until `fill` has set it.
     ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its
@@ -1520,10 +1522,13 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
             // The first item reserves room for the others, unless it makes
             // the vector too long, as each after it may. Such a vector throws
             // once every item is counted, so it keeps none of their fields.
-            // The compiler peels the first item off the loop, which leaves
-            // the others one comparison. With a threshold that only the first
-            // item passed in the loop, it didn't, and the deep tree of the
-            // benchmarks, of vectors of 2 items, took 3% longer.
+            // Clang peels the first item off the loop, which leaves the others
+            // one comparison. With a threshold that only the first item passed
+            // in the loop, it didn't, and the deep tree of the benchmarks, of
+            // vectors of 2 items, took 3% longer. GCC 15 doesn't peel it, and
+            // compares each item's index too, but peeling it by hand made
+            // GCC's trees 3-7% slower, by inlining `fill` twice, and its
+            // vectors no faster.
             bytes = detail::saturating_sum(bytes, length_);
             restore(parent);
             if (index == 0) {

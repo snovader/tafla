@@ -444,7 +444,8 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 // they make it, or once fill has set every item if the items do, with the
 // length that they make it. The builder stops keeping the items' fields once
 // they make the table too long, so however long such a vector is, it
-// allocates no more than the longest table that fits would. It fails
+// allocates no more than the longest table that fits would, and the item
+// that makes it too long, which it keeps until fill has set it. It fails
 // otherwise as SetTableFunc does, for each item, and returns what fill
 // returns, leaving the builder as it was in each case. It panics if count or
 // fields is negative. If fill panics, the builder is left recording the
@@ -474,7 +475,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		return err
 	}
 
-	limit := b.maxLength()
+	limit := b.layout.maxLength()
 	parent := b.counters()
 	start := len(b.values)
 	b.values = append(b.values, field{length: count, bits: uint64(fields), kind: vectorInPlaceField})
@@ -606,17 +607,11 @@ func (b *TableBuilder) set() int {
 // checkLength checks that the table's length with field index fits in its
 // offset type, and in an int
 func (b *TableBuilder) checkLength(index int, length uint64) error {
-	if length > b.maxLength() {
+	if length > b.layout.maxLength() {
 		return b.tooLong(index, length)
 	}
 
 	return nil
-}
-
-// maxLength returns the longest table that the builder writes: as long as
-// its offset type holds, and an int
-func (b *TableBuilder) maxLength() uint64 {
-	return min(uint64(b.layout.offsetType.MaxValue()), math.MaxInt)
 }
 
 func (b *TableBuilder) tooManyFields() error {
@@ -707,7 +702,7 @@ func (b *TableBuilder) setAt(start int) int {
 // fits in its offset type records.
 func (b *TableBuilder) reserveItems(count, values int, length uint64) {
 	width := uint64(b.layout.offsetType.Size())
-	room := (b.maxLength() - length) / width
+	room := (b.layout.maxLength() - length) / width
 	b.values = slices.Grow(b.values, int(min(uint64(count)*uint64(values), room)))
 }
 
