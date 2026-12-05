@@ -559,7 +559,8 @@ impl<'a> TableBuilder<'a> {
     /// it's never more than items that fit in the table record, and room
     /// that can't be reserved is left for recording to grow.
     fn reserve_items(&mut self, count: usize, fields: usize, length: u32) {
-        let room = (self.offset_type.max_value() - length) as usize / self.offset_type.size();
+        let room =
+            (self.offset_type.max_value() - length) as usize >> self.offset_type.size_shift();
         let records = count.saturating_mul(fields);
         if records <= room {
             let _ = self.values.try_reserve(1 + records);
