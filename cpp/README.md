@@ -235,7 +235,9 @@ type, offset size, vector, builder and decode error.
   or their address, in two. It holds 16 words within itself, 128 bytes, as
   many as its four records of 32 bytes took when every field took one, and
   the others in an array that it allocates, to which a field of two words
-  is appended with one check of the room for both. Against records of 32
+  is appended with one check of the room for both. A builder of more than
+  16 fields reserves two words for each, of up to 256 fields, so that a
+  table of 100 strings allocates the array once. Against records of 32
   bytes, the builder shapes that `tafla_builders` times took 0.45 to 0.98
   times as long, a table of 20,000 uint32s 0.70, and arrays of 1,000
   float64s as long; the comparison's document of 100 rows and vector of

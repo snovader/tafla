@@ -1570,13 +1570,16 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
     const auto owned = owned_.size();
     const auto parent = counters();
     try {
-        // Room for the vector and the fewest words that its first item
-        // records, one for its table and one for each of its fields, and then
-        // for the others as many as the first recorded
-        const auto least = detail::saturating_sum(fields, 1);
-        if (least < SIZE_MAX - values - 1) {
-            values_.reserve(values + 1 + static_cast<std::size_t>(least));
+        // Room for the vector and the words that its first item records, a
+        // word for its table and up to two for each of its fields, which
+        // sets every one, and then for the others as many as the first
+        // recorded, but no more than twice the fewest, a word for each
+        // field, that each can record
+        const auto first = detail::saturating_sum(detail::saturating_product(2, fields), 1);
+        if (first < SIZE_MAX - values - 1) {
+            values_.reserve(values + 1 + static_cast<std::size_t>(first));
         }
+        const auto least = detail::saturating_sum(fields, 1);
         values_.push_back(Field::of(Kind::vector, Alignment::one, static_cast<std::uint32_t>(count)));
 
         std::uint64_t nested_bytes = 0;
@@ -1611,12 +1614,17 @@ inline TableBuilder::TableBuilder(std::size_t fields, std::uint32_t header, bool
       versioned_(version.has_value()),
       sized_(sized),
       offset_type_(offset_type) {
-    // Room for a word for each field of a table of up to a few hundred,
-    // which a table of more, or of longer fields, grows from as they're set,
-    // rather than for every field that a header can hold, up to 2^30,
-    // whatever is set
+    // Room for two words for each field of a table of up to a few hundred,
+    // which a table of more grows from as they're set, rather than for
+    // every field that a header can hold, up to 2^30, whatever is set. Two
+    // words, as a string or an 8-byte scalar takes, since a word each made
+    // a table of 100 strings grow at its 51st. A table of no more fields
+    // than the builder holds words reserves nothing, so that one of small
+    // scalars allocates only its table.
     constexpr std::size_t reserved = 256;
-    values_.reserve((std::min)(fields, reserved));
+    if (fields > Fields::Inline) {
+        values_.reserve(2 * (std::min)(fields, reserved));
+    }
 }
 
 inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
