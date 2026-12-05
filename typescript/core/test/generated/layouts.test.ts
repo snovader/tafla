@@ -29,7 +29,7 @@ import type { Uint8OffsetsFields } from './layouts/typescript/layouts.ts';
 
 type Layouts = typeof typescript | typeof javascript;
 
-const LAYOUTS: ReadonlyArray<readonly [string, Layouts]> = [
+const LAYOUTS: Array<[string, Layouts]> = [
     ['TypeScript', typescript],
     ['JavaScript', javascript]
 ];
@@ -42,7 +42,7 @@ interface LayoutMessage {
     version?: number;
 }
 
-const MESSAGES: readonly LayoutMessage[] = [
+const MESSAGES: LayoutMessage[] = [
     { name: 'Uint8Offsets', layout: layoutOf('uint8') },
     { name: 'Uint8OffsetsSized', layout: layoutOf('uint8', { sized: true }) },
     { name: 'Uint8OffsetsVersioned', layout: layoutOf('uint8', { versioned: true }), version: 255 },

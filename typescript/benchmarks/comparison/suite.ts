@@ -24,7 +24,7 @@ import {
 export async function runSuite(
     codecs: Codec[],
     accesses: ItemAccess[],
-    args: readonly string[]
+    args: string[]
 ): Promise<void> {
     const documents = DOCUMENT_ROWS.map(documentInput);
     const list = listInput(LIST_ITEMS);

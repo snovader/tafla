@@ -27,7 +27,7 @@ const DEFAULT = layout();
 
 // The extremes of each integer type, and a value whose bytes all differ, so
 // that their order shows
-const INTEGERS: ReadonlyArray<{
+const INTEGERS: Array<{
     type: ScalarType;
     min: number | bigint;
     max: number | bigint;
@@ -100,7 +100,7 @@ const FLOAT16S = [
 
 // The element types of empty-arrays and of the arrays that every case before
 // float16 held, which float16 doesn't join so that their bytes stay the same
-const ELEMENT_TYPES: readonly ScalarType[] = [
+const ELEMENT_TYPES: ScalarType[] = [
     ...INTEGERS.map(({ type }) => type),
     'float32',
     'float64'
@@ -1078,7 +1078,7 @@ function layoutCases(): ValidCase[] {
         { suffix: '-sized-versioned', sized: true, versioned: true }
     ];
 
-    const offsetTypes: readonly OffsetType[] = ['uint8', 'uint16', 'uint32'];
+    const offsetTypes: OffsetType[] = ['uint8', 'uint16', 'uint32'];
 
     return offsetTypes.flatMap(offsetType =>
         headers.map(({ suffix, sized, versioned }) =>
@@ -1213,7 +1213,7 @@ function bool(value: boolean): FieldDescription {
 
 function array(
     type: ScalarType,
-    values: ReadonlyArray<number | bigint>
+    values: Array<number | bigint>
 ): FieldDescription {
     return {
         type: `${type}[]`,
@@ -1243,7 +1243,7 @@ function toJson(type: ScalarType, value: number | bigint): JsonNumber {
 
 /** A struct of scalars of these types and values */
 function struct(
-    scalars: ReadonlyArray<readonly [ScalarType, number | bigint]>
+    scalars: Array<[ScalarType, number | bigint]>
 ): FieldDescription {
     return {
         type: 'struct',
@@ -1257,7 +1257,7 @@ function struct(
 /** An array of structs of scalars of these types, with each struct's values */
 function structArray(
     types: ScalarType[],
-    items: ReadonlyArray<ReadonlyArray<number | bigint>>
+    items: Array<Array<number | bigint>>
 ): FieldDescription {
     return {
         type: 'struct[]',

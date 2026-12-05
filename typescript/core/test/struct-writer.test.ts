@@ -47,7 +47,7 @@ interface Scalar {
     write: (view: DataView, position: number, value: never) => void;
 }
 
-const SCALARS: Readonly<Record<Setter, Scalar>> = {
+const SCALARS: Record<Setter, Scalar> = {
     setInt8: {
         size: 1,
         values: fc.integer({ min: -0x80, max: 0x7f }),
@@ -192,7 +192,7 @@ function sizeOf(fields: Field[]): number {
 }
 
 /** Each read helper, the size it reads and DataView's little-endian read */
-const READS: ReadonlyArray<
+const READS: Array<
     [
         read: (bytes: Uint8Array, offset: number) => number | bigint,
         size: number,
@@ -235,7 +235,7 @@ it.prop([fc.uint8Array({ maxLength: 12 }), fc.integer({ min: -2, max: 14 }), SLI
 type Write = (bytes: Uint8Array, offset: number, value: never) => void;
 
 /** Each write function, and the scalar that it writes */
-const WRITES: ReadonlyArray<[write: Write, scalar: Scalar]> = [
+const WRITES: Array<[write: Write, scalar: Scalar]> = [
     [writeInt8, SCALARS.setInt8],
     [writeUint8, SCALARS.setUint8],
     [writeInt16, SCALARS.setInt16],

@@ -36,7 +36,7 @@ import type {
 
 type FixedFields = typeof typescript | typeof javascript;
 
-const TARGETS: ReadonlyArray<readonly [string, FixedFields]> = [
+const TARGETS: Array<[string, FixedFields]> = [
     ['TypeScript', typescript],
     ['JavaScript', javascript]
 ];

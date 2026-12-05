@@ -29,7 +29,7 @@ export const COUNTS = [10, 100, 10_000] as const;
  * Each kind of string, by the picker of each of its characters, from the
  * string's index in the list and the character's in the string
  */
-const KINDS: ReadonlyArray<{
+const KINDS: Array<{
     name: string;
     length: number;
     pick: (index: number, string: number) => Pick;

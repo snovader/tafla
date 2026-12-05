@@ -15,7 +15,7 @@ const ENCODER = new TextEncoder();
 const VECTORS = fc.array(STRINGS, { maxLength: 8 });
 
 /** A table whose only field is a vector of `strings` */
-function tableOf(strings: readonly string[], layout?: TableLayout): Uint8Array {
+function tableOf(strings: string[], layout?: TableLayout): Uint8Array {
     const builder = new TableBuilder(1, layout);
     builder.setStringVector(strings);
 

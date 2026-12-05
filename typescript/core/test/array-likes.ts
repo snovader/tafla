@@ -3,12 +3,9 @@
  * as a setter counts it, and as the length of `values` after, as if it grew
  * in between
  */
-export function growing<T>(
-    values: readonly T[],
-    counted: number
-): ArrayLike<T> {
+export function growing<T>(values: T[], counted: number): ArrayLike<T> {
     let reads = 0;
-    const arrayLike: { [index: number]: T; readonly length: number } = {
+    const arrayLike: { [index: number]: T; length: number } = {
         get length(): number {
             reads++;
             return reads === 1 ? counted : values.length;

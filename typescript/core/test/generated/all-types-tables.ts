@@ -85,7 +85,7 @@ const SCALAR_TYPES = [
     'uint64',
     'float32',
     'float64'
-] as const satisfies readonly ScalarType[];
+] as const satisfies ScalarType[];
 
 // Reading every field, with arrays copied to plain arrays to compare with the
 // fields that were written
@@ -333,7 +333,10 @@ export function describeStructs({
     return message(DEFAULT_LAYOUT, [
         // A struct's bool is the uint8 that stores it
         struct([
-            ...SCALAR_TYPES.map(type => [type, packed[type]] as const),
+            ...SCALAR_TYPES.map((type): [ScalarType, number | bigint] => [
+                type,
+                packed[type]
+            ]),
             ['uint8', packed.bool ? 1 : 0],
             ['float16', packed.float16]
         ]),
@@ -453,7 +456,7 @@ const TREES: fc.Arbitrary<TreeFields> = fc.letrec<{ tree: TreeFields }>(
             children: fc.oneof(
                 // At the maximum depth, only the first arbitrary is drawn
                 { maxDepth: TREE_DEPTH },
-                fc.constant([]),
+                fc.constant<TreeFields[]>([]),
                 fc.array(tie('tree'), { maxLength: 3 })
             )
         })

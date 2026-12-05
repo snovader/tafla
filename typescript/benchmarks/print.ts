@@ -7,7 +7,7 @@ import { parseOptions } from 'benk';
  * Prints a line where benk prints its tables: to stdout, or to stderr when
  * `--json -` writes the results there
  */
-export function printer(args: readonly string[]): (line: string) => void {
+export function printer(args: string[]): (line: string) => void {
     const { json } = parseOptions(args);
 
     return json === '-'
