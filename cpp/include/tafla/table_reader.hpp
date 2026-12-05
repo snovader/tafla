@@ -20,6 +20,17 @@
 
 namespace tafla {
 
+// A getter of a later version reads a field that an earlier version's
+// table lacks only after checking the version, and every read checks its
+// range. GCC reports such a read of bytes whose length it knows, such as an
+// earlier version's 12 bytes in a `std::array`, with -Warray-bounds before
+// it folds the range's check, which throws there. It's off for the reader
+// alone, where it can't find a read out of range, and the code is the same.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
+
 /// Reads a table from the supplied bytes, in the layout it was written with.
 ///
 /// Fields are found by index with `root_offset()`, or `field_offset()` for a
@@ -340,6 +351,10 @@ private:
     std::size_t size_;
     TableLayout<Versioned> layout_;
 };
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 template <bool Versioned>
 TableReader(std::span<const std::uint8_t>, TableLayout<Versioned>) -> TableReader<Versioned>;

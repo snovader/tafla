@@ -88,13 +88,77 @@ TAFLA_ALWAYS_INLINE std::uint32_t checked_header(std::size_t fields, TableLayout
                                 std::to_string(given) + " bytes given");
 }
 
+// GCC follows a caller's constant lengths and buffers into the paths of
+// other lengths, which the tests of the length exclude, and its
+// -Warray-bounds and -Wstringop-* then report reads and writes that no
+// length makes, such as an 8-byte load of a 7-byte array. They're off for
+// the copies below alone.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#pragma GCC diagnostic ignored "-Wstringop-overread"
+#endif
+
+/// Copies `length` bytes, from `Size` to `2 * Size`, as their first `Size`
+/// and their last `Size`, which overlap when there are fewer than
+/// `2 * Size`: two loads and two stores, at any alignment
+template <std::size_t Size>
+TAFLA_ALWAYS_INLINE void copy_ends(std::uint8_t* to, const std::uint8_t* from, std::size_t length) noexcept {
+    std::array<std::uint8_t, Size> first;
+    std::array<std::uint8_t, Size> last;
+    std::memcpy(first.data(), from, Size);
+    std::memcpy(last.data(), from + length - Size, Size);
+    std::memcpy(to, first.data(), Size);
+    std::memcpy(to + length - Size, last.data(), Size);
+}
+
+// A condition that holds with a probability of 0.9. Clang keeps the branch
+// that it takes inline, as with `[[likely]]`, but Apple Clang doesn't move
+// the other into a function of cold code, which it calls, as it does for a
+// branch of `[[likely]]`'s probability.
+#if defined(__GNUC__) || defined(__clang__)
+#define TAFLA_MOSTLY(condition) __builtin_expect_with_probability(condition, 1, 0.9)
+#else
+#define TAFLA_MOSTLY(condition) (condition)
+#endif
+
 /// Copies `length` bytes, which may be none from no address, as an empty
-/// span's are
+/// span's are. Up to 16, such as a short string, are copied by their ends,
+/// rather than by a call to `memcpy()`, as `zero()` writes its zeros.
+///
+/// No bytes, such as an empty string's, are a single test, as they were
+/// before the call. More than 16 are the likely case, so that the call
+/// stays inline, but not as likely as `[[likely]]` would make them, which
+/// put the copies of up to 16 bytes out of line.
 TAFLA_ALWAYS_INLINE void copy(std::uint8_t* to, const void* from, std::size_t length) noexcept {
-    if (length != 0) {
-        std::memcpy(to, from, length);
+    if (length == 0) {
+        return;
+    }
+
+    const auto* bytes = static_cast<const std::uint8_t*>(from);
+    if (TAFLA_MOSTLY(length > 16)) {
+        std::memcpy(to, bytes, length);
+    } else if (length >= 8) {
+        copy_ends<8>(to, bytes, length);
+    } else if (length >= 4) {
+        copy_ends<4>(to, bytes, length);
+    } else {
+        // One to three bytes, as the first, the middle and the last
+        const std::uint8_t first = bytes[0];
+        const std::uint8_t middle = bytes[length / 2];
+        const std::uint8_t last = bytes[length - 1];
+        to[0] = first;
+        to[length / 2] = middle;
+        to[length - 1] = last;
     }
 }
+
+#undef TAFLA_MOSTLY
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// Stores the `Size` zero bytes at `to`
 template <std::size_t Size>

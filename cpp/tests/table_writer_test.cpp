@@ -21,6 +21,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -952,6 +953,60 @@ TEST(TableWriter, FinishesAWriterIntoGivenBytesWithFinishIntoAndOneIntoNewBytesW
     fresh.set_uint8(0, 7);
     EXPECT_THROW(static_cast<void>(fresh.finish_into()), std::logic_error);
     EXPECT_EQ(fresh.finish().to_vector(), (std::vector<std::uint8_t>{4, 0, 0, 0, 7}));
+}
+
+/// Strings and structs of up to 16 bytes are copied by their first and last
+/// bytes, which overlap, and longer ones whole: each length, from any
+/// address to any, writes exactly its bytes, as the builder writes them, and
+/// none past the table, which ends with them
+TEST(TableWriter, CopiesStringsAndStructsOfAnyLengthFromAndToAnyAddressWithoutWritingPastThem) {
+    std::string characters;
+    std::vector<std::uint8_t> bytes;
+    for (std::size_t index = 0; index < 48; ++index) {
+        characters.push_back(static_cast<char>('A' + index));
+        bytes.push_back(static_cast<std::uint8_t>(0x80 + index));
+    }
+
+    for (std::size_t length = 0; length <= 40; ++length) {
+        for (std::size_t from = 0; from < 8; ++from) {
+            // Bytes before the string and the struct move them to any
+            // address
+            for (std::size_t before = 0; before < 8; ++before) {
+                const std::string_view string(characters.data() + from, length);
+                const std::span<const std::uint8_t> structure(bytes.data() + from, length);
+                const std::vector<std::uint8_t> padding(before, 0x11);
+
+                TableSizer sizer(3, TableLayout());
+                sizer.add_uint8_array(before);
+                sizer.add_string(string);
+                sizer.add_struct(length);
+                const auto table_length = sizer.byte_length();
+
+                std::vector<std::uint8_t> given(table_length + 32, 0xee);
+                auto writer = sizer.writer(given);
+                writer.set_uint8_array(0, padding);
+                writer.set_string(1, string);
+                writer.set_struct(2, structure);
+                ASSERT_EQ(writer.finish_into(), table_length);
+
+                const std::span<const std::uint8_t> table(given.data(), table_length);
+                const TableReader reader(table, TableLayout());
+                EXPECT_EQ(reader.get_string(reader.root_offset(1)), string) << length << ", " << from << ", " << before;
+                const auto read = reader.get_struct(reader.root_offset(2), length);
+                EXPECT_TRUE(std::ranges::equal(read, structure)) << length << ", " << from << ", " << before;
+                EXPECT_TRUE(std::ranges::all_of(given.begin() + static_cast<std::ptrdiff_t>(table_length), given.end(),
+                                                [](std::uint8_t byte) { return byte == 0xee; }))
+                    << length << ", " << from << ", " << before;
+
+                TableBuilder builder(3, TableLayout());
+                builder.set_uint8_array(padding);
+                builder.set_string(string);
+                builder.set_struct(structure);
+                EXPECT_TRUE(std::ranges::equal(builder.to_bytes().span(), table))
+                    << length << ", " << from << ", " << before;
+            }
+        }
+    }
 }
 
 /// Fields that differ from those sized fail as they do into new bytes, and
