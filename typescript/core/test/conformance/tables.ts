@@ -461,7 +461,7 @@ function writeReserved(
 }
 
 /** The byte length of each of a vector's items, when they're of one length */
-function itemLength(items: readonly NestedTable[]): number | undefined {
+function itemLength(items: NestedTable[]): number | undefined {
     const lengths = new Set(items.map(({ table }) => writeTable(table).length));
 
     return lengths.size > 1 ? undefined : ([...lengths][0] ?? 0);
@@ -829,12 +829,12 @@ function writeNested(writer: TableWriter, table: TableDescription): void {
 }
 
 /** The byte length of a struct of scalars of these types */
-export function structSize(types: readonly ScalarType[]): number {
+export function structSize(types: ScalarType[]): number {
     return types.reduce((size, type) => size + ELEMENT_SIZES[type], 0);
 }
 
 /** The alignment of an array of structs: their largest scalar's size */
-export function structAlignment(types: readonly ScalarType[]): Alignment {
+export function structAlignment(types: ScalarType[]): Alignment {
     let largest: Alignment = 1;
     for (const type of types) {
         if (ELEMENT_SIZES[type] > largest) {
@@ -846,10 +846,7 @@ export function structAlignment(types: readonly ScalarType[]): Alignment {
 }
 
 /** The bytes of structs of scalars of these types, one after another */
-function packStructs(
-    types: readonly ScalarType[],
-    items: readonly JsonNumber[][]
-): Uint8Array {
+function packStructs(types: ScalarType[], items: JsonNumber[][]): Uint8Array {
     const writer = new StructWriter(
         new Uint8Array(items.length * structSize(types))
     );
@@ -921,7 +918,7 @@ function setScalar(
  */
 function readStruct(
     bytes: Uint8Array,
-    types: readonly ScalarType[],
+    types: ScalarType[],
     offset: number
 ): JsonNumber[] {
     let position = offset;

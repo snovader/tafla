@@ -37,7 +37,7 @@ import {
 import { LONG_STRINGS, SHORTFALL_STRINGS } from './long-strings.ts';
 
 /** Tables whose nested tables a TableWriter writes in place */
-function inPlaceTables(offsetTypes?: readonly OffsetType[]): fc.Arbitrary<TableDescription> {
+function inPlaceTables(offsetTypes?: OffsetType[]): fc.Arbitrary<TableDescription> {
     return tables({ offsetTypes }).map(nestedInPlace).filter(fitsItsLayout);
 }
 
@@ -161,7 +161,7 @@ describe('strings', () => {
 });
 
 describe('tables longer than the offsets address', () => {
-    const NARROW_OFFSET_TYPES = ['uint8', 'uint16'] as const;
+    const NARROW_OFFSET_TYPES: OffsetType[] = ['uint8', 'uint16'];
 
     // Fields after which a table's length doesn't depend on where they start
     const unpaddedFields = FIELDS.filter(
@@ -390,7 +390,7 @@ interface FieldKind {
 
 const STRUCT = Uint8Array.of(1, 2, 3, 4);
 
-const ALIGNED_KINDS: readonly FieldKind[] = [
+const ALIGNED_KINDS: FieldKind[] = [
     {
         name: 'struct[]',
         add: sizer => sizer.addStructArray(1, STRUCT.length, 4),

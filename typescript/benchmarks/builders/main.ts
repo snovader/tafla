@@ -18,7 +18,7 @@ const LONG = '--long';
  * Checks that each shape's two ways write the same bytes, of the shape's
  * length, and that they read back as the shape's values
  */
-function checkShapes(shapes: readonly Shape[]): void {
+function checkShapes(shapes: Shape[]): void {
     for (const { name, size, rejected, builders, inPlace, check } of shapes) {
         const built = builders();
         const recorded = inPlace();
@@ -45,7 +45,7 @@ function checkShapes(shapes: readonly Shape[]): void {
     }
 }
 
-function groups(shapes: readonly Shape[]): Group[] {
+function groups(shapes: Shape[]): Group[] {
     return shapes.map(({ name, builders, inPlace }) => ({
         name,
         variants: [
@@ -55,10 +55,7 @@ function groups(shapes: readonly Shape[]): Group[] {
     }));
 }
 
-function printSizes(
-    shapes: readonly Shape[],
-    print: (line: string) => void
-): void {
+function printSizes(shapes: Shape[], print: (line: string) => void): void {
     print('\nEncoded size (bytes)');
 
     for (const { name, builders } of shapes) {
@@ -73,10 +70,7 @@ function printSizes(
  * matches it, or all of them. The check runs only these, so that the other
  * shapes' callbacks don't reach the builder's call sites before timing.
  */
-function timedShapes(
-    shapes: readonly Shape[],
-    filter: RegExp | undefined
-): readonly Shape[] {
+function timedShapes(shapes: Shape[], filter: RegExp | undefined): Shape[] {
     return filter ? shapes.filter(shape => filter.test(shape.name)) : shapes;
 }
 

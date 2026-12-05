@@ -234,6 +234,9 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
+  `readonly string[]`, and the members of `CompileOptions` and
+  `GeneratedFile` are no longer `readonly`.
 - The generated TypeScript declares a class's fields as `declare private
   readonly`, named with a `_`, and the generated JavaScript assigns them in
   the constructor without declaring them, rather than as `#` fields, which V8

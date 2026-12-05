@@ -131,7 +131,7 @@ const BIGINTS: fc.Arbitrary<unknown> = fc.oneof(
     )
 );
 
-const WRITE_FUNCTIONS: Readonly<Record<ScalarType, ScalarWrites['write']>> = {
+const WRITE_FUNCTIONS: Record<ScalarType, ScalarWrites['write']> = {
     int8: writeInt8,
     uint8: writeUint8,
     int16: writeInt16,

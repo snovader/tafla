@@ -16,7 +16,7 @@ import { NameList, StringList } from './generated/lists.ts';
 /** One library's encoding of a list of strings */
 export interface ListCodec {
     name: string;
-    serialize: (strings: readonly string[]) => Uint8Array;
+    serialize: (strings: string[]) => Uint8Array;
     /** Reads every string, in order */
     deserialize: (bytes: Uint8Array) => string[];
     /**

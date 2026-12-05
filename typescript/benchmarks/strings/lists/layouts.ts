@@ -14,7 +14,7 @@ import { utf8Length, writeUtf8 } from 'tafla';
 // share another's bytes take its functions as they are
 export interface Layout {
     name: string;
-    write: (strings: readonly string[]) => Uint8Array;
+    write: (strings: string[]) => Uint8Array;
     /** Reads every string, in order */
     readAll: (bytes: Uint8Array) => string[];
     /** Reads string `index`, without decoding any other */
@@ -61,7 +61,7 @@ function viewOf(bytes: Uint8Array): DataView {
     return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function utf8LengthOf(strings: readonly string[]): number {
+function utf8LengthOf(strings: string[]): number {
     let length = 0;
     for (let i = 0; i < strings.length; i++) {
         length += utf8Length(strings[i]);
