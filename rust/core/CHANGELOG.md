@@ -230,6 +230,23 @@ first commits, for code built from its source before the release.
   characters of ASCII were read in 0.46 to 0.94 of the time, of 256
   characters in 0.76 to 0.95, and of 8 characters of 3 bytes in 0.95 to
   0.98. Its values and errors are unchanged.
+- `TableSizer::writer()` and the `TableWriter` methods that its writes go
+  through, `new()`, `start_array()`, `set_vector()` and the arrays'
+  setter, are inlined into their callers, and a little-endian host copies
+  an array's elements as bytes rather than element by element. Called out of
+  line, they kept the writer in memory rather than in registers, and every
+  field read the offset type and branched on its size, though the layout is
+  a constant of the code that tafla-gen generates. With that code, the
+  benchmarks' document of 100 rows was written in 45 ns rather than 67 ns,
+  the vector of 100 nested tables in 121 ns rather than 151 ns, the array of
+  100 structs in 34 ns rather than 38 ns, tables of 16 strings of up to 16
+  bytes in 0.82 to 0.90 of the time, and lists of 10 to 10,000 names in 0.54
+  to 0.74. Tables of 16 strings of 256 bytes took 1.23 times as long in each
+  of the suite's processes, but 0.83 and 1.20 times in two processes of
+  another binary of the same code, which calls `memcpy()` for each string as
+  before. `TableBuilder`, which writes through a `TableWriter`, wrote
+  the record and the document of 100 rows in 0.96 and 0.92 of the time. Its
+  bytes and errors are unchanged.
 
 ### Fixed
 
