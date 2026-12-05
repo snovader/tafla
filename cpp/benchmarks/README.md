@@ -313,9 +313,9 @@ Fastest round of the two runs in µs per call, and its ratio to tafla's:
 - The vector of 100 nested tables is the shape that tafla's builder writes
   slowest, as in the other languages: 7.9 µs, against msgpack-cxx's 2.7 µs,
   FlatBuffers' 3.0 µs and protobuf's 5.0 µs. Its 200 builders allocate
-  nothing of their own, but each item's builder is 216 bytes of the codec's
-  vector of `NestedTable`s, and `set_vector()` copies the records of the
-  items' 500 fields into the parent's, 16 KB. tafla-gen writes it in 0.46 µs,
+  nothing of their own, but each item's builder is 208 bytes of the codec's
+  vector of `NestedTable`s, and `set_vector()` copies the words of the
+  items' 500 fields into the parent's, 4 KB. tafla-gen writes it in 0.46 µs,
   the fastest, in one allocation of the table and one of the vector of the
   items' generated fields, which the codec collects from the workload's.
 - tafla reads the vector in 0.26 µs and tafla-gen in 0.40 µs, whose getter
@@ -343,13 +343,13 @@ them, which `tafla_allocation` counts:
 | -------------------------------------------------- | ------------: | ------------: | ------------: | ------------: | --------------: | -------: |
 | record: serialize                                  |        60 (1) |        60 (1) |     1,024 (1) |        72 (2) |       8,192 (1) |          |
 | record: deserialize                                |         0 (0) |         0 (0) |         0 (0) |        24 (1) |       8,768 (4) |          |
-| document of 100 rows: serialize                    |     1,552 (2) |     1,296 (1) |     2,560 (2) |     2,584 (6) |       8,192 (1) |          |
+| document of 100 rows: serialize                    |     1,296 (1) |     1,296 (1) |     2,560 (2) |     2,584 (6) |       8,192 (1) |          |
 | document of 100 rows: deserialize                  |         0 (0) |         0 (0) |         0 (0) |     2,536 (8) |       9,968 (7) |          |
 | document of 100 rows: sum a column per element     |         0 (0) |         0 (0) |         0 (0) |     1,336 (5) |       9,968 (7) |          |
-| document of 100,000 rows: serialize                | 1,200,352 (2) | 1,200,096 (1) | 3,500,000 (4) | 2,387,640 (6) |   4,186,112 (9) |          |
+| document of 100,000 rows: serialize                | 1,200,096 (1) | 1,200,096 (1) | 3,500,000 (4) | 2,387,640 (6) |   4,186,112 (9) |          |
 | document of 100,000 rows: deserialize              |         0 (0) |         0 (0) |         0 (0) | 2,400,136 (8) | 13,791,704 (10) |          |
 | document of 100,000 rows: sum a column per element |         0 (0) |         0 (0) |         0 (0) | 1,200,136 (5) | 13,791,704 (10) |          |
-| vector of 100 nested tables: serialize             |    40,840 (3) |     4,408 (2) |     8,720 (5) |   9,912 (202) |       8,192 (1) |          |
+| vector of 100 nested tables: serialize             |     7,216 (2) |     4,408 (2) |     8,720 (5) |   9,912 (202) |       8,192 (1) |          |
 | vector of 100 nested tables: deserialize           |     1,200 (1) |     3,600 (2) |     1,200 (1) |  10,416 (207) |      26,368 (7) |          |
 | array of 100 structs: serialize                    |     2,448 (4) |     2,408 (2) |     4,200 (3) |   6,512 (102) |       8,192 (1) |          |
 | array of 100 structs: deserialize                  |     1,200 (1) |     1,200 (1) |     1,200 (1) |   7,216 (107) |      18,168 (6) |          |
@@ -358,9 +358,10 @@ them, which `tafla_allocation` counts:
 
 - tafla-gen allocates each table once, at its exact length, and the codec
   allocates the vectors that it collects items into, and that it reads
-  items into. tafla's builder records up to 4 fields within itself, and the
-  fields of more, nested tables' included, in a vector: 256 bytes for the
-  document's 8. The array of structs allocates the structs' bytes, 40 bytes
+  items into. tafla's builder records up to 16 words within itself, one or
+  two a field, and the words of more, nested tables' included, in an array
+  that it allocates, so that the document's 8 fields allocate nothing but
+  the table. The array of structs allocates the structs' bytes, 40 bytes
   in 2 allocations for the builder to own them, and the table.
 - Reading never allocates in tafla, tafla-gen or FlatBuffers, but for the
   vectors that the codecs read items into, 1,200 bytes for 100 items, and

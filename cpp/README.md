@@ -229,6 +229,19 @@ type, offset size, vector, builder and decode error.
   Writing through a `BasicTableWriter<false>` then made `to_bytes()` of that
   vector a further 13% faster, 1.27 µs against 1.45 µs, with half the
   machine code.
+  A builder records each field in one 8-byte word or two: a scalar of up to
+  4 bytes, an absent field, and the head of a table recorded in place or of
+  a vector in one, and 8-byte scalars and fields of bytes, with their bits
+  or their address, in two. It holds 16 words within itself, 128 bytes, as
+  many as its four records of 32 bytes took when every field took one, and
+  the others in an array that it allocates, to which a field of two words
+  is appended with one check of the room for both. A builder of more than
+  16 fields reserves two words for each, of up to 256 fields, so that a
+  table of 100 strings allocates the array once. Against records of 32
+  bytes, the builder shapes that `tafla_builders` times took 0.45 to 0.98
+  times as long, a table of 20,000 uint32s 0.70, and arrays of 1,000
+  float64s as long; the comparison's document of 100 rows and vector of
+  100 nested tables took 0.70 and 0.78.
 - **Strings are checked for ASCII in words OR-ed together, and then from
   their first byte that isn't.** A read checks that a string is UTF-8, and
   most strings are ASCII, so `valid_utf8()` ORs a string's 8-byte words
