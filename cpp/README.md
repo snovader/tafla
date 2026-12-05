@@ -251,6 +251,15 @@ type, offset size, vector, builder and decode error.
   took as long or up to 55% less time. A string whose first byte isn't
   ASCII, which a branch tests on its own, took up to 0.8 ns longer, such as
   6-byte strings of 2- and 3-byte characters, 14 to 17% longer.
+- **Short strings and structs are copied by their ends.** A writer copies up
+  to 16 bytes as it zeroes them, with two loads and two stores of 8 or 4
+  bytes, which overlap, or as the first, middle and last of one to three,
+  and longer ones with `memcpy()`, whose call is marked `[[likely]]`: Apple
+  Clang moved it out of line otherwise, and strings of 17 bytes and more
+  took 2 to 7% longer. Serializing the strings benchmark's tables of 16
+  strings of 1 to 16 bytes then took 0.60 to 0.96 times as long, a builder's
+  tables of strings of 8 bytes 0.89 to 0.94, and tables of empty strings
+  1.22 to 1.57, whose length is compared three times rather than once.
 - **A vector of strings is checked as one run.** Its strings lie one after
   another, without counts, between the ends that delimit them, and each must
   be valid UTF-8 on its own. `StringVector::get()` finds a string from its

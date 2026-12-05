@@ -88,13 +88,56 @@ TAFLA_ALWAYS_INLINE std::uint32_t checked_header(std::size_t fields, TableLayout
                                 std::to_string(given) + " bytes given");
 }
 
+// GCC follows a caller's constant lengths and buffers into the paths of
+// other lengths, which the tests of the length exclude, and its
+// -Warray-bounds and -Wstringop-* then report reads and writes that no
+// length makes, such as an 8-byte load of a 7-byte array. They're off for
+// the copies below alone.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#pragma GCC diagnostic ignored "-Wstringop-overread"
+#endif
+
+/// Copies `length` bytes, from `Size` to `2 * Size`, as their first `Size`
+/// and their last `Size`, which overlap when there are fewer than
+/// `2 * Size`: two loads and two stores, at any alignment
+template <std::size_t Size>
+TAFLA_ALWAYS_INLINE void copy_ends(std::uint8_t* to, const std::uint8_t* from, std::size_t length) noexcept {
+    std::array<std::uint8_t, Size> first;
+    std::array<std::uint8_t, Size> last;
+    std::memcpy(first.data(), from, Size);
+    std::memcpy(last.data(), from + length - Size, Size);
+    std::memcpy(to, first.data(), Size);
+    std::memcpy(to + length - Size, last.data(), Size);
+}
+
 /// Copies `length` bytes, which may be none from no address, as an empty
-/// span's are
+/// span's are. Up to 16, such as a short string, are copied by their ends,
+/// rather than by a call to `memcpy()`, as `zero()` writes its zeros.
 TAFLA_ALWAYS_INLINE void copy(std::uint8_t* to, const void* from, std::size_t length) noexcept {
-    if (length != 0) {
-        std::memcpy(to, from, length);
+    const auto* bytes = static_cast<const std::uint8_t*>(from);
+    if (length > 16) [[likely]] {
+        std::memcpy(to, bytes, length);
+    } else if (length >= 8) {
+        copy_ends<8>(to, bytes, length);
+    } else if (length >= 4) {
+        copy_ends<4>(to, bytes, length);
+    } else if (length != 0) {
+        // One to three bytes, as the first, the middle and the last
+        const std::uint8_t first = bytes[0];
+        const std::uint8_t middle = bytes[length / 2];
+        const std::uint8_t last = bytes[length - 1];
+        to[0] = first;
+        to[length / 2] = middle;
+        to[length - 1] = last;
     }
 }
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// Stores the `Size` zero bytes at `to`
 template <std::size_t Size>
