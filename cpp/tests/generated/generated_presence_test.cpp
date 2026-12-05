@@ -10,6 +10,8 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -470,15 +472,7 @@ RC_GTEST_PROP(GeneratedPresence, AWideMessageComparesVersionsPastTheLargestInt32
     const auto label = *values::strings();
     const auto count = *values::integers<std::uint32_t>();
 
-    // The earlier version's 12 bytes, in an allocation of 64. For s390x, GCC
-    // 15's -Warray-bounds otherwise sees the read of `count`, which the
-    // earlier version's getter skips, past them: it follows their length
-    // through the writer's copies of short values, and through a copy of
-    // their own length.
-    const auto serialized = presence::WideV1Fields{.id = id}.serialize();
-    std::vector<std::uint8_t> earlier;
-    earlier.reserve(64);
-    earlier.assign(serialized.begin(), serialized.end());
+    const auto earlier = presence::WideV1Fields{.id = id}.serialize();
     const auto later = presence::WideFields{.id = id, .label = label, .count = count}.serialize();
 
     RC_ASSERT(presence::Wide::version_of(earlier) == 2'147'483'647U);
@@ -491,6 +485,23 @@ RC_GTEST_PROP(GeneratedPresence, AWideMessageComparesVersionsPastTheLargestInt32
     RC_ASSERT(presence::Wide(later).label() == std::optional<std::string_view>(label));
     RC_ASSERT(presence::Wide(later).count() == count);
     RC_ASSERT(presence::Wide(later).has_count());
+}
+
+/// A later version's reader reads an earlier version's table from bytes of
+/// its length, such as an array that it was received in, without reading
+/// the fields that the earlier version lacks. GCC knows the array's length,
+/// and its -Warray-bounds checks the reads that the getters skip.
+RC_GTEST_PROP(GeneratedPresence, AWideReaderReadsAnEarlierVersionFromAnArrayOfItsLength, ()) {
+    const auto id = *values::integers<std::uint32_t>();
+
+    const auto serialized = presence::WideV1Fields{.id = id}.serialize();
+    std::array<std::uint8_t, 12> earlier{};
+    RC_ASSERT(serialized.size() == earlier.size());
+    std::ranges::copy(serialized, earlier.begin());
+
+    RC_ASSERT(presence::Wide(earlier).id() == id);
+    RC_ASSERT(!presence::Wide(earlier).label().has_value());
+    RC_ASSERT(presence::Wide(earlier).count() == 7U);
 }
 
 /// A message whose fields both of its versions hold reads either, which its
