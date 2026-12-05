@@ -104,7 +104,7 @@ fn builders(input: &Tree) -> Result<Vec<u8>, BuildError> {
 #[allow(clippy::cast_possible_truncation)]
 fn node_builder(input: &Tree, level: usize) -> Result<TableBuilder<'_>, BuildError> {
     if level == 0 {
-        let mut leaf = TableBuilder::new(3, TableLayout::DEFAULT)?;
+        let mut leaf = TableBuilder::with_room(3, 3, TableLayout::DEFAULT)?;
         leaf.set_u32(1)?;
         leaf.set_f64(2.0)?;
         leaf.set_str(input.value.as_str())?;
@@ -116,7 +116,7 @@ fn node_builder(input: &Tree, level: usize) -> Result<TableBuilder<'_>, BuildErr
         items.push(node_builder(input, level - 1)?);
     }
 
-    let mut node = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut node = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     node.set_u32(level as u32)?;
     node.set_vector(items)?;
 

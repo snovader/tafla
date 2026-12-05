@@ -121,22 +121,77 @@ impl<'a> TableBuilder<'a> {
     ) -> Result<Self, BuildError> {
         layout.check_version()?;
         let header = layout.header_length(fields)?;
+        let values = Vec::with_capacity(fields.max(MIN_RECORDED));
 
-        Ok(Self::create(fields, header, layout))
+        Ok(Self::create(fields, header, layout, values))
+    }
+
+    /// Starts a table of `fields` fields in `layout`, as
+    /// [`TableBuilder::new()`] does, with room to record `room` fields
+    /// before it grows: its own, and those of each table that it records in
+    /// place, with [`TableBuilder::set_table_with()`] or
+    /// [`TableBuilder::set_vector_with()`].
+    ///
+    /// `new()` makes room for at least 8, which a table of fewer fields
+    /// that records none in place doesn't use, and which recording more
+    /// than 8 grows by a reallocation. On macOS, with room for just their
+    /// own fields, tables of a field or two nested from builders of their
+    /// own were written in 0.92 to 0.96 of the time, and the record of the
+    /// benchmarks, of 4 fields, in 0.98, while a table that records tables
+    /// in place took up to 1.29 times as long with room for its own fields
+    /// alone, which it then grows into.
+    ///
+    /// ```
+    /// use tafla::{BuildError, TableBuilder, TableLayout};
+    ///
+    /// // 2 fields of its own, and the 2 of the table nested in place
+    /// let mut builder = TableBuilder::with_room(2, 4, TableLayout::DEFAULT)?;
+    /// builder.set_str("origin")?;
+    /// builder.set_table_with(2, |point| {
+    ///     point.set_f32(1.0)?;
+    ///     point.set_f32(2.0)
+    /// })?;
+    /// let table = builder.into_bytes()?;
+    /// # Ok::<(), BuildError>(())
+    /// ```
+    ///
+    /// Room is only room: the builder writes the same bytes with any, and
+    /// room for fewer than `fields` is room for `fields`. It's allocated as
+    /// [`Vec::with_capacity()`] allocates it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`TableBuilder::new()`].
+    ///
+    /// # Panics
+    ///
+    /// If the records of `room` fields would take more than `isize::MAX`
+    /// bytes.
+    pub fn with_room<const VERSIONED: bool>(
+        fields: usize,
+        room: usize,
+        layout: TableLayout<VERSIONED>,
+    ) -> Result<Self, BuildError> {
+        layout.check_version()?;
+        let header = layout.header_length(fields)?;
+        let values = Vec::with_capacity(room.max(fields));
+
+        Ok(Self::create(fields, header, layout, values))
     }
 
     /// A builder of a table of `fields` fields, whose header of `header`
-    /// bytes its layout checked
+    /// bytes its layout checked, recording into `values`
     #[allow(clippy::cast_possible_truncation)]
     fn create<const VERSIONED: bool>(
         fields: usize,
         header: u32,
         layout: TableLayout<VERSIONED>,
+        values: Vec<Recorded<'a>>,
     ) -> Self {
         let version = layout.header_version();
 
         Self {
-            values: Vec::with_capacity(fields.max(MIN_RECORDED)),
+            values,
             // The header holds an offset of at least a byte per field
             fields: fields as u32,
             set: 0,

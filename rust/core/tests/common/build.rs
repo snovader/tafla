@@ -1,7 +1,7 @@
 //! Builds tables as their descriptions set them out, with `TableBuilder`,
 //! from nested builders or with the tables nested in them recorded in place
 
-use tafla::{BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder};
+use tafla::{BuildError, InPlaceTable, NestedTable, OffsetType, TableBuilder, TableLayout};
 
 use super::description::{
     Field, Nested, Source, Table, struct_alignment, struct_bytes, struct_size,
@@ -18,13 +18,27 @@ impl Table {
     /// fields, which may be more or fewer than the table's, with no field
     /// set
     pub fn builder_of<'a>(&self, fields: usize) -> Result<TableBuilder<'a>, BuildError> {
+        self.start(fields, None)
+    }
+
+    /// Starts a builder of the table as `builder()` does, with
+    /// `TableBuilder::with_room()` and room to record `room` fields
+    pub fn builder_with_room<'a>(&self, room: usize) -> Result<TableBuilder<'a>, BuildError> {
+        self.start(self.fields.len(), Some(room))
+    }
+
+    fn start<'a>(
+        &self,
+        fields: usize,
+        room: Option<usize>,
+    ) -> Result<TableBuilder<'a>, BuildError> {
         let layout = self.layout.unversioned();
 
         if self.layout.versioned {
             let version = self.version.expect("A versioned table has a version");
-            TableBuilder::new(fields, layout.with_version(version))
+            start_in(fields, room, layout.with_version(version))
         } else {
-            TableBuilder::new(fields, layout)
+            start_in(fields, room, layout)
         }
     }
 
@@ -59,6 +73,21 @@ impl Table {
         }
 
         builder.to_bytes()
+    }
+}
+
+/// Starts a builder of `fields` fields in `layout`, with `room` if given
+// A match names the constructor of each case, which `map_or_else()`'s two
+// closures would put in the reverse order
+#[allow(clippy::option_if_let_else)]
+fn start_in<'a, const VERSIONED: bool>(
+    fields: usize,
+    room: Option<usize>,
+    layout: TableLayout<VERSIONED>,
+) -> Result<TableBuilder<'a>, BuildError> {
+    match room {
+        Some(room) => TableBuilder::with_room(fields, room, layout),
+        None => TableBuilder::new(fields, layout),
     }
 }
 

@@ -105,17 +105,18 @@ impl Shape for Nesting {
 /// around it takes with `set_table()`
 #[inline(never)]
 fn builders(input: &Nesting) -> Result<Vec<u8>, BuildError> {
-    let mut inner = TableBuilder::new(1 + BYTE_ARRAYS, TableLayout::DEFAULT)?;
+    let mut inner =
+        TableBuilder::with_room(1 + BYTE_ARRAYS, 1 + BYTE_ARRAYS, TableLayout::DEFAULT)?;
     innermost_fields!(inner, input);
 
     for _ in 0..=input.depth {
-        let mut level = TableBuilder::new(2, TableLayout::DEFAULT)?;
+        let mut level = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
         level.set_u8(1)?;
         level.set_table(inner)?;
         inner = level;
     }
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_table(inner)?;
 
     root.to_bytes()
