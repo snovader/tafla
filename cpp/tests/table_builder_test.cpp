@@ -571,6 +571,46 @@ TEST(TableBuilder, WritesTablesNestedInPlaceAtAnyDepth) {
     }
 }
 
+/// Fields of every kind that a builder records, in any order and number, up
+/// to and past those that it holds within itself, write what a `TableWriter`
+/// writes and read back: alone, nested from their builder after a field of
+/// the parent, and recorded in place, as a table and as each item of a vector
+TEST(TableBuilder, WritesFieldsOfEveryKindInAnyOrderAndNumber) {
+    const std::vector<Field> kinds{
+        {std::uint8_t{0xa1}},
+        {std::int16_t{-2}},
+        {std::uint32_t{0xd4e5f607}},
+        {std::uint64_t{0x0123456789abcdef}},
+        {-0.0},
+        {std::string("ab")},
+        {StructArray{{ScalarType::uint16, ScalarType::uint8}, {{{std::uint16_t{1}}, {std::uint8_t{2}}}}}},
+        {std::vector<std::uint16_t>{3, 4}},
+        {Absent{}},
+        {Struct{{{std::uint32_t{5}}, {std::uint8_t{6}}}}},
+        {StringVectorField{{"c", ""}}},
+        {TableField{Nested{Source::bytes, Table{Layout{}, std::nullopt, {{std::uint8_t{7}}}}}, std::nullopt}},
+    };
+
+    for (std::size_t count = 0; count <= 40; ++count) {
+        for (std::size_t first = 0; first < kinds.size(); ++first) {
+            Table table{Layout{}, std::nullopt, {}};
+            for (std::size_t field = 0; field < count; ++field) {
+                table.fields.push_back(kinds[(first + field) % kinds.size()]);
+            }
+
+            const Nested nested{Source::builder, table};
+            const Table parent{Layout{}, std::nullopt, {kinds[first], {TableField{nested, std::nullopt}}}};
+            const Table vector{Layout{}, std::nullopt, {{VectorField{{nested, nested, nested}}}}};
+            for (const auto& written : {table, parent, vector}) {
+                const auto bytes = to_bytes(written);
+                EXPECT_EQ(bytes, write(written)) << count << " fields from kind " << first;
+                EXPECT_EQ(bytes, to_bytes_in_place(written)) << count << " fields from kind " << first;
+                EXPECT_EQ(read_table(bytes, written), written) << count << " fields from kind " << first;
+            }
+        }
+    }
+}
+
 TEST(TableBuilder, RejectsAFieldBeyondItsCount) {
     TableBuilder builder(1, TableLayout());
     builder.set_uint8(1);

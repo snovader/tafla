@@ -251,6 +251,60 @@ TEST(ExceptionSafety, ASetterWhoseAllocationFailsLeavesTheBuilderAsItWas) {
     }
 }
 
+/// An array of structs that a builder views, in a table of a scalar and any
+/// number of them, leaves the builder as it was when an allocation that
+/// setting it makes fails, wherever in the table the builder's room for its
+/// fields runs out
+TEST(ExceptionSafety, AnArrayOfStructsWhoseAllocationFailsLeavesTheBuilderAsItWasAtAnyField) {
+    const std::vector<std::uint8_t> bytes{1, 2, 3, 4, 5, 6};
+    const auto set = [&bytes](TableBuilder& builder) { builder.set_struct_array(bytes, 2, Alignment::two); };
+
+    for (std::size_t fields = 1; fields <= 24; ++fields) {
+        TableBuilder unfailed(fields + 1, TableLayout());
+        unfailed.set_uint8(7);
+        for (std::size_t field = 0; field < fields; ++field) {
+            set(unfailed);
+        }
+        const auto expected = unfailed.to_bytes();
+
+        for (std::size_t field = 0; field < fields; ++field) {
+            // Each allocation in turn, until the setter makes no more
+            for (long allocations = 0;; ++allocations) {
+                TableBuilder builder(fields + 1, TableLayout());
+                builder.set_uint8(7);
+                for (std::size_t before = 0; before < field; ++before) {
+                    set(builder);
+                }
+                const auto length = builder.byte_length();
+
+                bool failed = false;
+                try {
+                    const Arm arm(allocations);
+                    arm();
+                    set(builder);
+                } catch (const std::bad_alloc&) {
+                    failed = true;
+                }
+                allocations_left = -1;
+
+                if (failed) {
+                    EXPECT_EQ(builder.byte_length(), length) << fields << " fields, field " << field;
+                    set(builder);
+                }
+                for (std::size_t after = field + 1; after < fields; ++after) {
+                    set(builder);
+                }
+                EXPECT_EQ(builder.to_bytes(), expected)
+                    << fields << " fields, field " << field << ", allocation " << allocations;
+
+                if (!failed) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// Fails the allocation that takes the bytes allocated while it lives past
 /// `bytes`, freed or not
 class AllocationBudget {
