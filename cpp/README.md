@@ -254,12 +254,16 @@ type, offset size, vector, builder and decode error.
 - **Short strings and structs are copied by their ends.** A writer copies up
   to 16 bytes as it zeroes them, with two loads and two stores of 8 or 4
   bytes, which overlap, or as the first, middle and last of one to three,
-  and longer ones with `memcpy()`, whose call is marked `[[likely]]`: Apple
-  Clang moved it out of line otherwise, and strings of 17 bytes and more
-  took 2 to 7% longer. Serializing the strings benchmark's tables of 16
-  strings of 1 to 16 bytes then took 0.60 to 0.96 times as long, a builder's
-  tables of strings of 8 bytes 0.89 to 0.94, and tables of empty strings
-  1.22 to 1.57, whose length is compared three times rather than once.
+  and longer ones with `memcpy()`. It tests for no bytes first, as before,
+  and then for more than 16, as likely with a probability of 0.9: with no
+  probability, Apple Clang moved the call out of line, and strings of 17
+  bytes and more took 2 to 7% longer, and with `[[likely]]`'s, it moved the
+  shorter copies into cold functions, which it called, and empty strings
+  took 1.24 to 1.58 times as long. Serializing the strings benchmark's
+  tables of 16 strings of 1 to 16 bytes then took 0.50 to 0.91 times as
+  long, a builder's tables of strings of 8 bytes 0.85 to 0.94, tables of
+  empty strings 1.01 to 1.05, and strings of 17 bytes and more 0.98 to
+  1.03.
 - **A vector of strings is checked as one run.** Its strings lie one after
   another, without counts, between the ends that delimit them, and each must
   be valid UTF-8 on its own. `StringVector::get()` finds a string from its

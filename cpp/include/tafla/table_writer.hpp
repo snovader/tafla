@@ -113,18 +113,37 @@ TAFLA_ALWAYS_INLINE void copy_ends(std::uint8_t* to, const std::uint8_t* from, s
     std::memcpy(to + length - Size, last.data(), Size);
 }
 
+// A condition that holds with a probability of 0.9. Clang keeps the branch
+// that it takes inline, as with `[[likely]]`, but Apple Clang doesn't move
+// the other into a function of cold code, which it calls, as it does for a
+// branch of `[[likely]]`'s probability.
+#if defined(__GNUC__) || defined(__clang__)
+#define TAFLA_MOSTLY(condition) __builtin_expect_with_probability(condition, 1, 0.9)
+#else
+#define TAFLA_MOSTLY(condition) (condition)
+#endif
+
 /// Copies `length` bytes, which may be none from no address, as an empty
 /// span's are. Up to 16, such as a short string, are copied by their ends,
 /// rather than by a call to `memcpy()`, as `zero()` writes its zeros.
+///
+/// No bytes, such as an empty string's, are a single test, as they were
+/// before the call. More than 16 are the likely case, so that the call
+/// stays inline, but not as likely as `[[likely]]` would make them, which
+/// put the copies of up to 16 bytes out of line.
 TAFLA_ALWAYS_INLINE void copy(std::uint8_t* to, const void* from, std::size_t length) noexcept {
+    if (length == 0) {
+        return;
+    }
+
     const auto* bytes = static_cast<const std::uint8_t*>(from);
-    if (length > 16) [[likely]] {
+    if (TAFLA_MOSTLY(length > 16)) {
         std::memcpy(to, bytes, length);
     } else if (length >= 8) {
         copy_ends<8>(to, bytes, length);
     } else if (length >= 4) {
         copy_ends<4>(to, bytes, length);
-    } else if (length != 0) {
+    } else {
         // One to three bytes, as the first, the middle and the last
         const std::uint8_t first = bytes[0];
         const std::uint8_t middle = bytes[length / 2];
@@ -134,6 +153,8 @@ TAFLA_ALWAYS_INLINE void copy(std::uint8_t* to, const void* from, std::size_t le
         to[length - 1] = last;
     }
 }
+
+#undef TAFLA_MOSTLY
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
