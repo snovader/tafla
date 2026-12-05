@@ -2,17 +2,10 @@ from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Se
 from typing import Any, TypeIs
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .elements import (
-    as_elements,
-    as_float16_elements,
-    bool_bytes,
-    byte_view,
-    str_vector_error,
-    struct_count,
-)
+from .elements import byte_view, str_vector_error, struct_count
 from .implementation import TableLayout, TableReader, TableWriter
 from .layout import MAX_LENGTHS, header_length, padding_to
-from .types import ElementSize, OffsetSize, TypeCode
+from .types import ElementSize, OffsetSize
 
 type _Write = Callable[..., object]
 
@@ -54,6 +47,14 @@ _UNALIGNED: ElementSize = SIZEOF_8
 # checked, bound once: called through this name, it took 244 ns, and through
 # the class 265 ns
 _checked_writer = TableWriter._checked
+
+# The writer's conversions of arrays, which the array setters make when
+# they're called, bound once. The native writer's convert an exact list or
+# tuple of ints, floats or bools natively, into bytes that the builder owns,
+# as its setters write one, and with the pure-Python ones, as array() does.
+_as_elements = TableWriter._as_elements
+_as_float16_elements = TableWriter._as_float16_elements
+_bool_bytes = TableWriter._bool_bytes
 
 
 class TableBuilder:
@@ -204,64 +205,73 @@ class TableBuilder:
     # A contiguous buffer of the field's element type is copied when the table
     # is written. Anything else is converted when it's set, so that a value
     # that doesn't fit raises from its setter, and the builder owns the copy.
-    # Writing a table of 27,028 floats took 0.36 ms from a list, against 5 µs
-    # from an array("f").
+    # The native classes convert an exact list or tuple of numbers natively:
+    # recording a list of 100,000 float32s took 54 µs so, against 971 µs
+    # through array().
 
     def set_int8_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of int8s, such as
         ``array("b")``, is copied as bytes; anything else, such as a list, is
         converted as ``array("b", values)`` would, which takes several times as
         long."""
-        self.__add_array("b", SIZEOF_8, TableWriter.set_int8_array, values)
+        elements = _as_elements("b", values)
+        self.__add_array(SIZEOF_8, TableWriter.set_int8_array, elements)
 
     def set_uint8_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. Bytes, or any other contiguous buffer of
         uint8s, are copied as they are; anything else, such as a list, is
         converted as ``array("B", values)`` would, which takes several times as
         long."""
-        self.__add_array("B", SIZEOF_8, TableWriter.set_uint8_array, values)
+        elements = _as_elements("B", values)
+        self.__add_array(SIZEOF_8, TableWriter.set_uint8_array, elements)
 
     def set_int16_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of int16s in the host's
         byte order, such as ``array("h")``, is copied as bytes; anything else,
         such as a list, is converted as ``array("h", values)`` would, which
         takes several times as long."""
-        self.__add_array("h", SIZEOF_16, TableWriter.set_int16_array, values)
+        elements = _as_elements("h", values)
+        self.__add_array(SIZEOF_16, TableWriter.set_int16_array, elements)
 
     def set_uint16_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of uint16s in the host's
         byte order, such as ``array("H")``, is copied as bytes; anything else,
         such as a list, is converted as ``array("H", values)`` would, which
         takes several times as long."""
-        self.__add_array("H", SIZEOF_16, TableWriter.set_uint16_array, values)
+        elements = _as_elements("H", values)
+        self.__add_array(SIZEOF_16, TableWriter.set_uint16_array, elements)
 
     def set_int32_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of int32s in the host's
         byte order, such as ``array("i")``, is copied as bytes; anything else,
         such as a list, is converted as ``array("i", values)`` would, which
         takes several times as long."""
-        self.__add_array("i", SIZEOF_32, TableWriter.set_int32_array, values)
+        elements = _as_elements("i", values)
+        self.__add_array(SIZEOF_32, TableWriter.set_int32_array, elements)
 
     def set_uint32_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of uint32s in the host's
         byte order, such as ``array("I")``, is copied as bytes; anything else,
         such as a list, is converted as ``array("I", values)`` would, which
         takes several times as long."""
-        self.__add_array("I", SIZEOF_32, TableWriter.set_uint32_array, values)
+        elements = _as_elements("I", values)
+        self.__add_array(SIZEOF_32, TableWriter.set_uint32_array, elements)
 
     def set_int64_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of int64s in the host's
         byte order, such as ``array("q")`` or a numpy int64 array, is copied as
         bytes; anything else, such as a list, is converted as
         ``array("q", values)`` would, which takes several times as long."""
-        self.__add_array("q", SIZEOF_64, TableWriter.set_int64_array, values)
+        elements = _as_elements("q", values)
+        self.__add_array(SIZEOF_64, TableWriter.set_int64_array, elements)
 
     def set_uint64_array(self, values: Buffer | Iterable[int]) -> None:
         """Sets an array field. A contiguous buffer of uint64s in the host's
         byte order, such as ``array("Q")`` or a numpy uint64 array, is copied
         as bytes; anything else, such as a list, is converted as
         ``array("Q", values)`` would, which takes several times as long."""
-        self.__add_array("Q", SIZEOF_64, TableWriter.set_uint64_array, values)
+        elements = _as_elements("Q", values)
+        self.__add_array(SIZEOF_64, TableWriter.set_uint64_array, elements)
 
     def set_float16_array(self, values: Buffer | Iterable[float]) -> None:
         """Sets an array field. A contiguous buffer of float16s in the host's
@@ -269,8 +279,8 @@ class TableBuilder:
         anything else, such as a list, is converted as ``array("d", values)``
         would, and each float rounded to the nearest float16 as
         ``set_float16()`` rounds it."""
-        elements = as_float16_elements(values)
-        self.__add_array("e", SIZEOF_16, TableWriter.set_float16_array, elements)
+        elements = _as_float16_elements(values)
+        self.__add_array(SIZEOF_16, TableWriter.set_float16_array, elements)
 
     def set_float32_array(self, values: Buffer | Iterable[float]) -> None:
         """Sets an array field. A contiguous buffer of float32s in the host's
@@ -278,22 +288,24 @@ class TableBuilder:
         such as a list, is converted as ``array("f", values)`` would, which
         takes several times as long and writes a finite value past float32's
         range as an infinity of its sign."""
-        self.__add_array("f", SIZEOF_32, TableWriter.set_float32_array, values)
+        elements = _as_elements("f", values)
+        self.__add_array(SIZEOF_32, TableWriter.set_float32_array, elements)
 
     def set_float64_array(self, values: Buffer | Iterable[float]) -> None:
         """Sets an array field. A contiguous buffer of float64s in the host's
         byte order, such as ``array("d")``, is copied as bytes; anything else,
         such as a list, is converted as ``array("d", values)`` would, which
         takes several times as long."""
-        self.__add_array("d", SIZEOF_64, TableWriter.set_float64_array, values)
+        elements = _as_elements("d", values)
+        self.__add_array(SIZEOF_64, TableWriter.set_float64_array, elements)
 
     def set_bool_array(self, values: Iterable[bool]) -> None:
         """Sets an array of bools, which is written as a ``uint8`` array: 1 for
         each value that's true, as ``bool()`` takes it, and 0 for each that's
         false. They're converted to those bytes when they're set, so a value
         whose truth can't be taken raises its error from here."""
-        elements = bool_bytes(values)
-        self.__add_array("B", SIZEOF_8, TableWriter.set_uint8_array, elements)
+        elements = _bool_bytes(values)
+        self.__add_array(SIZEOF_8, TableWriter.set_uint8_array, elements)
 
     def set_string(self, string: str) -> None:
         """Writes ``string`` as UTF-8. Raises ``UnicodeEncodeError``, a
@@ -427,10 +439,21 @@ class TableBuilder:
 
         Raises ``ValueError`` if a builder has fields left to set.
         """
+        # Each item is counted here, rather than by __length_of(), and bytes
+        # by their length, rather than by a view of them: in CPython 3.14,
+        # with the native classes, recording and writing a vector of 5,000
+        # tables of 32 B took 0.36 of the time so given as bytes, and 0.95
+        # given as builders. Checking for builders first made bytes take 0.43
         items = tuple(vector)
         byte_length = self.__size * (1 + len(items))
         for item in items:
-            byte_length += TableBuilder.__length_of(item)
+            if type(item) is bytes:
+                byte_length += len(item)
+            elif isinstance(item, TableBuilder):
+                item.__assert_complete()
+                byte_length += item.__offset
+            else:
+                byte_length += byte_view(item).nbytes
 
         self.__add_field(_SET_VECTOR, items, byte_length)
 
@@ -616,14 +639,10 @@ class TableBuilder:
         return index
 
     def __add_array(
-        self,
-        type_code: TypeCode,
-        item_size: ElementSize,
-        set_array: _Write,
-        values: Buffer | Iterable[float],
+        self, item_size: ElementSize, set_array: _Write, elements: Buffer
     ) -> None:
-        """Pads the array so that its elements, after the length, are aligned"""
-        elements = as_elements(type_code, values)
+        """Records an array of the elements that the writer's conversion
+        returned, padded so that they're aligned, after the length"""
         byte_length = memoryview(elements).nbytes
         padding = padding_to(self.__offset + self.__size, item_size)
 
@@ -830,8 +849,14 @@ class TableBuilder:
                 writer.set_item_end(vector, item)
                 item += 1
         else:
+            # Bytes are copied without __write_table()'s call, which made
+            # recording and writing the vector of 100 items given as bytes
+            # take 22 µs, where it takes 11 µs so
             for table in items:
-                self.__write_table(writer, table)
+                if type(table) is bytes:
+                    writer._copy_table(table)
+                else:
+                    self.__write_table(writer, table)
                 writer.set_item_end(vector, item)
                 item += 1
 
