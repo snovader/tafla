@@ -129,6 +129,53 @@ proptest! {
     }
 }
 
+/// Strings of ASCII of every length up to 16, and from 56 to 72, about the
+/// length from which the standard library checks ASCII, with a byte that
+/// isn't ASCII at each position in turn, at any address, read as
+/// `str::from_utf8()` reads them: readers check short strings a word at a
+/// time, and the bytes that don't fill a word separately
+#[test]
+fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
+    for length in (0..=16).chain(56..=72) {
+        let ascii: Vec<u8> = (b'!'..=b'~').cycle().take(length).collect();
+        assert_reads_as_utf8(&ascii);
+
+        for position in 0..length {
+            for byte in [0x80, 0xc3, 0xff] {
+                let mut bytes = ascii.clone();
+                bytes[position] = byte;
+                assert_reads_as_utf8(&bytes);
+            }
+        }
+    }
+}
+
+/// Checks that a string field holding `utf8`, at any address, reads as
+/// `str::from_utf8()` reads it
+fn assert_reads_as_utf8(utf8: &[u8]) {
+    let mut bytes = u32::try_from(utf8.len()).unwrap().to_le_bytes().to_vec();
+    bytes.extend(utf8);
+
+    let expected = std::str::from_utf8(utf8)
+        .map(str::as_bytes)
+        .map_err(|source| DecodeError::InvalidUtf8 {
+            position: 0,
+            source,
+        });
+
+    for byte_offset in 0..8 {
+        let copy = at_byte_offset(&bytes, byte_offset);
+        let read = TableReader::new(copy.bytes(), TableLayout::DEFAULT).get_str(0);
+        // As bytes, which print where a reader returned a string that isn't
+        // valid UTF-8 as one
+        assert_eq!(
+            read.map(str::as_bytes),
+            expected,
+            "{utf8:?} at {byte_offset}"
+        );
+    }
+}
+
 /// The bytes of strings: ASCII, any UTF-8, any bytes, and ASCII with one
 /// byte of anything replaced, so that a string is ASCII but for that byte
 fn string_bytes() -> impl Strategy<Value = Vec<u8>> {
