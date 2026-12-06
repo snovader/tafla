@@ -418,7 +418,6 @@ impl Whole<'_> {
 
 impl Generator<'_> {
     /// The standard headers that the code includes, and the runtime's.
-    /// `std::memcpy()` copies the string of a message written whole,
     /// `std::optional` holds an optional field to write and a field that a
     /// getter may find missing, but for a scalar, which reads as its default,
     /// and `std::ranges::size()` counts the items of a generic fields
@@ -430,7 +429,6 @@ impl Generator<'_> {
             return;
         }
 
-        let copies_strings = self.writes_whole_strings();
         let any_optional = self
             .schema
             .definitions
@@ -443,7 +441,6 @@ impl Generator<'_> {
         for include in [
             "cstddef",
             "cstdint",
-            "cstring",
             "optional",
             "ranges",
             "span",
@@ -451,7 +448,6 @@ impl Generator<'_> {
             "vector",
         ] {
             let included = match include {
-                "cstring" => copies_strings,
                 "optional" => any_optional,
                 "ranges" => any_generic,
                 _ => true,
@@ -1346,20 +1342,6 @@ impl Generator<'_> {
         Some((positions, position))
     }
 
-    /// Whether a message that the generated code writes whole holds a string,
-    /// which it copies with `std::memcpy()`
-    fn writes_whole_strings(&self) -> bool {
-        self.schema
-            .definitions
-            .iter()
-            .any(|definition| match definition.kind {
-                Kind::Message(layout) => self
-                    .whole(definition, layout)
-                    .is_some_and(|whole| whole.string.is_some()),
-                Kind::Table | Kind::Struct(_) => false,
-            })
-    }
-
     /// A nested table's `to_bytes()`, which writes the table of only fields
     /// of fixed size whole, at constant positions from its start, as its
     /// parent's writer would write it after its offset
@@ -2131,13 +2113,12 @@ fn serialize_whole(
         let string = identifier(&field.name);
         let size = format!("{string}.size()");
         put_slot(writer, whole.width, whole.end, SlotValue::Expression(&size));
-        // An empty string's data may be null, which `std::memcpy()` can't take
-        writer.line(format!("if (!{string}.empty()) {{"));
+        // Copied as `TableWriter` copies a string, up to 16 bytes inline, from
+        // data that may be null when the string is empty
         writer.line(format!(
-            "{INDENT}std::memcpy({}, {string}.data(), {string}.size());",
+            "::tafla::copy_bytes({}, {string}.data(), {string}.size());",
             at_offset("bytes_", fixed_length)
         ));
-        writer.line("}");
     }
 
     writer.blank();

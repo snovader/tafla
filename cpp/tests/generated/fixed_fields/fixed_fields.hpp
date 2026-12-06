@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -967,9 +966,7 @@ inline ::tafla::Bytes TaggedFields::serialize() const {
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return table_;
 }
@@ -989,9 +986,7 @@ inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) 
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return static_cast<std::size_t>(length_);
 }
@@ -1282,9 +1277,7 @@ inline ::tafla::Bytes LabelFields::serialize() const {
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return table_;
 }
@@ -1298,9 +1291,7 @@ inline std::size_t LabelFields::serialize_into(std::span<std::uint8_t> given_) c
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return static_cast<std::size_t>(length_);
 }

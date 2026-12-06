@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -558,9 +557,7 @@ inline ::tafla::Bytes RecordFields::serialize() const {
     ::tafla::store_le(bytes_ + 24, y);
     ::tafla::store_le(bytes_ + 32, id);
     ::tafla::store_le(bytes_ + 40, static_cast<std::uint32_t>(name.size()));
-    if (!name.empty()) {
-        std::memcpy(bytes_ + 44, name.data(), name.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 44, name.data(), name.size());
 
     return table_;
 }
@@ -580,9 +577,7 @@ inline std::size_t RecordFields::serialize_into(std::span<std::uint8_t> given_) 
     ::tafla::store_le(bytes_ + 24, y);
     ::tafla::store_le(bytes_ + 32, id);
     ::tafla::store_le(bytes_ + 40, static_cast<std::uint32_t>(name.size()));
-    if (!name.empty()) {
-        std::memcpy(bytes_ + 44, name.data(), name.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 44, name.data(), name.size());
 
     return static_cast<std::size_t>(length_);
 }

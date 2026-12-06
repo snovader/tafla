@@ -408,7 +408,8 @@ written into the bytes that the runtime's `AppendTable()` returns, without a
 sizer and a writer. C++ writes such a message whole too, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
 `serialize_into()`, the start of the given bytes, which the runtime's
-`room_for_table()` checks hold it. A nested table of only those fields has a
+`room_for_table()` checks hold it, and copies the string with its
+`copy_bytes()`, as `TableWriter` copies a string. A nested table of only those fields has a
 `SIZE` and a `to_bytes()`, with which such a message writes it, and with
 which the runtime's `TableWriter::set_fixed_vector()` writes a vector of
 them, one table after another, after checking once that the table has room
