@@ -477,6 +477,7 @@ impl ArraysFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(12, Arrays::LAYOUT)?;
         sizer.add_i8_array(self.int8.len());
@@ -589,6 +590,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Nested::LAYOUT)?;
         sizer.add_str(self.label);
@@ -1016,6 +1018,7 @@ impl ReservedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, Reserved::LAYOUT)?;
         sizer.add_table(KeywordsFields::ALIGNMENT);
@@ -1118,6 +1121,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(4, StringVectors::LAYOUT)?;
         sizer.add_u32();
@@ -1361,6 +1365,7 @@ impl NarrowStringVectorsFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(2, NarrowStringVectors::LAYOUT)?;
         sizer.add_str_vector(self.names);
@@ -1490,6 +1495,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(5, Structs::LAYOUT)?;
         sizer.add_struct(Packed::SIZE);
@@ -2304,6 +2310,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(20, Enums::LAYOUT)?;
         sizer.add_u8();

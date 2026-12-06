@@ -62,6 +62,7 @@ impl Uint8OffsetsFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint8Offsets::LAYOUT)?;
         sizer.add_u32();
@@ -139,6 +140,7 @@ impl Uint8OffsetsSizedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint8OffsetsSized::LAYOUT)?;
         sizer.add_u32();
@@ -243,6 +245,7 @@ impl Uint8OffsetsVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint8OffsetsVersioned::LAYOUT)?;
         sizer.add_u32();
@@ -348,6 +351,7 @@ impl Uint8OffsetsSizedVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint8OffsetsSizedVersioned::LAYOUT)?;
         sizer.add_u32();
@@ -423,6 +427,7 @@ impl Uint16OffsetsFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint16Offsets::LAYOUT)?;
         sizer.add_u32();
@@ -500,6 +505,7 @@ impl Uint16OffsetsSizedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint16OffsetsSized::LAYOUT)?;
         sizer.add_u32();
@@ -604,6 +610,7 @@ impl Uint16OffsetsVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint16OffsetsVersioned::LAYOUT)?;
         sizer.add_u32();
@@ -709,6 +716,7 @@ impl Uint16OffsetsSizedVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint16OffsetsSizedVersioned::LAYOUT)?;
         sizer.add_u32();
@@ -784,6 +792,7 @@ impl Uint32OffsetsFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint32Offsets::LAYOUT)?;
         sizer.add_u32();
@@ -859,6 +868,7 @@ impl Uint32OffsetsSizedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint32OffsetsSized::LAYOUT)?;
         sizer.add_u32();
@@ -961,6 +971,7 @@ impl Uint32OffsetsVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint32OffsetsVersioned::LAYOUT)?;
         sizer.add_u32();
@@ -1065,6 +1076,7 @@ impl Uint32OffsetsSizedVersionedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Uint32OffsetsSizedVersioned::LAYOUT)?;
         sizer.add_u32();
