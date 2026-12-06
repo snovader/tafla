@@ -713,22 +713,30 @@ private:
         /// one has room for them, which is every field of a small table and
         /// most of a large one, so that setting one doesn't call a function
         TAFLA_ALWAYS_INLINE void push_back(const Field& field) {
+            if (!push_back_in_room(field)) [[unlikely]] {
+                push_back_spilled(field);
+            }
+        }
+
+        /// Appends a field's words if the array that holds the others has
+        /// room for them, and returns whether it had
+        TAFLA_ALWAYS_INLINE bool push_back_in_room(const Field& field) noexcept {
             const auto words = field.words();
+            const auto size = size_;
             Word* to = nullptr;
             if (!spilled_) {
-                if (size_ + words > Inline) [[unlikely]] {
-                    push_back_spilled(field);
-                    return;
+                if (size + words > Inline) [[unlikely]] {
+                    return false;
                 }
-                to = inline_.data() + size_;
+                to = inline_.data() + size;
             } else {
-                if (capacity_ - size_ < words) [[unlikely]] {
-                    push_back_spilled(field);
-                    return;
+                if (capacity_ - size < words) [[unlikely]] {
+                    return false;
                 }
-                to = spilled_.get() + size_;
+                to = spilled_.get() + size;
             }
-            put(to, field, words);
+            put(to, field, words, size);
+            return true;
         }
 
         /// Appends a field's words to the allocated array, moving the inline
@@ -737,8 +745,9 @@ private:
         /// keep the field in memory.
         void push_back_spilled(Field field) {
             const auto words = field.words();
-            reserve(size_ + words);
-            put(spilled_.get() + size_, field, words);
+            const auto size = size_;
+            reserve(size + words);
+            put(spilled_.get() + size, field, words, size);
         }
 
         /// Appends another builder's fields, copying them at once
@@ -791,13 +800,16 @@ private:
         }
 
     private:
-        /// Writes a field's `words` words at `to`, which has room for them
-        TAFLA_ALWAYS_INLINE void put(Word* to, const Field& field, std::size_t words) noexcept {
+        /// Writes a field's `words` words at `to`, which has room for them,
+        /// after the `size` words already there. The new size is counted from
+        /// `size`, rather than from `size_` again, which the compiler would
+        /// otherwise reload, since the words written may alias it.
+        TAFLA_ALWAYS_INLINE void put(Word* to, const Field& field, std::size_t words, std::size_t size) noexcept {
             to->head = field.head;
             if (words == 2) {
                 to[1] = field.value;
             }
-            size_ += words;
+            size_ = size + words;
         }
 
         std::array<Word, Inline> inline_{};
@@ -954,9 +966,13 @@ private:
         owned_.erase(owned_.begin() + static_cast<std::ptrdiff_t>(owned), owned_.end());
     }
 
-    /// The offset size, the width of offsets, counts and lengths
+    /// The offset size, the width of offsets, counts and lengths: 2 to the
+    /// power of the offset type's enumerator, a shift, where `offset_size()`
+    /// compiled to two compare-and-select pairs in each setter
     [[nodiscard]] std::uint64_t width() const noexcept {
-        return offset_size(offset_type_);
+        static_assert(static_cast<int>(OffsetType::uint8) == 0 && static_cast<int>(OffsetType::uint16) == 1 &&
+                      static_cast<int>(OffsetType::uint32) == 2);
+        return std::uint64_t{1} << static_cast<unsigned>(offset_type_);
     }
 
     /// The table's length with an array of `count` elements of `size` bytes,
@@ -988,7 +1004,7 @@ private:
         }
 
         const auto length = detail::saturating_sum(length_, byte_length);
-        if (length > max_value(offset_type_)) [[unlikely]] {
+        if (length > max_length_) [[unlikely]] {
             throw_too_long(set_, length, offset_type_);
         }
         return static_cast<std::uint32_t>(length);
@@ -1006,7 +1022,19 @@ private:
 
     /// Records a field of the table, which makes it `length` bytes long
     TAFLA_ALWAYS_INLINE void commit(const Field& field, std::uint32_t length) {
-        values_.push_back(field);
+        if (!values_.push_back_in_room(field)) [[unlikely]] {
+            commit_spilled(field, length);
+            return;
+        }
+        set(length, field.head.alignment);
+    }
+
+    /// Records a field for which the fields' array has no room, which happens
+    /// once each time that it grows. The setter calls it last, as a tail
+    /// call, so that it calls no other function that returns, and needs no
+    /// stack frame beyond its frame pointer.
+    TAFLA_COLD void commit_spilled(Field field, std::uint32_t length) {
+        values_.push_back_spilled(field);
         set(length, field.head.alignment);
     }
 
@@ -1015,7 +1043,12 @@ private:
     TAFLA_ALWAYS_INLINE void set(std::uint32_t length, Alignment alignment) noexcept {
         ++set_;
         length_ = length;
-        alignment_ = (std::max)(alignment_, alignment);
+        // A field aligned to one never raises the table's alignment, and a
+        // scalar's or a string's setter, where that's known, then neither
+        // loads nor stores it
+        if (alignment != Alignment::one) {
+            alignment_ = (std::max)(alignment_, alignment);
+        }
     }
 
     void check_complete() const {
@@ -1188,6 +1221,11 @@ private:
     bool sized_;
     OffsetType offset_type_;
     Alignment alignment_ = Alignment::one;
+    /// The longest table that the offset type addresses, `max_value()` of
+    /// it, which each setter checks the table's length against with one load
+    /// of it, where computing it took two compare-and-select pairs. It takes
+    /// the room that the builder's alignment left after the fields above.
+    std::uint32_t max_length_;
 };
 
 /// A table to nest with `TableBuilder::set_table()` or in
@@ -1635,7 +1673,8 @@ inline TableBuilder::TableBuilder(std::size_t fields, std::uint32_t header, bool
       version_(version.value_or(0)),
       versioned_(version.has_value()),
       sized_(sized),
-      offset_type_(offset_type) {
+      offset_type_(offset_type),
+      max_length_(max_value(offset_type)) {
     // Room for two words for each field of a table of up to a few hundred,
     // which a table of more grows from as they're set, rather than for
     // every field that a header can hold, up to 2^30, whatever is set. Two
@@ -1659,7 +1698,8 @@ inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
       versioned_(other.versioned_),
       sized_(other.sized_),
       offset_type_(other.offset_type_),
-      alignment_(other.alignment_) {
+      alignment_(other.alignment_),
+      max_length_(other.max_length_) {
     other.owned_.clear();
     other.clear();
 }
@@ -1676,6 +1716,7 @@ inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
         sized_ = other.sized_;
         offset_type_ = other.offset_type_;
         alignment_ = other.alignment_;
+        max_length_ = other.max_length_;
         other.owned_.clear();
         other.clear();
     }
