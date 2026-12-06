@@ -74,11 +74,34 @@ impl_element!(
     i64 => Eight, u64 => Eight, f64 => Eight
 );
 
-/// Appends `values` to `bytes`, little-endian. Into reserved capacity, the
-/// iterator of each element's bytes copies them as fast as a memcpy.
+/// Appends `values` to `bytes`, little-endian.
+///
+/// A little-endian host copies the elements' bytes as one slice. A
+/// big-endian one converts each element, through an iterator of each
+/// element's bytes.
+// Not from that iterator on a little-endian host, since std's extend from
+// it isn't always inlined: with `TableWriter`'s calls inlined into
+// tafla-gen's code, it was called out of line for the document of 100 rows'
+// float32 arrays, which took the bytes' address and kept the writer's
+// fields in memory, and the generated code took 966 instructions rather
+// than 564.
 #[inline]
 pub fn extend_elements<T: Element>(values: &[T], bytes: &mut Vec<u8>) {
-    bytes.extend(values.iter().flat_map(|value| value.to_le()));
+    if cfg!(target_endian = "little") {
+        bytes.extend_from_slice(as_bytes(values));
+    } else {
+        bytes.extend(values.iter().flat_map(|value| value.to_le()));
+    }
+}
+
+/// Returns the bytes of `values` in the host's byte order
+#[inline]
+const fn as_bytes<T: Element>(values: &[T]) -> &[u8] {
+    // SAFETY: The elements are integers, floats or `F16`s, which are
+    // transparent `u16`s, none of which has padding, so every byte of the
+    // slice is initialized. A byte is aligned anywhere, and the bytes cover
+    // exactly the elements, which they borrow immutably for as long.
+    unsafe { slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) }
 }
 
 /// Returns little-endian bytes as elements in place, which is possible on a

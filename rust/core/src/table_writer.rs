@@ -158,6 +158,16 @@ impl TableSizer {
     ///
     /// The [`BuildError::TooLong`] or [`BuildError::NotWholeStructs`] of
     /// [`TableSizer::byte_length()`], before allocating the bytes.
+    // Inlined into the generated code, with `TableWriter::new()`, so that
+    // the layout, which is a constant there, reaches the writer, and its
+    // offset type folds into every field's slots. Called out of line, either
+    // returned the writer into memory, where it stayed, and every field read
+    // the offset type and branched on its size: the generated code of 16
+    // strings took 1,861 instructions rather than 938, and wrote 16 strings
+    // of 8 bytes in 75 ns rather than 61 ns, and the benchmarks' document of
+    // 100 rows in 67 ns rather than 45 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn writer(&self) -> Result<TableWriter, BuildError> {
         let length = self.byte_length()?;
 
@@ -445,6 +455,9 @@ impl TableWriter {
     /// bytes with `length` reserved, which the sizer or `TableBuilder`
     /// checked are at least the header and at most what the offset type
     /// addresses
+    // Inlined, as `TableSizer::writer()` is
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub(crate) fn new(
         length: usize,
         fields: usize,
@@ -801,7 +814,13 @@ impl TableWriter {
     /// tables, whose items then follow, each between
     /// [`TableWriter::start_table()`] and [`TableWriter::end_table()`] and
     /// then [`TableWriter::set_item_end()`]
-    #[inline]
+    // Inlined, as `start_array()` is: called out of line from the generated
+    // code of a vector of tables, it took the writer's address, which kept
+    // the writer's fields in memory. A vector of 100 tables took 141
+    // instructions rather than 159 to write, and 121 ns rather than 151 ns
+    // with the rest of the writer's calls inlined.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn set_vector(&mut self, index: usize, count: usize) -> VectorPosition {
         self.set_offset(index);
 
@@ -889,7 +908,9 @@ impl TableWriter {
         self.push(table);
     }
 
-    #[inline]
+    // Inlined, as `start_array()` is
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub(crate) fn set_elements<T: Element>(&mut self, index: usize, values: &[T]) {
         self.start_array(index, values.len(), T::ALIGNMENT);
 
@@ -902,7 +923,13 @@ impl TableWriter {
 
     /// Pads an array so that its elements, after its count, are aligned, and
     /// writes its offset and count
-    #[inline]
+    // Inlined into the generated code, as `TableSizer::writer()` is: each
+    // call out of line takes the writer's address, which keeps its fields in
+    // memory rather than in registers, and its code branches on the offset
+    // type, which isn't a constant there. Inlining it alone left
+    // `set_elements()` out of line instead.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn start_array(&mut self, index: usize, count: usize, alignment: Alignment) {
         // Wrapping, since only the remainder matters
         let offset = (self.bytes.len() + self.offset_type.size()).wrapping_sub(self.table);
