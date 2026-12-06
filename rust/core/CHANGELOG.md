@@ -166,6 +166,18 @@ first commits, for code built from its source before the release.
   through tafla-gen's getters, whose read grew by 16 inlined checks, and 16
   empty strings 1.06 times as long by hand. Their values and errors are
   unchanged.
+- That check reads the bytes of a string shorter than 64 bytes that don't
+  fill a word as words that overlap the others, rather than one at a time:
+  up to 16 bytes, its first and last 8 bytes, from 4 bytes, its first and
+  last 4, and below that, its first, middle and last bytes. Tables of 16
+  ASCII strings of 7, 12, 15 and 31 bytes were read in 0.58 to 0.79 of the
+  time, of 16 bytes in 0.88 to 0.94, and of empty strings in 0.82 to 0.97.
+  Strings of 8 and 64 bytes and the benchmarks' record were read in as long
+  as before, their versioned document by hand in 0.97 of the time, and
+  short strings that aren't ASCII, which `str::from_utf8()` checks after it,
+  in 1.03 to 1.06 times as long. Each inlined check is larger: tafla-gen's
+  read of 16 strings grew from 1,452 to 2,115 instructions on aarch64. Its
+  values and errors are unchanged.
 - `TableBuilder` makes room to record at least 8 fields when it starts, its
   own and those of the tables that it records in place, rather than only its
   own. Recording a table in place grew a small table's record by a
