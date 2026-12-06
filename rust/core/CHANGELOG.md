@@ -164,6 +164,19 @@ first commits, for code built from its source before the release.
   tables, which `get()` returns as tables of their own, was read with
   `TableReader` by hand in 4.1 ns rather than 6.1 ns. Its values and errors
   are unchanged.
+- `StringVector::get()` and `Strings::next()`, which `StringVector::iter()`
+  reads with, are inlined into their callers, as `Vector::get()` is. LLVM
+  called `get()` out of line from two callers and `next()` from any, which
+  `#[inline]` didn't change, and each read the vector's offset type from
+  memory and branched on its size at every call. Through tafla-gen's code,
+  with two callers of `get()`, the last of 100 strings of 16 characters of
+  ASCII was read in 3.8 ns rather than 6.7 ns, of 256 characters in 5.3 ns
+  rather than 8.2 ns, and of 8 characters of 3 bytes in 0.84 of the time.
+  Reading every string with `iter()` took 0.47 to 0.59 of the time for
+  strings of ASCII, and 0.86 for strings of 3-byte characters.
+  `StringVector::to_vec()` reads each string out of line, as it does only
+  when a check of their run fails, so that its read of a valid run doesn't
+  grow. Their values and errors are unchanged.
 - `TableReader::get_str()` and `StringVector`'s reads of one string check a
   string shorter than 64 bytes for ASCII where they're inlined, a word at a
   time as the standard library's `is_ascii()` does, and call `is_ascii()`
