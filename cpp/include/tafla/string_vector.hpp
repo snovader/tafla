@@ -87,11 +87,10 @@ public:
     /// view allocates nothing.
     [[nodiscard]] std::vector<std::string_view> to_vector() const {
         // Constructing the strings zeroes their 16 bytes each before
-        // `read_run()` writes them: about 1.35 µs for 10,000 on an M2 Pro.
-        // C++20's `std::vector` skips that only when it's constructed from a
-        // range, whose iterator would read the ends a second time after
-        // they're checked, or given an allocator of its own, which would
-        // change the type that this returns.
+        // `read_run()` writes them. C++20's `std::vector` skips that only
+        // when it's constructed from a range, whose iterator would read the
+        // ends a second time after they're checked, or given an allocator of
+        // its own, which would change the type that this returns.
         std::vector<std::string_view> strings(size());
         if (!strings.empty() && !read_run(strings.data())) {
             for (std::size_t index = 0; index < strings.size(); ++index) {
