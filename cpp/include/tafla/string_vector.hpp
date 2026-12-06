@@ -25,9 +25,10 @@ namespace tafla {
 /// own. `TableReader::get_string_vector()` checks that the count and the ends
 /// lie within the bytes, so `get()` finds any string from its end and the end
 /// of the string before it, without reading the others, and iterating reads
-/// each string's end once. String 0 starts after the ends; any other starts
-/// where the string before it ends, which isn't checked to lie after the ends,
-/// as a vector's items aren't.
+/// each string's end when it's dereferenced, and again as the next string's
+/// start. String 0 starts after the ends; any other starts where the string
+/// before it ends, which isn't checked to lie after the ends, as a vector's
+/// items aren't.
 ///
 /// Each string is checked as UTF-8 on its own, from its own ends, so an end
 /// that splits a character leaves both strings around it invalid. Reading a
@@ -168,15 +169,14 @@ public:
     iterator() noexcept = default;
 
     [[nodiscard]] TAFLA_ALWAYS_INLINE std::string_view operator*() const {
-        return StringVector::string(vector_, start_, end_);
+        return StringVector::string(vector_, start_, vector_.end(index_));
     }
 
+    /// Steps to the next string, which starts where this one ends, as
+    /// `Vector::Items::iterator` steps
     TAFLA_ALWAYS_INLINE iterator& operator++() noexcept {
+        start_ = vector_.end(index_);
         ++index_;
-        start_ = end_;
-        if (index_ < vector_.size_) {
-            end_ = vector_.end(index_);
-        }
         return *this;
     }
 
@@ -193,19 +193,16 @@ public:
 private:
     friend class StringVector;
 
-    TAFLA_ALWAYS_INLINE iterator(const Vector& vector, std::size_t index) noexcept : vector_(vector), index_(index) {
-        if (index < vector.size_) {
-            start_ = vector.start(index);
-            end_ = vector.end(index);
-        }
-    }
+    /// The iterator at string `index`, which is at most the vector's size
+    TAFLA_ALWAYS_INLINE iterator(const Vector& vector, std::size_t index) noexcept
+        : vector_(vector), index_(index), start_(vector.start(index)) {}
 
     /// A copy, so that the iterator outlives the view it came from
     Vector vector_;
     std::size_t index_ = 0;
-    /// Where the string starts and ends, from the vector's position
+    /// Where the string starts, from the vector's position. Its end is read
+    /// when it's dereferenced.
     std::size_t start_ = 0;
-    std::size_t end_ = 0;
 };
 
 TAFLA_ALWAYS_INLINE StringVector::iterator StringVector::begin() const noexcept {

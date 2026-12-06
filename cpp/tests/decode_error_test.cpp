@@ -330,6 +330,12 @@ TEST(DecodeError, ThrownForAVectorItemThatEndsBeforeItStarts) {
     expect_ends_before_start(error_of([&] { return vector.get(0); }));
     expect_ends_before_start(error_of([&] { return *vector.items().begin(); }));
 
+    // The item after it starts where it ends, and is read past it
+    auto items = vector.items().begin();
+    ++items;
+    EXPECT_EQ((*items).data(), vector.get(1).data());
+    EXPECT_EQ((*items).size(), 1U);
+
     // An index past the count is the caller's mistake rather than the bytes'
     EXPECT_THROW(static_cast<void>(vector.get_in_place(2)), std::out_of_range);
     EXPECT_THROW(static_cast<void>(vector.get(2)), std::out_of_range);
