@@ -1247,7 +1247,7 @@ impl Field<'_> {
         match self {
             Self::Scalar(scalar) => scalar.write(writer, index),
             Self::Array(array) => array.write(writer, index),
-            Self::String(string) => writer.set_str(index, string),
+            Self::String(string) => writer.set_str_by_ends(index, string),
             Self::Struct(bytes) => writer.set_struct(index, bytes),
             Self::StructArray {
                 bytes,

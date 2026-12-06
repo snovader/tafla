@@ -1,4 +1,5 @@
 use std::iter;
+use std::mem::MaybeUninit;
 
 use crate::{
     Alignment, BuildError, Element, F16, OffsetType, TableLayout,
@@ -656,13 +657,24 @@ impl TableWriter {
         self.push(string.as_bytes());
     }
 
+    /// Writes string field `index` as [`TableWriter::set_str()`] does, with
+    /// up to 16 bytes copied by their ends, for `TableBuilder`, whose
+    /// writing of a string is emitted once
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    pub(crate) fn set_str_by_ends(&mut self, index: usize, string: &str) {
+        self.set_offset(index);
+        self.push_slot(string.len());
+        self.push_by_ends(string.as_bytes());
+    }
+
     /// Writes struct field `index` from its bytes: its scalars,
     /// little-endian, one after another, which are written as they are,
     /// without padding
     #[inline]
     pub fn set_struct(&mut self, index: usize, bytes: &[u8]) {
         self.set_offset(index);
-        self.push(bytes);
+        self.push_by_ends(bytes);
     }
 
     /// Writes field `index`, an array of structs of `size` bytes each, from
@@ -872,7 +884,7 @@ impl TableWriter {
             self.push_slot(end);
         }
         for string in strings {
-            self.push(string.as_ref().as_bytes());
+            self.push_by_ends(string.as_ref().as_bytes());
         }
     }
 
@@ -977,6 +989,73 @@ impl TableWriter {
         } else {
             self.fail();
         }
+    }
+
+    /// Appends `bytes` as [`TableWriter::push()`] does, but copies up to 16
+    /// bytes, such as a short string's or a struct's, by their ends, rather
+    /// than by a call to `memcpy()` with a run-time length: two loads and
+    /// two stores of 8, 4, 2 or 1 bytes, which overlap when there are fewer
+    /// than twice as many. Constant lengths, such as a generated struct's,
+    /// fold to their own copy.
+    ///
+    /// It's for code that is emitted once and copies many short lengths
+    /// known only at run time: `TableBuilder`'s strings and structs, and the
+    /// items of a vector of strings. Each copy is about 55 instructions: in
+    /// each string field of tafla-gen's code, the 16 fields of the strings
+    /// benchmark took 1.11 to 1.44 times as long to write, at every length.
+    // No bytes are a single test, first, as in C++'s writer: tested last,
+    // tables of 16 empty strings took 1.10 times as long to build. Called
+    // out of line, as `#[inline]` left it, it took the writer's address,
+    // which kept the writer's fields in memory.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_by_ends(&mut self, bytes: &[u8]) {
+        let length = bytes.len();
+        if length > self.room() {
+            self.fail();
+            return;
+        }
+
+        if length == 0 {
+            return;
+        }
+        match length {
+            17.. => self.bytes.extend_from_slice(bytes),
+            8.. => self.push_ends::<8>(bytes),
+            4.. => self.push_ends::<4>(bytes),
+            2.. => self.push_ends::<2>(bytes),
+            _ => self.push_ends::<1>(bytes),
+        }
+    }
+
+    /// Appends `bytes`, of `N` to `2 * N`, for which the table has room, as
+    /// their first `N` and their last `N`, which overlap when there are
+    /// fewer than `2 * N`: two loads and two stores of a constant length.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
+    fn push_ends<const N: usize>(&mut self, bytes: &[u8]) {
+        let length = bytes.len();
+        let (Some(&first), Some(&last)) = (bytes.first_chunk::<N>(), bytes.last_chunk::<N>())
+        else {
+            return;
+        };
+        let spare = self.bytes.spare_capacity_mut();
+        let Some(to) = spare.get_mut(..length).filter(|_| length <= 2 * N) else {
+            return;
+        };
+
+        if let Some(to_first) = to.first_chunk_mut::<N>() {
+            *to_first = first.map(MaybeUninit::new);
+        }
+        if let Some(to_last) = to.last_chunk_mut::<N>() {
+            *to_last = last.map(MaybeUninit::new);
+        }
+
+        // SAFETY: The `length` bytes past the length lie within the
+        // capacity, as `spare` holds them, and they're initialized: they're
+        // at least `N` and at most `2 * N`, so their first `N` and their last
+        // `N`, which were written, cover them.
+        unsafe { self.bytes.set_len(self.bytes.len() + length) };
     }
 
     /// Appends `count` zeros, of padding or of slots written later, if the

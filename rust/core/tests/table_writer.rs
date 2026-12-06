@@ -753,6 +753,71 @@ fn test_fails_for_a_string_longer_than_the_one_sized() {
     assert_eq!(writer.into_bytes(), Err(error));
 }
 
+/// Strings, items of vectors of strings and structs of each length are
+/// written as they are, up to the end of the table, and fail without writing
+/// a byte past it when they're a byte longer than sized. Up to 16 bytes,
+/// the items and the structs are copied by their ends, and past 16 whole.
+#[test]
+fn test_writes_strings_and_structs_of_every_length_up_to_the_tables_end() {
+    let bytes: Vec<u8> = (b'a'..=b'z').chain(b'A'..=b'Z').collect();
+    let slot = |value: usize| u32::try_from(value).unwrap().to_le_bytes();
+
+    for length in 0..bytes.len() {
+        let string = str::from_utf8(&bytes[..length]).unwrap();
+        let longer = str::from_utf8(&bytes[..=length]).unwrap();
+
+        let mut sizer = TableSizer::new(4, TableLayout::DEFAULT).unwrap();
+        sizer.add_u8();
+        sizer.add_str(string);
+        sizer.add_str_vector(&[string]);
+        sizer.add_struct(length);
+        let mut writer = sizer.writer().unwrap();
+        writer.set_u8(0, 0xff);
+        writer.set_str(1, string);
+        writer.set_str_vector(2, &[string]);
+        writer.set_struct(3, &bytes[..length]);
+
+        let mut table = [16, 17, 21 + length, 29 + 2 * length].map(slot).concat();
+        table.push(0xff);
+        table.extend_from_slice(&slot(length));
+        table.extend_from_slice(string.as_bytes());
+        table.extend_from_slice(&[slot(1), slot(8 + length)].concat());
+        table.extend_from_slice(string.as_bytes());
+        table.extend_from_slice(&bytes[..length]);
+        assert_eq!(writer.into_bytes(), Ok(table), "{length} bytes");
+
+        let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+        sizer.add_str(string);
+        let mut writer = sizer.writer().unwrap();
+        writer.set_str(0, longer);
+        let error = BuildError::NotAsSized {
+            written: 8,
+            length: 8 + length,
+        };
+        assert_eq!(writer.into_bytes(), Err(error), "string of {length} bytes");
+
+        let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+        sizer.add_str_vector(&[string]);
+        let mut writer = sizer.writer().unwrap();
+        writer.set_str_vector(0, &[longer]);
+        let error = BuildError::NotAsSized {
+            written: 12,
+            length: 12 + length,
+        };
+        assert_eq!(writer.into_bytes(), Err(error), "item of {length} bytes");
+
+        let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
+        sizer.add_struct(length);
+        let mut writer = sizer.writer().unwrap();
+        writer.set_struct(0, &bytes[..=length]);
+        let error = BuildError::NotAsSized {
+            written: 4,
+            length: 4 + length,
+        };
+        assert_eq!(writer.into_bytes(), Err(error), "struct of {length} bytes");
+    }
+}
+
 #[test]
 fn test_fails_for_fields_shorter_than_those_sized() {
     let mut sizer = TableSizer::new(1, TableLayout::DEFAULT).unwrap();
