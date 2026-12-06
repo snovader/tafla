@@ -37,6 +37,16 @@ impl OffsetType {
         }
     }
 
+    /// The base-2 logarithm of the offset size, which divides by it as a
+    /// shift
+    pub(crate) const fn size_shift(self) -> u32 {
+        match self {
+            Self::Uint8 => 0,
+            Self::Uint16 => 1,
+            Self::Uint32 => 2,
+        }
+    }
+
     /// The type's largest value, which is also the longest table that its
     /// offsets address
     pub const fn max_value(self) -> u32 {
@@ -72,8 +82,10 @@ impl Alignment {
 
     /// The bytes of padding that bring `offset` to a multiple of the
     /// alignment
+    // The alignment is a power of two, so the remainder is the low bits,
+    // which `%` would divide for, not knowing that
     pub(crate) const fn padding(self, offset: usize) -> usize {
-        offset.wrapping_neg() % self.bytes()
+        offset.wrapping_neg() & (self.bytes() - 1)
     }
 
     /// The padding of [`Alignment::padding()`] before an offset counted in
@@ -279,6 +291,7 @@ mod tests {
             assert_eq!(offset_type.name(), name);
             assert_eq!(offset_type.to_string(), name);
             assert_eq!(offset_type.size(), size);
+            assert_eq!(1 << offset_type.size_shift(), size);
             assert_eq!(offset_type.max_value(), max_value);
             assert_eq!(layout.offset_type(), offset_type);
             assert_eq!(layout.offset_size(), size);

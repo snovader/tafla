@@ -183,6 +183,14 @@ first commits, for code built from its source before the release.
   tables of 16 strings in 0.89 to 0.94 of the time. The array of 100 structs
   and the document of 100,000 rows took as long as before. Its bytes and
   errors are unchanged.
+- `TableBuilder` and `TableWriter` pad to an alignment that isn't a constant,
+  such as a nested table's, with a mask of its low bits rather than a
+  remainder, and `TableBuilder` divides by an offset size that isn't one with
+  a shift, as alignments and offset sizes are powers of two. LLVM divided
+  for them, with `udiv`. The benchmarks' document of 100 rows was written by
+  hand in 116 ns rather than 119 ns, the vector of 100 nested tables in 0.99
+  of the time, and the builder suite's padded nestings and vector of 5,000
+  tables of a string in 0.97 to 0.99. Its bytes and errors are unchanged.
 
 ### Fixed
 
