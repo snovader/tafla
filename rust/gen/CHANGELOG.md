@@ -334,6 +334,15 @@ first commits, for code built from its source before the release.
   and vectors of such tables, are written where the writer reserves them,
   rather than into bytes of their own: a run of fewer than 128 bytes with the
   runtime's write functions, and a longer one through a `DataView`.
+- Generated C++ writes a vector of nested tables whose fields' sizes the
+  schema fixes whole, with the runtime's `TableWriter::set_fixed_vector()`,
+  which checks once that the table has room for the vector and writes each
+  table with its `to_bytes()`, rather than field by field, and sizes it in
+  one call, with `TableSizer::add_fixed_vector()`. It writes at most the
+  count that it takes as it starts, and fails if a generic fields struct's
+  view yields fewer or more tables. The bytes are the same. The benchmarks'
+  vector of 100 nested tables took 0.108 µs to write rather than 0.364 µs.
+  The code needs the C++ runtime with `set_fixed_vector()`.
 - Generated TypeScript and JavaScript import the runtime's functions, then
   its classes, then its types, each in natural order, as the TypeScript
   project's oxlint configuration checks.
