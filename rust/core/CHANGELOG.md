@@ -241,11 +241,12 @@ first commits, for code built from its source before the release.
   the vector of 100 nested tables in 121 ns rather than 151 ns, the array of
   100 structs in 34 ns rather than 38 ns, tables of 16 strings of up to 16
   bytes in 0.82 to 0.90 of the time, and lists of 10 to 10,000 names in 0.54
-  to 0.74. Tables of 16 strings of 256 bytes took 1.23 times as long in each
-  of the suite's processes, but 0.83 and 1.20 times in two processes of
-  another binary of the same code, which calls `memcpy()` for each string as
-  before. `TableBuilder`, which writes through a `TableWriter`, wrote
-  the record and the document of 100 rows in 0.96 and 0.92 of the time. Its
+  to 0.74. Tables of 16 strings of 256 bytes took 1.23 to 1.25 times as
+  long, in builds with functions aligned to 64 and to 128 bytes: the bytes'
+  pointer and length stay in memory around each string's call to
+  `memcpy()`.
+  `TableBuilder`, which writes through a `TableWriter`, wrote the record and
+  the document of 100 rows in 0.96 to 0.99 and 0.92 to 0.95 of the time. Its
   bytes and errors are unchanged.
 
 ### Fixed

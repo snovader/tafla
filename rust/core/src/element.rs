@@ -76,9 +76,15 @@ impl_element!(
 
 /// Appends `values` to `bytes`, little-endian.
 ///
-/// A little-endian host copies the elements' bytes as they are. A
-/// big-endian one converts each element: into reserved capacity, the
-/// iterator of each element's bytes copies them as fast as a memcpy.
+/// A little-endian host copies the elements' bytes as one slice. A
+/// big-endian one converts each element, through an iterator of each
+/// element's bytes.
+// Not from that iterator on a little-endian host, since std's extend from
+// it isn't always inlined: with `TableWriter`'s calls inlined into
+// tafla-gen's code, it was called out of line for the document of 100 rows'
+// float32 arrays, which took the bytes' address and kept the writer's
+// fields in memory, and the generated code took 966 instructions rather
+// than 564.
 #[inline]
 pub fn extend_elements<T: Element>(values: &[T], bytes: &mut Vec<u8>) {
     if cfg!(target_endian = "little") {
@@ -88,13 +94,7 @@ pub fn extend_elements<T: Element>(values: &[T], bytes: &mut Vec<u8>) {
     }
 }
 
-/// Returns the bytes of `values` in the host's byte order.
-///
-/// Copied as a slice rather than extended from an iterator, since std's
-/// extend from that iterator isn't always inlined: with `TableWriter`'s
-/// calls inlined, it was called out of line for the document of 100 rows'
-/// float32 arrays, which kept the writer's fields in memory, and the
-/// generated code took 966 instructions rather than 564.
+/// Returns the bytes of `values` in the host's byte order
 #[inline]
 const fn as_bytes<T: Element>(values: &[T]) -> &[u8] {
     // SAFETY: The elements are integers, floats or `F16`s, which are
