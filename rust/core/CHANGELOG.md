@@ -148,11 +148,11 @@ first commits, for code built from its source before the release.
   exact length, rather than collecting them from `Iter`, which pushed them
   one at a time and checked the capacity for each. The copy is one
   allocation and a `memcpy` on a little-endian host, at any alignment, and
-  one loop of byte swaps on a big-endian host. The benchmarks' documents
-  read from bytes at an odd address, whose columns are copied, took 78 ns
-  rather than 181 ns for 100 rows, and 16.6 µs rather than 110 µs for
-  100,000 rows. Aligned arrays are still read in place, and the values are
-  unchanged.
+  one loop of byte swaps on a big-endian host. Measured locally, with the
+  benchmarks' documents read from bytes at an odd address, so that their
+  columns are copied, tafla's and tafla-gen's reads took 78 ns rather than
+  181 ns for 100 rows, and 16.6 µs rather than 110 µs for 100,000 rows.
+  Aligned arrays are still read in place, and the values are unchanged.
 - `Vector::get_in_place()` is inlined into its callers. With two of them,
   LLVM called it out of line, which `#[inline]` didn't change. tafla-gen's
   view read the last of a vector's 100 tables in 3.8 ns rather than 6.5 ns,

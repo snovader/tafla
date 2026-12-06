@@ -9,9 +9,8 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::{LeBytes, Tafla, TaflaGen};
+use tafla_benchmarks::codecs::LeBytes;
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
-use tafla_benchmarks::odd_address;
 use tafla_benchmarks::sized_items;
 use tafla_benchmarks::workloads::{
     self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
@@ -60,14 +59,6 @@ fn documents(criterion: &mut Criterion) {
         group(criterion, &format!("{name}: deserialize"), |group| {
             for_each_codec!(|codec| deserialize::<DocumentShape, _>(group, codec, &document));
         });
-        group(
-            criterion,
-            &format!("{name}: deserialize at an odd address"),
-            |group| {
-                deserialize_at_odd_address(group, Tafla, &document);
-                deserialize_at_odd_address(group, TaflaGen, &document);
-            },
-        );
         group(
             criterion,
             &format!("{name}: sum a column per element"),
@@ -195,20 +186,6 @@ fn deserialize<S: Shape, C: Workload<S>>(group: &mut Group<'_>, codec: C, input:
 
     group.bench_function(C::NAME, |bencher| {
         bencher.iter(|| codec.deserialize(black_box(bytes.as_ref())));
-    });
-}
-
-/// Times reading the document that the codec wrote of `input` from bytes at
-/// an odd address, where its columns aren't aligned in memory and are copied
-fn deserialize_at_odd_address<C: Workload<DocumentShape>>(
-    group: &mut Group<'_>,
-    codec: C,
-    input: &Document<'_>,
-) {
-    let bytes = checked(odd_address::write(codec, input));
-
-    group.bench_function(C::NAME, |bencher| {
-        bencher.iter(|| codec.deserialize(black_box(bytes.bytes())));
     });
 }
 

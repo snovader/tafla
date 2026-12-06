@@ -53,18 +53,6 @@ getters by hand; `sized_items.rs` holds it. The workloads' schema has no such
 vector, and tafla-gen's views read only items in place, so tafla-gen and the
 other languages' suites don't time it.
 
-One more group per document, **document of 100 and 100,000 rows:
-deserialize at an odd address**, reads tafla's and tafla-gen's bytes of the
-document from a copy that starts one byte past an address aligned to 8
-bytes, so that none of its columns is aligned in memory and `to_cow()` copies
-each one rather than borrowing it, as it does on a big-endian host. A table
-within a larger message, or read from a file at an offset, can lie at such
-an address. `odd_address.rs` holds it, and checks that every column was
-copied. The other crates copy their columns wherever the bytes lie, or, as
-rkyv does, need the bytes aligned, so only tafla and tafla-gen time it.
-Like the sized tables, it times a path of Rust's runtime, and the other
-languages' suites don't time it.
-
 `cargo run -p tafla-benchmarks --bin encoding` prints each crate's encoded
 sizes and what it does with a truncated document, as the TypeScript comparison
 does, and `cargo run --release -p tafla-benchmarks --bin allocation` prints

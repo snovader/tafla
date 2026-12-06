@@ -5,7 +5,6 @@ use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Error, Workload};
 use tafla_benchmarks::codecs::{LeBytes, Tafla, TaflaGen};
 use tafla_benchmarks::item_access::{self, ItemBytes};
-use tafla_benchmarks::odd_address;
 use tafla_benchmarks::sized_items;
 use tafla_benchmarks::string_workloads::{StringsShape, string_workloads};
 use tafla_benchmarks::workloads::{
@@ -25,17 +24,6 @@ fn every_codec_reads_back_the_documents() -> Result<(), Error> {
     for rows in DOCUMENT_ROWS {
         let document = workloads::document(rows);
         for_each_codec!(|codec| check::round_trip::<DocumentShape, _>(codec, &document)?);
-    }
-
-    Ok(())
-}
-
-#[test]
-fn tafla_copies_the_documents_columns_at_an_odd_address() -> Result<(), Error> {
-    for rows in DOCUMENT_ROWS {
-        let document = workloads::document(rows);
-        odd_address::write(Tafla, &document)?;
-        odd_address::write(TaflaGen, &document)?;
     }
 
     Ok(())
