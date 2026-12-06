@@ -278,10 +278,9 @@ impl<'a> Iterator for Strings<'a> {
     #[allow(clippy::inline_always)]
     #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector();
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| string(vector, start, end)))
+        Some(string(self.ends.vector(), start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
