@@ -91,11 +91,11 @@ public:
     }
 
     /// The items' bytes, as `get()` returns them, reading each item's end
-    /// once
+    /// when it's dereferenced, and again as the next item's start
     [[nodiscard]] Items items() const noexcept;
 
     /// The items' bytes, as `get_in_place()` returns them, reading each
-    /// item's end once
+    /// item's end when it's dereferenced, and again as the next item's start
     [[nodiscard]] Items items_in_place() const noexcept;
 
     /// The bytes of the buffer from the vector's position, which is its

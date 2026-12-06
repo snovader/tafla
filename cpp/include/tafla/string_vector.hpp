@@ -25,9 +25,10 @@ namespace tafla {
 /// own. `TableReader::get_string_vector()` checks that the count and the ends
 /// lie within the bytes, so `get()` finds any string from its end and the end
 /// of the string before it, without reading the others, and iterating reads
-/// each string's end once. String 0 starts after the ends; any other starts
-/// where the string before it ends, which isn't checked to lie after the ends,
-/// as a vector's items aren't.
+/// each string's end when it's dereferenced, and again as the next string's
+/// start. String 0 starts after the ends; any other starts where the string
+/// before it ends, which isn't checked to lie after the ends, as a vector's
+/// items aren't.
 ///
 /// Each string is checked as UTF-8 on its own, from its own ends, so an end
 /// that splits a character leaves both strings around it invalid. Reading a
