@@ -285,7 +285,13 @@ type, offset size, vector, builder and decode error.
   end within the run doesn't fall on a continuation byte, which, for ends in
   order within the bytes, is what checking each string finds. Otherwise it
   reads each string with `get()`, and throws the error of the first that
-  fails.
+  fails. It reads a copy of the vector and steps a pointer from end to end,
+  since the store of each string could change the vector as far as the
+  compiler knows: Apple Clang takes 15 instructions a string rather than 18,
+  though reading every string of the lists benchmark took 0.97 to 1.01
+  times as long, within the moves of code placement. Constructing the
+  `std::vector` zeroes each string's 16 bytes before they're written, about
+  1.35 µs of the 10.5 µs that reading 10,000 strings of 16 characters takes.
 
 Structs are the generated code's, or any type that the `Struct` concept
 accepts: a `SIZE`, an `ALIGNMENT`, `from_bytes()` and `to_bytes()`. The

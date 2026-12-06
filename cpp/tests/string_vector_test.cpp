@@ -160,8 +160,9 @@ DecodeError decode_error_of(Read read) {
 }
 
 RC_GTEST_PROP(StringVector, ReadsBackEveryStringAtOnceByIteratingAndEachFromItsEndsAlone, ()) {
-    const auto strings = *lists();
-    const auto offset_type = *rc::gen::element(OffsetType::uint16, OffsetType::uint32);
+    const auto offset_type = *rc::gen::element(OffsetType::uint8, OffsetType::uint16, OffsetType::uint32);
+    // Up to 8 strings of up to 4 characters fit in a table of uint8 offsets
+    const auto strings = offset_type == OffsetType::uint8 ? *lists_of(strategy::strings(4), 8) : *lists();
     const auto layout = TableLayout().with_offset_type(offset_type);
 
     const auto bytes = table_of(views_of(strings), layout);

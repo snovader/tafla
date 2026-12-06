@@ -86,6 +86,12 @@ public:
     /// arbitrary bytes allocate at most about 16 times their length; the
     /// view allocates nothing.
     [[nodiscard]] std::vector<std::string_view> to_vector() const {
+        // Constructing the strings zeroes their 16 bytes each before
+        // `read_run()` writes them: about 1.35 µs for 10,000 on an M2 Pro.
+        // C++20's `std::vector` skips that only when it's constructed from a
+        // range, whose iterator would read the ends a second time after
+        // they're checked, or given an allocator of its own, which would
+        // change the type that this returns.
         std::vector<std::string_view> strings(size());
         if (!strings.empty() && !read_run(strings.data())) {
             for (std::size_t index = 0; index < strings.size(); ++index) {
@@ -127,7 +133,12 @@ private:
     /// string that a character's continuation byte starts isn't valid on its
     /// own, and if each string is, so is the run.
     [[nodiscard]] bool read_run(std::string_view* strings) const noexcept {
-        const auto& vector = vector_;
+        // A copy of the vector, and a pointer to each end in turn: the store
+        // of each string could change the vector's fields, as far as the
+        // compiler knows, so it read its bytes' address again for every string
+        // when the vector was read through `this`, and found each end from its
+        // index with a shift by the offset size
+        const Vector vector = vector_;
         const std::size_t count = vector.size_;
         const std::size_t run_start = vector.items_start();
         const std::size_t run_end = vector.end(count - 1);
@@ -136,15 +147,18 @@ private:
         }
 
         const auto* const bytes = vector.bytes_;
+        const std::size_t width = offset_size(vector.offset_type_);
+        const auto* slot = bytes + width;
         std::size_t start = run_start;
-        for (std::size_t index = 0; index < count; ++index) {
-            const std::size_t end = vector.end(index);
+        for (auto* string = strings; string != strings + count; ++string) {
+            const std::size_t end = detail::read_slot(slot, vector.offset_type_);
             if (end < start || end > run_end || (end != run_end && (bytes[end] & 0xc0) == 0x80)) {
                 return false;
             }
 
-            strings[index] = {reinterpret_cast<const char*>(bytes + start), end - start};
+            *string = {reinterpret_cast<const char*>(bytes + start), end - start};
             start = end;
+            slot += width;
         }
 
         return detail::valid_utf8(bytes + run_start, run_end - run_start);
