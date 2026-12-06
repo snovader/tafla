@@ -332,6 +332,8 @@ fn test_read_float16_arrays_at_any_alignment() {
 
         let copied: Vec<u16> = array.to_cow().iter().map(|value| value.to_bits()).collect();
         assert_eq!(copied, bits, "{byte_offset}");
+        let copied: Vec<u16> = array.to_vec().into_iter().map(F16::to_bits).collect();
+        assert_eq!(copied, bits, "{byte_offset}");
 
         let in_place = cfg!(target_endian = "little") && byte_offset % 2 == 0;
         assert_eq!(array.as_slice().is_some(), in_place, "{byte_offset}");

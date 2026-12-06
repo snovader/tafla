@@ -56,11 +56,17 @@ impl<'a, T: Element> ArrayView<'a, T> {
     }
 
     /// Copies the elements, in the host's byte order
+    // It maps the iterator of the elements' bytes, which is `TrustedLen`
+    // where `Iter` can't be, so that `collect()` allocates once and LLVM
+    // turns the loop into a memcpy on little-endian hosts, at any alignment,
+    // and into one loop of byte swaps on big-endian hosts. Collecting from
+    // `Iter` pushed one element at a time, with a capacity check each: it
+    // took 8.3 µs for 27,028 floats, against 1.9 µs to copy them.
     pub fn to_vec(&self) -> Vec<T> {
-        // Copying the slice is a memcpy, which took 1.9 µs for 27,028 floats
-        // against 8.3 µs to collect them
-        self.as_slice()
-            .map_or_else(|| self.iter().collect(), <[T]>::to_vec)
+        T::chunks(self.bytes)
+            .iter()
+            .map(|&bytes| T::from_le(bytes))
+            .collect()
     }
 
     /// Returns the elements in place when [`ArrayView::as_slice()`] can, and
@@ -78,10 +84,10 @@ impl<'a, T: Element> ArrayView<'a, T> {
         }
     }
 
-    /// Copies elements that aren't in place, as [`ArrayView::to_vec()`] does
+    /// Copies elements that aren't in place, with [`ArrayView::to_vec()`]
     #[cold]
     fn copy(&self) -> Cow<'a, [T]> {
-        Cow::Owned(self.iter().collect())
+        Cow::Owned(self.to_vec())
     }
 
     /// Returns the elements' little-endian bytes, without the length prefix

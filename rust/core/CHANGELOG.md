@@ -143,6 +143,16 @@ first commits, for code built from its source before the release.
   of it out of line, with the copy. tafla-gen's document of 100 rows was read
   in 12.5 ns rather than 15.3 ns, and with `TableReader` by hand in 10.3 ns
   rather than 12.9 ns. Its values are unchanged.
+- `ArrayView::to_vec()`, and `to_cow()` for elements that aren't in place,
+  copy the elements from the slice of their bytes, whose iterator has an
+  exact length, rather than collecting them from `Iter`, which pushed them
+  one at a time and checked the capacity for each. The copy is one
+  allocation and a `memcpy` on a little-endian host, at any alignment, and
+  one loop of byte swaps on a big-endian host. Measured locally, with the
+  benchmarks' documents read from bytes at an odd address, so that their
+  columns are copied, tafla's and tafla-gen's reads took 78 ns rather than
+  181 ns for 100 rows, and 16.6 µs rather than 110 µs for 100,000 rows.
+  Aligned arrays are still read in place, and the values are unchanged.
 - `Vector::get_in_place()` is inlined into its callers. With two of them,
   LLVM called it out of line, which `#[inline]` didn't change. tafla-gen's
   view read the last of a vector's 100 tables in 3.8 ns rather than 6.5 ns,

@@ -172,9 +172,13 @@ fn test_round_trip_structs() {
     assert_eq!(reader.get_struct_array(position, 0), Ok(&[][..]));
 }
 
+/// An array is read in place where it's aligned, and copied where it isn't,
+/// keeping the bits of -0 and of NaNs' signs and payloads
 #[test]
 fn test_arrays_in_place_when_aligned() {
-    let values = [1.5, -0.0, f64::NAN];
+    // A quiet NaN, so that i686's x87 returns keep its payload
+    let negative_nan = f64::from_bits(0xfff8_0000_0000_0001);
+    let values = [1.5, -0.0, f64::NAN, negative_nan];
     let mut builder = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
     builder.set_u8_array(&[1, 2, 3]).unwrap();
     builder.set_f64_array(&values).unwrap();
@@ -199,6 +203,7 @@ fn test_arrays_in_place_when_aligned() {
         assert_eq!(float64s.as_slice().is_some(), in_place);
         assert_eq!(matches!(float64s.to_cow(), Cow::Borrowed(_)), in_place);
         assert_eq!(bits_of(float64s.to_cow().iter().copied()), bits_of(values));
+        assert_eq!(bits_of(float64s.to_vec()), bits_of(values));
         assert_eq!(bits_of(float64s.iter()), bits_of(values));
         assert_eq!(
             bits_of(float64s.iter().rev()),
@@ -208,7 +213,7 @@ fn test_arrays_in_place_when_aligned() {
             float64s.get(1).map(f64::to_bits),
             Some((-0.0_f64).to_bits())
         );
-        assert_eq!(float64s.get(3), None);
+        assert_eq!(float64s.get(4), None);
     }
 }
 
