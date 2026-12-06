@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -186,14 +185,14 @@ struct PointFields {
      * Writes a `Point` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Point` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** Columns with a value per key */
@@ -560,7 +559,7 @@ inline std::string_view Point::name() const {
 
 inline ::tafla::Bytes PointFields::serialize() const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (name.size() > 4294967251U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
@@ -574,16 +573,14 @@ inline ::tafla::Bytes PointFields::serialize() const {
     ::tafla::store_le(bytes_ + 24, y);
     ::tafla::store_le(bytes_ + 32, id);
     ::tafla::store_le(bytes_ + 40, static_cast<std::uint32_t>(name.size()));
-    if (!name.empty()) {
-        std::memcpy(bytes_ + 44, name.data(), name.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 44, name.data(), name.size());
 
     return table_;
 }
 
 inline std::size_t PointFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (name.size() > 4294967251U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
@@ -596,9 +593,7 @@ inline std::size_t PointFields::serialize_into(std::span<std::uint8_t> given_) c
     ::tafla::store_le(bytes_ + 24, y);
     ::tafla::store_le(bytes_ + 32, id);
     ::tafla::store_le(bytes_ + 40, static_cast<std::uint32_t>(name.size()));
-    if (!name.empty()) {
-        std::memcpy(bytes_ + 44, name.data(), name.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 44, name.data(), name.size());
 
     return static_cast<std::size_t>(length_);
 }

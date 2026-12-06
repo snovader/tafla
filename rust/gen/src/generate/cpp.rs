@@ -418,7 +418,6 @@ impl Whole<'_> {
 
 impl Generator<'_> {
     /// The standard headers that the code includes, and the runtime's.
-    /// `std::memcpy()` copies the string of a message written whole,
     /// `std::optional` holds an optional field to write and a field that a
     /// getter may find missing, but for a scalar, which reads as its default,
     /// and `std::ranges::size()` counts the items of a generic fields
@@ -430,7 +429,6 @@ impl Generator<'_> {
             return;
         }
 
-        let copies_strings = self.writes_whole_strings();
         let any_optional = self
             .schema
             .definitions
@@ -443,7 +441,6 @@ impl Generator<'_> {
         for include in [
             "cstddef",
             "cstdint",
-            "cstring",
             "optional",
             "ranges",
             "span",
@@ -451,7 +448,6 @@ impl Generator<'_> {
             "vector",
         ] {
             let included = match include {
-                "cstring" => copies_strings,
                 "optional" => any_optional,
                 "ranges" => any_generic,
                 _ => true,
@@ -1026,6 +1022,16 @@ impl Generator<'_> {
         let name = &type_name(&definition.name);
         match definition.kind {
             Kind::Message(layout) => {
+                // A message written whole is a few constant stores and the
+                // string's copy, inlined into its caller as the runtime's
+                // copy is. Clang called it out of line once the copy took
+                // up to 16 bytes inline, which made an empty string and
+                // those of more than 16 bytes 3 to 4% slower to write.
+                let inline = if self.whole(definition, layout).is_some() {
+                    "TAFLA_ALWAYS_INLINE "
+                } else {
+                    ""
+                };
                 cpp_doc(
                     writer,
                     &[format!(
@@ -1035,7 +1041,9 @@ impl Generator<'_> {
                         layout.offset_type.name()
                     )],
                 );
-                writer.line("[[nodiscard]] ::tafla::Bytes serialize() const;");
+                writer.line(format!(
+                    "[[nodiscard]] {inline}::tafla::Bytes serialize() const;"
+                ));
                 writer.blank();
                 cpp_doc(
                     writer,
@@ -1048,9 +1056,9 @@ impl Generator<'_> {
                         article(name)
                     )],
                 );
-                writer.line(
-                    "[[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;",
-                );
+                writer.line(format!(
+                    "[[nodiscard]] {inline}std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;"
+                ));
             }
             Kind::Table => {
                 cpp_doc(
@@ -1344,20 +1352,6 @@ impl Generator<'_> {
             position = position.checked_add(size)?;
         }
         Some((positions, position))
-    }
-
-    /// Whether a message that the generated code writes whole holds a string,
-    /// which it copies with `std::memcpy()`
-    fn writes_whole_strings(&self) -> bool {
-        self.schema
-            .definitions
-            .iter()
-            .any(|definition| match definition.kind {
-                Kind::Message(layout) => self
-                    .whole(definition, layout)
-                    .is_some_and(|whole| whole.string.is_some()),
-                Kind::Table | Kind::Struct(_) => false,
-            })
     }
 
     /// A nested table's `to_bytes()`, which writes the table of only fields
@@ -2131,13 +2125,12 @@ fn serialize_whole(
         let string = identifier(&field.name);
         let size = format!("{string}.size()");
         put_slot(writer, whole.width, whole.end, SlotValue::Expression(&size));
-        // An empty string's data may be null, which `std::memcpy()` can't take
-        writer.line(format!("if (!{string}.empty()) {{"));
+        // Copied as `TableWriter` copies a string, up to 16 bytes inline, from
+        // data that may be null when the string is empty
         writer.line(format!(
-            "{INDENT}std::memcpy({}, {string}.data(), {string}.size());",
+            "::tafla::copy_bytes({}, {string}.data(), {string}.size());",
             at_offset("bytes_", fixed_length)
         ));
-        writer.line("}");
     }
 
     writer.blank();
@@ -2174,15 +2167,18 @@ fn allocate_whole(
     };
 
     // Counted in 64 bits, as `TableSizer` counts it, which no string's
-    // length wraps
+    // length wraps. The check is of the string's length against the room that
+    // the fixed fields leave, which `whole()` found they fit in, rather than
+    // of the sum, so that the compiler knows the sum is in range and isn't 0:
+    // once `serialize()` is inlined, GCC's `-Wnull-dereference` otherwise
+    // warns of the stores into no bytes that a wrapped sum would allocate.
     let string = identifier(&field.name);
+    let fixed = u64::try_from(fixed_length).expect("a fixed length fits in a u64");
+    let room = layout.offset_type.max_value() - fixed;
     writer.line(format!(
         "const std::uint64_t length_ = {fixed_length}U + std::uint64_t{{{string}.size()}};"
     ));
-    writer.line(format!(
-        "if (length_ > {}U) [[unlikely]] {{",
-        layout.offset_type.max_value()
-    ));
+    writer.line(format!("if ({string}.size() > {room}U) [[unlikely]] {{"));
     writer.line(format!(
         "{INDENT}throw ::tafla::BuildError::too_long({index}, length_, ::tafla::OffsetType::{});",
         layout.offset_type.name()

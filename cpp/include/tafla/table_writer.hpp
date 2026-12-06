@@ -223,6 +223,17 @@ TAFLA_ALWAYS_INLINE void zero(std::uint8_t* to, std::size_t length) noexcept {
     return bytes.data();
 }
 
+/// Copies `length` bytes from `from` to `to`, as `TableWriter::set_string()`
+/// copies a string's: up to 16 by their ends, inline, and more with
+/// `memcpy()`. `from` may be null when `length` is 0, as an empty
+/// `std::string_view`'s data may be, and no bytes are a single test. It's for
+/// code that writes a table's bytes itself, as tafla-gen's code copies the
+/// string of a message written whole into the bytes that `room_for_table()`
+/// returns.
+TAFLA_ALWAYS_INLINE void copy_bytes(std::uint8_t* to, const void* from, std::size_t length) noexcept {
+    detail::copy(to, from, length);
+}
+
 /// The table that a nested table or vector item was started in, which
 /// `TableSizer::end_table()` takes back
 class [[nodiscard]] SizerParent {

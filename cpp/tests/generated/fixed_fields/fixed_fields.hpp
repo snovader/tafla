@@ -4,7 +4,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -338,14 +337,14 @@ struct TinyFields {
      * Writes a `Tiny` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint8`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Tiny` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
      * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
      * if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /**
@@ -396,14 +395,14 @@ struct TaggedFields {
      * Writes a `Tagged` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint8`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Tagged` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** `uint8` offsets: two fixed fields together, and then an array */
@@ -492,14 +491,14 @@ struct PixelFields {
      * Writes a `Pixel` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint16`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Pixel` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
@@ -587,14 +586,14 @@ struct BoxFields {
      * Writes a `Box` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Box` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
      * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
      * if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /**
@@ -674,14 +673,14 @@ struct LabelFields {
      * Writes a `Label` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Label` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** Fixed tables after other fields, alone and in a vector */
@@ -953,7 +952,7 @@ inline std::string_view Tagged::label() const {
 
 inline ::tafla::Bytes TaggedFields::serialize() const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
-    if (length_ > 255U) [[unlikely]] {
+    if (label.size() > 237U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
@@ -967,16 +966,14 @@ inline ::tafla::Bytes TaggedFields::serialize() const {
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return table_;
 }
 
 inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
-    if (length_ > 255U) [[unlikely]] {
+    if (label.size() > 237U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
@@ -989,9 +986,7 @@ inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) 
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return static_cast<std::size_t>(length_);
 }
@@ -1274,7 +1269,7 @@ inline std::string_view Label::text() const {
 
 inline ::tafla::Bytes LabelFields::serialize() const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (text.size() > 4294967287U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
@@ -1282,25 +1277,21 @@ inline ::tafla::Bytes LabelFields::serialize() const {
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return table_;
 }
 
 inline std::size_t LabelFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (text.size() > 4294967287U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return static_cast<std::size_t>(length_);
 }
