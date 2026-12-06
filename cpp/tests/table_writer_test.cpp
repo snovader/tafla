@@ -308,6 +308,78 @@ RC_GTEST_PROP(TableWriter, WritesStructsFromTheirConversionAsFromAllTheirBytes, 
     RC_ASSERT(same_written(from_octets, from_octet_bytes));
 }
 
+/// A nested table of a uint8 and a uint16, whose fields' sizes are fixed,
+/// which it writes whole, as tafla-gen's fields structs of such tables do
+struct FixedPair {
+    std::uint8_t first;
+    std::uint16_t second;
+
+    static constexpr std::size_t SIZE = 11;
+
+    void to_bytes(std::uint8_t* bytes) const noexcept {
+        detail::store(bytes, std::uint32_t{8});
+        detail::store(bytes + 4, std::uint32_t{9});
+        detail::store(bytes + 8, first);
+        detail::store(bytes + 9, second);
+    }
+};
+
+static_assert(FixedTable<FixedPair>);
+
+/// Writes a table of an array of `before` bytes and a vector of `pairs`:
+/// whole, with `add_fixed_vector()` and `set_fixed_vector()`, and field by
+/// field, as nested tables of the vector
+std::pair<Written, Written> write_fixed_vector(std::size_t before, const std::vector<FixedPair>& pairs) {
+    const auto whole = written_by([&] {
+        TableSizer sizer(2, TableLayout());
+        sizer.add_uint8_array(before);
+        sizer.add_fixed_vector(pairs.size(), FixedPair::SIZE);
+
+        auto writer = sizer.writer();
+        writer.set_uint8_array(0, std::vector<std::uint8_t>(before, 7));
+        writer.set_fixed_vector<FixedPair>(1, pairs);
+        return writer.finish();
+    });
+
+    const auto by_field = written_by([&] {
+        TableSizer sizer(2, TableLayout());
+        sizer.add_uint8_array(before);
+        sizer.add_vector(pairs.size());
+        for (std::size_t item = 0; item < pairs.size(); ++item) {
+            const auto parent = sizer.start_table(2);
+            sizer.add_uint8();
+            sizer.add_uint16();
+            sizer.end_table(parent);
+        }
+
+        auto writer = sizer.writer();
+        writer.set_uint8_array(0, std::vector<std::uint8_t>(before, 7));
+        const auto vector = writer.set_vector(1, pairs.size());
+        for (std::size_t item = 0; item < pairs.size(); ++item) {
+            const auto parent = writer.start_table(2);
+            writer.set_uint8(0, pairs[item].first);
+            writer.set_uint16(1, pairs[item].second);
+            writer.end_table(parent);
+            writer.set_item_end(vector, item);
+        }
+        return writer.finish();
+    });
+
+    return {whole, by_field};
+}
+
+/// A vector of tables of fixed size, written whole, takes the bytes that its
+/// tables take written field by field, after a field of any length
+RC_GTEST_PROP(TableWriter, WritesAVectorOfFixedTablesAsItsTablesFieldByField, ()) {
+    const auto before = *rc::gen::inRange<std::size_t>(0, 8);
+    const auto pairs = *rc::gen::container<std::vector<FixedPair>>(
+        rc::gen::construct<FixedPair>(rc::gen::arbitrary<std::uint8_t>(), rc::gen::arbitrary<std::uint16_t>()));
+
+    const auto [whole, by_field] = write_fixed_vector(before, pairs);
+    RC_ASSERT(whole.bytes.has_value());
+    RC_ASSERT(whole.bytes == by_field.bytes);
+}
+
 /// A sizer of the table with every field added
 TableSizer sized(const Table& table) {
     auto sizer = sizer_of(table);
@@ -331,7 +403,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 12), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 13), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -392,6 +464,9 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
                 break;
             case 10:
                 writer.set_float16_array(index, std::vector<float>(few, 1.5F));
+                break;
+            case 11:
+                writer.set_fixed_vector<FixedPair>(index, std::vector<FixedPair>(few, {1, 2}));
                 break;
             default:
                 if (!vectors.empty()) {
@@ -1145,6 +1220,83 @@ TEST(TableWriter, PassesOnTheExceptionsOfAStructsConversion) {
     const std::array<Noexcept, 1> structs{};
     static_assert(noexcept(writer.set_struct(0, structs[0])));
     static_assert(noexcept(writer.set_structs(1, std::span<const Noexcept>(structs))));
+}
+
+/// Tables that a view yields, whose count it gives as `count`, which may
+/// differ from theirs, as no view that keeps `std::ranges::sized_range`'s
+/// promise does
+struct MiscountedTables {
+    std::span<const FixedPair> tables;
+    std::size_t count;
+
+    [[nodiscard]] auto begin() const {
+        return tables.begin();
+    }
+
+    [[nodiscard]] auto end() const {
+        return tables.end();
+    }
+
+    [[nodiscard]] std::size_t size() const {
+        return count;
+    }
+};
+
+/// A vector of fixed tables of another count than the sizer added, or that
+/// yields another count than it gives, fails rather than writing past the
+/// table or leaving the ends of tables unwritten
+TEST(TableWriter, FailsForAVectorOfFixedTablesOfAnotherCountThanSizedOrGiven) {
+    const std::vector<FixedPair> pairs{{1, 2}, {3, 4}, {5, 6}};
+    const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+        TableSizer sizer(1, TableLayout());
+        sizer.add_fixed_vector(sized, FixedPair::SIZE);
+        auto writer = sizer.writer();
+        writer.set_fixed_vector<FixedPair>(0, MiscountedTables{std::span(pairs).first(yielded), count});
+        return build_error_of([&] { static_cast<void>(writer.finish()); });
+    };
+
+    // The offset, then the count, two ends and two tables of 11 bytes: 38
+    // bytes. Without room for three, only the offset is written.
+    EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(4, 38)));
+    // The count and two ends, but one table
+    EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(27, 38)));
+    // Two of three tables that the view yields, though it gives two
+    EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(38, 38)));
+    // One of the two that it gives
+    EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(4, 23)));
+
+    TableSizer sizer(1, TableLayout());
+    sizer.add_fixed_vector(2, FixedPair::SIZE);
+    auto writer = sizer.writer();
+    writer.set_fixed_vector<FixedPair>(0, MiscountedTables{std::span(pairs).first(2), 2});
+    EXPECT_EQ(writer.finish().size(), 38U);
+}
+
+/// The sizer counts a vector of fixed tables in any offset type, of any count
+/// and size, and names it when it makes the table too long, as it does a
+/// vector of tables added field by field
+TEST(TableWriter, SizesAVectorOfFixedTablesOfAnyCountInEachOffsetType) {
+    for (const auto offset_type : {OffsetType::uint8, OffsetType::uint16, OffsetType::uint32}) {
+        const std::uint64_t width = offset_size(offset_type);
+        for (const std::size_t count : {std::size_t{0}, std::size_t{1}, std::size_t{20}, std::size_t{21},
+                                        std::size_t{5000}, std::size_t{6000}, SIZE_MAX / 2, SIZE_MAX}) {
+            TableSizer sizer(2, TableLayout().with_offset_type(offset_type));
+            sizer.add_uint8();
+            sizer.add_fixed_vector(count, FixedPair::SIZE);
+
+            // The offsets and the uint8, then the count, the ends and tables
+            const auto exact = (std::uint64_t{count} + 1) * width + std::uint64_t{count} * FixedPair::SIZE;
+            const bool past = count > UINT64_MAX / (width + FixedPair::SIZE);
+            const std::uint64_t length = past ? UINT64_MAX : 2 * width + 1 + exact;
+            if (!past && length <= max_value(offset_type)) {
+                EXPECT_EQ(sizer.byte_length(), length);
+                continue;
+            }
+
+            const auto error = build_error_of([&] { static_cast<void>(sizer.byte_length()); });
+            EXPECT_TRUE(same_details(error, BuildError::too_long(1, length, offset_type)));
+        }
+    }
 }
 
 }  // namespace

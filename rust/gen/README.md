@@ -409,7 +409,11 @@ sizer and a writer. C++ writes such a message whole too, each field at a
 constant position, without a sizer and a writer, into new bytes or, from
 `serialize_into()`, the start of the given bytes, which the runtime's
 `room_for_table()` checks hold it. A nested table of only those fields has a
-`SIZE` and a `to_bytes()`, with which such a message writes it. Rust writes
+`SIZE` and a `to_bytes()`, with which such a message writes it, and with
+which the runtime's `TableWriter::set_fixed_vector()` writes a vector of
+them, one table after another, after checking once that the table has room
+for them all; its sizer adds the vector's tables at once with
+`add_fixed_vector()`. Rust writes
 such a message whole too, into the bytes that the runtime's
 `TableWriter::table_bytes()` returns with its header, and its nested tables
 of only those fields have a `SIZE` and a `to_bytes()` too, whose bytes the

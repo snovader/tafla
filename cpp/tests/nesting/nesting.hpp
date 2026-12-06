@@ -5650,14 +5650,8 @@ inline void Level62Fields::size(::tafla::TableSizer& sizer_) const {
     const auto parent_ = sizer_.start_table(3);
     sizer_.add_table(LeafFields::ALIGNMENT);
     level.size(sizer_);
-    sizer_.add_vector(first.size());
-    for (const auto& item_ : first) {
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(second.size());
-    for (const auto& item_ : second) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(first.size(), LeafFields::SIZE);
+    sizer_.add_fixed_vector(second.size(), LeafFields::SIZE);
     sizer_.end_table(parent_);
 }
 
@@ -5665,16 +5659,8 @@ inline void Level62Fields::write(::tafla::TableWriter& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, first.size());
-    for (std::size_t index_ = 0; index_ < first.size(); ++index_) {
-        first[index_].write(writer_);
-        writer_.set_item_end(vector1_, index_);
-    }
-    const auto vector2_ = writer_.set_vector(2, second.size());
-    for (std::size_t index_ = 0; index_ < second.size(); ++index_) {
-        second[index_].write(writer_);
-        writer_.set_item_end(vector2_, index_);
-    }
+    writer_.set_fixed_vector<LeafFields>(1, first);
+    writer_.set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 
@@ -5686,16 +5672,8 @@ inline void generic::Level62Fields<T, U>::size(::tafla::TableSizer& sizer_) cons
     const auto parent_ = sizer_.start_table(3);
     sizer_.add_table(LeafFields::ALIGNMENT);
     level.size(sizer_);
-    sizer_.add_vector(std::ranges::size(first));
-    for (const auto& element_ : first) {
-        const LeafFields& item_ = element_;
-        item_.size(sizer_);
-    }
-    sizer_.add_vector(std::ranges::size(second));
-    for (const auto& element_ : second) {
-        const LeafFields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(first), LeafFields::SIZE);
+    sizer_.add_fixed_vector(std::ranges::size(second), LeafFields::SIZE);
     sizer_.end_table(parent_);
 }
 
@@ -5707,20 +5685,8 @@ inline void generic::Level62Fields<T, U>::write(::tafla::TableWriter& writer_) c
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    const auto vector1_ = writer_.set_vector(1, std::ranges::size(first));
-    for (std::size_t index_ = 0; const auto& element_ : first) {
-        const LeafFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector1_, index_);
-        ++index_;
-    }
-    const auto vector2_ = writer_.set_vector(2, std::ranges::size(second));
-    for (std::size_t index_ = 0; const auto& element_ : second) {
-        const LeafFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector2_, index_);
-        ++index_;
-    }
+    writer_.set_fixed_vector<LeafFields>(1, first);
+    writer_.set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 

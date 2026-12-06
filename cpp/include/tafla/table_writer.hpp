@@ -49,6 +49,17 @@ concept ViewOf =
     std::ranges::view<Items> && std::ranges::forward_range<const Items> && std::ranges::sized_range<const Items> &&
     std::convertible_to<std::ranges::range_reference_t<const Items>, const Item&>;
 
+/// A nested table whose fields' sizes are all fixed, which a type writes
+/// whole as its `SIZE` bytes, its offsets and its fields, at the bytes that
+/// `to_bytes()` takes: the fields struct that tafla-gen generates for a table
+/// of only scalars, structs and such tables, from which
+/// `TableWriter::set_fixed_vector()` writes a vector of them.
+template <class T>
+concept FixedTable = requires(const T& value, std::uint8_t* to) {
+    { T::SIZE } -> std::convertible_to<std::size_t>;
+    value.to_bytes(to);
+};
+
 namespace detail {
 
 /// Checks that `version` fits in a header slot of `offset_type`
@@ -473,6 +484,15 @@ public:
     /// between `start_table()` and `end_table()`
     TAFLA_ALWAYS_INLINE void add_vector(std::size_t count) noexcept {
         add(detail::vector_bytes(count, width()));
+    }
+
+    /// Adds a vector of `count` tables of `byte_length` bytes each, whose
+    /// fields' sizes are all fixed, which `TableWriter::set_fixed_vector()`
+    /// writes whole. It takes the place of `add_vector()` and each table's
+    /// `start_table()`, adders and `end_table()`.
+    TAFLA_ALWAYS_INLINE void add_fixed_vector(std::size_t count, std::size_t byte_length) noexcept {
+        add(detail::vector_bytes(count, width()));
+        add_saturating(detail::saturating_product(count, byte_length));
     }
 
     /// Adds a vector of strings: its count, the end of each string, and the
@@ -1014,6 +1034,64 @@ public:
         const std::size_t slot = vector.position_ + (item + 1) * offset_size(offset_type_);
         const std::size_t end = written() > vector.position_ ? written() - vector.position_ : 0;
         set_slot(slot, end);
+    }
+
+    /// Writes field `index`, a vector of a `T` for each of `tables`, which
+    /// are `T`s or convert into them, each as the `T::SIZE` bytes that
+    /// `T::to_bytes()` writes whole: the vector's count, the end of each
+    /// table, and the tables, one after another. The sizer adds it with
+    /// `add_fixed_vector()`. It takes the place of `set_vector()` and each
+    /// table's `start_table()`, setters, `end_table()` and `set_item_end()`,
+    /// and checks that the table has room for the whole vector once, rather
+    /// than at each field.
+    ///
+    /// It writes at most the count of `tables` that `std::ranges::size()`
+    /// gives as it starts, so that a view whose items differ from those that
+    /// the sizer counted writes nothing past the bytes, and `finish()` throws
+    /// if the view yields fewer or more. It throws only what reading an item
+    /// from `tables`, converting it or `to_bytes()` throws.
+    template <FixedTable T, std::ranges::sized_range Tables>
+        requires std::convertible_to<std::ranges::range_reference_t<const Tables>, const T&>
+    TAFLA_ALWAYS_INLINE void set_fixed_vector(std::size_t index, const Tables& tables) noexcept(
+        noexcept(std::declval<const T&>().to_bytes(std::declval<std::uint8_t*>())) &&
+        noexcept(static_cast<const T&>(*std::ranges::begin(tables)))) {
+        const auto count = static_cast<std::size_t>(std::ranges::size(tables));
+        set_offset(index);
+
+        // The count, the end of each table, and the tables. Without room for
+        // all of them, the vector has no tables to write.
+        constexpr std::size_t size = T::SIZE;
+        const std::size_t position = written();
+        const std::size_t width = offset_size(offset_type_);
+        if (Checked && (room() < width || count > (room() - width) / (width + size))) [[unlikely]] {
+            fail();
+            return;
+        }
+
+        push_slot(count);
+        std::uint8_t* end_slot = cursor_;
+        cursor_ += count * width;
+
+        // Each end counts from the vector's position, which is its count's
+        std::size_t end = written() - position;
+        std::size_t written_tables = 0;
+        auto item = std::ranges::begin(tables);
+        const auto last = std::ranges::end(tables);
+        for (; written_tables < count && item != last; ++item) {
+            const T& table = *item;
+            table.to_bytes(cursor_);
+            cursor_ += size;
+            end += size;
+            store_slot(end_slot, end);
+            end_slot += width;
+            ++written_tables;
+        }
+
+        // Fewer tables than counted leave their ends unwritten, and more
+        // aren't written
+        if (written_tables != count || item != last) [[unlikely]] {
+            fail();
+        }
     }
 
     /// Writes field `index`, a vector of strings: its count, the end of each
