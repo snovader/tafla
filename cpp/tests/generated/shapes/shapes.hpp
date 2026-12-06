@@ -724,34 +724,20 @@ inline ItemVector ItemList::items() const {
 
 inline ::tafla::Bytes ItemListFields::serialize() const {
     ::tafla::TableSizer sizer_(1, ItemList::LAYOUT);
-    sizer_.add_vector(items.size());
-    for (const auto& item_ : items) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(items.size(), ItemFields::SIZE);
 
     auto writer_ = sizer_.writer();
-    const auto vector0_ = writer_.set_vector(0, items.size());
-    for (std::size_t index_ = 0; index_ < items.size(); ++index_) {
-        items[index_].write(writer_);
-        writer_.set_item_end(vector0_, index_);
-    }
+    writer_.set_fixed_vector<ItemFields>(0, items);
 
     return writer_.finish();
 }
 
 inline std::size_t ItemListFields::serialize_into(std::span<std::uint8_t> bytes_) const {
     ::tafla::TableSizer sizer_(1, ItemList::LAYOUT);
-    sizer_.add_vector(items.size());
-    for (const auto& item_ : items) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(items.size(), ItemFields::SIZE);
 
     auto writer_ = sizer_.writer(bytes_);
-    const auto vector0_ = writer_.set_vector(0, items.size());
-    for (std::size_t index_ = 0; index_ < items.size(); ++index_) {
-        items[index_].write(writer_);
-        writer_.set_item_end(vector0_, index_);
-    }
+    writer_.set_fixed_vector<ItemFields>(0, items);
 
     return writer_.finish_into();
 }
@@ -761,20 +747,10 @@ inline ::tafla::Bytes generic::ItemListFields<T>::serialize() const {
     static_assert(::tafla::ViewOf<T, ItemFields>);
 
     ::tafla::TableSizer sizer_(1, ItemList::LAYOUT);
-    sizer_.add_vector(std::ranges::size(items));
-    for (const auto& element_ : items) {
-        const ItemFields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(items), ItemFields::SIZE);
 
     auto writer_ = sizer_.writer();
-    const auto vector0_ = writer_.set_vector(0, std::ranges::size(items));
-    for (std::size_t index_ = 0; const auto& element_ : items) {
-        const ItemFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector0_, index_);
-        ++index_;
-    }
+    writer_.set_fixed_vector<ItemFields>(0, items);
 
     return writer_.finish();
 }
@@ -784,20 +760,10 @@ inline std::size_t generic::ItemListFields<T>::serialize_into(std::span<std::uin
     static_assert(::tafla::ViewOf<T, ItemFields>);
 
     ::tafla::TableSizer sizer_(1, ItemList::LAYOUT);
-    sizer_.add_vector(std::ranges::size(items));
-    for (const auto& element_ : items) {
-        const ItemFields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(items), ItemFields::SIZE);
 
     auto writer_ = sizer_.writer(bytes_);
-    const auto vector0_ = writer_.set_vector(0, std::ranges::size(items));
-    for (std::size_t index_ = 0; const auto& element_ : items) {
-        const ItemFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector0_, index_);
-        ++index_;
-    }
+    writer_.set_fixed_vector<ItemFields>(0, items);
 
     return writer_.finish_into();
 }

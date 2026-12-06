@@ -1336,10 +1336,7 @@ inline ::tafla::Bytes SpanFields::serialize() const {
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(ranges.size());
-    for (const auto& item_ : ranges) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
 
     auto writer_ = sizer_.writer();
     writer_.set_string(0, name);
@@ -1347,11 +1344,7 @@ inline ::tafla::Bytes SpanFields::serialize() const {
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, ranges.size());
-    for (std::size_t index_ = 0; index_ < ranges.size(); ++index_) {
-        ranges[index_].write(writer_);
-        writer_.set_item_end(vector3_, index_);
-    }
+    writer_.set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish();
 }
@@ -1363,10 +1356,7 @@ inline std::size_t SpanFields::serialize_into(std::span<std::uint8_t> bytes_) co
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(ranges.size());
-    for (const auto& item_ : ranges) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
 
     auto writer_ = sizer_.writer(bytes_);
     writer_.set_string(0, name);
@@ -1374,11 +1364,7 @@ inline std::size_t SpanFields::serialize_into(std::span<std::uint8_t> bytes_) co
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, ranges.size());
-    for (std::size_t index_ = 0; index_ < ranges.size(); ++index_) {
-        ranges[index_].write(writer_);
-        writer_.set_item_end(vector3_, index_);
-    }
+    writer_.set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish_into();
 }
@@ -1393,11 +1379,7 @@ inline ::tafla::Bytes generic::SpanFields<T>::serialize() const {
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(std::ranges::size(ranges));
-    for (const auto& element_ : ranges) {
-        const RangeFields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(ranges), RangeFields::SIZE);
 
     auto writer_ = sizer_.writer();
     writer_.set_string(0, name);
@@ -1405,13 +1387,7 @@ inline ::tafla::Bytes generic::SpanFields<T>::serialize() const {
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, std::ranges::size(ranges));
-    for (std::size_t index_ = 0; const auto& element_ : ranges) {
-        const RangeFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector3_, index_);
-        ++index_;
-    }
+    writer_.set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish();
 }
@@ -1426,11 +1402,7 @@ inline std::size_t generic::SpanFields<T>::serialize_into(std::span<std::uint8_t
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(std::ranges::size(ranges));
-    for (const auto& element_ : ranges) {
-        const RangeFields& item_ = element_;
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(std::ranges::size(ranges), RangeFields::SIZE);
 
     auto writer_ = sizer_.writer(bytes_);
     writer_.set_string(0, name);
@@ -1438,13 +1410,7 @@ inline std::size_t generic::SpanFields<T>::serialize_into(std::span<std::uint8_t
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, std::ranges::size(ranges));
-    for (std::size_t index_ = 0; const auto& element_ : ranges) {
-        const RangeFields& item_ = element_;
-        item_.write(writer_);
-        writer_.set_item_end(vector3_, index_);
-        ++index_;
-    }
+    writer_.set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish_into();
 }

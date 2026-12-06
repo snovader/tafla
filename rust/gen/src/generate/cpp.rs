@@ -31,7 +31,8 @@
 //! does: a message of only such fields, and a string after them, is written
 //! whole into bytes of its length, each field at a constant position, without
 //! a sizer and a writer, and a nested table of only such fields has a
-//! `to_bytes()` with which such a message writes it.
+//! `to_bytes()` with which such a message writes it, and with which
+//! `TableWriter::set_fixed_vector()` writes a vector of them, sized at once.
 //!
 //! A field that may be missing, an optional one or one that a later version
 //! or revision added, is read after the checks that find it in the table:
@@ -362,7 +363,8 @@ struct Generator<'a> {
     /// their parent's, by its index
     inlined: Vec<bool>,
     /// The byte length of each nested table whose fields' sizes the schema
-    /// fixes, which a message written whole writes with its `to_bytes()`
+    /// fixes, which a message written whole and a vector of them write with
+    /// its `to_bytes()`
     fixed: FixedSizes,
     /// The fields of each definition that a generic fields struct takes as
     /// views of any items, by their position: its vectors and arrays of
@@ -1442,7 +1444,8 @@ impl Generator<'_> {
     /// counted with `std::ranges::size()`, and each of its items converted
     /// into the vector's table's fields as it's sized, by a reference of its
     /// own rather than the loop's, which GCC's `-Wrange-loop-construct` warns
-    /// of when it binds a converted item.
+    /// of when it binds a converted item. A vector of tables of fixed size is
+    /// added by its count alone.
     fn size(
         &self,
         writer: &mut CodeWriter,
@@ -1484,6 +1487,16 @@ impl Generator<'_> {
                 let table = self.fields_type(table, in_generic);
                 writer.line(format!("sizer_.add_table({table}::ALIGNMENT);"));
                 writer.line(format!("{};", value.member("size(sizer_)")));
+            }
+            // Tables of the same length are added at once
+            FieldType::Vector(table) if self.fixed.table(table).is_some() => {
+                let count = if generic.is_some() {
+                    format!("std::ranges::size({})", value.get())
+                } else {
+                    value.member("size()")
+                };
+                let table = self.fields_type(table, in_generic);
+                writer.line(format!("sizer_.add_fixed_vector({count}, {table}::SIZE);"));
             }
             FieldType::Vector(_) => {
                 if let Some(generic) = generic {
@@ -1530,7 +1543,8 @@ impl Generator<'_> {
     /// The calls that write field `position` with `writer_`. A generic
     /// field's view is iterated rather than indexed, with the items' index
     /// beside it, so that any view that can be iterated more than once will
-    /// do.
+    /// do. A vector of tables of fixed size is written whole by the runtime,
+    /// which writes at most the count that it takes as it starts.
     fn write(
         &self,
         writer: &mut CodeWriter,
@@ -1578,6 +1592,13 @@ impl Generator<'_> {
                     "writer_.set_table({position}, {table}::ALIGNMENT);"
                 ));
                 writer.line(format!("{};", value.member("write(writer_)")));
+            }
+            // Tables of the same length are written whole, one after another
+            FieldType::Vector(table) if self.fixed.table(table).is_some() => {
+                let table = self.fields_type(table, in_generic);
+                writer.line(format!(
+                    "writer_.set_fixed_vector<{table}>({position}, {get});"
+                ));
             }
             FieldType::Vector(_) => {
                 // Named by the field's position, so that the vectors of a
@@ -2036,7 +2057,7 @@ impl Value {
 
 /// The declarations of the `SIZE` and `to_bytes()` of a nested table of
 /// `size` bytes of only fields of fixed size, which a message written whole
-/// writes it with
+/// and a vector of such tables write it with
 fn fixed_table_declarations(writer: &mut CodeWriter, name: &str, size: usize) {
     writer.blank();
     cpp_doc(
