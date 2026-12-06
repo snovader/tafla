@@ -693,6 +693,7 @@ impl HeaderFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Header::LAYOUT)?;
         sizer.add_u8();
@@ -866,6 +867,7 @@ impl StripFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint16`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Strip::LAYOUT)?;
         sizer.add_u32();
@@ -1073,6 +1075,7 @@ impl TrackFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(5, Track::LAYOUT)?;
         sizer.add_u32();
@@ -1226,6 +1229,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(4, Span::LAYOUT)?;
         sizer.add_str(self.name);
@@ -1305,6 +1309,7 @@ impl OverflowFields {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint8`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(2, Overflow::LAYOUT)?;
         sizer.add_u8();

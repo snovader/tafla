@@ -316,6 +316,15 @@ first commits, for code built from its source before the release.
   into the workload's items took 296 ns rather than 277 ns. The record read
   took 5.5 ns rather than 5.0 ns, as by hand, until the runtime checked
   short strings for ASCII where it reads them, which brought both to 5.0 ns.
+- A generated Rust `serialize()` is `#[inline(never)]`, but for a message
+  that's written whole, so that it reads each field from `self` where it
+  sizes it and again where it writes it. Inlined into a caller that held the
+  fields as values, LLVM kept every field live from its size to its write,
+  across the calls to `memcpy()` that copy strings, and spilled the bytes'
+  pointer and length. The benchmarks' tables of 16 strings were written in
+  0.69 to 0.97 of the time, 0.69 for those of 256 bytes, and tables of 15
+  strings of 8 bytes and one of 256 in 0.93; lists of 100 strings or names
+  took 1.01 to 1.02 times as long.
 - Generated TypeScript and JavaScript write a nested table whose fields'
   sizes the schema fixes whole, with its `writeAt()`, where its parent's
   writer reserves its `SIZE` bytes, and size a vector of them in one call, as

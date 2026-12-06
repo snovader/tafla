@@ -197,6 +197,7 @@ impl DocumentFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(4, Document::LAYOUT)?;
         sizer.add_f64();
@@ -353,6 +354,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, ItemList::LAYOUT)?;
         sizer.add_vector(self.items.len());
@@ -610,6 +612,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, Triples::LAYOUT)?;
         sizer.add_struct_array(self.items.len(), Triple::SIZE, Triple::ALIGNMENT);
