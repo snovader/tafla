@@ -210,15 +210,16 @@ public:
         iterator() noexcept = default;
 
         [[nodiscard]] TAFLA_ALWAYS_INLINE value_type operator*() const {
-            return in_place_ ? vector_.item_in_place(start_, end_) : vector_.item(start_, end_);
+            const auto end = vector_.end(index_);
+            return in_place_ ? vector_.item_in_place(start_, end) : vector_.item(start_, end);
         }
 
+        /// Steps to the next item, which starts where this one ends. Only an
+        /// iterator before the end steps, so the end that it reads exists, and
+        /// nothing guards it.
         TAFLA_ALWAYS_INLINE iterator& operator++() noexcept {
+            start_ = vector_.end(index_);
             ++index_;
-            start_ = end_;
-            if (index_ < vector_.size_) {
-                end_ = vector_.end(index_);
-            }
             return *this;
         }
 
@@ -235,20 +236,16 @@ public:
     private:
         friend class Items;
 
+        /// The iterator at item `index`, which is at most the vector's size
         iterator(const Vector& vector, std::size_t index, bool in_place) noexcept
-            : vector_(vector), index_(index), in_place_(in_place) {
-            if (index < vector.size_) {
-                start_ = vector.start(index);
-                end_ = vector.end(index);
-            }
-        }
+            : vector_(vector), index_(index), start_(vector.start(index)), in_place_(in_place) {}
 
         /// A copy, so that the iterator outlives the range it came from
         Vector vector_;
         std::size_t index_ = 0;
-        /// Where the item starts and ends, from the vector's position
+        /// Where the item starts, from the vector's position. Its end is read
+        /// when it's dereferenced.
         std::size_t start_ = 0;
-        std::size_t end_ = 0;
         bool in_place_ = false;
     };
 

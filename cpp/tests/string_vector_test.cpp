@@ -7,8 +7,10 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -148,6 +150,29 @@ Result every(const StringVector& view) {
     return result_of([&view] { return view.to_vector(); });
 }
 
+/// Each string of a view from its ends alone, whether or not another fails
+std::vector<Result> each_alone(const StringVector& view) {
+    std::vector<Result> results;
+    for (std::size_t index = 0; index < view.size(); ++index) {
+        results.push_back(result_of([&] { return std::vector{view.get(index)}; }));
+    }
+    return results;
+}
+
+/// Each string of a view as its iterator reads it, whether or not another
+/// fails
+std::vector<Result> each_iterated(const StringVector& view) {
+    std::vector<Result> results;
+    for (auto string = view.begin(); string != view.end(); ++string) {
+        results.push_back(result_of([&] { return std::vector{*string}; }));
+    }
+    return results;
+}
+
+bool same(const std::vector<Result>& left, const std::vector<Result>& right) {
+    return std::ranges::equal(left, right, [](const Result& one, const Result& other) { return one.same(other); });
+}
+
 /// Throws the decode error of `read`
 template <class Read>
 DecodeError decode_error_of(Read read) {
@@ -273,6 +298,7 @@ RC_GTEST_PROP(StringVector, ReadsWhatReadingEachStringReadsAndFailsWithTheFirstO
     const auto each = each_of(*view);
     RC_ASSERT(iterated(*view).same(each));
     RC_ASSERT(every(*view).same(each));
+    RC_ASSERT(same(each_iterated(*view), each_alone(*view)));
 }
 
 TEST(StringVector, ReadsStringsLongerThanAWordOrABlockOfWords) {
@@ -289,6 +315,29 @@ TEST(StringVector, ReadsStringsLongerThanAWordOrABlockOfWords) {
     const auto bytes = table_of(strings);
     EXPECT_EQ(strings_of(view_of(bytes).to_vector()), strings);
     EXPECT_EQ(view_of(bytes).get(2), ideographs);
+}
+
+static_assert(std::forward_iterator<StringVector::iterator>);
+
+TEST(StringVector, IsIteratedByForwardIteratorsThatOutliveTheView) {
+    const auto bytes = table_of(std::vector<std::string>{"a", "", "bc"});
+    StringVector::iterator first;
+    StringVector::iterator end;
+    {
+        const auto view = view_of(bytes);
+        first = view.begin();
+        end = view.end();
+    }
+
+    // A copy steps on its own, and stepping past a string reads it as before
+    auto second = first;
+    EXPECT_EQ(*second++, "a");
+    EXPECT_EQ(*second, "");
+    EXPECT_EQ(*first, "a");
+    EXPECT_EQ(*++second, "bc");
+    EXPECT_FALSE(second == end);
+    EXPECT_TRUE(++second == end);
+    EXPECT_TRUE(StringVector::iterator() == StringVector::iterator());
 }
 
 TEST(StringVector, AnEmptyViewHoldsNoStrings) {

@@ -277,6 +277,18 @@ type, offset size, vector, builder and decode error.
   long, a builder's tables of strings of 8 bytes 0.85 to 0.94, tables of
   empty strings 1.01 to 1.05, and strings of 17 bytes and more 0.98 to
   1.03.
+- **Vector iterators read an item's end when it's dereferenced.** The
+  iterators of `Vector::Items`, `TableVector` and `StringVector` keep the
+  item's start, read its end when they're dereferenced, and read it again as
+  the next item's start when they step. Only an iterator before the end
+  steps, so that end exists, and `TableReader::get_vector()` checked that it
+  lies within the bytes. When they read the next item's end as they stepped,
+  that read needed a test that the next item exists, beside the loop's own:
+  Apple Clang's loop over the comparison's vector of 100 nested tables took
+  20 instructions an item besides the reads of its fields, rather than 11.
+  Summing every item now takes 0.93 to 0.94 times as long, reading the
+  vector 0.94 to 0.98, and reading every string of the lists benchmark's
+  vectors of tables of one string each 0.90 to 0.96.
 - **A vector of strings is checked as one run.** Its strings lie one after
   another, without counts, between the ends that delimit them, and each must
   be valid UTF-8 on its own. `StringVector::get()` finds a string from its
