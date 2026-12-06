@@ -68,7 +68,13 @@ impl<'a> StringVector<'a> {
     /// string ends before the string before it, [`DecodeError::OutOfRange`]
     /// if it ends past the bytes, or [`DecodeError::InvalidUtf8`], at the
     /// position of its first byte, if it isn't valid UTF-8 on its own.
-    #[inline]
+    // Inlined into its callers, as `Vector::get()` is: with `decode_str()`
+    // inlined into it, LLVM called it out of line from two callers, which
+    // `#[inline]` didn't change, and it read the vector's offset type from
+    // memory and branched on its size at every call. tafla-gen's view read
+    // the last of 100 strings of 16 characters in 6.7 ns rather than 3.8 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn get(&self, index: usize) -> Option<Result<&'a str, DecodeError>> {
         let bounds = self.vector.bounds(index)?;
 
@@ -111,6 +117,16 @@ impl<'a> StringVector<'a> {
             return Ok(strings);
         }
 
+        self.read_each()
+    }
+
+    /// Reads every string, each on its own, as [`StringVector::to_vec()`]
+    /// does when a check of their run fails
+    // Out of line: with `Strings::next()` inlined into it, it grew the read
+    // of a run that's valid, which took 1.03 times as long for 10 strings
+    // of 256 characters
+    #[inline(never)]
+    fn read_each(&self) -> Result<Vec<&'a str>, DecodeError> {
         let mut strings = Vec::with_capacity(self.len());
         for string in self {
             strings.push(string?);
@@ -232,6 +248,12 @@ pub struct Strings<'a> {
 impl<'a> Iterator for Strings<'a> {
     type Item = Result<&'a str, DecodeError>;
 
+    // Inlined into its callers, as `StringVector::get()` is: LLVM called it
+    // out of line for each string, which `#[inline]` didn't change, and it
+    // returned each through memory. tafla-gen's view read 100 strings of 16
+    // characters in 357 ns rather than 177 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         let vector = self.ends.vector();
         let bounds = self.ends.next()?;
