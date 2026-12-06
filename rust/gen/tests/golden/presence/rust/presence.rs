@@ -259,6 +259,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(9, Record::LAYOUT)?;
         sizer.add_u32();
@@ -531,6 +532,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(7, RecordV1::LAYOUT)?;
         sizer.add_u32();
@@ -1401,6 +1403,7 @@ impl GradedFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(4, Graded::LAYOUT)?;
         sizer.add_u8();
@@ -1648,6 +1651,7 @@ impl MeasuredFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(8, Measured::LAYOUT)?;
         sizer.add_u32();
@@ -1865,6 +1869,7 @@ impl MeasuredV1Fields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(6, MeasuredV1::LAYOUT)?;
         sizer.add_u32();
@@ -2255,6 +2260,7 @@ impl WideFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(3, Wide::LAYOUT)?;
         sizer.add_u32();

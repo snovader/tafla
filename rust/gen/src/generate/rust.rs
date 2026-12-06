@@ -794,6 +794,15 @@ impl Generator<'_> {
             return;
         }
 
+        // Out of line, so that it reads each field from `self` where it sizes
+        // it and again where it writes it. Inlined into a caller that holds
+        // the fields as values, such as the benchmarks' codec, which builds
+        // them from its own strings, LLVM kept every field live from the
+        // sizing to its write, across the copies' calls to `memcpy()`, which
+        // spilled the bytes' pointer and length: 16 strings of 256 bytes took
+        // 142 ns to write rather than 99 ns, and 16 empty strings 56 ns
+        // rather than 39 ns.
+        writer.line("#[inline(never)]");
         writer.open("pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {");
         let fields = text(integer(&definition.fields.len()));
         let layout_constant = text(format!("{name}::LAYOUT"));
