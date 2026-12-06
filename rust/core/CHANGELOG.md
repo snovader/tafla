@@ -248,6 +248,16 @@ first commits, for code built from its source before the release.
   `TableBuilder`, which writes through a `TableWriter`, wrote the record and
   the document of 100 rows in 0.96 to 0.99 and 0.92 to 0.95 of the time. Its
   bytes and errors are unchanged.
+- `TableBuilder`'s strings and structs, and the items of a vector of
+  strings, are copied by their ends up to 16 bytes: two loads and two stores
+  of 8, 4, 2 or 1 bytes, which overlap, rather than a call to `memcpy()`, as
+  C++'s writer does. `TableBuilder` wrote tables of 16 strings of 8 and 16
+  bytes in 0.91 and 0.85 of the time, but those of 18 to 256 bytes in 1.03
+  to 1.04 times as long, and tafla-gen's code wrote lists of 10 to 10,000
+  strings of 16 bytes in 0.48 to 0.64. The string fields of tafla-gen's code
+  are copied as before: copied by their ends, each field's copy made its
+  tables of 16 strings take 1.11 to 1.44 times as long to write, whatever
+  the strings' length. Its bytes and errors are unchanged.
 
 ### Fixed
 
