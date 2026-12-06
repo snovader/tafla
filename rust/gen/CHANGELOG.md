@@ -382,6 +382,14 @@ first commits, for code built from its source before the release.
   `TableReader::get_table()`, so it throws a `tafla::DecodeError` when the
   table's offset leads past the bytes, rather than returning a reader whose
   reads all fail.
+- A C++ message that's written whole copies its string with the runtime's
+  `tafla::copy_bytes()`, as `TableWriter` copies a string: up to 16 bytes by
+  their ends, inline, rather than with a call to `std::memcpy()`. Its
+  `serialize()` and `serialize_into()` are `TAFLA_ALWAYS_INLINE`, since
+  Clang called the longer `serialize()` out of line. The benchmarks' record
+  was written in 19.0 ns rather than 21.2 ns, and its name of 0 to 256 bytes
+  otherwise as fast as before. The generated code needs the C++ runtime with
+  `copy_bytes()`, and no longer includes `<cstring>`.
 - Generated fields that clash with the generated code's members, or that are
   named `then` in TypeScript, are renamed.
 - Generated Java getters of vectors and arrays of structs return their views,
