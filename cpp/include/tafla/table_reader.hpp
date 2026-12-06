@@ -337,7 +337,13 @@ private:
     /// Returns the start of the `byte_length` bytes at `position`, which
     /// must lie within the bytes
     [[nodiscard]] TAFLA_ALWAYS_INLINE const std::uint8_t* range(std::size_t position, std::uint64_t byte_length) const {
-        if (position > size_ || byte_length > size_ - position) [[unlikely]] {
+        // The range's end, in 64 bits, which wraps only past any bytes.
+        // Where the position and length are constants, as for a root
+        // table's slots, the check folds to one compare of the size, which
+        // Clang doesn't find in `position > size_ || byte_length > size_ -
+        // position`; GCC also checks a variable range with one branch.
+        const std::uint64_t end = position + byte_length;
+        if (end < position || end > size_) [[unlikely]] {
             detail::throw_out_of_range(position, byte_length, size_);
         }
         return data_ + position;
