@@ -160,39 +160,62 @@ where
     // characters of ASCII were read in 0.64–0.97 times the time that slicing
     // the run as a `str` took
     if run.is_ascii() {
-        return slice_strings(start, ends, |from, to| {
-            // SAFETY: ASCII is valid UTF-8, from and to any of its bytes
-            let string = run.get(from..to)?;
-            Some(unsafe { str::from_utf8_unchecked(string) })
-        });
+        return slice_strings(run, start, ends, |_| true);
     }
 
-    // `get()` checks that each string falls on characters' boundaries, so
-    // that it's valid UTF-8 on its own
+    // Each end must fall on a character's boundary, so that each string is
+    // valid UTF-8 on its own
     let run = str::from_utf8(run).ok()?;
-    slice_strings(start, ends, |from, to| run.get(from..to))
+    slice_strings(run.as_bytes(), start, ends, |to| run.is_char_boundary(to))
 }
 
 /// Slices each string from the end of the string before it to its end, of
-/// `ends`, which count from `start` in the run of strings, with `slice()`,
-/// which returns `None` for a string that starts after it ends or past the
-/// run, or isn't valid UTF-8
+/// `ends`, which count from `start` in `run`, which is valid UTF-8, or
+/// returns `None` if a string ends before the string before it or past the
+/// run, or an end isn't a character's boundary, which `is_boundary()` tells.
+///
+/// It checks every end first, and then slices the strings without checks,
+/// so that collecting them from `ends`, whose length is exact, writes each
+/// into the `Vec` in place: pushing each in turn kept the `Vec` in memory
+/// and checked its capacity for each string, since a later string could
+/// fail.
 #[inline]
-fn slice_strings<'a>(
+fn slice_strings<I>(
+    run: &[u8],
     start: usize,
-    ends: impl ExactSizeIterator<Item = usize>,
-    slice: impl Fn(usize, usize) -> Option<&'a str>,
-) -> Option<Vec<&'a str>> {
-    let mut strings = Vec::with_capacity(ends.len());
+    ends: I,
+    is_boundary: impl Fn(usize) -> bool,
+) -> Option<Vec<&str>>
+where
+    I: Iterator<Item = usize> + Clone,
+{
     let mut from = 0;
-    for end in ends {
+    for end in ends.clone() {
         // An end before the run's start wraps past its end
         let to = end.wrapping_sub(start);
-        strings.push(slice(from, to)?);
+        if to < from || !is_boundary(to) {
+            return None;
+        }
         from = to;
     }
 
-    Some(strings)
+    // No end lies before the end before it, so none lies past the last
+    if from > run.len() {
+        return None;
+    }
+
+    let mut from = 0;
+    let strings = ends.map(|end| {
+        let to = end.wrapping_sub(start);
+        // SAFETY: the ends were checked above to lie on characters'
+        // boundaries of the run, which is valid UTF-8, each no earlier than
+        // the end before it and no later than the run's end
+        let string = unsafe { str::from_utf8_unchecked(run.get_unchecked(from..to)) };
+        from = to;
+        string
+    });
+
+    Some(strings.collect())
 }
 
 /// Reads the string from `start` to `end`, from the vector's position

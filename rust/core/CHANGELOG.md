@@ -201,6 +201,14 @@ first commits, for code built from its source before the release.
   hand in 116 ns rather than 119 ns, the vector of 100 nested tables in 0.99
   of the time, and the builder suite's padded nestings and vector of 5,000
   tables of a string in 0.97 to 0.99. Its bytes and errors are unchanged.
+- `StringVector::to_vec()` checks every end in the strings' run before it
+  slices any string, and then slices them without checks into a `Vec` of
+  their number. It pushed each string in turn, which kept the `Vec` in
+  memory and checked its capacity for each string, since a later one could
+  fail. Through tafla-gen's code, lists of 10 to 10,000 strings of 16
+  characters of ASCII were read in 0.46 to 0.94 of the time, of 256
+  characters in 0.76 to 0.95, and of 8 characters of 3 bytes in 0.95 to
+  0.98. Its values and errors are unchanged.
 
 ### Fixed
 
