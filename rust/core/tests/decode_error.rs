@@ -129,14 +129,14 @@ proptest! {
     }
 }
 
-/// Strings of ASCII of every length up to 16, and from 56 to 72, about the
-/// length from which the standard library checks ASCII, with a byte that
-/// isn't ASCII at each position in turn, at any address, read as
-/// `str::from_utf8()` reads them: readers check short strings a word at a
-/// time, and the bytes that don't fill a word separately
+/// Strings of ASCII of every length up to 72, past the length from which the
+/// standard library checks ASCII, with a byte that isn't ASCII at each
+/// position in turn, at any address, read as `str::from_utf8()` reads them:
+/// readers check short strings a word at a time, and the bytes that don't
+/// fill a word by words that overlap the others
 #[test]
 fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
-    for length in (0..=16).chain(56..=72) {
+    for length in 0..=72 {
         let ascii: Vec<u8> = (b'!'..=b'~').cycle().take(length).collect();
         assert_reads_as_utf8(&ascii);
 
