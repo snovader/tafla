@@ -559,7 +559,7 @@ inline std::string_view Point::name() const {
 
 inline ::tafla::Bytes PointFields::serialize() const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (name.size() > 4294967251U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
@@ -580,7 +580,7 @@ inline ::tafla::Bytes PointFields::serialize() const {
 
 inline std::size_t PointFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
+    if (name.size() > 4294967251U) [[unlikely]] {
         throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));

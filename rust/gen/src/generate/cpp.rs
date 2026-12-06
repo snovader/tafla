@@ -2167,15 +2167,18 @@ fn allocate_whole(
     };
 
     // Counted in 64 bits, as `TableSizer` counts it, which no string's
-    // length wraps
+    // length wraps. The check is of the string's length against the room that
+    // the fixed fields leave, which `whole()` found they fit in, rather than
+    // of the sum, so that the compiler knows the sum is in range and isn't 0:
+    // once `serialize()` is inlined, GCC's `-Wnull-dereference` otherwise
+    // warns of the stores into no bytes that a wrapped sum would allocate.
     let string = identifier(&field.name);
+    let fixed = u64::try_from(fixed_length).expect("a fixed length fits in a u64");
+    let room = layout.offset_type.max_value() - fixed;
     writer.line(format!(
         "const std::uint64_t length_ = {fixed_length}U + std::uint64_t{{{string}.size()}};"
     ));
-    writer.line(format!(
-        "if (length_ > {}U) [[unlikely]] {{",
-        layout.offset_type.max_value()
-    ));
+    writer.line(format!("if ({string}.size() > {room}U) [[unlikely]] {{"));
     writer.line(format!(
         "{INDENT}throw ::tafla::BuildError::too_long({index}, length_, ::tafla::OffsetType::{});",
         layout.offset_type.name()
