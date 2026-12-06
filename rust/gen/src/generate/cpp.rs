@@ -1022,6 +1022,16 @@ impl Generator<'_> {
         let name = &type_name(&definition.name);
         match definition.kind {
             Kind::Message(layout) => {
+                // A message written whole is a few constant stores and the
+                // string's copy, inlined into its caller as the runtime's
+                // copy is. Clang called it out of line once the copy took
+                // up to 16 bytes inline, which made an empty string and
+                // those of more than 16 bytes 3 to 4% slower to write.
+                let inline = if self.whole(definition, layout).is_some() {
+                    "TAFLA_ALWAYS_INLINE "
+                } else {
+                    ""
+                };
                 cpp_doc(
                     writer,
                     &[format!(
@@ -1031,7 +1041,9 @@ impl Generator<'_> {
                         layout.offset_type.name()
                     )],
                 );
-                writer.line("[[nodiscard]] ::tafla::Bytes serialize() const;");
+                writer.line(format!(
+                    "[[nodiscard]] {inline}::tafla::Bytes serialize() const;"
+                ));
                 writer.blank();
                 cpp_doc(
                     writer,
@@ -1044,9 +1056,9 @@ impl Generator<'_> {
                         article(name)
                     )],
                 );
-                writer.line(
-                    "[[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;",
-                );
+                writer.line(format!(
+                    "[[nodiscard]] {inline}std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;"
+                ));
             }
             Kind::Table => {
                 cpp_doc(

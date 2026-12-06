@@ -185,14 +185,14 @@ struct PointFields {
      * Writes a `Point` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Point` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** Columns with a value per key */
