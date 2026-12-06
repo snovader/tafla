@@ -158,6 +158,14 @@ first commits, for code built from its source before the release.
   view read the last of a vector's 100 tables in 3.8 ns rather than 6.5 ns,
   and `TableReader` by hand in 4.0 ns rather than 6.4 ns. Its values and
   errors are unchanged.
+- Iterating a `Vector` or a `StringVector` reads each end from the ends that
+  `TableReader::get_vector()` checked, rather than checking its slot within
+  the bytes again. The ends' values are checked as before. The benchmarks'
+  vector of 100 nested tables was summed in 179 ns rather than 212 ns, and
+  deserialized in 0.83 of the time, by hand and through tafla-gen's code;
+  lists of tables of one string each were deserialized in 0.92 to 0.98 of
+  the time, and lists of strings read with `iter()` in 0.83 to 0.98. Their
+  values and errors are unchanged.
 - `Vector::get()` is inlined into its callers, as `get_in_place()` is.
   Called out of line, it read the vector's offset type from memory and
   branched on its size at every call. The last of a vector's 100 sized
