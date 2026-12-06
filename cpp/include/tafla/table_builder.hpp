@@ -134,17 +134,16 @@ public:
     [[nodiscard]] Bytes to_bytes() const {
         check_complete();
 
-        // The constructor checked the header and the version, and each
-        // setter its field and the table's length, so the writer doesn't
-        // check them again
-        std::optional<std::uint32_t> version;
-        if (versioned_) {
-            version = version_;
+        // Through a writer of each offset type, as `write_fields()` describes
+        switch (offset_type_) {
+            case OffsetType::uint8:
+                return write_table<OffsetType::uint8>();
+            case OffsetType::uint16:
+                return write_table<OffsetType::uint16>();
+            case OffsetType::uint32:
+                break;
         }
-
-        Writer writer(length_, fields_, sized_, version, offset_type_);
-        write_fields(writer);
-        return writer.finish();
+        return write_table<OffsetType::uint32>();
     }
 
     /// The table's byte length with the fields set so far
@@ -1124,18 +1123,41 @@ private:
     /// they recorded it, and counted the table's length
     using Writer = BasicTableWriter<false>;
 
+    /// Writes the table through a writer of `Type` offsets, into which
+    /// `write_fields()` is inlined
+    template <OffsetType Type>
+    Bytes write_table() const {
+        // The constructor checked the header and the version, and each
+        // setter its field and the table's length, so the writer doesn't
+        // check them again
+        std::optional<std::uint32_t> version;
+        if (versioned_) {
+            version = version_;
+        }
+
+        Writer writer(length_, fields_, sized_, version, Type);
+        write_fields(writer);
+        return writer.finish();
+    }
+
     /// Writes the fields that were set, and the tables written in place in
     /// them, in the order that `values_` holds them, as the fields of the
     /// table that `writer` is writing.
     ///
     /// It walks the tables nested in place with a stack of its own, rather
-    /// than by recursing, so that it's inlined into `to_bytes()`, whose
-    /// writer nothing else sees. The writer's position then stays in
-    /// registers. A call that took the writer's address would leave it in
-    /// memory, where it's reloaded after each byte written, since the byte
-    /// may alias it. A profile of the recursive walk that it replaces, of
-    /// the benchmarks' vector of 100 nested tables, found the most time
-    /// spent on checks of a position just reloaded.
+    /// than by recursing, so that it's inlined into `write_table()`, whose
+    /// writer nothing else sees. A call that took the writer's address would
+    /// leave the writer's position in memory, where it's reloaded after each
+    /// byte written, since the byte may alias it. A profile of the recursive
+    /// walk that it replaces, of the benchmarks' vector of 100 nested tables,
+    /// found the most time spent on checks of a position just reloaded.
+    ///
+    /// `write_table()` is a copy of the walk for each offset type, in which
+    /// the offset size and the store of each slot are constants. In a single
+    /// walk that read them from the writer, every slot's store branched on
+    /// the offset type, and Clang, short of registers, kept the writer's
+    /// position on the stack, loading it 47 times; in each copy it stays in a
+    /// register.
     TAFLA_ALWAYS_INLINE void write_fields(Writer& writer) const;
 
     /// Writes field `index`, of a kind that nests no table in place, whose
