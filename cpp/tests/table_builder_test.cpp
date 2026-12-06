@@ -734,6 +734,28 @@ TEST(TableBuilder, RejectsAFieldThatMakesTheTableTooLong) {
     }
 }
 
+/// A builder moved into another, constructed or assigned, rejects a field
+/// too long for its own offset type, rather than for that of the builder
+/// that it replaced
+TEST(TableBuilder, ABuilderMovedIntoAnotherKeepsItsOffsetTypesLimit) {
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint8);
+    const std::size_t max = max_value(OffsetType::uint8);
+    // Two offsets, the array's length prefix and bytes, to the longest table
+    const std::vector<std::uint8_t> filling(max - 3, 0);
+
+    TableBuilder from(2, layout);
+    TableBuilder constructed(std::move(from));
+    TableBuilder assigned(2, TableLayout());
+    TableBuilder assigned_from(2, layout);
+    assigned = std::move(assigned_from);
+
+    for (auto* moved : {&constructed, &assigned}) {
+        moved->set_uint8_array(filling);
+        const auto error = build_error_of([&] { moved->set_uint8(7); });
+        EXPECT_TRUE(same_error(error, BuildError::Kind::too_long, OffsetType::uint8, 1, max + 1));
+    }
+}
+
 TEST(TableBuilder, RejectsBytesThatArentWholeStructs) {
     const std::vector<std::tuple<std::size_t, std::size_t, const char*>> cases{
         {5, 2, "5 bytes aren't a whole number of 2-byte structs"},
