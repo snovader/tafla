@@ -428,6 +428,26 @@ struct ByteWriter {
         }
     }
 
+    /// Writes the `count` bytes of 0, fewer than 8, of the padding before an
+    /// array's elements or a nested table. Where 8 bytes remain, it stores 8,
+    /// one store rather than a call to `bzero`: the bytes past the padding
+    /// are written again by the fields that follow, or lie past those that
+    /// `TableSizer.bytes(_:)` returns, which end at the writer's position.
+    @inlinable
+    @inline(__always)
+    mutating func writePadding(_ count: Int) {
+        let start = reserve(count)
+        guard count > 0 else {
+            return
+        }
+
+        if limit &- start >= 8 {
+            address(start).storeBytes(of: 0, as: UInt64.self)
+        } else {
+            address(start).initializeMemory(as: UInt8.self, repeating: 0, count: count)
+        }
+    }
+
     /// Writes `count` slots of the offset type of 0, through a switch on the
     /// offset type, so that a constant count, as a table's number of fields,
     /// zeros a constant number of bytes in each case, which the compiler

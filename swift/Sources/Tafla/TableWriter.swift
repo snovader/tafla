@@ -351,7 +351,7 @@ public struct TableWriter: ~Copyable {
     @inline(__always)
     public mutating func setTable(_ index: Int, alignment: Alignment) {
         let padding = alignment.padding(at: UInt64(output.position &- table))
-        output.writeZeros(Int(padding))
+        output.writePadding(Int(padding))
         setOffset(index)
     }
 
@@ -392,7 +392,7 @@ public struct TableWriter: ~Copyable {
     mutating func startArray(_ index: Int, count: Int, alignment: Alignment) {
         // Wrapping, since only the remainder matters
         let padding = alignment.padding(at: UInt64(truncatingIfNeeded: output.position &+ offsetType.size &- table))
-        output.writeZeros(Int(padding))
+        output.writePadding(Int(padding))
         setOffset(index)
         output.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
     }
