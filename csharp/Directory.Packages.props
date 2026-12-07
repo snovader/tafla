@@ -4,7 +4,7 @@
     <ItemGroup>
         <PackageVersion Include="CsCheck" Version="5.0.2" />
         <PackageVersion Include="SharpFuzz" Version="2.3.0" />
-        <PackageVersion Include="xunit.v3" Version="4.0.3" />
+        <PackageVersion Include="xunit.v3" Version="4.0.4" />
     </ItemGroup>
 
     <!-- The libraries that benchmarks/ compares the runtime with -->
