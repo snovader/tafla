@@ -983,8 +983,8 @@ private:
     }
 
     [[nodiscard]] std::uint32_t check_struct_array(std::size_t length, std::size_t size, Alignment alignment) const {
-        if (size == 0 || length % size != 0) {
-            throw BuildError::not_whole_structs(length, size);
+        if (size == 0 || length % size != 0) [[unlikely]] {
+            throw_not_whole_structs(length, size);
         }
 
         return check_field(detail::array_bytes(length_, width(), length, alignment));
@@ -1013,6 +1013,10 @@ private:
     /// Throws the error of `check_field()` that `throw_too_long()` doesn't
     [[noreturn]] TAFLA_COLD static void throw_too_many_fields(std::size_t fields) {
         throw BuildError::too_many_fields(fields);
+    }
+
+    [[noreturn]] TAFLA_COLD static void throw_not_whole_structs(std::size_t length, std::size_t size) {
+        throw BuildError::not_whole_structs(length, size);
     }
 
     /// Records a field of the table, which makes it `length` bytes long
@@ -1047,9 +1051,13 @@ private:
     }
 
     void check_complete() const {
-        if (set_ != fields_) {
-            throw BuildError::incomplete(set_, fields_);
+        if (set_ != fields_) [[unlikely]] {
+            throw_incomplete(set_, fields_);
         }
+    }
+
+    [[noreturn]] TAFLA_COLD static void throw_incomplete(std::size_t set, std::size_t fields) {
+        throw BuildError::incomplete(set, fields);
     }
 
     /// Whether the table is written in place in a table of `offset_type`

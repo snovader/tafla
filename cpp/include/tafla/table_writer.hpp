@@ -62,10 +62,14 @@ concept FixedTable = requires(const T& value, std::uint8_t* to) {
 
 namespace detail {
 
+[[noreturn]] TAFLA_COLD inline void throw_version_too_large(std::uint32_t version, OffsetType offset_type) {
+    throw BuildError::version_too_large(version, offset_type);
+}
+
 /// Checks that `version` fits in a header slot of `offset_type`
 inline void check_version(std::uint32_t version, OffsetType offset_type) {
-    if (version > max_value(offset_type)) {
-        throw BuildError::version_too_large(version, offset_type);
+    if (version > max_value(offset_type)) [[unlikely]] {
+        throw_version_too_large(version, offset_type);
     }
 }
 
