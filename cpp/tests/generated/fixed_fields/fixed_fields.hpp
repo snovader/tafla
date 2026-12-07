@@ -236,8 +236,13 @@ struct RangeFields {
     /** Adds a `Range` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Range` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Range` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Range` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 16;
@@ -293,8 +298,13 @@ struct FrameFields {
     /** Adds a `Frame` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Frame` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Frame` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Frame` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 38;
@@ -825,7 +835,8 @@ inline void RangeFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void RangeFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void RangeFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(2);
     writer_.set_uint32(0, start);
     writer_.set_uint32(1, end);
@@ -866,7 +877,8 @@ inline void FrameFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void FrameFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void FrameFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_struct(0, origin);
     writer_.set_table(1, RangeFields::ALIGNMENT);
@@ -1015,7 +1027,7 @@ inline ::tafla::Bytes HeaderFields::serialize() const {
     sizer_.add_uint16();
     sizer_.add_uint8_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, kind);
     writer_.set_uint16(1, length);
     writer_.set_uint8_array(2, values);
@@ -1029,7 +1041,7 @@ inline std::size_t HeaderFields::serialize_into(std::span<std::uint8_t> bytes_) 
     sizer_.add_uint16();
     sizer_.add_uint8_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, kind);
     writer_.set_uint16(1, length);
     writer_.set_uint8_array(2, values);
@@ -1111,7 +1123,7 @@ inline ::tafla::Bytes StripFields::serialize() const {
     sizer_.add_struct(Vec2::SIZE);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_uint16_array(2, values);
@@ -1125,7 +1137,7 @@ inline std::size_t StripFields::serialize_into(std::span<std::uint8_t> bytes_) c
     sizer_.add_struct(Vec2::SIZE);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_uint16_array(2, values);
@@ -1230,7 +1242,7 @@ inline ::tafla::Bytes TrackFields::serialize() const {
     sizer_.add_float32_array(points.size());
     sizer_.add_string(name);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_table(2, FrameFields::ALIGNMENT);
@@ -1250,7 +1262,7 @@ inline std::size_t TrackFields::serialize_into(std::span<std::uint8_t> bytes_) c
     sizer_.add_float32_array(points.size());
     sizer_.add_string(name);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_table(2, FrameFields::ALIGNMENT);
@@ -1329,13 +1341,13 @@ inline ::tafla::Bytes SpanFields::serialize() const {
     frame.size(sizer_);
     sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_string(0, name);
     writer_.set_table(1, RangeFields::ALIGNMENT);
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    writer_.set_fixed_vector<RangeFields>(3, ranges);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish();
 }
@@ -1349,13 +1361,13 @@ inline std::size_t SpanFields::serialize_into(std::span<std::uint8_t> bytes_) co
     frame.size(sizer_);
     sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_string(0, name);
     writer_.set_table(1, RangeFields::ALIGNMENT);
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    writer_.set_fixed_vector<RangeFields>(3, ranges);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish_into();
 }
@@ -1378,7 +1390,7 @@ inline ::tafla::Bytes generic::SpanFields<T>::serialize() const {
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    writer_.set_fixed_vector<RangeFields>(3, ranges);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish();
 }
@@ -1401,7 +1413,7 @@ inline std::size_t generic::SpanFields<T>::serialize_into(std::span<std::uint8_t
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    writer_.set_fixed_vector<RangeFields>(3, ranges);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish_into();
 }
@@ -1423,7 +1435,7 @@ inline ::tafla::Bytes OverflowFields::serialize() const {
     sizer_.add_uint8();
     sizer_.add_struct(Block::SIZE);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, id);
     writer_.set_struct(1, block);
 
@@ -1435,7 +1447,7 @@ inline std::size_t OverflowFields::serialize_into(std::span<std::uint8_t> bytes_
     sizer_.add_uint8();
     sizer_.add_struct(Block::SIZE);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, id);
     writer_.set_struct(1, block);
 

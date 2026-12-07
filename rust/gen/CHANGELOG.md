@@ -259,6 +259,17 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `with_version(FORMAT_VERSION)`, rather
   than to its `TableSizer`, which no longer takes one. It needs the runtime
   that takes the version so.
+- The C++ that tafla-gen generates writes a plain fields struct through its
+  `TableSizer`'s `unchecked_writer()`, without checking each field's room,
+  index and slot, which the sizer's count of the same fields guarantees.
+  A string field takes 12 or 13 instructions rather than 22 in Clang's
+  code. Writing 16 strings of up to 64 bytes takes up to 12% less time, a
+  vector of 100 strings 10 to 12%, and a document of 100 rows 7 to 9%. A
+  generic fields struct, whose views and conversions run again when it's
+  written, still writes through a `TableWriter`, which checks each write. A
+  plain fields struct that another thread changes while it's written now
+  writes past its bytes, rather than throwing a `BuildError`. It needs the
+  runtime with `unchecked_writer()`.
 - The C# that tafla-gen generates for a versioned message gives the version
   to the message's layout, as `Version = FormatVersion`, rather than to each
   `TableSizer` and to `TableWriter.CreateTableBytes()`, which no longer take

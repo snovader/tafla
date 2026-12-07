@@ -640,7 +640,7 @@ inline ::tafla::Bytes Uint8OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -654,7 +654,7 @@ inline std::size_t Uint8OffsetsFields::serialize_into(std::span<std::uint8_t> by
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -686,7 +686,7 @@ inline ::tafla::Bytes Uint8OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -700,7 +700,7 @@ inline std::size_t Uint8OffsetsSizedFields::serialize_into(std::span<std::uint8_
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -743,7 +743,7 @@ inline ::tafla::Bytes Uint8OffsetsVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -757,7 +757,7 @@ inline std::size_t Uint8OffsetsVersionedFields::serialize_into(std::span<std::ui
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -800,7 +800,7 @@ inline ::tafla::Bytes Uint8OffsetsSizedVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -814,7 +814,7 @@ inline std::size_t Uint8OffsetsSizedVersionedFields::serialize_into(std::span<st
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -846,7 +846,7 @@ inline ::tafla::Bytes Uint16OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -860,7 +860,7 @@ inline std::size_t Uint16OffsetsFields::serialize_into(std::span<std::uint8_t> b
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -892,7 +892,7 @@ inline ::tafla::Bytes Uint16OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -906,7 +906,7 @@ inline std::size_t Uint16OffsetsSizedFields::serialize_into(std::span<std::uint8
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -949,7 +949,7 @@ inline ::tafla::Bytes Uint16OffsetsVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -963,7 +963,7 @@ inline std::size_t Uint16OffsetsVersionedFields::serialize_into(std::span<std::u
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1006,7 +1006,7 @@ inline ::tafla::Bytes Uint16OffsetsSizedVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1020,7 +1020,7 @@ inline std::size_t Uint16OffsetsSizedVersionedFields::serialize_into(std::span<s
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1052,7 +1052,7 @@ inline ::tafla::Bytes Uint32OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1066,7 +1066,7 @@ inline std::size_t Uint32OffsetsFields::serialize_into(std::span<std::uint8_t> b
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1098,7 +1098,7 @@ inline ::tafla::Bytes Uint32OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1112,7 +1112,7 @@ inline std::size_t Uint32OffsetsSizedFields::serialize_into(std::span<std::uint8
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1155,7 +1155,7 @@ inline ::tafla::Bytes Uint32OffsetsVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1169,7 +1169,7 @@ inline std::size_t Uint32OffsetsVersionedFields::serialize_into(std::span<std::u
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1212,7 +1212,7 @@ inline ::tafla::Bytes Uint32OffsetsSizedVersionedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1226,7 +1226,7 @@ inline std::size_t Uint32OffsetsSizedVersionedFields::serialize_into(std::span<s
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);

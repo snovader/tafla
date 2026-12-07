@@ -223,7 +223,7 @@ inline ::tafla::Bytes StringsFields::serialize() const {
     sizer_.add_string(s14);
     sizer_.add_string(s15);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_string(0, s0);
     writer_.set_string(1, s1);
     writer_.set_string(2, s2);
@@ -263,7 +263,7 @@ inline std::size_t StringsFields::serialize_into(std::span<std::uint8_t> bytes_)
     sizer_.add_string(s14);
     sizer_.add_string(s15);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_string(0, s0);
     writer_.set_string(1, s1);
     writer_.set_string(2, s2);

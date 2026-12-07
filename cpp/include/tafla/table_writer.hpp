@@ -352,6 +352,33 @@ public:
     /// if `bytes` are shorter than the table, before writing any of them.
     [[nodiscard]] TableWriter writer(std::span<std::uint8_t> bytes) const;
 
+    /// Returns a writer of the table into new bytes, as `writer()` does, but
+    /// one that doesn't check its calls: `BasicTableWriter<false>`, which
+    /// `TableBuilder` writes through too. It's for code that writes exactly
+    /// the fields that it added, in the same order and of the same lengths,
+    /// such as tafla-gen's code of a fields struct, which sizes and writes
+    /// the same strings, spans and nested fields, and runs none of the
+    /// caller's code between. A string field then takes about half the
+    /// instructions to write, without the checks that no field fails.
+    ///
+    /// Its `finish()` still throws the `BuildError` of fields that didn't
+    /// fill the table. But a field longer than the one added, an index past
+    /// its table's fields, or an item past its vector's count, which
+    /// `writer()`'s writer reports, writes past the bytes, which is undefined
+    /// behavior.
+    ///
+    /// Throws the `BuildError` of `byte_length()`, before allocating the
+    /// bytes.
+    [[nodiscard]] BasicTableWriter<false> unchecked_writer() const;
+
+    /// Returns a writer of the table into the start of `bytes`, as
+    /// `writer(bytes)` does, but one that doesn't check its calls, as
+    /// `unchecked_writer()` describes.
+    ///
+    /// Throws the `BuildError` of `byte_length()`, or `std::invalid_argument`
+    /// if `bytes` are shorter than the table, before writing any of them.
+    [[nodiscard]] BasicTableWriter<false> unchecked_writer(std::span<std::uint8_t> bytes) const;
+
     /// Starts the fields of a nested table or vector item of `fields` fields,
     /// after its parent's `add_table()` or `add_vector()`
     [[nodiscard]] TAFLA_ALWAYS_INLINE SizerParent start_table(std::size_t fields) noexcept {
@@ -513,6 +540,25 @@ public:
     }
 
 private:
+    /// A writer of the table into new bytes, which checks its calls when
+    /// `Checked`
+    template <bool Checked>
+    [[nodiscard]] BasicTableWriter<Checked> writer_of() const;
+
+    /// A writer of the table into the start of `bytes`, which checks its
+    /// calls when `Checked`
+    template <bool Checked>
+    [[nodiscard]] BasicTableWriter<Checked> writer_into(std::span<std::uint8_t> bytes) const;
+
+    /// The version that the writer writes in the header, if the layout has
+    /// one
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::uint32_t> version() const noexcept {
+        if (versioned_) {
+            return version_;
+        }
+        return std::nullopt;
+    }
+
     template <class T>
     TAFLA_ALWAYS_INLINE void add_elements(std::size_t count) noexcept {
         add_array(detail::saturating_product(count, sizeof(T)), static_cast<Alignment>(sizeof(T)));
@@ -640,11 +686,13 @@ private:
 /// table's fields, or an item past its vector's count; the contract that the
 /// runtimes share leaves the table's bytes undefined for them.
 ///
-/// `TableWriter` is `BasicTableWriter<true>`. `TableBuilder` writes through
-/// `BasicTableWriter<false>`, which no other code constructs, and which
-/// skips those checks of room, indexes and items, since the builder's
-/// setters checked each field as they recorded it. Its `finish()` still
-/// checks the length that it wrote.
+/// `TableWriter` is `BasicTableWriter<true>`. `BasicTableWriter<false>`
+/// skips those checks of room, indexes and items, and writes past the bytes
+/// where they would fail. `TableBuilder` writes through one, since its
+/// setters checked each field as they recorded it, and so does tafla-gen's
+/// code of a fields struct, from `TableSizer::unchecked_writer()`, since it
+/// writes the fields that it sized. Its `finish()` still checks the length
+/// that it wrote.
 template <bool Checked>
 class BasicTableWriter {
 public:
@@ -1291,7 +1339,20 @@ private:
         // The table's slots were written when it started, so the slot lies
         // within the bytes, and the offset within the table's length
         const std::size_t slot = slots_ + index * offset_size(offset_type_);
-        const std::size_t offset = written() > table_ ? written() - table_ : 0;
+
+        // Without checks, Clang sees the cursor as the start plus every
+        // length written, and computes each field's offset as that sum anew,
+        // holding the lengths on the stack: 16 instructions for the third of
+        // 16 strings, 31 for the last. An empty asm hides where the cursor
+        // came from, so the offset is one subtraction.
+        const std::uint8_t* cursor = cursor_;
+#if defined(__GNUC__)
+        if constexpr (!Checked) {
+            __asm__("" : "+r"(cursor));
+        }
+#endif
+        const auto written = static_cast<std::size_t>(cursor - begin_);
+        const std::size_t offset = written > table_ ? written - table_ : 0;
         set_slot(slot, offset);
     }
 
@@ -1419,26 +1480,33 @@ private:
     std::optional<BuildError::Details> error_;
 };
 
-TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer() const {
+template <bool Checked>
+TAFLA_ALWAYS_INLINE BasicTableWriter<Checked> TableSizer::writer_of() const {
     const std::size_t length = byte_length();
-    std::optional<std::uint32_t> version;
-    if (versioned_) {
-        version = version_;
-    }
+    return {length, fields_, sized_, version(), offset_type_};
+}
 
-    return {length, fields_, sized_, version, offset_type_};
+template <bool Checked>
+TAFLA_ALWAYS_INLINE BasicTableWriter<Checked> TableSizer::writer_into(std::span<std::uint8_t> bytes) const {
+    const std::size_t length = byte_length();
+    auto* const start = room_for_table(bytes, length);
+    return {{start, bytes.size()}, length, fields_, sized_, version(), offset_type_};
+}
+
+TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer() const {
+    return writer_of<true>();
 }
 
 TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer(std::span<std::uint8_t> bytes) const {
-    const std::size_t length = byte_length();
-    auto* const start = room_for_table(bytes, length);
+    return writer_into<true>(bytes);
+}
 
-    std::optional<std::uint32_t> version;
-    if (versioned_) {
-        version = version_;
-    }
+TAFLA_ALWAYS_INLINE BasicTableWriter<false> TableSizer::unchecked_writer() const {
+    return writer_of<false>();
+}
 
-    return {{start, bytes.size()}, length, fields_, sized_, version, offset_type_};
+TAFLA_ALWAYS_INLINE BasicTableWriter<false> TableSizer::unchecked_writer(std::span<std::uint8_t> bytes) const {
+    return writer_into<false>(bytes);
 }
 
 }  // namespace tafla

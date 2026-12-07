@@ -356,7 +356,10 @@ Messages and tables read their fields lazily from the bytes, and are written
 from their fields in one call, without the runtime's `TableBuilder`: the
 generated code adds each field to the runtime's `TableSizer`, which counts the
 table's length, and then writes them into bytes of that length with its
-`TableWriter`, with nested tables in place in their parent. Python appends
+`TableWriter`, with nested tables in place in their parent. C++ writes them
+with its sizer's unchecked writer, which skips the checks of each write that
+the sizer's count makes needless, but for a generic fields struct, whose
+items the caller's code converts again as they're written. Python appends
 the fields to its `TableWriter`'s bytes instead, without sizing them first,
 since a call there costs more than the bytes' growth. For the same reason,
 it writes a table's leading fields of fixed size, whose offsets depend on no

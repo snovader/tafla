@@ -68,8 +68,13 @@ struct InterfaceFields {
     /** Adds an `Interface` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes an `Interface` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes an `Interface` where its parent's writer is, after the field or vector that holds it: a
+     * `tafla::TableWriter`, which checks each write, as a generic fields struct's is, or the unchecked writer that a
+     * plain fields struct's `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 class Macros {
@@ -209,7 +214,8 @@ inline void InterfaceFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void InterfaceFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void InterfaceFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(2);
     writer_.set_float32_array(0, min_);
     writer_.set_float32_array(1, max_);
@@ -311,7 +317,7 @@ inline ::tafla::Bytes MacrosFields::serialize() const {
     sizer_.add_table(InterfaceFields::ALIGNMENT);
     interface_.size(sizer_);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, linux_);
     writer_.set_uint8(1, unix_);
     writer_.set_uint8(2, i386_);
@@ -347,7 +353,7 @@ inline std::size_t MacrosFields::serialize_into(std::span<std::uint8_t> bytes_) 
     sizer_.add_table(InterfaceFields::ALIGNMENT);
     interface_.size(sizer_);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, linux_);
     writer_.set_uint8(1, unix_);
     writer_.set_uint8(2, i386_);
