@@ -72,7 +72,7 @@ struct Extent {
     /** Reads an `Extent` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Extent read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -1401,7 +1401,7 @@ inline void PointFields::write(::tafla::TableWriter& writer_) const {
 
 inline Record::Record(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
     if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
     }
 }
 
@@ -1865,7 +1865,7 @@ inline void PointV1Fields::to_bytes(std::uint8_t* bytes_) const noexcept {
 inline RecordV1::RecordV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -2608,7 +2608,7 @@ inline void DetailFields::write(::tafla::TableWriter& writer_) const {
 
 inline Measured::Measured(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
     if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
     }
 }
 
@@ -2839,7 +2839,7 @@ inline void DetailV1Fields::to_bytes(std::uint8_t* bytes_) const noexcept {
 inline MeasuredV1::MeasuredV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -3014,7 +3014,7 @@ inline std::size_t MeasuredV1Fields::serialize_into(std::span<std::uint8_t> byte
 
 inline Wide::Wide(std::span<const std::uint8_t> bytes) : bytes_(bytes), version_(version_of(bytes)) {
     if (version_ < FIRST_VERSION || version_ > FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version_, FIRST_VERSION, FORMAT_VERSION);
     }
 }
 
@@ -3083,7 +3083,7 @@ inline std::size_t WideFields::serialize_into(std::span<std::uint8_t> bytes_) co
 inline WideV1::WideV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -3121,7 +3121,7 @@ inline std::size_t WideV1Fields::serialize_into(std::span<std::uint8_t> given_) 
 inline Interval::Interval(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version < FIRST_VERSION || version > FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FIRST_VERSION, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FIRST_VERSION, FORMAT_VERSION);
     }
 }
 
@@ -3169,7 +3169,7 @@ inline std::size_t IntervalFields::serialize_into(std::span<std::uint8_t> given_
 inline IntervalV1::IntervalV1(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 

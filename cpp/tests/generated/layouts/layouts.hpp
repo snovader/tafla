@@ -711,7 +711,7 @@ inline std::size_t Uint8OffsetsSizedFields::serialize_into(std::span<std::uint8_
 inline Uint8OffsetsVersioned::Uint8OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -768,7 +768,7 @@ inline std::size_t Uint8OffsetsVersionedFields::serialize_into(std::span<std::ui
 inline Uint8OffsetsSizedVersioned::Uint8OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -917,7 +917,7 @@ inline std::size_t Uint16OffsetsSizedFields::serialize_into(std::span<std::uint8
 inline Uint16OffsetsVersioned::Uint16OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -974,7 +974,7 @@ inline std::size_t Uint16OffsetsVersionedFields::serialize_into(std::span<std::u
 inline Uint16OffsetsSizedVersioned::Uint16OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -1123,7 +1123,7 @@ inline std::size_t Uint32OffsetsSizedFields::serialize_into(std::span<std::uint8
 inline Uint32OffsetsVersioned::Uint32OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -1180,7 +1180,7 @@ inline std::size_t Uint32OffsetsVersionedFields::serialize_into(std::span<std::u
 inline Uint32OffsetsSizedVersioned::Uint32OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 

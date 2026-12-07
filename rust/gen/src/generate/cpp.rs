@@ -2180,7 +2180,7 @@ fn allocate_whole(
     ));
     writer.line(format!("if ({string}.size() > {room}U) [[unlikely]] {{"));
     writer.line(format!(
-        "{INDENT}throw ::tafla::BuildError::too_long({index}, length_, ::tafla::OffsetType::{});",
+        "{INDENT}::tafla::throw_too_long({index}, length_, ::tafla::OffsetType::{});",
         layout.offset_type.name()
     ));
     writer.line("}");
@@ -2370,12 +2370,12 @@ fn version_definitions(writer: &mut CodeWriter, class: &str, layout: Layout, hol
             "if ({version} < FIRST_VERSION || {version} > FORMAT_VERSION) {{"
         ));
         writer.line(format!(
-            "{INDENT}throw ::tafla::DecodeError::unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
+            "{INDENT}::tafla::throw_unsupported_version({version}, FIRST_VERSION, FORMAT_VERSION);"
         ));
     } else {
         writer.line("if (version != FORMAT_VERSION) {");
         writer.line(format!(
-            "{INDENT}throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);"
+            "{INDENT}::tafla::throw_unsupported_version(version, FORMAT_VERSION);"
         ));
     }
     writer.line("}");
@@ -2407,7 +2407,7 @@ fn struct_read(writer: &mut CodeWriter, name: &str) {
     writer.indent();
     writer.line("if (bytes.size() < SIZE) {");
     writer.line(format!(
-        "{INDENT}throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());"
+        "{INDENT}::tafla::throw_out_of_range(0, SIZE, bytes.size());"
     ));
     writer.line("}");
     writer.line("return from_bytes(bytes.data());");

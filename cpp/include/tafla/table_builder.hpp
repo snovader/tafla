@@ -1010,14 +1010,9 @@ private:
         return static_cast<std::uint32_t>(length);
     }
 
-    /// Throw the errors of `check_field()`
+    /// Throws the error of `check_field()` that `throw_too_long()` doesn't
     [[noreturn]] TAFLA_COLD static void throw_too_many_fields(std::size_t fields) {
         throw BuildError::too_many_fields(fields);
-    }
-
-    [[noreturn]] TAFLA_COLD static void throw_too_long(std::size_t index, std::uint64_t length,
-                                                       OffsetType offset_type) {
-        throw BuildError::too_long(index, length, offset_type);
     }
 
     /// Records a field of the table, which makes it `length` bytes long
