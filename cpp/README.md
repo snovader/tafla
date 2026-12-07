@@ -193,7 +193,14 @@ type, offset size, vector, builder and decode error.
   `BasicTableWriter<true>`. `TableBuilder`, whose setters check each field
   as they record it, writes through a `BasicTableWriter<false>`, which skips
   those checks of room, indexes and items, and whose `finish()` still checks
-  the length that it wrote.
+  the length that it wrote. So does tafla-gen's code of a fields struct, from
+  `TableSizer::unchecked_writer()`, since it writes the strings, spans and
+  nested fields that it sized, without running any of the caller's code
+  between. A generic fields struct, which converts its items with the
+  caller's code again as it writes them, writes through a `TableWriter`.
+  A field that the unchecked writer is given longer than the one sized
+  writes past the bytes, so a fields struct mustn't change while it's
+  written, as by another thread.
 - **Reads and writes inline.** `TableReader`'s, `Vector`'s, `TableSizer`'s and
   `TableWriter`'s functions are `TAFLA_ALWAYS_INLINE`, and their failures
   are values or static functions, so that no call takes a reader's or

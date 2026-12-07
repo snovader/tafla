@@ -3,11 +3,12 @@
 //! as `std::string_view`s, `tafla::ArrayView`s and `tafla::StringVector`s of
 //! strings, arrays and vectors of strings; they're written from structs of
 //! their fields, which hold a vector of strings as a span of
-//! `std::string_view`s, and which a `TableSizer` sizes and a `TableWriter`
-//! writes, nested tables in place. Beside the fields
+//! `std::string_view`s, and which a `TableSizer` sizes and its unchecked
+//! writer writes, nested tables in place. Beside the fields
 //! struct of a table with vectors or arrays of structs, a template in the
 //! namespace `generic` takes them as views of any items that convert into
-//! theirs, rather than as spans of their own.
+//! theirs, rather than as spans of their own, and writes them with a
+//! `TableWriter`, which checks each write.
 //! Structs are aggregates read and written at fixed offsets.
 //!
 //! An enum is an `enum class` of its integer type, which holds any value of
@@ -1006,7 +1007,7 @@ impl Generator<'_> {
             ));
         }
         writer.blank();
-        self.writer_declarations(writer, index);
+        self.writer_declarations(writer, index, in_generic);
         writer.dedent();
         writer.line("};");
         if in_generic {
@@ -1016,8 +1017,9 @@ impl Generator<'_> {
     }
 
     /// The declarations of the functions with which a fields struct writes
-    /// its message, or with which a parent writes its table
-    fn writer_declarations(&self, writer: &mut CodeWriter, index: usize) {
+    /// its message, or with which a parent writes its table, from its plain
+    /// fields struct or, `in_generic`, its generic one
+    fn writer_declarations(&self, writer: &mut CodeWriter, index: usize, in_generic: bool) {
         let definition = self.schema.definition(index);
         let name = &type_name(&definition.name);
         match definition.kind {
@@ -1094,17 +1096,7 @@ impl Generator<'_> {
                     "{inline}void size(::tafla::TableSizer& sizer_) const;"
                 ));
                 writer.blank();
-                cpp_doc(
-                    writer,
-                    &[format!(
-                        "Writes {} where its parent's writer is, after the field or vector that \
-                         holds it",
-                        article(name)
-                    )],
-                );
-                writer.line(format!(
-                    "{inline}void write(::tafla::TableWriter& writer_) const;"
-                ));
+                Self::table_write_declaration(writer, name, inline, in_generic);
 
                 if let Some(size) = self.fixed.table(index) {
                     fixed_table_declarations(writer, name, size);
@@ -1112,6 +1104,46 @@ impl Generator<'_> {
             }
             Kind::Struct(_) => unreachable!("structs are written by their own functions"),
         }
+    }
+
+    /// The declaration of the function with which a parent writes a table:
+    /// from a generic fields struct, with a `TableWriter`, and from a plain
+    /// one, with a writer of either checking
+    fn table_write_declaration(
+        writer: &mut CodeWriter,
+        name: &str,
+        inline: &str,
+        in_generic: bool,
+    ) {
+        if in_generic {
+            cpp_doc(
+                writer,
+                &[format!(
+                    "Writes {} where its parent's writer is, after the field or vector that \
+                     holds it",
+                    article(name)
+                )],
+            );
+            writer.line(format!(
+                "{inline}void write(::tafla::TableWriter& writer_) const;"
+            ));
+            return;
+        }
+
+        cpp_doc(
+            writer,
+            &[format!(
+                "Writes {} where its parent's writer is, after the field or vector that holds \
+                 it: a `tafla::TableWriter`, which checks each write, as a generic fields \
+                 struct's is, or the unchecked writer that a plain fields struct's \
+                 `serialize()` writes with",
+                article(name)
+            )],
+        );
+        writer.line("template <bool Checked>");
+        writer.line(format!(
+            "{inline}void write(::tafla::BasicTableWriter<Checked>& writer_) const;"
+        ));
     }
 
     /// The generic fields of a definition, as its documentation names them,
@@ -1266,6 +1298,14 @@ impl Generator<'_> {
     /// writer into its output, the fields, and what it returns. Each is
     /// written whole, rather than calling a function that the other shares,
     /// so that `serialize()` stays as it was.
+    ///
+    /// A plain fields struct writes with the sizer's unchecked writer: its
+    /// strings, spans and nested fields are the same when they're written
+    /// as when they were sized, since nothing of the caller's runs between,
+    /// so no write fails a check of the room or of an index. A generic one
+    /// converts each item with the caller's code again as it writes it,
+    /// which may give another item than it sized, so its writer checks
+    /// each write and fails rather than writing past the bytes.
     fn serialize_body(
         &self,
         writer: &mut CodeWriter,
@@ -1291,9 +1331,11 @@ impl Generator<'_> {
         ));
         self.sizes(writer, index, in_generic);
         writer.blank();
-        writer.line(match output {
-            Output::NewBytes => "auto writer_ = sizer_.writer();",
-            Output::GivenBytes => "auto writer_ = sizer_.writer(bytes_);",
+        writer.line(match (output, in_generic) {
+            (Output::NewBytes, false) => "auto writer_ = sizer_.unchecked_writer();",
+            (Output::GivenBytes, false) => "auto writer_ = sizer_.unchecked_writer(bytes_);",
+            (Output::NewBytes, true) => "auto writer_ = sizer_.writer();",
+            (Output::GivenBytes, true) => "auto writer_ = sizer_.writer(bytes_);",
         });
         self.writes(writer, index, in_generic);
         writer.blank();
@@ -1397,9 +1439,16 @@ impl Generator<'_> {
 
         writer.blank();
         self.member_template(writer, index, in_generic);
-        writer.line(format!(
-            "inline void {class}::write(::tafla::TableWriter& writer_) const {{"
-        ));
+        if in_generic {
+            writer.line(format!(
+                "inline void {class}::write(::tafla::TableWriter& writer_) const {{"
+            ));
+        } else {
+            writer.line("template <bool Checked>");
+            writer.line(format!(
+                "inline void {class}::write(::tafla::BasicTableWriter<Checked>& writer_) const {{"
+            ));
+        }
         writer.indent();
         self.view_checks(writer, index, in_generic);
         writer.line(format!(
@@ -1587,11 +1636,13 @@ impl Generator<'_> {
                 ));
                 writer.line(format!("{};", value.member("write(writer_)")));
             }
-            // Tables of the same length are written whole, one after another
+            // Tables of the same length are written whole, one after another.
+            // A plain table's write() takes a writer of either checking, so
+            // the call names the member template as one.
             FieldType::Vector(table) if self.fixed.table(table).is_some() => {
                 let table = self.fields_type(table, in_generic);
                 writer.line(format!(
-                    "writer_.set_fixed_vector<{table}>({position}, {get});"
+                    "writer_.template set_fixed_vector<{table}>({position}, {get});"
                 ));
             }
             FieldType::Vector(_) => {

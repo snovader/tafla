@@ -4,7 +4,8 @@
 // with nested tables written in place. They fail as the builder fails: for a
 // table too long for its offsets, a header too long and a version too large.
 // A writer given other fields than the sizer added fails rather than writing
-// past the bytes, and no calls make it crash, which the sanitizers check. A
+// past the bytes, and no calls make it crash, which the sanitizers check. The
+// unchecked writer writes the same tables from the fields that were added. A
 // writer into bytes that the caller gives writes the same table at their
 // start, padding included, leaves the rest of them as they were, and rejects
 // bytes too short before writing any.
@@ -98,6 +99,37 @@ RC_GTEST_PROP(TableWriter, WritesAnyTableIntoTheStartOfGivenBytesAsIntoNewOnesAn
 
     auto bytes = given;
     const auto length = write_into(table, std::span(bytes).subspan(before));
+
+    RC_ASSERT(length == expected.size());
+    RC_ASSERT(std::ranges::equal(std::span(bytes).subspan(before, length), expected));
+    RC_ASSERT(std::ranges::equal(std::span(bytes).first(before), std::span(given).first(before)));
+    RC_ASSERT(std::ranges::equal(std::span(bytes).last(after), std::span(given).last(after)));
+}
+
+/// The unchecked writer, which tafla-gen's code of a plain fields struct
+/// writes with, writes the same table from the fields that the sizer added,
+/// into new bytes and into the start of given ones, leaving the others, and
+/// fails as the checked one does for a table too long for its offsets
+RC_GTEST_PROP(TableWriter, AnUncheckedWriterWritesAnyTableAsTheCheckedOneDoes, ()) {
+    const auto table = *in_place_tables(strategy::layout());
+    const auto written = written_by([&] { return write(table); });
+    const auto unchecked = written_by([&] { return write_unchecked(table); });
+
+    RC_ASSERT(unchecked.bytes == written.bytes);
+    RC_ASSERT(unchecked.error.has_value() == written.error.has_value());
+    if (written.error) {
+        RC_ASSERT(same_details(*unchecked.error, *written.error));
+        return;
+    }
+
+    const auto& expected = *written.bytes;
+    const auto before = *rc::gen::inRange<std::size_t>(0, 9);
+    const auto after = *rc::gen::inRange<std::size_t>(0, 9);
+    const auto given = *rc::gen::container<std::vector<std::uint8_t>>(before + expected.size() + after,
+                                                                      rc::gen::arbitrary<std::uint8_t>());
+
+    auto bytes = given;
+    const auto length = write_unchecked_into(table, std::span(bytes).subspan(before));
 
     RC_ASSERT(length == expected.size());
     RC_ASSERT(std::ranges::equal(std::span(bytes).subspan(before, length), expected));

@@ -15,7 +15,8 @@ void add_nested(const Table& table, TableSizer& sizer) {
     sizer.end_table(parent);
 }
 
-void write_nested(const Table& table, TableWriter& writer) {
+template <bool Checked>
+void write_nested(const Table& table, BasicTableWriter<Checked>& writer) {
     const auto parent = writer.start_table(table.fields.size());
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
         write_field(table.fields[index], writer, index);
@@ -50,7 +51,8 @@ Field field_in_place(const Field& field, const Layout& layout) {
 }
 
 /// Writes the table's fields, in order
-void write_fields(const Table& table, TableWriter& writer) {
+template <bool Checked>
+void write_fields(const Table& table, BasicTableWriter<Checked>& writer) {
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
         write_field(table.fields[index], writer, index);
     }
@@ -102,6 +104,18 @@ Bytes write_as(const Table& sized, const Table& written) {
 
 std::size_t write_into(const Table& table, std::span<std::uint8_t> bytes) {
     auto writer = sized_of(table).writer(bytes);
+    write_fields(table, writer);
+    return writer.finish_into();
+}
+
+Bytes write_unchecked(const Table& table) {
+    auto writer = sized_of(table).unchecked_writer();
+    write_fields(table, writer);
+    return writer.finish();
+}
+
+std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> bytes) {
+    auto writer = sized_of(table).unchecked_writer(bytes);
     write_fields(table, writer);
     return writer.finish_into();
 }
@@ -189,7 +203,8 @@ void add_field(const Field& field, TableSizer& sizer) {
         field.value);
 }
 
-void write_field(const Field& field, TableWriter& writer, std::size_t index) {
+template <bool Checked>
+void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index) {
     std::visit(
         [&writer, &field, index](const auto& value) {
             using T = std::decay_t<decltype(value)>;
@@ -266,5 +281,8 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
         },
         field.value);
 }
+
+template void write_field(const Field& field, TableWriter& writer, std::size_t index);
+template void write_field(const Field& field, BasicTableWriter<false>& writer, std::size_t index);
 
 }  // namespace tafla::test

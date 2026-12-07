@@ -117,7 +117,8 @@ comparison uses its counterpart:
 - **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
   in `generated/tafla/`. A message's `serialize()` counts the table's length
   with a `TableSizer`, and then writes every field, nested tables included,
-  into bytes of that length with a `TableWriter`, in one allocation. The
+  into bytes of that length with the sizer's unchecked writer, or with a
+  `TableWriter` from a generic fields struct, in one allocation. The
   record, whose fields' sizes are fixed but for a string after them, it writes
   whole instead, each field at a constant position in bytes of its length,
   without a sizer and a writer. Its readers view strings and columns, as

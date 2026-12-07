@@ -362,8 +362,13 @@ struct LeafFields {
     /** Adds a `Leaf` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Leaf` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Leaf` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Leaf` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 5;
@@ -423,8 +428,13 @@ struct Level62Fields {
     /** Adds a `Level62` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level62` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level62` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -506,8 +516,13 @@ struct Level61Fields {
     /** Adds a `Level61` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level61` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level61` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -589,8 +604,13 @@ struct Level60Fields {
     /** Adds a `Level60` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level60` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level60` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -672,8 +692,13 @@ struct Level59Fields {
     /** Adds a `Level59` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level59` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level59` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -755,8 +780,13 @@ struct Level58Fields {
     /** Adds a `Level58` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level58` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level58` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -838,8 +868,13 @@ struct Level57Fields {
     /** Adds a `Level57` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level57` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level57` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -921,8 +956,13 @@ struct Level56Fields {
     /** Adds a `Level56` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level56` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level56` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1004,8 +1044,13 @@ struct Level55Fields {
     /** Adds a `Level55` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level55` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level55` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1087,8 +1132,13 @@ struct Level54Fields {
     /** Adds a `Level54` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level54` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level54` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1170,8 +1220,13 @@ struct Level53Fields {
     /** Adds a `Level53` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level53` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level53` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1253,8 +1308,13 @@ struct Level52Fields {
     /** Adds a `Level52` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level52` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level52` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1336,8 +1396,13 @@ struct Level51Fields {
     /** Adds a `Level51` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level51` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level51` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1419,8 +1484,13 @@ struct Level50Fields {
     /** Adds a `Level50` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level50` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level50` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1502,8 +1572,13 @@ struct Level49Fields {
     /** Adds a `Level49` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level49` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level49` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1585,8 +1660,13 @@ struct Level48Fields {
     /** Adds a `Level48` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level48` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level48` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1668,8 +1748,13 @@ struct Level47Fields {
     /** Adds a `Level47` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level47` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level47` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1751,8 +1836,13 @@ struct Level46Fields {
     /** Adds a `Level46` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level46` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level46` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1834,8 +1924,13 @@ struct Level45Fields {
     /** Adds a `Level45` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level45` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level45` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -1917,8 +2012,13 @@ struct Level44Fields {
     /** Adds a `Level44` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level44` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level44` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2000,8 +2100,13 @@ struct Level43Fields {
     /** Adds a `Level43` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level43` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level43` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2083,8 +2188,13 @@ struct Level42Fields {
     /** Adds a `Level42` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level42` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level42` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2166,8 +2276,13 @@ struct Level41Fields {
     /** Adds a `Level41` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level41` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level41` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2249,8 +2364,13 @@ struct Level40Fields {
     /** Adds a `Level40` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level40` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level40` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2332,8 +2452,13 @@ struct Level39Fields {
     /** Adds a `Level39` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level39` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level39` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2415,8 +2540,13 @@ struct Level38Fields {
     /** Adds a `Level38` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level38` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level38` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2498,8 +2628,13 @@ struct Level37Fields {
     /** Adds a `Level37` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level37` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level37` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2581,8 +2716,13 @@ struct Level36Fields {
     /** Adds a `Level36` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level36` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level36` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2664,8 +2804,13 @@ struct Level35Fields {
     /** Adds a `Level35` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level35` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level35` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2747,8 +2892,13 @@ struct Level34Fields {
     /** Adds a `Level34` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level34` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level34` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2830,8 +2980,13 @@ struct Level33Fields {
     /** Adds a `Level33` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level33` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level33` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2913,8 +3068,13 @@ struct Level32Fields {
     /** Adds a `Level32` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level32` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level32` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -2996,8 +3156,13 @@ struct Level31Fields {
     /** Adds a `Level31` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level31` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level31` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3079,8 +3244,13 @@ struct Level30Fields {
     /** Adds a `Level30` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level30` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level30` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3162,8 +3332,13 @@ struct Level29Fields {
     /** Adds a `Level29` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level29` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level29` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3245,8 +3420,13 @@ struct Level28Fields {
     /** Adds a `Level28` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level28` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level28` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3328,8 +3508,13 @@ struct Level27Fields {
     /** Adds a `Level27` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level27` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level27` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3411,8 +3596,13 @@ struct Level26Fields {
     /** Adds a `Level26` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level26` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level26` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3494,8 +3684,13 @@ struct Level25Fields {
     /** Adds a `Level25` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level25` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level25` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3577,8 +3772,13 @@ struct Level24Fields {
     /** Adds a `Level24` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level24` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level24` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3660,8 +3860,13 @@ struct Level23Fields {
     /** Adds a `Level23` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level23` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level23` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3743,8 +3948,13 @@ struct Level22Fields {
     /** Adds a `Level22` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level22` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level22` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3826,8 +4036,13 @@ struct Level21Fields {
     /** Adds a `Level21` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level21` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level21` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3909,8 +4124,13 @@ struct Level20Fields {
     /** Adds a `Level20` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level20` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level20` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -3992,8 +4212,13 @@ struct Level19Fields {
     /** Adds a `Level19` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level19` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level19` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4075,8 +4300,13 @@ struct Level18Fields {
     /** Adds a `Level18` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level18` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level18` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4158,8 +4388,13 @@ struct Level17Fields {
     /** Adds a `Level17` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level17` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level17` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4241,8 +4476,13 @@ struct Level16Fields {
     /** Adds a `Level16` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level16` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level16` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4324,8 +4564,13 @@ struct Level15Fields {
     /** Adds a `Level15` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level15` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level15` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4407,8 +4652,13 @@ struct Level14Fields {
     /** Adds a `Level14` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level14` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level14` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4490,8 +4740,13 @@ struct Level13Fields {
     /** Adds a `Level13` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level13` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level13` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4573,8 +4828,13 @@ struct Level12Fields {
     /** Adds a `Level12` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level12` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level12` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4656,8 +4916,13 @@ struct Level11Fields {
     /** Adds a `Level11` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level11` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level11` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4739,8 +5004,13 @@ struct Level10Fields {
     /** Adds a `Level10` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level10` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level10` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4822,8 +5092,13 @@ struct Level9Fields {
     /** Adds a `Level9` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level9` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level9` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4905,8 +5180,13 @@ struct Level8Fields {
     /** Adds a `Level8` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level8` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level8` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -4988,8 +5268,13 @@ struct Level7Fields {
     /** Adds a `Level7` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level7` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level7` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5071,8 +5356,13 @@ struct Level6Fields {
     /** Adds a `Level6` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level6` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level6` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5154,8 +5444,13 @@ struct Level5Fields {
     /** Adds a `Level5` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level5` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level5` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5237,8 +5532,13 @@ struct Level4Fields {
     /** Adds a `Level4` to its parent's sizer, after the field or vector that holds it */
     void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level4` where its parent's writer is, after the field or vector that holds it */
-    void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level4` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5320,8 +5620,13 @@ struct Level3Fields {
     /** Adds a `Level3` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level3` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level3` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5403,8 +5708,13 @@ struct Level2Fields {
     /** Adds a `Level2` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level2` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level2` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5486,8 +5796,13 @@ struct Level1Fields {
     /** Adds a `Level1` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Level1` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Level1` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 namespace generic {
@@ -5617,7 +5932,8 @@ inline void LeafFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void LeafFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void LeafFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(1);
     writer_.set_uint8(0, value);
     writer_.end_table(parent_);
@@ -5655,12 +5971,13 @@ inline void Level62Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level62Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level62Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    writer_.set_fixed_vector<LeafFields>(1, first);
-    writer_.set_fixed_vector<LeafFields>(2, second);
+    writer_.template set_fixed_vector<LeafFields>(1, first);
+    writer_.template set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 
@@ -5685,8 +6002,8 @@ inline void generic::Level62Fields<T, U>::write(::tafla::TableWriter& writer_) c
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, LeafFields::ALIGNMENT);
     level.write(writer_);
-    writer_.set_fixed_vector<LeafFields>(1, first);
-    writer_.set_fixed_vector<LeafFields>(2, second);
+    writer_.template set_fixed_vector<LeafFields>(1, first);
+    writer_.template set_fixed_vector<LeafFields>(2, second);
     writer_.end_table(parent_);
 }
 
@@ -5723,7 +6040,8 @@ inline void Level61Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level61Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level61Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level62Fields::ALIGNMENT);
     level.write(writer_);
@@ -5819,7 +6137,8 @@ inline void Level60Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level60Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level60Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level61Fields::ALIGNMENT);
     level.write(writer_);
@@ -5915,7 +6234,8 @@ inline void Level59Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level59Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level59Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level60Fields::ALIGNMENT);
     level.write(writer_);
@@ -6011,7 +6331,8 @@ inline void Level58Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level58Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level58Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level59Fields::ALIGNMENT);
     level.write(writer_);
@@ -6107,7 +6428,8 @@ inline void Level57Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level57Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level57Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level58Fields::ALIGNMENT);
     level.write(writer_);
@@ -6203,7 +6525,8 @@ inline void Level56Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level56Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level56Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level57Fields::ALIGNMENT);
     level.write(writer_);
@@ -6299,7 +6622,8 @@ inline void Level55Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level55Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level55Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level56Fields::ALIGNMENT);
     level.write(writer_);
@@ -6395,7 +6719,8 @@ inline void Level54Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level54Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level54Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level55Fields::ALIGNMENT);
     level.write(writer_);
@@ -6491,7 +6816,8 @@ inline void Level53Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level53Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level53Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level54Fields::ALIGNMENT);
     level.write(writer_);
@@ -6587,7 +6913,8 @@ inline void Level52Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level52Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level52Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level53Fields::ALIGNMENT);
     level.write(writer_);
@@ -6683,7 +7010,8 @@ inline void Level51Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level51Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level51Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level52Fields::ALIGNMENT);
     level.write(writer_);
@@ -6779,7 +7107,8 @@ inline void Level50Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level50Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level50Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level51Fields::ALIGNMENT);
     level.write(writer_);
@@ -6875,7 +7204,8 @@ inline void Level49Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level49Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level49Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level50Fields::ALIGNMENT);
     level.write(writer_);
@@ -6971,7 +7301,8 @@ inline void Level48Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level48Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level48Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level49Fields::ALIGNMENT);
     level.write(writer_);
@@ -7067,7 +7398,8 @@ inline void Level47Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level47Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level47Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level48Fields::ALIGNMENT);
     level.write(writer_);
@@ -7163,7 +7495,8 @@ inline void Level46Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level46Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level46Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level47Fields::ALIGNMENT);
     level.write(writer_);
@@ -7259,7 +7592,8 @@ inline void Level45Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level45Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level45Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level46Fields::ALIGNMENT);
     level.write(writer_);
@@ -7355,7 +7689,8 @@ inline void Level44Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level44Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level44Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level45Fields::ALIGNMENT);
     level.write(writer_);
@@ -7451,7 +7786,8 @@ inline void Level43Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level43Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level43Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level44Fields::ALIGNMENT);
     level.write(writer_);
@@ -7547,7 +7883,8 @@ inline void Level42Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level42Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level42Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level43Fields::ALIGNMENT);
     level.write(writer_);
@@ -7643,7 +7980,8 @@ inline void Level41Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level41Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level41Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level42Fields::ALIGNMENT);
     level.write(writer_);
@@ -7739,7 +8077,8 @@ inline void Level40Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level40Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level40Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level41Fields::ALIGNMENT);
     level.write(writer_);
@@ -7835,7 +8174,8 @@ inline void Level39Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level39Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level39Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level40Fields::ALIGNMENT);
     level.write(writer_);
@@ -7931,7 +8271,8 @@ inline void Level38Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level38Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level38Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level39Fields::ALIGNMENT);
     level.write(writer_);
@@ -8027,7 +8368,8 @@ inline void Level37Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level37Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level37Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level38Fields::ALIGNMENT);
     level.write(writer_);
@@ -8123,7 +8465,8 @@ inline void Level36Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level36Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level36Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level37Fields::ALIGNMENT);
     level.write(writer_);
@@ -8219,7 +8562,8 @@ inline void Level35Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level35Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level35Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level36Fields::ALIGNMENT);
     level.write(writer_);
@@ -8315,7 +8659,8 @@ inline void Level34Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level34Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level34Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level35Fields::ALIGNMENT);
     level.write(writer_);
@@ -8411,7 +8756,8 @@ inline void Level33Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level33Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level33Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level34Fields::ALIGNMENT);
     level.write(writer_);
@@ -8507,7 +8853,8 @@ inline void Level32Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level32Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level32Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level33Fields::ALIGNMENT);
     level.write(writer_);
@@ -8603,7 +8950,8 @@ inline void Level31Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level31Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level31Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level32Fields::ALIGNMENT);
     level.write(writer_);
@@ -8699,7 +9047,8 @@ inline void Level30Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level30Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level30Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level31Fields::ALIGNMENT);
     level.write(writer_);
@@ -8795,7 +9144,8 @@ inline void Level29Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level29Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level29Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level30Fields::ALIGNMENT);
     level.write(writer_);
@@ -8891,7 +9241,8 @@ inline void Level28Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level28Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level28Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level29Fields::ALIGNMENT);
     level.write(writer_);
@@ -8987,7 +9338,8 @@ inline void Level27Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level27Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level27Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level28Fields::ALIGNMENT);
     level.write(writer_);
@@ -9083,7 +9435,8 @@ inline void Level26Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level26Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level26Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level27Fields::ALIGNMENT);
     level.write(writer_);
@@ -9179,7 +9532,8 @@ inline void Level25Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level25Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level25Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level26Fields::ALIGNMENT);
     level.write(writer_);
@@ -9275,7 +9629,8 @@ inline void Level24Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level24Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level24Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level25Fields::ALIGNMENT);
     level.write(writer_);
@@ -9371,7 +9726,8 @@ inline void Level23Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level23Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level23Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level24Fields::ALIGNMENT);
     level.write(writer_);
@@ -9467,7 +9823,8 @@ inline void Level22Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level22Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level22Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level23Fields::ALIGNMENT);
     level.write(writer_);
@@ -9563,7 +9920,8 @@ inline void Level21Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level21Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level21Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level22Fields::ALIGNMENT);
     level.write(writer_);
@@ -9659,7 +10017,8 @@ inline void Level20Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level20Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level20Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level21Fields::ALIGNMENT);
     level.write(writer_);
@@ -9755,7 +10114,8 @@ inline void Level19Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level19Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level19Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level20Fields::ALIGNMENT);
     level.write(writer_);
@@ -9851,7 +10211,8 @@ inline void Level18Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level18Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level18Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level19Fields::ALIGNMENT);
     level.write(writer_);
@@ -9947,7 +10308,8 @@ inline void Level17Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level17Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level17Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level18Fields::ALIGNMENT);
     level.write(writer_);
@@ -10043,7 +10405,8 @@ inline void Level16Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level16Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level16Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level17Fields::ALIGNMENT);
     level.write(writer_);
@@ -10139,7 +10502,8 @@ inline void Level15Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level15Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level15Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level16Fields::ALIGNMENT);
     level.write(writer_);
@@ -10235,7 +10599,8 @@ inline void Level14Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level14Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level14Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level15Fields::ALIGNMENT);
     level.write(writer_);
@@ -10331,7 +10696,8 @@ inline void Level13Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level13Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level13Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level14Fields::ALIGNMENT);
     level.write(writer_);
@@ -10427,7 +10793,8 @@ inline void Level12Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level12Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level12Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level13Fields::ALIGNMENT);
     level.write(writer_);
@@ -10523,7 +10890,8 @@ inline void Level11Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level11Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level11Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level12Fields::ALIGNMENT);
     level.write(writer_);
@@ -10619,7 +10987,8 @@ inline void Level10Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level10Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level10Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level11Fields::ALIGNMENT);
     level.write(writer_);
@@ -10715,7 +11084,8 @@ inline void Level9Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level9Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level9Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level10Fields::ALIGNMENT);
     level.write(writer_);
@@ -10811,7 +11181,8 @@ inline void Level8Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level8Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level8Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level9Fields::ALIGNMENT);
     level.write(writer_);
@@ -10907,7 +11278,8 @@ inline void Level7Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level7Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level7Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level8Fields::ALIGNMENT);
     level.write(writer_);
@@ -11003,7 +11375,8 @@ inline void Level6Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level6Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level6Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level7Fields::ALIGNMENT);
     level.write(writer_);
@@ -11099,7 +11472,8 @@ inline void Level5Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level5Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level5Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level6Fields::ALIGNMENT);
     level.write(writer_);
@@ -11195,7 +11569,8 @@ inline void Level4Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level4Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level4Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level5Fields::ALIGNMENT);
     level.write(writer_);
@@ -11291,7 +11666,8 @@ inline void Level3Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level3Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level3Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level4Fields::ALIGNMENT);
     level.write(writer_);
@@ -11387,7 +11763,8 @@ inline void Level2Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level2Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level2Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level3Fields::ALIGNMENT);
     level.write(writer_);
@@ -11483,7 +11860,8 @@ inline void Level1Fields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void Level1Fields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void Level1Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_table(0, Level2Fields::ALIGNMENT);
     level.write(writer_);
@@ -11577,7 +11955,7 @@ inline ::tafla::Bytes RootFields::serialize() const {
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_table(0, Level1Fields::ALIGNMENT);
     level.write(writer_);
     const auto vector1_ = writer_.set_vector(1, first.size());
@@ -11607,7 +11985,7 @@ inline std::size_t RootFields::serialize_into(std::span<std::uint8_t> bytes_) co
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_table(0, Level1Fields::ALIGNMENT);
     level.write(writer_);
     const auto vector1_ = writer_.set_vector(1, first.size());
