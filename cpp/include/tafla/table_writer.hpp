@@ -207,6 +207,34 @@ TAFLA_ALWAYS_INLINE void zero(std::uint8_t* to, std::size_t length) noexcept {
     }
 }
 
+/// Calls `each(item)` for each of `items`, but at most `count` of them, the
+/// count that `std::ranges::size()` gave as the writer checked their room, and
+/// returns whether `items` yields exactly that many, which a view whose
+/// `size()` breaks `std::ranges::sized_range`'s promise doesn't. A range
+/// whose iterators give their distance, such as a `std::span`, counts its
+/// items by it, so that its loop has one bound, as it would without the
+/// limit, and compares the counts once, after it.
+template <std::ranges::input_range Items, class Each>
+TAFLA_ALWAYS_INLINE bool for_each_of_count(const Items& items, std::size_t count, Each each) {
+    auto item = std::ranges::begin(items);
+    const auto last = std::ranges::end(items);
+
+    if constexpr (std::sized_sentinel_for<std::ranges::sentinel_t<const Items>, std::ranges::iterator_t<const Items>>) {
+        const auto yielded = static_cast<std::size_t>(last - item);
+        const std::size_t limit = yielded < count ? yielded : count;
+        for (std::size_t index = 0; index < limit; ++index, ++item) {
+            each(*item);
+        }
+        return yielded == count;
+    } else {
+        std::size_t index = 0;
+        for (; index < count && item != last; ++index, ++item) {
+            each(*item);
+        }
+        return index == count && item == last;
+    }
+}
+
 }  // namespace detail
 
 /// Returns the start of `bytes`, which a table of `length` bytes is written
@@ -964,8 +992,11 @@ public:
     /// multiple of `alignment` from the start of the table, which is the size
     /// of the structs' largest scalar.
     ///
-    /// `finish()` throws a `BuildError` if `Size` is 0. It throws only what
-    /// `write` throws.
+    /// It writes at most the count of `structs` that `std::ranges::size()`
+    /// gives as it starts, so that a view whose items differ from those that
+    /// the sizer counted writes nothing past the bytes, and `finish()` throws
+    /// if the view yields fewer or more. `finish()` also throws a `BuildError`
+    /// if `Size` is 0. It throws only what `write` throws.
     template <std::size_t Size, std::ranges::sized_range Structs, class Write>
     TAFLA_ALWAYS_INLINE void set_structs(std::size_t index, const Structs& structs, Write write,
                                          Alignment alignment) noexcept(noexcept(write(*std::ranges::begin(structs),
@@ -982,9 +1013,12 @@ public:
                 return;
             }
 
-            for (const auto& item : structs) {
+            const auto write_struct = [&](const auto& item) {
                 write(item, cursor_);
                 cursor_ += Size;
+            };
+            if (!detail::for_each_of_count(structs, count, write_struct)) [[unlikely]] {
+                fail();
             }
         }
     }
@@ -1085,22 +1119,17 @@ public:
 
         // Each end counts from the vector's position, which is its count's
         std::size_t end = written() - position;
-        std::size_t written_tables = 0;
-        auto item = std::ranges::begin(tables);
-        const auto last = std::ranges::end(tables);
-        for (; written_tables < count && item != last; ++item) {
-            const T& table = *item;
+        const auto write_table = [&](const T& table) {
             table.to_bytes(cursor_);
             cursor_ += size;
             end += size;
             store_slot(end_slot, end);
             end_slot += width;
-            ++written_tables;
-        }
+        };
 
         // Fewer tables than counted leave their ends unwritten, and more
         // aren't written
-        if (written_tables != count || item != last) [[unlikely]] {
+        if (!detail::for_each_of_count(tables, count, write_table)) [[unlikely]] {
             fail();
         }
     }
