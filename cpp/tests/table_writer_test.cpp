@@ -1235,8 +1235,8 @@ struct Miscounted {
     typename Items::const_iterator last;
     std::size_t count;
 
-    Miscounted(const Items& items, std::size_t yielded, std::size_t count)
-        : first(items.begin()), last(std::next(items.begin(), static_cast<std::ptrdiff_t>(yielded))), count(count) {}
+    Miscounted(const Items& items, std::size_t yielded, std::size_t given)
+        : first(items.begin()), last(std::next(items.begin(), static_cast<std::ptrdiff_t>(yielded))), count(given) {}
 
     [[nodiscard]] auto begin() const {
         return first;
@@ -1285,6 +1285,18 @@ TEST(TableWriter, FailsForAVectorOfFixedTablesOfAnotherCountThanSizedOrGiven) {
     check(std::list<FixedPair>(pairs.begin(), pairs.end()));
 }
 
+// GCC for s390x unrolls the loop over the three structs below, and its
+// -Wstringop-overflow reports the third at byte 12 of a table of 10 or 12
+// bytes, before it folds the check of the room for the count, which leaves
+// at most two to write. It's off for this test alone, where
+// AddressSanitizer finds no such write. The test stores each struct's bytes
+// itself, since GCC reports a write where its code lies, which a
+// `detail::store()` here would leave outside these lines.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
+
 /// An array of structs of another count than the sizer added, or that yields
 /// another count than it gives, fails rather than writing past the table
 TEST(TableWriter, FailsForStructsOfAnotherCountThanSizedOrGiven) {
@@ -1293,7 +1305,10 @@ TEST(TableWriter, FailsForStructsOfAnotherCountThanSizedOrGiven) {
             TableSizer sizer(1, TableLayout());
             sizer.add_struct_array(sized, 2, Alignment::two);
             auto writer = sizer.writer();
-            const auto store = [](std::uint16_t item, std::uint8_t* bytes) { detail::store(bytes, item); };
+            const auto store = [](std::uint16_t item, std::uint8_t* bytes) {
+                bytes[0] = static_cast<std::uint8_t>(item);
+                bytes[1] = static_cast<std::uint8_t>(item >> 8U);
+            };
             writer.set_structs<2>(0, Miscounted(items, yielded, count), store, Alignment::two);
             return written_by([&] { return writer.finish(); });
         };
@@ -1318,6 +1333,10 @@ TEST(TableWriter, FailsForStructsOfAnotherCountThanSizedOrGiven) {
     check(items);
     check(std::list<std::uint16_t>(items.begin(), items.end()));
 }
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// The sizer counts a vector of fixed tables in any offset type, of any count
 /// and size, and names it when it makes the table too long, as it does a
