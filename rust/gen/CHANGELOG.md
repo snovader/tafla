@@ -385,7 +385,8 @@ first commits, for code built from its source before the release.
   messages are the same. The gain is in code size: in the C++ comparison
   suite, the functions that check are 2–12% shorter, and the one that sums
   a versioned document's column no longer saves registers. Their times are
-  the same, within code-placement noise.
+  the same, within code-placement noise. It needs the runtime with those
+  functions.
 - Generated C++ getters are `TAFLA_ALWAYS_INLINE`, as the runtime's getters
   are, and the getter of a nested table reads it through the runtime's
   `TableReader::get_table()`, so it throws a `tafla::DecodeError` when the
