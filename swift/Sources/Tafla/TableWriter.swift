@@ -101,8 +101,13 @@ public struct TableWriter: ~Copyable {
 
         table = output.position
         slots = output.position
-        // Each field's offset is written as the writer reaches the field
-        output.writeZeros(fields * offsetType.size)
+        // Each field's offset is written as the writer reaches the field.
+        // The slots are zeroed first, although every setter writes its own,
+        // since a slot that no setter wrote would be uninitialized memory in
+        // the bytes that TableSizer.bytes(_:) returns, which only a check of
+        // every slot at every setter could rule out. A negative number of
+        // fields is a write past the table's length.
+        output.writeZeroSlots(fields, offsetType: offsetType)
 
         return parent
     }

@@ -416,11 +416,29 @@ struct ByteWriter {
         return start
     }
 
+    /// Writes `count` bytes of 0. It's always inlined, so that a constant
+    /// count, as a padding of 0, writes no more than its stores, rather than
+    /// calling a function that calls `bzero`.
     @inlinable
+    @inline(__always)
     mutating func writeZeros(_ count: Int) {
         let start = reserve(count)
-        for index in start..<start &+ count {
-            address(index).storeBytes(of: 0, as: UInt8.self)
+        if count > 0 {
+            address(start).initializeMemory(as: UInt8.self, repeating: 0, count: count)
+        }
+    }
+
+    /// Writes `count` slots of the offset type of 0, through a switch on the
+    /// offset type, so that a constant count, as a table's number of fields,
+    /// zeros a constant number of bytes in each case, which the compiler
+    /// writes as a store or two rather than a call to `bzero`
+    @inlinable
+    @inline(__always)
+    mutating func writeZeroSlots(_ count: Int, offsetType: OffsetType) {
+        switch offsetType {
+        case .uint8: writeZeros(count)
+        case .uint16: writeZeros(count &* 2)
+        case .uint32: writeZeros(count &* 4)
         }
     }
 
