@@ -159,7 +159,7 @@ struct Point {
     /** Reads a `Point` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Point read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -204,7 +204,7 @@ struct Segment {
     /** Reads a `Segment` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Segment read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -262,7 +262,7 @@ struct Packed {
     /** Reads a `Packed` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Packed read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -346,7 +346,7 @@ struct Documented {
      */
     [[nodiscard]] static Documented read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -392,7 +392,7 @@ struct Turn {
     /** Reads a `Turn` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Turn read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -443,7 +443,7 @@ struct Mark {
     /** Reads a `Mark` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Mark read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }

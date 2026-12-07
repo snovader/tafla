@@ -105,7 +105,7 @@ public:
         // overflow, at a position past any bytes
         if constexpr (sizeof(std::size_t) < sizeof(std::uint64_t)) {
             if (offset > SIZE_MAX - table_position) [[unlikely]] {
-                detail::throw_out_of_range(table_position, offset, size_);
+                throw_out_of_range(table_position, offset, size_);
             }
         }
         return table_position + offset;
@@ -344,7 +344,7 @@ private:
         // position`; GCC also checks a variable range with one branch.
         const std::uint64_t end = position + byte_length;
         if (end < position || end > size_) [[unlikely]] {
-            detail::throw_out_of_range(position, byte_length, size_);
+            throw_out_of_range(position, byte_length, size_);
         }
         return data_ + position;
     }

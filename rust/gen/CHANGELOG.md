@@ -388,6 +388,16 @@ first commits, for code built from its source before the release.
   `<field>_view()` is removed. The view's `to_vector()` reads every item, as
   the getter did. A corrupt item of a vector fails when it's read, rather than
   when the getter is called.
+- Generated C++ throws its errors through the runtime's cold functions,
+  `tafla::throw_out_of_range()`, `throw_unsupported_version()` and
+  `throw_too_long()`, rather than building them where it checks: a struct's
+  `read()`, a versioned message's constructor, and the `serialize()` and
+  `serialize_into()` of a message written whole. The errors and their
+  messages are the same. The gain is in code size: in the C++ comparison
+  suite, the functions that check are 2–12% shorter, and the one that sums
+  a versioned document's column no longer saves registers. Their times are
+  the same, within code-placement noise. It needs the runtime with those
+  functions.
 - Generated C++ getters are `TAFLA_ALWAYS_INLINE`, as the runtime's getters
   are, and the getter of a nested table reads it through the runtime's
   `TableReader::get_table()`, so it throws a `tafla::DecodeError` when the

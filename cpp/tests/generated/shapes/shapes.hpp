@@ -65,7 +65,7 @@ struct Sample {
     /** Reads a `Sample` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Sample read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -113,7 +113,7 @@ struct Step {
     /** Reads a `Step` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Step read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -575,7 +575,7 @@ inline std::string_view Point::name() const {
 inline ::tafla::Bytes PointFields::serialize() const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
     if (name.size() > 4294967251U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
+        ::tafla::throw_too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
     std::uint8_t* const bytes_ = table_.data();
@@ -596,7 +596,7 @@ inline ::tafla::Bytes PointFields::serialize() const {
 inline std::size_t PointFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 44U + std::uint64_t{name.size()};
     if (name.size() > 4294967251U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(3, length_, ::tafla::OffsetType::uint32);
+        ::tafla::throw_too_long(3, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
@@ -659,7 +659,7 @@ inline void ColumnsFields::write(::tafla::BasicTableWriter<Checked>& writer_) co
 inline Document::Document(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 

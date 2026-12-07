@@ -62,8 +62,8 @@ public:
     /// Returns the element at `index`, or throws `std::out_of_range` past the
     /// end
     [[nodiscard]] T at(std::size_t index) const {
-        if (index >= size_) {
-            throw std::out_of_range("tafla::ArrayView::at: index past the end");
+        if (index >= size_) [[unlikely]] {
+            throw_past_the_end();
         }
         return (*this)[index];
     }
@@ -221,6 +221,10 @@ public:
     };
 
 private:
+    [[noreturn]] TAFLA_COLD static void throw_past_the_end() {
+        throw std::out_of_range("tafla::ArrayView::at: index past the end");
+    }
+
     const std::uint8_t* bytes_ = nullptr;
     std::size_t size_ = 0;
 };

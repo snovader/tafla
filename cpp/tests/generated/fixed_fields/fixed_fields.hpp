@@ -51,7 +51,7 @@ struct Vec2 {
     /** Reads a `Vec2` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Vec2 read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -102,7 +102,7 @@ struct Quad {
     /** Reads a `Quad` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Quad read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -161,7 +161,7 @@ struct Block {
     /** Reads a `Block` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Block read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -936,7 +936,7 @@ inline std::size_t TinyFields::serialize_into(std::span<std::uint8_t> given_) co
 inline Tagged::Tagged(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -965,7 +965,7 @@ inline std::string_view Tagged::label() const {
 inline ::tafla::Bytes TaggedFields::serialize() const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
     if (label.size() > 237U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
+        ::tafla::throw_too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
     std::uint8_t* const bytes_ = table_.data();
@@ -986,7 +986,7 @@ inline ::tafla::Bytes TaggedFields::serialize() const {
 inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
     if (label.size() > 237U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
+        ::tafla::throw_too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
@@ -1052,7 +1052,7 @@ inline std::size_t HeaderFields::serialize_into(std::span<std::uint8_t> bytes_) 
 inline Pixel::Pixel(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -1148,7 +1148,7 @@ inline std::size_t StripFields::serialize_into(std::span<std::uint8_t> bytes_) c
 inline Box::Box(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
@@ -1282,7 +1282,7 @@ inline std::string_view Label::text() const {
 inline ::tafla::Bytes LabelFields::serialize() const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
     if (text.size() > 4294967287U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
+        ::tafla::throw_too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
     std::uint8_t* const bytes_ = table_.data();
@@ -1297,7 +1297,7 @@ inline ::tafla::Bytes LabelFields::serialize() const {
 inline std::size_t LabelFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
     if (text.size() > 4294967287U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
+        ::tafla::throw_too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
