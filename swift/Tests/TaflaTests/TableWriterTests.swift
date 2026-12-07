@@ -1,6 +1,10 @@
 import Tafla
 import Testing
 
+#if canImport(ObjectiveC)
+    import Foundation
+#endif
+
 // A TableSizer counts each table as TableBuilder counts it, padding
 // included, and its TableWriter writes the same bytes from the tests' calls
 // as the builder does, with nested tables written in place. They fail as the
@@ -281,6 +285,30 @@ struct TableWriterTests {
 
         #expect(try sized.write(as: written) == written.bytes())
     }
+
+    // A string bridged from Objective-C stores UTF-16, so its UTF-8 isn't
+    // contiguous, and is made so before it's written
+    #if canImport(ObjectiveC)
+        @Test func writesTheUTF8OfABridgedStringAsOfANativeOne() throws {
+            let native = "Östermalm 🍓"
+            let utf16 = Array(native.utf16)
+            let bridged = NSString(characters: utf16, length: utf16.count) as String
+            #expect(bridged.utf8.withContiguousStorageIfAvailable { _ in } == nil)
+
+            #expect(try writeStrings(bridged, [native, bridged]) == writeStrings(native, [native, native]))
+        }
+
+        private func writeStrings(_ string: String, _ strings: [String]) throws -> [UInt8] {
+            var sizer = try TableSizer(fields: 2)
+            sizer.addString(string)
+            sizer.addStringVector(strings)
+
+            return try sizer.bytes { writer in
+                writer.setString(0, string)
+                writer.setStringVector(1, strings)
+            }
+        }
+    #endif
 
     @Test func writesTheExampleOfItsDocumentation() throws {
         var sizer = try TableSizer(fields: 2)

@@ -557,13 +557,27 @@ struct ByteWriter {
     @inlinable
     mutating func writeUTF8(of string: String, count: Int) {
         let start = reserve(count)
-        var string = string
+        let address = address(start)
 
-        // A string's UTF-8 is contiguous, or made so
+        // A native string's UTF-8 is contiguous, and is copied without
+        // the copy of the string, and its retain and release, that
+        // `withUTF8` needs, since it's mutating. A bridged string's isn't.
+        let copied: Void? = string.utf8.withContiguousStorageIfAvailable { utf8 in
+            precondition(utf8.count == count, "The string's length changed")
+            address.copyMemory(from: utf8.baseAddress.unsafelyUnwrapped, byteCount: count)
+        }
+        if copied == nil {
+            Self.copyUTF8(of: string, count: count, to: address)
+        }
+    }
+
+    /// Copies the UTF-8 of a string whose UTF-8 isn't contiguous, made so
+    @usableFromInline @inline(never)
+    static func copyUTF8(of string: String, count: Int, to address: UnsafeMutableRawPointer) {
+        var string = string
         string.withUTF8 { utf8 in
             precondition(utf8.count == count, "The string's length changed")
-            UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count])
-                .copyMemory(from: UnsafeRawBufferPointer(utf8))
+            address.copyMemory(from: UnsafeRawPointer(utf8.baseAddress.unsafelyUnwrapped), byteCount: count)
         }
     }
 
