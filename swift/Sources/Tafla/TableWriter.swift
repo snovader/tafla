@@ -58,8 +58,10 @@ public struct TableWriter: ~Copyable {
     /// Writes the header of the root table of `fields` fields into `bytes`,
     /// of the table's length, which the sizer checked are at least the
     /// header and at most what the offset type addresses, and zeros its
-    /// offsets, which each field's setter writes
+    /// offsets, which each field's setter writes. It's always inlined, so
+    /// that the header of a constant layout is written as constants.
     @inlinable
+    @inline(__always)
     init(bytes: UnsafeMutableRawBufferPointer, fields: Int, layout: TableLayout) {
         output = ByteWriter(bytes: bytes)
         headerSize = layout.headerSize
@@ -114,55 +116,71 @@ public struct TableWriter: ~Copyable {
 
     /// Writes `int8` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt8(_ index: Int, _ value: Int8) { setScalar(index, value) }
 
     /// Writes `uint8` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt8(_ index: Int, _ value: UInt8) { setScalar(index, value) }
 
     /// Writes `int16` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt16(_ index: Int, _ value: Int16) { setScalar(index, value) }
 
     /// Writes `uint16` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt16(_ index: Int, _ value: UInt16) { setScalar(index, value) }
 
     /// Writes `int32` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt32(_ index: Int, _ value: Int32) { setScalar(index, value) }
 
     /// Writes `uint32` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt32(_ index: Int, _ value: UInt32) { setScalar(index, value) }
 
     /// Writes `int64` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt64(_ index: Int, _ value: Int64) { setScalar(index, value) }
 
     /// Writes `uint64` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt64(_ index: Int, _ value: UInt64) { setScalar(index, value) }
 
     /// Writes `float16` field `index`, of the value rounded to the nearest
     /// float16, as `Float16Bits.init(_:)` rounds it.
     @inlinable
+    @inline(__always)
     public mutating func setFloat16(_ index: Int, _ value: Float) { setScalar(index, Float16Bits(value)) }
 
     /// Writes `float32` field `index`, of the value's bits.
     @inlinable
+    @inline(__always)
     public mutating func setFloat32(_ index: Int, _ value: Float) { setScalar(index, value) }
 
     /// Writes `float64` field `index`, of the value's bits.
     @inlinable
+    @inline(__always)
     public mutating func setFloat64(_ index: Int, _ value: Double) { setScalar(index, value) }
 
     /// Writes scalar field `index` of type `T`, as the setter of its type
     /// does
     @inlinable
+    @inline(__always)
     public mutating func setScalar<T: ArrayElement>(_ index: Int, _ value: T) {
-        setOffset(index)
-        output.write(value)
+        // The value's address is taken before the offset is stored, which
+        // the compiler can't tell from a store to the writer's own fields
+        let start = output.reserve(MemoryLayout<T>.size)
+        let address = output.address(start)
+        setOffset(index, of: start)
+        value.store(to: address)
     }
 
     /// Writes array field `index` of `int8`s.
@@ -267,8 +285,7 @@ public struct TableWriter: ~Copyable {
     /// out.
     @inlinable
     public mutating func setAbsent(_ index: Int) {
-        precondition(index >= 0, "A negative field index")
-        output.writeSlot(0, at: slots + index * offsetType.size, offsetType: offsetType)
+        output.writeSlot(0, at: slot(of: index), offsetType: offsetType)
     }
 
     /// Writes the offset of struct field `index`, whose scalars the caller
@@ -351,8 +368,9 @@ public struct TableWriter: ~Copyable {
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
     public mutating func setItemEnd(_ vector: VectorPosition, item: Int) {
-        // Each end counts from the vector's position, which is its count's
-        let slot = vector.position + (item + 1) * offsetType.size
+        // Each end counts from the vector's position, which is its count's.
+        // Wrapping, since the slot's check keeps it within the table's bytes.
+        let slot = vector.position &+ (item &+ 1) &* offsetType.size
         let end = output.position &- vector.position
         output.writeSlot(UInt32(truncatingIfNeeded: end), at: slot, offsetType: offsetType)
     }
@@ -372,12 +390,31 @@ public struct TableWriter: ~Copyable {
     /// table being written, which is where the field starts. The table's
     /// length fits in its offsets, so the offset does.
     @inlinable
+    @inline(__always)
     mutating func setOffset(_ index: Int) {
-        precondition(index >= 0, "A negative field index")
+        setOffset(index, of: output.position)
+    }
 
-        let slot = slots + index * offsetType.size
-        let offset = output.position &- table
-        output.writeSlot(UInt32(truncatingIfNeeded: offset), at: slot, offsetType: offsetType)
+    /// Writes the offset of field `index`, which mustn't be negative, of the
+    /// table being written, of a field that starts at `position`. It's
+    /// always inlined, as the slot's write is, which is otherwise a call
+    /// per field.
+    @inlinable
+    @inline(__always)
+    mutating func setOffset(_ index: Int, of position: Int) {
+        let offset = position &- table
+        output.writeSlot(UInt32(truncatingIfNeeded: offset), at: slot(of: index), offsetType: offsetType)
+    }
+
+    /// The position of the slot of field `index`, which mustn't be negative,
+    /// of the table being written. An index past the table's fields is the
+    /// slot of another field, or of a value, and one far past them wraps to
+    /// any position, but `ByteWriter.writeSlot(_:at:offsetType:)` checks
+    /// that the slot lies within the table's bytes.
+    @inlinable
+    func slot(of index: Int) -> Int {
+        precondition(index >= 0, "A negative field index")
+        return slots &+ index &* offsetType.size
     }
 }
 

@@ -402,6 +402,7 @@ struct ByteWriter {
     /// Moves past `count` bytes that the caller writes, and returns where
     /// they start
     @inlinable
+    @inline(__always)
     mutating func reserve(_ count: Int) -> Int {
         // The position never passes the limit, so one unsigned comparison
         // checks that the count isn't negative too
@@ -488,6 +489,7 @@ struct ByteWriter {
 
     /// Writes a slot of the offset type at the writer's position
     @inlinable
+    @inline(__always)
     mutating func writeSlot(_ value: UInt32, offsetType: OffsetType) {
         writeSlot(value, at: reserve(offsetType.size), offsetType: offsetType)
     }
@@ -495,7 +497,11 @@ struct ByteWriter {
     /// Writes a slot of the offset type at `position`, which was reserved.
     /// The table's length fits in the offset type, so its offsets, counts,
     /// lengths and ends do.
+    ///
+    /// It's always inlined: out of line, each slot took a call, and its
+    /// check and switch on the offset type, which fold where it's known.
     @inlinable
+    @inline(__always)
     func writeSlot(_ value: UInt32, at position: Int, offsetType: OffsetType) {
         precondition(position >= 0 && position <= limit &- offsetType.size, "A slot past the table")
 

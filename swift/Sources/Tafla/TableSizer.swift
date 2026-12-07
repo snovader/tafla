@@ -127,7 +127,12 @@ public struct TableSizer: Sendable {
     /// fields didn't fill the table, as when they differ from those that the
     /// sizer added, or ``BuildError/notWholeStructs(length:size:)`` if an
     /// array of structs was given bytes that aren't whole structs.
+    ///
+    /// It's always inlined, so that the writer's layout is the sizer's
+    /// constant, rather than loaded from a sizer passed to a specialization of
+    /// it, which then switches on the offset type at every slot.
     @inlinable
+    @inline(__always)
     public func bytes(_ write: (inout TableWriter) -> Void) throws(BuildError) -> [UInt8] {
         let length = try byteLength
         var failure: BuildError?
