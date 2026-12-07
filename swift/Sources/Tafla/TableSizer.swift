@@ -66,6 +66,11 @@ public struct TableSizer: Sendable {
     /// layout's version doesn't fit in its offset type, or
     /// ``BuildError/headerTooLong(fields:offsetType:)`` if the header alone is
     /// too long for it.
+    ///
+    /// It's inlined, so that a sizer of a constant layout and number of fields,
+    /// as tafla-gen's code creates, starts from a constant, and the lengths
+    /// and checks of the fields added to it fold.
+    @inlinable
     public init(fields: Int, layout: TableLayout = .default) throws(BuildError) {
         precondition(fields >= 0, "A table can't hold \(fields) fields")
 
@@ -95,10 +100,14 @@ public struct TableSizer: Sendable {
     public var byteLength: Int {
         get throws(BuildError) {
             if let failure {
-                throw failure
+                try BuildError.throwing(failure)
             }
             guard position <= maxLength else {
-                throw .tooLong(index: max(rootFields &- 1, 0), length: position, offsetType: layout.offsetType)
+                try BuildError.throwTooLong(
+                    index: max(rootFields &- 1, 0),
+                    length: position,
+                    offsetType: layout.offsetType
+                )
             }
 
             return Int(position)
@@ -138,7 +147,7 @@ public struct TableSizer: Sendable {
         }
 
         if let failure {
-            throw failure
+            try BuildError.throwing(failure)
         }
         return bytes
     }
@@ -357,6 +366,24 @@ public struct TableSizer: Sendable {
             failure = .tooLong(index: max(rootFields &- 1, 0), length: position, offsetType: layout.offsetType)
         }
         rootFields &+= 1
+    }
+}
+
+// The sizer's inlined code throws its errors through these functions, as
+// TableLayout's checks do
+extension BuildError {
+    /// Throws `error`, which the sizer kept
+    @usableFromInline
+    @inline(never)
+    static func throwing(_ error: BuildError) throws(BuildError) -> Never {
+        throw error
+    }
+
+    /// Throws ``tooLong(index:length:offsetType:)``
+    @usableFromInline
+    @inline(never)
+    static func throwTooLong(index: Int, length: UInt64, offsetType: OffsetType) throws(BuildError) -> Never {
+        throw .tooLong(index: index, length: length, offsetType: offsetType)
     }
 }
 
