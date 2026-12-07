@@ -139,7 +139,7 @@ public struct TableSizer: Sendable {
 
             // A writer can only be exchanged for another of the same type,
             // which writes into the bytes of another table
-            precondition(writer.output.bytes.baseAddress == memory.baseAddress, "The writer was exchanged")
+            precondition(writer.output.base == memory.baseAddress, "The writer was exchanged")
 
             // Every byte before the writer's position was written once
             initialized = writer.output.position

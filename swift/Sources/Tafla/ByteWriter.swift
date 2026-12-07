@@ -364,23 +364,51 @@ enum Elements: Sendable {
 /// that its caller sets.
 @usableFromInline
 struct ByteWriter {
-    /// The memory that the table is written into
+    /// The start of the memory that the table is written into, which is
+    /// `nil` only for memory of no bytes, where no write of a byte or more
+    /// passes `reserve(_:)`
     @usableFromInline
-    let bytes: UnsafeMutableRawBufferPointer
+    let base: UnsafeMutableRawPointer?
+    /// The memory's byte length, which writes stay within. It's stored, as
+    /// `base` is, rather than read from an `UnsafeMutableRawBufferPointer`,
+    /// which computes its count from its start and end at every write.
+    @usableFromInline
+    let limit: Int
     /// Where the next value goes
     @usableFromInline
     var position = 0
 
     @inlinable
     init(bytes: UnsafeMutableRawBufferPointer) {
-        self.bytes = bytes
+        base = bytes.baseAddress
+        limit = bytes.count
+    }
+
+    /// The memory, which runs of bytes are copied into
+    @inlinable
+    var bytes: UnsafeMutableRawBufferPointer {
+        UnsafeMutableRawBufferPointer(start: base, count: limit)
+    }
+
+    /// The address of `offset`, the start of a write of a byte or more that
+    /// `reserve(_:)` or a check of a slot let through, so that the memory has
+    /// a base
+    @inlinable
+    @inline(__always)
+    func address(_ offset: Int) -> UnsafeMutableRawPointer {
+        base.unsafelyUnwrapped + offset
     }
 
     /// Moves past `count` bytes that the caller writes, and returns where
     /// they start
     @inlinable
     mutating func reserve(_ count: Int) -> Int {
-        precondition(count >= 0 && count <= bytes.count &- position, "A write past the table's length")
+        // The position never passes the limit, so one unsigned comparison
+        // checks that the count isn't negative too
+        precondition(
+            UInt(bitPattern: count) <= UInt(bitPattern: limit &- position),
+            "A write past the table's length"
+        )
 
         let start = position
         position &+= count
@@ -391,17 +419,17 @@ struct ByteWriter {
     mutating func writeZeros(_ count: Int) {
         let start = reserve(count)
         for index in start..<start &+ count {
-            bytes[index] = 0
+            address(index).storeBytes(of: 0, as: UInt8.self)
         }
     }
 
     mutating func writeScalar(_ bits: UInt64, size: Int) {
         let start = reserve(size)
         switch size {
-        case 1: bytes.storeBytes(of: UInt8(truncatingIfNeeded: bits), toByteOffset: start, as: UInt8.self)
-        case 2: UInt16(truncatingIfNeeded: bits).store(to: bytes, at: start)
-        case 4: UInt32(truncatingIfNeeded: bits).store(to: bytes, at: start)
-        case 8: bits.store(to: bytes, at: start)
+        case 1: UInt8(truncatingIfNeeded: bits).store(to: address(start))
+        case 2: UInt16(truncatingIfNeeded: bits).store(to: address(start))
+        case 4: UInt32(truncatingIfNeeded: bits).store(to: address(start))
+        case 8: bits.store(to: address(start))
         default: preconditionFailure("A scalar of another size than an element's")
         }
     }
@@ -409,7 +437,7 @@ struct ByteWriter {
     /// Writes a scalar's little-endian bytes
     @inlinable
     mutating func write<T: ArrayElement>(_ value: T) {
-        value.store(to: bytes, at: reserve(MemoryLayout<T>.size))
+        value.store(to: address(reserve(MemoryLayout<T>.size)))
     }
 
     /// Writes the elements' little-endian bytes: in one copy where the host
@@ -429,7 +457,7 @@ struct ByteWriter {
         }
 
         for (index, element) in values.enumerated() {
-            element.store(to: bytes, at: start &+ index &* size)
+            element.store(to: address(start &+ index &* size))
         }
     }
 
@@ -454,7 +482,7 @@ struct ByteWriter {
         let start = reserve(values.count &* 2)
 
         for (index, value) in values.enumerated() {
-            Float16Bits(value).store(to: bytes, at: start &+ index &* 2)
+            Float16Bits(value).store(to: address(start &+ index &* 2))
         }
     }
 
@@ -469,12 +497,12 @@ struct ByteWriter {
     /// lengths and ends do.
     @inlinable
     func writeSlot(_ value: UInt32, at position: Int, offsetType: OffsetType) {
-        precondition(position >= 0 && position <= bytes.count &- offsetType.size, "A slot past the table")
+        precondition(position >= 0 && position <= limit &- offsetType.size, "A slot past the table")
 
         switch offsetType {
-        case .uint8: UInt8(truncatingIfNeeded: value).store(to: bytes, at: position)
-        case .uint16: UInt16(truncatingIfNeeded: value).store(to: bytes, at: position)
-        case .uint32: value.store(to: bytes, at: position)
+        case .uint8: UInt8(truncatingIfNeeded: value).store(to: address(position))
+        case .uint16: UInt16(truncatingIfNeeded: value).store(to: address(position))
+        case .uint32: value.store(to: address(position))
         }
     }
 
