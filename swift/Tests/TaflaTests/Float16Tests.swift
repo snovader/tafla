@@ -268,7 +268,7 @@ func float16Writes(of value: Float) throws -> [[UInt8]] {
         writer.setFloat16(0, value)
         writer.setFloat16Array(1, [value])
         writer.setStruct(2)
-        writer.writeScalar(Float16Bits(value))
+        writer.writeStruct(size: 2).store(Float16Bits(value), at: 0)
     }
 
     let bits = Float16Bits(value).bitPattern

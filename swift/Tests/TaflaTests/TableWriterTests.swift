@@ -324,6 +324,14 @@ struct TableWriterTests {
                 writer.setUInt16(0, 1)
             }
         }
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: 4)
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                _ = writer.writeStruct(size: 5)
+            }
+        }
     }
 
     @Test func stopsTheProgramForAMistakeOfTheCaller() async {
@@ -346,6 +354,25 @@ struct TableWriterTests {
             sizer.addVector(count: 0)
             _ = try sizer.bytes { writer in
                 _ = writer.setVector(0, count: -1)
+            }
+        }
+        // A scalar past its struct's bytes, or before them, even where the
+        // table's bytes go on
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 2)
+            sizer.addStruct(size: 4)
+            sizer.addUInt32()
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: 4).store(UInt16(1), at: 3)
+            }
+        }
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: 4)
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: 4).store(UInt8(1), at: -1)
             }
         }
     }

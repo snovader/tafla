@@ -309,9 +309,11 @@ A nested table's fields follow its `addTable(alignment:)` and
 and so do each vector item's, after the vector's `addVector(count:)` and
 `setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`. A
 struct's scalars follow its `setStruct(_:)`, and an array's structs its
-`setStructArray(_:count:alignment:)`, each scalar written with
-`writeScalar(_:)`, so that the generated code writes its structs without
-collecting their bytes first. An absent field isn't added to the sizer, and
+`setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
+struct's bytes, after a check of the table's length, and its `StructWriter`
+stores each scalar at its offset in them, so that the generated code writes
+its structs without collecting their bytes first, and checks each struct's
+length once rather than each scalar's. An absent field isn't added to the sizer, and
 the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.

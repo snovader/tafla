@@ -931,41 +931,26 @@ impl Generator<'_> {
         );
         writer.line("@inlinable");
         writer.open("init(_ bytes: RawSpan, at offset: Int) {");
-        let mut offset = 0;
-        for field in &definition.fields {
+        for (field, at) in self.struct_offsets(definition) {
             let field_name = identifier(&field.name);
-            let at = if offset == 0 {
-                "offset".to_owned()
-            } else {
-                format!("offset + {offset}")
-            };
-            let (value, size) = match field.field_type {
+            let value = match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
-                    (format!("UInt8(littleEndianBytes: bytes, at: {at}) != 0"), 1)
+                    format!("UInt8(littleEndianBytes: bytes, at: {at}) != 0")
                 }
-                FieldType::Scalar(Scalar::Float16) => (
-                    format!("Float(Float16Bits(littleEndianBytes: bytes, at: {at}))"),
-                    2,
-                ),
+                FieldType::Scalar(Scalar::Float16) => {
+                    format!("Float(Float16Bits(littleEndianBytes: bytes, at: {at}))")
+                }
                 FieldType::Scalar(scalar) => {
                     let integer =
                         format!("{}(littleEndianBytes: bytes, at: {at})", swift_type(scalar));
-                    (
-                        self.scalar_value(field, integer),
-                        usize::from(scalar.size()),
-                    )
+                    self.scalar_value(field, integer)
                 }
                 FieldType::Struct(index) => {
-                    let inner = self.schema.definition(index);
-                    (
-                        format!("{}(bytes, at: {at})", inner.name),
-                        inner.struct_layout().size,
-                    )
+                    format!("{}(bytes, at: {at})", self.schema.definition(index).name)
                 }
                 _ => unreachable!("structs hold scalars and structs only"),
             };
             writer.line(format!("self.{field_name} = {value}"));
-            offset += size;
         }
         writer.close("}");
         writer.blank();
@@ -1038,22 +1023,59 @@ impl Generator<'_> {
             ],
         );
         writer.open("public func write(to writer: inout TableWriter) {");
-        for field in &definition.fields {
+        writer.line("self.write(to: writer.writeStruct(size: Self.size), at: 0)");
+        writer.close("}");
+        writer.blank();
+
+        // The struct's scalars are stored at constant offsets into the bytes
+        // that the writer reserved once for the whole struct, so that each
+        // store's check of its offset folds away
+        swift_doc(
+            writer,
+            &["Stores the scalars into `bytes` at `offset`, little-endian"],
+        );
+        writer.open("func write(to bytes: StructWriter, at offset: Int) {");
+        for (field, at) in self.struct_offsets(definition) {
             let field_name = identifier(&field.name);
             writer.line(match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => {
-                    format!("writer.writeScalar(UInt8(self.{field_name} ? 1 : 0))")
+                    format!("bytes.store(UInt8(self.{field_name} ? 1 : 0), at: {at})")
                 }
                 FieldType::Scalar(Scalar::Float16) => {
-                    format!("writer.writeScalar(Float16Bits(self.{field_name}))")
+                    format!("bytes.store(Float16Bits(self.{field_name}), at: {at})")
                 }
-                FieldType::Scalar(_) => format!("writer.writeScalar({})", scalar_integer(field)),
-                FieldType::Struct(_) => format!("self.{field_name}.write(to: &writer)"),
+                FieldType::Scalar(_) => {
+                    format!("bytes.store({}, at: {at})", scalar_integer(field))
+                }
+                FieldType::Struct(_) => format!("self.{field_name}.write(to: bytes, at: {at})"),
                 _ => unreachable!("structs hold scalars and structs only"),
             });
         }
         writer.close("}");
         writer.close("}");
+    }
+
+    /// Each field of a struct, with the expression of its offset in the
+    /// struct's bytes, from the variable `offset` of the struct's start:
+    /// the sum of the sizes of the fields before it
+    fn struct_offsets<'d>(&self, definition: &'d Definition) -> Vec<(&'d Field, String)> {
+        let mut offset = 0;
+        let mut fields = Vec::with_capacity(definition.fields.len());
+        for field in &definition.fields {
+            let at = if offset == 0 {
+                "offset".to_owned()
+            } else {
+                format!("offset + {offset}")
+            };
+            fields.push((field, at));
+
+            offset += match field.field_type {
+                FieldType::Scalar(scalar) => usize::from(scalar.size()),
+                FieldType::Struct(index) => self.schema.definition(index).struct_layout().size,
+                _ => unreachable!("structs hold scalars and structs only"),
+            };
+        }
+        fields
     }
 
     /// The type of a field's property in a fields struct or a struct, which
@@ -1653,7 +1675,7 @@ mod tests {
             "writer.setFloat16Array(1, self.values)\n",
             "self.value = Float(Float16Bits(littleEndianBytes: bytes, at: offset + 1))\n",
             "withUnsafeBytes(of: Float16Bits(self.value).bitPattern.littleEndian) { bytes.append(contentsOf: $0) }\n",
-            "writer.writeScalar(Float16Bits(self.value))\n",
+            "bytes.store(Float16Bits(self.value), at: offset + 1)\n",
             "public static let alignment: Alignment = .two\n",
         ];
         for line in lines {

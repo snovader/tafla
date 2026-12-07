@@ -594,9 +594,14 @@ public struct Sample: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        writer.writeScalar(self.key)
-        writer.writeScalar(self.a)
-        writer.writeScalar(self.b)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(self.key, at: offset)
+        bytes.store(self.a, at: offset + 4)
+        bytes.store(self.b, at: offset + 8)
     }
 }
 
@@ -745,8 +750,13 @@ public struct Step: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        writer.writeScalar(self.state.rawValue)
-        writer.writeScalar(self.priority.rawValue)
-        writer.writeScalar(self.seconds)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(self.state.rawValue, at: offset)
+        bytes.store(self.priority.rawValue, at: offset + 2)
+        bytes.store(self.seconds, at: offset + 3)
     }
 }

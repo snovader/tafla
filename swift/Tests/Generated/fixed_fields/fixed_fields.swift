@@ -60,8 +60,13 @@ public struct Vec2: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        writer.writeScalar(self.x)
-        writer.writeScalar(self.y)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(self.x, at: offset)
+        bytes.store(self.y, at: offset + 4)
     }
 }
 
@@ -147,14 +152,19 @@ public struct Quad: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        writer.writeScalar(self.a)
-        writer.writeScalar(self.b)
-        writer.writeScalar(self.c)
-        writer.writeScalar(self.d)
-        writer.writeScalar(self.e)
-        writer.writeScalar(self.f)
-        writer.writeScalar(self.g)
-        writer.writeScalar(self.h)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(self.a, at: offset)
+        bytes.store(self.b, at: offset + 8)
+        bytes.store(self.c, at: offset + 16)
+        bytes.store(self.d, at: offset + 24)
+        bytes.store(self.e, at: offset + 32)
+        bytes.store(self.f, at: offset + 40)
+        bytes.store(self.g, at: offset + 48)
+        bytes.store(self.h, at: offset + 56)
     }
 }
 
@@ -224,10 +234,15 @@ public struct Block: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        self.first.write(to: &writer)
-        self.second.write(to: &writer)
-        self.third.write(to: &writer)
-        self.fourth.write(to: &writer)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        self.first.write(to: bytes, at: offset)
+        self.second.write(to: bytes, at: offset + 64)
+        self.third.write(to: bytes, at: offset + 128)
+        self.fourth.write(to: bytes, at: offset + 192)
     }
 }
 

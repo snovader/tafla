@@ -473,12 +473,6 @@ struct ByteWriter {
         }
     }
 
-    /// Writes a scalar's little-endian bytes
-    @inlinable
-    mutating func write<T: ArrayElement>(_ value: T) {
-        value.store(to: address(reserve(MemoryLayout<T>.size)))
-    }
-
     /// Writes the elements' little-endian bytes: in one copy where the host
     /// stores them so, and one by one otherwise
     @inlinable

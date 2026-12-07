@@ -13,11 +13,11 @@
 /// its ``setVector(_:count:)`` the same way, each followed by
 /// ``setItemEnd(_:item:)``, which writes where it ends. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
-/// start, as the sizer counts them. A struct's scalars follow its
-/// ``setStruct(_:)``, and an array's structs its
-/// ``setStructArray(_:count:alignment:)``, each written with
-/// ``writeScalar(_:)``, as the code that tafla-gen generates writes them
-/// without collecting their bytes first. A field left out is written with
+/// start, as the sizer counts them. A struct follows its ``setStruct(_:)``,
+/// and an array's structs its ``setStructArray(_:count:alignment:)``, each
+/// written into the bytes that ``writeStruct(size:)`` reserves for it, as the
+/// code that tafla-gen generates writes them without collecting their bytes
+/// first. A field left out is written with
 /// ``setAbsent(_:)``, as the offset 0, which the sizer added nothing for.
 ///
 /// It's the target of the code that tafla-gen generates, whose calls follow
@@ -296,9 +296,10 @@ public struct TableWriter: ~Copyable {
     }
 
     /// Writes the offset of struct field `index`, whose scalars the caller
-    /// then writes with ``writeScalar(_:)``, one after another, before the
-    /// next field.
+    /// then writes into the bytes that ``writeStruct(size:)`` reserves,
+    /// before the next field.
     @inlinable
+    @inline(__always)
     public mutating func setStruct(_ index: Int) {
         setOffset(index)
     }
@@ -328,20 +329,38 @@ public struct TableWriter: ~Copyable {
     /// structs, which mustn't be negative, padded so that they start at a
     /// multiple of `alignment` from the start of the table, which is the size
     /// of the structs' largest scalar. The caller then writes each struct's
-    /// scalars with ``writeScalar(_:)``, struct after struct, before the next
-    /// field.
+    /// scalars into the bytes that ``writeStruct(size:)`` reserves for it,
+    /// struct after struct, before the next field.
     @inlinable
+    @inline(__always)
     public mutating func setStructArray(_ index: Int, count: Int, alignment: Alignment) {
         precondition(count >= 0, "A negative count")
         startArray(index, count: count, alignment: alignment)
     }
 
-    /// Writes a struct's scalar where the writer is, little-endian, after
-    /// its struct's ``setStruct(_:)`` or ``setStructArray(_:count:alignment:)``
-    /// and the scalars before it. A `bool` is written as the `uint8` 1 or 0.
+    /// Reserves the `size` bytes of a struct where the writer is, after its
+    /// field's ``setStruct(_:)``, or the
+    /// ``setStructArray(_:count:alignment:)`` of its array and the structs
+    /// before it, and returns them, for the caller to store each of the
+    /// struct's scalars into, at its offset from the struct's start.
+    ///
+    /// The table's length is checked once for the whole struct, rather than
+    /// for each scalar, and the returned bytes keep the writer from being
+    /// used while they're stored into.
+    ///
+    /// ```swift
+    /// writer.setStruct(0)
+    /// let bytes = writer.writeStruct(size: 12)
+    /// bytes.store(key, at: 0)
+    /// bytes.store(a, at: 4)
+    /// bytes.store(b, at: 8)
+    /// ```
     @inlinable
-    public mutating func writeScalar<T: ArrayElement>(_ value: T) {
-        output.write(value)
+    @inline(__always)
+    @_lifetime(&self)
+    public mutating func writeStruct(size: Int) -> StructWriter {
+        let start = output.reserve(size)
+        return StructWriter(base: output.base, start: start, size: size)
     }
 
     /// Writes the offset of nested table field `index`, padded to start at a
@@ -426,6 +445,49 @@ public struct TableWriter: ~Copyable {
     func slot(of index: Int) -> Int {
         precondition(index >= 0, "A negative field index")
         return slots &+ index &* offsetType.size
+    }
+}
+
+/// The bytes of a struct that `TableWriter.writeStruct(size:)` reserved, which
+/// the struct's scalars are stored into, each at its offset from the struct's
+/// start, as the code that tafla-gen generates stores them.
+///
+/// Each store checks that its scalar lies within the struct's bytes, which
+/// folds away where the offset and the size are constants, as in generated
+/// code, so that a struct takes one check of the table's length and a store
+/// for each scalar. A store outside them stops the program.
+public struct StructWriter: ~Escapable {
+    /// The start of the table's memory, which is `nil` only for memory of
+    /// no bytes, where a struct has no bytes to store into
+    @usableFromInline
+    let base: UnsafeMutableRawPointer?
+    /// The position of the struct in the table's memory
+    @usableFromInline
+    let start: Int
+    /// The struct's byte length
+    public let size: Int
+
+    @inlinable
+    @_lifetime(immortal)
+    init(base: UnsafeMutableRawPointer?, start: Int, size: Int) {
+        self.base = base
+        self.start = start
+        self.size = size
+    }
+
+    /// Stores `value` little-endian at `offset` from the struct's start,
+    /// within its ``size`` bytes. A `bool` is stored as the `uint8` 1 or 0.
+    @inlinable
+    @inline(__always)
+    public func store<T: ArrayElement>(_ value: T, at offset: Int) {
+        precondition(
+            offset >= 0 && offset <= size &- MemoryLayout<T>.size,
+            "A scalar past its struct"
+        )
+
+        // The scalar lies within the struct's bytes, which the writer
+        // reserved, so the memory has a base
+        value.store(to: base.unsafelyUnwrapped + (start &+ offset))
     }
 }
 
