@@ -20,6 +20,10 @@
 /// error of a table too long for its layout's offset type, or of an array of
 /// 0-byte structs, as `TableBuilder`'s setter of the field would have.
 ///
+/// Its methods are always inlined, as `TableWriter`'s setters are, so that
+/// the lengths of a constant layout's fields fold where they're added: the
+/// compiler otherwise left each a call per field, or per nested table.
+///
 /// ```swift
 /// var sizer = try TableSizer(fields: 2)
 /// sizer.addFloat64()
@@ -161,6 +165,7 @@ public struct TableSizer: Sendable {
     /// fields, after its parent's ``addTable(alignment:)`` or
     /// ``addVector(count:)``.
     @inlinable
+    @inline(__always)
     public mutating func startTable(fields: Int) -> SizerParent {
         let parent = SizerParent(table: table)
         table = position
@@ -171,112 +176,138 @@ public struct TableSizer: Sendable {
 
     /// Ends the fields of the table that ``startTable(fields:)`` started.
     @inlinable
+    @inline(__always)
     public mutating func endTable(_ parent: SizerParent) {
         table = parent.table
     }
 
     /// Adds an `int8` field.
     @inlinable
+    @inline(__always)
     public mutating func addInt8() { add(1) }
 
     /// Adds a `uint8` field.
     @inlinable
+    @inline(__always)
     public mutating func addUInt8() { add(1) }
 
     /// Adds an `int16` field.
     @inlinable
+    @inline(__always)
     public mutating func addInt16() { add(2) }
 
     /// Adds a `uint16` field.
     @inlinable
+    @inline(__always)
     public mutating func addUInt16() { add(2) }
 
     /// Adds an `int32` field.
     @inlinable
+    @inline(__always)
     public mutating func addInt32() { add(4) }
 
     /// Adds a `uint32` field.
     @inlinable
+    @inline(__always)
     public mutating func addUInt32() { add(4) }
 
     /// Adds an `int64` field.
     @inlinable
+    @inline(__always)
     public mutating func addInt64() { add(8) }
 
     /// Adds a `uint64` field.
     @inlinable
+    @inline(__always)
     public mutating func addUInt64() { add(8) }
 
     /// Adds a `float16` field.
     @inlinable
+    @inline(__always)
     public mutating func addFloat16() { add(2) }
 
     /// Adds a `float32` field.
     @inlinable
+    @inline(__always)
     public mutating func addFloat32() { add(4) }
 
     /// Adds a `float64` field.
     @inlinable
+    @inline(__always)
     public mutating func addFloat64() { add(8) }
 
     /// Adds an array field of `count` `int8`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addInt8Array(count: Int) { addArray(count: count, of: Int8.self) }
 
     /// Adds an array field of `count` `uint8`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addUInt8Array(count: Int) { addArray(count: count, of: UInt8.self) }
 
     /// Adds an array field of `count` `int16`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addInt16Array(count: Int) { addArray(count: count, of: Int16.self) }
 
     /// Adds an array field of `count` `uint16`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addUInt16Array(count: Int) { addArray(count: count, of: UInt16.self) }
 
     /// Adds an array field of `count` `int32`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addInt32Array(count: Int) { addArray(count: count, of: Int32.self) }
 
     /// Adds an array field of `count` `uint32`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addUInt32Array(count: Int) { addArray(count: count, of: UInt32.self) }
 
     /// Adds an array field of `count` `int64`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addInt64Array(count: Int) { addArray(count: count, of: Int64.self) }
 
     /// Adds an array field of `count` `uint64`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addUInt64Array(count: Int) { addArray(count: count, of: UInt64.self) }
 
     /// Adds an array field of `count` `float16`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addFloat16Array(count: Int) { addArray(count: count, of: Float16Bits.self) }
 
     /// Adds an array field of `count` `float32`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addFloat32Array(count: Int) { addArray(count: count, of: Float.self) }
 
     /// Adds an array field of `count` `float64`s, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addFloat64Array(count: Int) { addArray(count: count, of: Double.self) }
 
     /// Adds an array field of `count` bools, which mustn't be negative, a
     /// byte each, which needs no padding.
     @inlinable
+    @inline(__always)
     public mutating func addBoolArray(count: Int) { addArray(count: count, of: UInt8.self) }
 
     /// Adds the array field of `count` elements of type `T`, as the adder of
     /// its type does
     @inlinable
+    @inline(__always)
     public mutating func addArray<T: ArrayElement>(count: Int, of type: T.Type = T.self) {
         addArray(byteLength: length(of: count, size: MemoryLayout<T>.size), alignment: T.alignment)
     }
 
     /// Adds a string field, of its UTF-8.
     @inlinable
+    @inline(__always)
     public mutating func addString(_ value: String) {
         add(saturating(UInt64(layout.offsetSize), plus: UInt64(value.utf8.count)))
     }
@@ -290,6 +321,7 @@ public struct TableSizer: Sendable {
 
     /// Adds a struct field of `size` bytes, which mustn't be negative.
     @inlinable
+    @inline(__always)
     public mutating func addStruct(size: Int) {
         add(length(of: 1, size: size))
     }
@@ -303,6 +335,7 @@ public struct TableSizer: Sendable {
     /// `size` isn't positive, as `TableBuilder.setStructArray(_:size:alignment:)`
     /// does.
     @inlinable
+    @inline(__always)
     public mutating func addStructArray(count: Int, size: Int, alignment: Alignment) {
         addArray(byteLength: length(of: count, size: max(size, 0)), alignment: alignment)
 
@@ -318,6 +351,7 @@ public struct TableSizer: Sendable {
     /// whose fields then follow between ``startTable(fields:)`` and
     /// ``endTable(_:)``.
     @inlinable
+    @inline(__always)
     public mutating func addTable(alignment: Alignment) {
         startField()
         // Wrapping, since only the remainder matters
@@ -328,12 +362,14 @@ public struct TableSizer: Sendable {
     /// fields then follow, each between ``startTable(fields:)`` and
     /// ``endTable(_:)``.
     @inlinable
+    @inline(__always)
     public mutating func addVector(count: Int) {
         add(vectorBytes(count: count, width: layout.offsetSize))
     }
 
     /// Adds a field of `byteLength` bytes, without padding
     @inlinable
+    @inline(__always)
     mutating func add(_ byteLength: UInt64) {
         startField()
         position = saturating(position, plus: byteLength)
@@ -342,6 +378,7 @@ public struct TableSizer: Sendable {
     /// Adds an array of `byteLength` bytes after its count, padded so that
     /// its elements are aligned
     @inlinable
+    @inline(__always)
     mutating func addArray(byteLength: UInt64, alignment: Alignment) {
         startField()
 
@@ -358,6 +395,7 @@ public struct TableSizer: Sendable {
     /// the root's fields, so that it's the length after the whole field that
     /// made the table too long, as `TableBuilder` reports it.
     @inlinable
+    @inline(__always)
     mutating func startField() {
         // Only the root starts at 0, since a nested table follows the offset
         // of the field that holds it

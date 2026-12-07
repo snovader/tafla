@@ -95,6 +95,7 @@ public struct TableWriter: ~Copyable {
     /// fields, after its parent's ``setTable(_:alignment:)`` or
     /// ``setVector(_:count:)``.
     @inlinable
+    @inline(__always)
     public mutating func startTable(fields: Int) -> WriterParent {
         let parent = WriterParent(table: table)
 
@@ -108,6 +109,7 @@ public struct TableWriter: ~Copyable {
 
     /// Ends the fields of the table that ``startTable(fields:)`` started.
     @inlinable
+    @inline(__always)
     public mutating func endTable(_ parent: WriterParent) {
         table = parent.table
         // Only the root starts at 0, and only its offsets follow a header
@@ -341,6 +343,7 @@ public struct TableWriter: ~Copyable {
     /// multiple of `alignment`, whose fields then follow between
     /// ``startTable(fields:)`` and ``endTable(_:)``.
     @inlinable
+    @inline(__always)
     public mutating func setTable(_ index: Int, alignment: Alignment) {
         let padding = alignment.padding(at: UInt64(output.position &- table))
         output.writeZeros(Int(padding))
@@ -352,6 +355,7 @@ public struct TableWriter: ~Copyable {
     /// between ``startTable(fields:)`` and ``endTable(_:)`` and then
     /// ``setItemEnd(_:item:)``.
     @inlinable
+    @inline(__always)
     public mutating func setVector(_ index: Int, count: Int) -> VectorPosition {
         precondition(count >= 0, "A negative count")
         setOffset(index)
@@ -367,6 +371,7 @@ public struct TableWriter: ~Copyable {
 
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
+    @inline(__always)
     public mutating func setItemEnd(_ vector: VectorPosition, item: Int) {
         // Each end counts from the vector's position, which is its count's.
         // Wrapping, since the slot's check keeps it within the table's bytes.
@@ -378,6 +383,7 @@ public struct TableWriter: ~Copyable {
     /// Pads an array so that its elements, after its count, are aligned, and
     /// writes its offset and count
     @inlinable
+    @inline(__always)
     mutating func startArray(_ index: Int, count: Int, alignment: Alignment) {
         // Wrapping, since only the remainder matters
         let padding = alignment.padding(at: UInt64(truncatingIfNeeded: output.position &+ offsetType.size &- table))
