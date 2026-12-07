@@ -222,7 +222,7 @@ RC_GTEST_PROP(GeneratedStringVectors, AreWrittenBesideAViewOfOtherItemsAsBesideT
 TEST(GeneratedStringVectors, AGenericFieldsStructWhoseItemsChangeAfterSizingFailsWithinTheTable) {
     const std::vector<OwnedEntry> owned{{.key = "a key", .aliases = {}}};
     const std::vector<all_types::EntryFields> entries{{.key = owned[0].key}};
-    const auto sized = all_types::StringVectorsFields{.id = 7, .entries = entries}.serialize().size();
+    const auto sized = all_types::StringVectorsFields{.id = 7, .labels = {}, .entries = entries}.serialize().size();
 
     for (const std::string_view written_key : {"a key longer than the one sized", ""}) {
         std::size_t conversions = 0;
@@ -232,6 +232,7 @@ TEST(GeneratedStringVectors, AGenericFieldsStructWhoseItemsChangeAfterSizingFail
         };
         const all_types::generic::StringVectorsFields generic{
             .id = 7,
+            .labels = {},
             .entries = owned | std::views::transform(to_fields),
         };
 
