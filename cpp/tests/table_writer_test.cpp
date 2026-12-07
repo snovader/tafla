@@ -17,7 +17,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
+#include <list>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -1254,19 +1256,26 @@ TEST(TableWriter, PassesOnTheExceptionsOfAStructsConversion) {
     static_assert(noexcept(writer.set_structs(1, std::span<const Noexcept>(structs))));
 }
 
-/// Tables that a view yields, whose count it gives as `count`, which may
-/// differ from theirs, as no view that keeps `std::ranges::sized_range`'s
-/// promise does
-struct MiscountedTables {
-    std::span<const FixedPair> tables;
+/// The first `yielded` of `items`, which a view yields, whose count it gives
+/// as `count`, which may differ from theirs, as no view that keeps
+/// `std::ranges::sized_range`'s promise does. The writer counts the items of
+/// a `std::vector` by their iterators' distance, and those of a `std::list`
+/// one by one.
+template <class Items>
+struct Miscounted {
+    typename Items::const_iterator first;
+    typename Items::const_iterator last;
     std::size_t count;
 
+    Miscounted(const Items& items, std::size_t yielded, std::size_t given)
+        : first(items.begin()), last(std::next(items.begin(), static_cast<std::ptrdiff_t>(yielded))), count(given) {}
+
     [[nodiscard]] auto begin() const {
-        return tables.begin();
+        return first;
     }
 
     [[nodiscard]] auto end() const {
-        return tables.end();
+        return last;
     }
 
     [[nodiscard]] std::size_t size() const {
@@ -1278,31 +1287,88 @@ struct MiscountedTables {
 /// yields another count than it gives, fails rather than writing past the
 /// table or leaving the ends of tables unwritten
 TEST(TableWriter, FailsForAVectorOfFixedTablesOfAnotherCountThanSizedOrGiven) {
-    const std::vector<FixedPair> pairs{{1, 2}, {3, 4}, {5, 6}};
-    const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
-        TableSizer sizer(1, TableLayout());
-        sizer.add_fixed_vector(sized, FixedPair::SIZE);
-        auto writer = sizer.writer();
-        writer.set_fixed_vector<FixedPair>(0, MiscountedTables{std::span(pairs).first(yielded), count});
-        return build_error_of([&] { static_cast<void>(writer.finish()); });
+    const auto check = [](const auto& pairs) {
+        const auto written = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            TableSizer sizer(1, TableLayout());
+            sizer.add_fixed_vector(sized, FixedPair::SIZE);
+            auto writer = sizer.writer();
+            writer.set_fixed_vector<FixedPair>(0, Miscounted(pairs, yielded, count));
+            return written_by([&] { return writer.finish(); });
+        };
+        const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            return written(sized, count, yielded).error.value();
+        };
+
+        // The offset, then the count, two ends and two tables of 11 bytes: 38
+        // bytes. Without room for three, only the offset is written.
+        EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(4, 38)));
+        // The count and two ends, but one table
+        EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(27, 38)));
+        // Two of three tables that the view yields, though it gives two
+        EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(38, 38)));
+        // One of the two that it gives
+        EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(4, 23)));
+
+        EXPECT_EQ(written(2, 2, 2).bytes.value().size(), 38U);
     };
 
-    // The offset, then the count, two ends and two tables of 11 bytes: 38
-    // bytes. Without room for three, only the offset is written.
-    EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(4, 38)));
-    // The count and two ends, but one table
-    EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(27, 38)));
-    // Two of three tables that the view yields, though it gives two
-    EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(38, 38)));
-    // One of the two that it gives
-    EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(4, 23)));
-
-    TableSizer sizer(1, TableLayout());
-    sizer.add_fixed_vector(2, FixedPair::SIZE);
-    auto writer = sizer.writer();
-    writer.set_fixed_vector<FixedPair>(0, MiscountedTables{std::span(pairs).first(2), 2});
-    EXPECT_EQ(writer.finish().size(), 38U);
+    const std::vector<FixedPair> pairs{{1, 2}, {3, 4}, {5, 6}};
+    check(pairs);
+    check(std::list<FixedPair>(pairs.begin(), pairs.end()));
 }
+
+// GCC for s390x unrolls the loop over the three structs below, and its
+// -Wstringop-overflow reports the third at byte 12 of a table of 10 or 12
+// bytes, before it folds the check of the room for the count, which leaves
+// at most two to write. It's off for this test alone, where
+// AddressSanitizer finds no such write. The test stores each struct's bytes
+// itself, since GCC reports a write where its code lies, which a
+// `detail::store()` here would leave outside these lines.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
+
+/// An array of structs of another count than the sizer added, or that yields
+/// another count than it gives, fails rather than writing past the table
+TEST(TableWriter, FailsForStructsOfAnotherCountThanSizedOrGiven) {
+    const auto check = [](const auto& items) {
+        const auto written = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            TableSizer sizer(1, TableLayout());
+            sizer.add_struct_array(sized, 2, Alignment::two);
+            auto writer = sizer.writer();
+            const auto store = [](std::uint16_t item, std::uint8_t* bytes) {
+                bytes[0] = static_cast<std::uint8_t>(item);
+                bytes[1] = static_cast<std::uint8_t>(item >> 8U);
+            };
+            writer.set_structs<2>(0, Miscounted(items, yielded, count), store, Alignment::two);
+            return written_by([&] { return writer.finish(); });
+        };
+        const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            return written(sized, count, yielded).error.value();
+        };
+
+        // The offset, then the count and two structs of 2 bytes: 12 bytes.
+        // Without room for three, only the offset and the count are written.
+        EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(8, 12)));
+        // The count, but one struct
+        EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(10, 12)));
+        // Two of three structs that the view yields, though it gives two
+        EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(12, 12)));
+        // One of the two that it gives
+        EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(8, 10)));
+
+        EXPECT_EQ(written(2, 2, 2).bytes, (std::vector<std::uint8_t>{4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 2, 0}));
+    };
+
+    const std::vector<std::uint16_t> items{1, 2, 3};
+    check(items);
+    check(std::list<std::uint16_t>(items.begin(), items.end()));
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// The sizer counts a vector of fixed tables in any offset type, of any count
 /// and size, and names it when it makes the table too long, as it does a
