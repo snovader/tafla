@@ -1075,8 +1075,13 @@ public struct Extent: Hashable, Sendable {
     /// Writes the scalars where `writer` is, little-endian, after the `setStruct(_:)` or the
     /// `setStructArray(_:count:alignment:)` of the field that holds them
     public func write(to writer: inout TableWriter) {
-        writer.writeScalar(self.width)
-        writer.writeScalar(self.height)
+        self.write(to: writer.writeStruct(size: Self.size), at: 0)
+    }
+
+    /// Stores the scalars into `bytes` at `offset`, little-endian
+    func write(to bytes: StructWriter, at offset: Int) {
+        bytes.store(self.width, at: offset)
+        bytes.store(self.height, at: offset + 4)
     }
 }
 

@@ -45,12 +45,12 @@ extension ArrayElement {
         return Self(_taflaBits: _TaflaBits(littleEndian: bits))
     }
 
-    /// Writes the element's little-endian bytes at `offset`, which `bytes`
-    /// must hold
+    /// Writes the element's little-endian bytes at `address`, at any
+    /// alignment
     @inlinable
     @inline(__always)
-    func store(to bytes: UnsafeMutableRawBufferPointer, at offset: Int) {
-        bytes.storeBytes(of: _taflaBits.littleEndian, toByteOffset: offset, as: _TaflaBits.self)
+    func store(to address: UnsafeMutableRawPointer) {
+        address.storeBytes(of: _taflaBits.littleEndian, as: _TaflaBits.self)
     }
 }
 
