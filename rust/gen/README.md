@@ -396,9 +396,9 @@ reads one item's, and a vector of tables of fixed size `fields()`. A view of an 
 of structs of scalars has `field_values()`, `iter_field_values()`, which
 iterates over their values, and `item_field_values(index)`. Go's messages
 and tables have `Fields()`, which reads every field at once into the
-`<Name>Fields` that writes it, nested tables and the items of vectors with
-their own `Fields()`, in one function rather than a getter's call for each
-field. A table has none when a vector of it holds tables that allocate when
+`<Name>Fields` that writes it, nested tables into their members in place,
+and the items of vectors with their own `Fields()`, in one function rather
+than a getter's call for each field. A table has none when a vector of it holds tables that allocate when
 they're read whole, with arrays, arrays of structs or vectors, which
 corrupted offsets could lead every item to, so that what `Fields()`
 allocates stays in proportion to the bytes; no table that holds itself has

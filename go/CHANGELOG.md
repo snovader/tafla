@@ -123,6 +123,8 @@ first commits, for code built from its source before the release.
   deserialize the vector of 100 nested tables and sum its items in 0.90–0.94
   of the time, and read the lists suite's vectors of tables of a string in
   0.92–0.98.
+- `Uint32FieldOffset()` reads the offset without the bounds checks that Go's
+  compiler added after its own, and returns the same positions and errors.
 
 ### Fixed
 

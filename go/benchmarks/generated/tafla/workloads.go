@@ -227,39 +227,49 @@ func (t Document) Columns() (Columns, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Document) Fields() (DocumentFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields DocumentFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
-	if err != nil {
-		return DocumentFields{}, err
-	}
-	if fields.X, err = reader.GetFloat64(position); err != nil {
-		return DocumentFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return DocumentFields{}, err
-	}
-	if fields.Y, err = reader.GetFloat64(position); err != nil {
-		return DocumentFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return DocumentFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return DocumentFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
-		return DocumentFields{}, err
-	}
-	if fields.Columns, err = (Columns{bytes: t.bytes, position: position}).Fields(); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return DocumentFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Document] into fields, as Fields reads
+// them.
+func (t Document) readFields(fields *DocumentFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return err
+	}
+	if fields.X, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return err
+	}
+	if fields.Y, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
+		return err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
+		return err
+	}
+	if err = (Columns{bytes: t.bytes, position: position}).readFields(&fields.Columns); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // DocumentFields are the fields of a [Document], to write.
@@ -358,45 +368,55 @@ func (t Columns) B() (tafla.ArrayView[float32], error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Columns) Fields() (ColumnsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields ColumnsFields
+	if err := t.readFields(&fields); err != nil {
+		return ColumnsFields{}, err
+	}
+
+	return fields, nil
+}
+
+// readFields reads every field of a [Columns] into fields, as Fields reads
+// them, which a table that holds it reads into its own.
+func (t Columns) readFields(fields *ColumnsFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	if fields.Base, err = reader.GetInt64(position); err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	array1, err := reader.GetUint32Array(position)
 	if err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	fields.Keys = array1.Slice()
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	array2, err := reader.GetFloat32Array(position)
 	if err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	fields.A = array2.Slice()
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+12); err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	array3, err := reader.GetFloat32Array(position)
 	if err != nil {
-		return ColumnsFields{}, err
+		return err
 	}
 	fields.B = array3.Slice()
 
-	return fields, nil
+	return nil
 }
 
 // ColumnsFields are the fields of a [Columns], to write.
@@ -571,7 +591,7 @@ func (t Item) Fields() (ItemFields, error) {
 	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
 		return ItemFields{}, err
 	}
-	if fields.Pair, err = (Pair{bytes: t.bytes, position: position}).Fields(); err != nil {
+	if err = (Pair{bytes: t.bytes, position: position}).readFields(&fields.Pair); err != nil {
 		return ItemFields{}, err
 	}
 
@@ -656,25 +676,35 @@ func (t Pair) Second() (float32, error) {
 // arrays of structs as their Slice() returns them, share the bytes. It fails
 // with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Pair) Fields() (PairFields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields PairFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return PairFields{}, err
-	}
-	if fields.First, err = reader.GetFloat32(position); err != nil {
-		return PairFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return PairFields{}, err
-	}
-	if fields.Second, err = reader.GetFloat32(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return PairFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Pair] into fields, as Fields reads them,
+// which a table that holds it reads into its own.
+func (t Pair) readFields(fields *PairFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.First, err = reader.GetFloat32(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	if fields.Second, err = reader.GetFloat32(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // PairFields are the fields of a [Pair], to write.

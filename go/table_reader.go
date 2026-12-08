@@ -174,18 +174,24 @@ func (r TableReader) fieldOffset(tablePosition, index int) (int, error) {
 // its position, and a root's its header, from position 0. table is a
 // position that a read returned, which isn't negative.
 func Uint32FieldOffset(bytes []byte, table, slot int) (int, error) {
-	if slot < 0 || slot > len(bytes)-4 {
-		return 0, outOfRange(slot, 4, len(bytes))
+	// The bytes past the slot are compared with the offset's width, which
+	// leaves the read without a bounds check where the slot is a sum, as a
+	// nested table's position and the slot's offset from it are
+	if uint(slot) < uint(len(bytes)) {
+		if rest := bytes[slot:]; len(rest) >= 4 {
+			// Only a 32-bit int can overflow, at a position past any bytes,
+			// where the offset is the position less the table, modulo the
+			// width of a uint
+			position := uint(table) + uint(binary.LittleEndian.Uint32(rest))
+			if intIs64 || position >= uint(table) && position <= math.MaxInt {
+				return int(position), nil
+			}
+
+			return 0, outOfRange(table, uint64(position-uint(table)), len(bytes))
+		}
 	}
 
-	// Only a 32-bit int can overflow, at a position past any bytes
-	offset := binary.LittleEndian.Uint32(bytes[slot:])
-	position := uint(table) + uint(offset)
-	if !intIs64 && (position < uint(table) || position > math.MaxInt) {
-		return 0, outOfRange(table, uint64(offset), len(bytes))
-	}
-
-	return int(position), nil
+	return 0, outOfRange(slot, 4, len(bytes))
 }
 
 // GetInt8 reads the int8 at position. It fails with OutOfRange if the value
