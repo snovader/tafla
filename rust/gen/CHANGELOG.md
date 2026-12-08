@@ -278,6 +278,12 @@ first commits, for code built from its source before the release.
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that
   takes the version so.
+- The Swift that tafla-gen generates writes a struct with one
+  `writeStruct(size:)`, which checks the table's length once, and stores its
+  scalars into the `StructWriter` that it returns at constant offsets, whose
+  checks the compiler folds, rather than with a `writeScalar(_:)` of each,
+  which checked each. A struct nested in another stores its scalars into its
+  parent's. It needs the runtime with `StructWriter`.
 - The Rust that tafla-gen generates for a versioned message gives the
   version to the message's layout, as `with_version(Self::FORMAT_VERSION)`,
   rather than to `TableSizer::versioned()` and

@@ -112,5 +112,30 @@ The first release.
   has them, from macOS 26 and iOS 26 on and on Linux, in about half the time
   that `String(validating:as:)`, which older systems use, takes for each
   string.
+- `TableWriter.writeStruct(size:)`, which reserves a struct's bytes after
+  one check of the table's length, and returns a `StructWriter`, a
+  nonescapable view of them whose `store(_:at:)` stores a scalar at its
+  offset, little-endian, and stops the program for one past the struct. The
+  code that tafla-gen generates writes its structs so, at constant offsets,
+  whose checks the compiler folds.
+- `TableSizer` and `TableWriter` are inlined into the code that calls them,
+  `TableSizer.init(fields:layout:)` and `byteLength` included, and throw
+  their errors from functions of their own, so that the generated code
+  counts a table of fixed fields as a constant length, and writes its
+  header, offsets and scalars with constant stores. `ByteWriter` holds its
+  memory's start and length as fields of their own, rather than a buffer
+  pointer whose count it recomputed and whose fields it reloaded after each
+  store. A nested table's slots are zeroed with stores of a constant size
+  rather than a call to `bzero`, and padding with one store. A native
+  string's UTF-8 is copied without copying the string, with its retain and
+  release, and from 16 to 64 bytes with overlapping 16-byte loads and
+  stores, where `memmove` copies 8 and then 1 byte at a time. The generated
+  code writes the comparison suite's record in 0.73 of the time it took,
+  its document of 100 rows in 0.79, its vector of 100 tables in 0.70 and
+  its array of 100 structs in 0.74, and vectors of short strings in
+  0.21–0.25 and of 256-byte strings in 0.42–0.57. `TableBuilder`, which
+  writes through `ByteWriter` too, takes 0.60–0.99 of its time on most of
+  the builder suite's shapes, and the same on the rest, within the
+  measurement's noise.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
