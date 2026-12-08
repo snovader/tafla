@@ -5,8 +5,8 @@ enum Field: Sendable {
     case array(Elements)
     case string(String, utf8Count: Int)
     case structBytes([UInt8])
-    /// The bytes of structs of `size` bytes each, aligned to `alignment`
-    case structArray([UInt8], size: Int, alignment: Alignment)
+    /// The bytes of `count` structs, aligned to `alignment`
+    case structArray([UInt8], count: Int, alignment: Alignment)
     /// A table nested from its bytes, aligned to `alignment`
     case tableBytes([UInt8], alignment: Alignment)
     /// A table nested from a builder, aligned to `alignment`, whose fields
@@ -28,6 +28,15 @@ enum Field: Sendable {
     /// What a slot of `Fields` without a field holds, which is never
     /// written: a scalar of no size, which stops the program if it is
     static var unset: Field { .scalar(bits: 0, size: 0) }
+
+    /// Whether this is what ``unset`` returns, which holds nothing to
+    /// release
+    var isUnset: Bool {
+        if case .scalar(bits: 0, size: 0) = self {
+            return true
+        }
+        return false
+    }
 
     /// Whether the field was left out, so that its offset is 0
     var isAbsent: Bool {
@@ -121,16 +130,18 @@ enum Field: Sendable {
         switch self {
         case .scalar(let bits, let size):
             writer.writeScalar(bits, size: size)
+        // A count is at most the table's length, which the setter checked
+        // fits in the offset type, so it converts without a check
         case .array(let values):
-            writer.writeSlot(UInt32(values.count), offsetType: offsetType)
+            writer.writeSlot(UInt32(truncatingIfNeeded: values.count), offsetType: offsetType)
             values.write(to: &writer)
         case .string(let value, let utf8Count):
-            writer.writeSlot(UInt32(utf8Count), offsetType: offsetType)
+            writer.writeSlot(UInt32(truncatingIfNeeded: utf8Count), offsetType: offsetType)
             writer.writeUTF8(of: value, count: utf8Count)
         case .structBytes(let bytes):
             writer.writeBytes(bytes)
-        case .structArray(let bytes, let size, _):
-            writer.writeSlot(UInt32(bytes.count / size), offsetType: offsetType)
+        case .structArray(let bytes, let count, _):
+            writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
             writer.writeBytes(bytes)
         case .tableBytes(let bytes, _):
             writer.writeBytes(bytes)
@@ -156,12 +167,16 @@ enum Field: Sendable {
         let position = writer.position
         let width = offsetType.size
 
-        writer.writeSlot(UInt32(items.count), offsetType: offsetType)
-        let ends = writer.reserve(items.count * width)
+        // The count, the ends and the items are within the table, whose
+        // length the setter checked, so they neither overflow nor need a
+        // check to convert
+        writer.writeSlot(UInt32(truncatingIfNeeded: items.count), offsetType: offsetType)
+        let ends = writer.reserve(items.count &* width)
 
         for index in items.indices {
             items[index].write(to: &writer)
-            writer.writeSlot(UInt32(writer.position - position), at: ends + index * width, offsetType: offsetType)
+            let end = UInt32(truncatingIfNeeded: writer.position &- position)
+            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
     }
 
@@ -181,17 +196,19 @@ enum Field: Sendable {
         let position = writer.position
         let width = offsetType.size
 
-        writer.writeSlot(UInt32(count), offsetType: offsetType)
-        let ends = writer.reserve(count * width)
+        // As in writeVector(_:to:offsetType:), within the table
+        writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
+        let ends = writer.reserve(count &* width)
 
         for index in 0..<count {
             guard case .table(let header, _) = fields[next] else {
                 preconditionFailure("A vector's item is a table")
             }
-            next += 1
+            next &+= 1
 
             header.write(fields: fields, from: &next, to: &writer)
-            writer.writeSlot(UInt32(writer.position - position), at: ends + index * width, offsetType: offsetType)
+            let end = UInt32(truncatingIfNeeded: writer.position &- position)
+            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
     }
 }
@@ -211,27 +228,32 @@ extension TableHeader {
         let width = layout.offsetSize
         let offsetType = layout.offsetType
 
+        // The header, the slots and the offsets are within the table, whose
+        // length the setters checked fits in its offset type, and `next`
+        // within its records, so they neither overflow nor need a check to
+        // convert
         let header = writer.reserve(Int(headerLength))
         if layout.isSized {
             writer.writeSlot(length, at: header, offsetType: offsetType)
         }
         if let version = layout.version {
-            writer.writeSlot(version, at: header + (layout.isSized ? width : 0), offsetType: offsetType)
+            writer.writeSlot(version, at: header &+ (layout.isSized ? width : 0), offsetType: offsetType)
         }
 
-        var slot = header + layout.headerSize
+        var slot = header &+ layout.headerSize
         for _ in 0..<Int(fieldCount) {
             let field = fields[next]
-            next += 1
+            next &+= 1
 
-            let offset = UInt64(writer.position - start)
-            writer.writeZeros(Int(field.padding(at: offset, width: UInt64(width))))
+            let offset = UInt64(truncatingIfNeeded: writer.position &- start)
+            // Fewer than 8 bytes, zeroed with a store rather than a call
+            writer.writePadding(Int(truncatingIfNeeded: field.padding(at: offset, width: UInt64(width))))
             // An absent field's offset is 0, rather than where its value
             // would be
-            let position = field.isAbsent ? 0 : UInt32(writer.position - start)
+            let position = field.isAbsent ? 0 : UInt32(truncatingIfNeeded: writer.position &- start)
             writer.writeSlot(position, at: slot, offsetType: offsetType)
             field.write(to: &writer, offsetType: offsetType, following: fields, from: &next)
-            slot += width
+            slot &+= width
         }
     }
 }

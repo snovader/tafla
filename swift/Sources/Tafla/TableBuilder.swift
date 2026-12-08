@@ -165,7 +165,11 @@ public struct TableBuilder: Sendable {
 
     /// Sets the scalar field of type `T`, as the setter of its type does
     public mutating func setScalar<T: ArrayElement>(_ value: T) throws(BuildError) {
-        try add(.scalar(bits: UInt64(value._taflaBits), size: MemoryLayout<T>.size))
+        // A caller in another module calls this unspecialized, where
+        // `UInt64(_:)`, generic over both integers, took some 20 calls of
+        // witnesses, and the truncating conversion of the bits, which are
+        // never wider, takes one. Specialized, both are a move.
+        try add(.scalar(bits: UInt64(truncatingIfNeeded: value._taflaBits), size: MemoryLayout<T>.size))
     }
 
     /// Sets an array field of `int8`s, and throws as ``setInt8(_:)`` does.
@@ -286,10 +290,10 @@ public struct TableBuilder: Sendable {
         throws(BuildError)
     {
         guard size > 0, bytes.count % size == 0 else {
-            throw .notWholeStructs(length: bytes.count, size: size)
+            try BuildError.throwNotWholeStructs(length: bytes.count, size: size)
         }
 
-        try add(.structArray(bytes, size: size, alignment: alignment))
+        try add(.structArray(bytes, count: bytes.count / size, alignment: alignment))
     }
 
     /// Embeds a table, from its builder or its bytes, without a length
@@ -385,7 +389,7 @@ public struct TableBuilder: Sendable {
             try add(field, at: start)
         } catch {
             rollBack(to: start, parent: parent)
-            throw error
+            try BuildError.throwing(error)
         }
     }
 
@@ -438,7 +442,7 @@ public struct TableBuilder: Sendable {
             try add(.vectorInPlace(count: count, length: length), at: start)
         } catch {
             rollBack(to: start, parent: parent)
-            throw error
+            try BuildError.throwing(error)
         }
     }
 
@@ -485,7 +489,7 @@ public struct TableBuilder: Sendable {
     @inline(__always)
     func checked(_ length: UInt64) throws(BuildError) -> UInt32 {
         guard length <= UInt64(layout.offsetType.maxValue), length <= UInt64(Int.max) else {
-            throw .tooLong(index: fieldsSet, length: length, offsetType: layout.offsetType)
+            try BuildError.throwTooLong(index: fieldsSet, length: length, offsetType: layout.offsetType)
         }
 
         return UInt32(length)
@@ -567,15 +571,39 @@ public struct TableBuilder: Sendable {
     func checkRoom() throws(BuildError) {
         let fieldCount = Int(header.fieldCount)
         guard fieldsSet < fieldCount else {
-            throw .tooManyFields(fields: fieldCount)
+            try BuildError.throwTooManyFields(fields: fieldCount)
         }
     }
 
     func checkComplete() throws(BuildError) {
         let fieldCount = Int(header.fieldCount)
         guard fieldsSet == fieldCount else {
-            throw .incomplete(set: fieldsSet, fields: fieldCount)
+            try BuildError.throwIncomplete(set: fieldsSet, fields: fieldCount)
         }
+    }
+}
+
+// The builder's checks throw their errors through these functions, which
+// are never inlined, as the layout's do, so that the 22 or so instructions
+// that build and throw an error stay out of each setter. Inlined, the two
+// throws of a scalar's setter took 30 of its 79 instructions.
+extension BuildError {
+    /// Throws ``tooManyFields(fields:)``
+    @inline(never)
+    static func throwTooManyFields(fields: Int) throws(BuildError) -> Never {
+        throw .tooManyFields(fields: fields)
+    }
+
+    /// Throws ``incomplete(set:fields:)``
+    @inline(never)
+    static func throwIncomplete(set: Int, fields: Int) throws(BuildError) -> Never {
+        throw .incomplete(set: set, fields: fields)
+    }
+
+    /// Throws ``notWholeStructs(length:size:)``
+    @inline(never)
+    static func throwNotWholeStructs(length: Int, size: Int) throws(BuildError) -> Never {
+        throw .notWholeStructs(length: length, size: size)
     }
 }
 
