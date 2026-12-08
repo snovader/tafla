@@ -286,6 +286,29 @@ struct TableWriterTests {
         #expect(try sized.write(as: written) == written.bytes())
     }
 
+    // Strings from 16 to 64 bytes are copied by overlapping loads and stores,
+    // so each byte must land at its own offset, at the bounds of each count
+    // of them too
+    @Test(arguments: [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 200])
+    func writesTheUTF8OfStringsOfEachLength(length: Int) throws {
+        let string = String((0..<length).map { Character(UnicodeScalar(UInt8(33 + $0 % 94))) })
+        let strings = [string, "é" + string, "ab"]
+
+        var sizer = try TableSizer(fields: 2)
+        sizer.addString(string)
+        sizer.addStringVector(strings)
+        let bytes = try sizer.bytes { writer in
+            writer.setString(0, string)
+            writer.setStringVector(1, strings)
+        }
+
+        try withSpan(of: bytes) { bytes throws in
+            let reader = TableReader(bytes)
+            #expect(try reader.string(at: reader.rootOffset(0)) == string)
+            #expect(try Array(reader.stringVector(at: reader.rootOffset(1))) == strings)
+        }
+    }
+
     // A string bridged from Objective-C stores UTF-16, so its UTF-8 isn't
     // contiguous, and is made so before it's written
     #if canImport(ObjectiveC)

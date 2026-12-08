@@ -559,8 +559,12 @@ struct ByteWriter {
         }
     }
 
-    /// Writes the `count` bytes of the string's UTF-8
-    @inlinable
+    /// Writes the `count` bytes of the string's UTF-8.
+    ///
+    /// It's always inlined: a call of it, which its short copy made too long
+    /// to inline into ``writeStringVector(_:offsetType:)``, retained and
+    /// released each string around it.
+    @inlinable @inline(__always)
     mutating func writeUTF8(of string: String, count: Int) {
         let start = reserve(count)
         let address = address(start)
@@ -570,11 +574,40 @@ struct ByteWriter {
         // `withUTF8` needs, since it's mutating. A bridged string's isn't.
         let copied: Void? = string.utf8.withContiguousStorageIfAvailable { utf8 in
             precondition(utf8.count == count, "The string's length changed")
-            address.copyMemory(from: utf8.baseAddress.unsafelyUnwrapped, byteCount: count)
+            Self.copyBytes(from: UnsafeRawPointer(utf8.baseAddress.unsafelyUnwrapped), to: address, count: count)
         }
         if copied == nil {
             Self.copyUTF8(of: string, count: count, to: address)
         }
+    }
+
+    /// Copies `count` bytes: from 16 to 64 with two or four overlapping
+    /// 16-byte loads and stores, where `memmove` copies 8 and then 1 byte at
+    /// a time below 64
+    @inlinable @inline(__always)
+    static func copyBytes(from source: UnsafeRawPointer, to destination: UnsafeMutableRawPointer, count: Int) {
+        if count >= 16 && count <= 64 {
+            copyShortBytes(from: source, to: destination, count: count)
+        } else {
+            destination.copyMemory(from: source, byteCount: count)
+        }
+    }
+
+    /// Copies from 16 to 64 bytes with two or four overlapping 16-byte loads
+    /// and stores, out of line, as `memmove` is, so that a loop that copies
+    /// strings keeps its size
+    @usableFromInline @inline(never)
+    static func copyShortBytes(from source: UnsafeRawPointer, to destination: UnsafeMutableRawPointer, count: Int) {
+        let first = source.loadUnaligned(as: SIMD16<UInt8>.self)
+        let last = source.loadUnaligned(fromByteOffset: count - 16, as: SIMD16<UInt8>.self)
+        if count > 32 {
+            let second = source.loadUnaligned(fromByteOffset: 16, as: SIMD16<UInt8>.self)
+            let third = source.loadUnaligned(fromByteOffset: count - 32, as: SIMD16<UInt8>.self)
+            destination.storeBytes(of: second, toByteOffset: 16, as: SIMD16<UInt8>.self)
+            destination.storeBytes(of: third, toByteOffset: count - 32, as: SIMD16<UInt8>.self)
+        }
+        destination.storeBytes(of: first, as: SIMD16<UInt8>.self)
+        destination.storeBytes(of: last, toByteOffset: count - 16, as: SIMD16<UInt8>.self)
     }
 
     /// Copies the UTF-8 of a string whose UTF-8 isn't contiguous, made so
