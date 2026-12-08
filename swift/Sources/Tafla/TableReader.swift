@@ -22,6 +22,22 @@
 /// ```
 ///
 /// Strings are copied, since a `String` owns its bytes.
+///
+/// A function that reads a table, such as an item of a vector, takes its
+/// bytes and makes its reader where it reads, of the table's layout, as the
+/// views that tafla-gen generates do. There the layout is a constant, and
+/// each offset is read at its width; a reader passed in, to a function that
+/// isn't inlined, holds a layout that each read checks the offset type of.
+/// This item is of the default layout, and one read in place has no header
+/// and its parent's offset type, as `TableLayout(offsetType: .uint16)`:
+///
+/// ```swift
+/// func sumItem(_ item: RawSpan) throws(DecodeError) -> Double {
+///     let reader = TableReader(item)  // layout: .default
+///     return try reader.float64(at: reader.rootOffset(0))
+///         + reader.float64(at: reader.rootOffset(1))
+/// }
+/// ```
 public struct TableReader: ~Escapable {
     // The getters, and the reads that they're made of, are
     // `@inline(__always)`. The optimizer inlines from the innermost function
