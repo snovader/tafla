@@ -57,10 +57,11 @@ public struct Vector: ~Escapable {
     /// ``DecodeError/outOfRange(position:byteLength:available:)`` if it ends
     /// past the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func item(at index: Int) throws(DecodeError) -> RawSpan {
         let (start, end) = try bounds(of: index)
-        return bytes.extracting(unchecked: start..<end)
+        return bytes.extracting(unchecked: Range(uncheckedBounds: (start, end)))
     }
 
     /// Returns the bytes of item `index` to read it in place, from its start
@@ -70,14 +71,17 @@ public struct Vector: ~Escapable {
     ///
     /// Throws as ``item(at:)`` does.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func itemInPlace(at index: Int) throws(DecodeError) -> RawSpan {
         let (start, _) = try bounds(of: index)
-        return bytes.extracting(unchecked: start..<bytes.byteCount)
+        return bytes.extracting(unchecked: Range(uncheckedBounds: (start, bytes.byteCount)))
     }
 
-    /// Where item `index` starts and ends in the bytes, which it lies within
+    /// Where item `index` starts and ends in the bytes, which it lies within:
+    /// its start is at most its end, which is at most the bytes' length
     @inlinable
+    @inline(__always)
     func bounds(of index: Int) throws(DecodeError) -> (start: Int, end: Int) {
         precondition(UInt(bitPattern: index) < UInt(count), "Index out of range")
 
@@ -88,17 +92,13 @@ public struct Vector: ~Escapable {
         let end = end(of: index)
 
         guard start <= end else {
-            throw .itemEndsBeforeStart(start: positionInBytes(start), end: positionInBytes(end))
+            try Self.throwItemEndsBeforeStart(start, end, from: position)
         }
 
         // The vector lies within the bytes, so the subtraction doesn't
         // overflow
         guard end <= bytes.byteCount &- position else {
-            throw .outOfRange(
-                position: positionInBytes(start),
-                byteLength: UInt64(end &- start),
-                available: bytes.byteCount
-            )
+            try Self.throwItemPastBytes(start, end, from: position, available: bytes.byteCount)
         }
 
         return (position &+ start, position &+ end)
@@ -108,16 +108,43 @@ public struct Vector: ~Escapable {
     /// were checked to lie within the bytes. An end that a 32-bit `Int`
     /// can't hold is `Int.max`, past any bytes.
     @inlinable
+    @inline(__always)
     func end(of index: Int) -> Int {
         let slot = position &+ (index &+ 1) &* offsetType.size
         let end = loadSlot(bytes, at: slot, offsetType: offsetType)
         return Int(exactly: end) ?? .max
     }
 
-    /// The position in the bytes of `offset` from the vector's position,
+    /// Throws ``DecodeError/itemEndsBeforeStart(start:end:)`` for an item
+    /// from `start` to `end`, counted from the vector's `position`. It's never
+    /// inlined, as `DecodeError`'s functions that throw aren't.
+    @usableFromInline
+    @inline(never)
+    static func throwItemEndsBeforeStart(_ start: Int, _ end: Int, from position: Int) throws(DecodeError) -> Never {
+        throw .itemEndsBeforeStart(
+            start: positionInBytes(start, from: position),
+            end: positionInBytes(end, from: position)
+        )
+    }
+
+    /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` for
+    /// an item from `start` to `end`, counted from the vector's `position`,
+    /// that ends past the `available` bytes
+    @usableFromInline
+    @inline(never)
+    static func throwItemPastBytes(_ start: Int, _ end: Int, from position: Int, available: Int) throws(DecodeError)
+        -> Never
+    {
+        throw .outOfRange(
+            position: positionInBytes(start, from: position),
+            byteLength: UInt64(end &- start),
+            available: available
+        )
+    }
+
+    /// The position in the bytes of `offset` from the vector's `position`,
     /// which an error reports, or `Int.max` if it overflows, past any bytes
-    @inlinable
-    func positionInBytes(_ offset: Int) -> Int {
+    static func positionInBytes(_ offset: Int, from position: Int) -> Int {
         let (position, overflow) = position.addingReportingOverflow(offset)
         return overflow ? .max : position
     }

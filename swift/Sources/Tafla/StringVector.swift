@@ -51,10 +51,12 @@ public struct StringVector: ~Escapable {
     /// past the bytes, or ``DecodeError/invalidUTF8(position:)`` if it isn't
     /// valid UTF-8 on its own.
     @inlinable
+    @inline(__always)
     public subscript(index: Int) -> String {
         get throws(DecodeError) {
             let (start, end) = try vector.bounds(of: index)
-            return try decodeString(vector.bytes.extracting(unchecked: start..<end), at: start)
+            let utf8 = vector.bytes.extracting(unchecked: Range(uncheckedBounds: (start, end)))
+            return try decodeString(utf8, at: start)
         }
     }
 }

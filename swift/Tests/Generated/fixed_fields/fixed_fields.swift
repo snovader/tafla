@@ -250,26 +250,36 @@ public struct Block: Hashable, Sendable {
 @frozen
 public struct Range: ~Escapable {
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
     @usableFromInline
     let _position: Int
 
-    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     @inlinable
-    @_lifetime(copy reader)
-    init(reader: TableReader, position: Int) {
-        _reader = reader
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
         _position = position
+    }
+
+    /// The reader of the bytes in the default layout, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var start: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.fieldOffset(0, inTableAt: _position)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var end: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.fieldOffset(1, inTableAt: _position)) }
     }
@@ -334,10 +344,11 @@ public struct RangeVector: ~Escapable {
     ///
     /// Throws a `DecodeError` if the item lies outside the bytes.
     @inlinable
+    @inline(__always)
     public subscript(index: Int) -> Range {
         @_lifetime(copy self)
         get throws(DecodeError) {
-            try Range(reader: TableReader(vector.itemInPlace(at: index)), position: 0)
+            try Range(bytes: vector.itemInPlace(at: index), position: 0)
         }
     }
 }
@@ -347,20 +358,29 @@ public struct RangeVector: ~Escapable {
 @frozen
 public struct Frame: ~Escapable {
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
     @usableFromInline
     let _position: Int
 
-    /// Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it
+    /// Reads the table at `position` in `bytes`, as its parent's getter finds it
     @inlinable
-    @_lifetime(copy reader)
-    init(reader: TableReader, position: Int) {
-        _reader = reader
+    @_lifetime(copy bytes)
+    init(bytes: RawSpan, position: Int) {
+        _bytes = bytes
         _position = position
+    }
+
+    /// The reader of the bytes in the default layout, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var origin: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.fieldOffset(0, inTableAt: _position)
@@ -370,16 +390,18 @@ public struct Frame: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var range: Range {
         @_lifetime(copy self)
         get throws(DecodeError) {
             let field = try _reader.fieldOffset(1, inTableAt: _position)
-            return Range(reader: _reader, position: field)
+            return Range(bytes: _bytes, position: field)
         }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var flags: UInt16 {
         get throws(DecodeError) { try _reader.uint16(at: _reader.fieldOffset(2, inTableAt: _position)) }
     }
@@ -432,23 +454,33 @@ public struct Tiny: ~Escapable {
     public static var layout: TableLayout { TableLayout(sized: true, offsetType: .uint8) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Tiny` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt16 {
         get throws(DecodeError) { try _reader.uint16(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var kind: UInt8 {
         get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(1)) }
     }
@@ -491,17 +523,18 @@ public struct Tagged: ~Escapable {
     public static var layout: TableLayout { TableLayout(sized: true, version: formatVersion, offsetType: .uint8) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Tagged` from `bytes`, which it can't outlive.
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
 
-        let version = try _reader.version
+        let version = try TableReader(bytes, layout: Self.layout).version
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -516,14 +549,24 @@ public struct Tagged: ~Escapable {
         try TableReader(bytes, layout: Self.layout).version
     }
 
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var position: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
@@ -533,6 +576,7 @@ public struct Tagged: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var label: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(2)) }
     }
@@ -576,29 +620,40 @@ public struct Header: ~Escapable {
     public static var layout: TableLayout { TableLayout(offsetType: .uint8) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Header` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var kind: UInt8 {
         get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var length: UInt16 {
         get throws(DecodeError) { try _reader.uint16(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt8> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint8Array(at: _reader.rootOffset(2)) }
@@ -646,17 +701,18 @@ public struct Pixel: ~Escapable {
     public static var layout: TableLayout { TableLayout(sized: true, version: formatVersion, offsetType: .uint16) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Pixel` from `bytes`, which it can't outlive.
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
 
-        let version = try _reader.version
+        let version = try TableReader(bytes, layout: Self.layout).version
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -671,8 +727,17 @@ public struct Pixel: ~Escapable {
         try TableReader(bytes, layout: Self.layout).version
     }
 
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var position: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(0)
@@ -682,6 +747,7 @@ public struct Pixel: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var color: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(1)) }
     }
@@ -721,23 +787,33 @@ public struct Strip: ~Escapable {
     public static var layout: TableLayout { TableLayout(offsetType: .uint16) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Strip` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var origin: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
@@ -747,6 +823,7 @@ public struct Strip: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -794,17 +871,18 @@ public struct Box: ~Escapable {
     public static var layout: TableLayout { TableLayout(version: formatVersion) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Box` from `bytes`, which it can't outlive.
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
 
-        let version = try _reader.version
+        let version = try TableReader(bytes, layout: Self.layout).version
         guard version == Self.formatVersion else {
             throw .unsupportedVersion(version: version, supported: Self.formatVersion)
         }
@@ -819,8 +897,17 @@ public struct Box: ~Escapable {
         try TableReader(bytes, layout: Self.layout).version
     }
 
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
+    }
+
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var min: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(0)
@@ -830,6 +917,7 @@ public struct Box: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var max: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
@@ -839,11 +927,12 @@ public struct Box: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var range: Range {
         @_lifetime(copy self)
         get throws(DecodeError) {
             let field = try _reader.rootOffset(2)
-            return Range(reader: _reader, position: field)
+            return Range(bytes: _bytes, position: field)
         }
     }
 }
@@ -890,23 +979,33 @@ public struct Track: ~Escapable {
     public static var layout: TableLayout { TableLayout.default }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Track` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var origin: Vec2 {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
@@ -916,16 +1015,18 @@ public struct Track: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var frame: Frame {
         @_lifetime(copy self)
         get throws(DecodeError) {
             let field = try _reader.rootOffset(2)
-            return Frame(reader: _reader, position: field)
+            return Frame(bytes: _bytes, position: field)
         }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var points: ArrayView<Float> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.float32Array(at: _reader.rootOffset(3)) }
@@ -933,6 +1034,7 @@ public struct Track: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(4)) }
     }
@@ -986,17 +1088,26 @@ public struct Label: ~Escapable {
     public static var layout: TableLayout { TableLayout.default }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Label` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var text: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(0)) }
     }
@@ -1031,38 +1142,49 @@ public struct Span: ~Escapable {
     public static var layout: TableLayout { TableLayout.default }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads a `Span` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var range: Range {
         @_lifetime(copy self)
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
-            return Range(reader: _reader, position: field)
+            return Range(bytes: _bytes, position: field)
         }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var frame: Frame {
         @_lifetime(copy self)
         get throws(DecodeError) {
             let field = try _reader.rootOffset(2)
-            return Frame(reader: _reader, position: field)
+            return Frame(bytes: _bytes, position: field)
         }
     }
 
@@ -1072,6 +1194,7 @@ public struct Span: ~Escapable {
     /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
     /// outside the bytes.
     @inlinable
+    @inline(__always)
     public var ranges: RangeVector {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -1134,23 +1257,33 @@ public struct Overflow: ~Escapable {
     public static var layout: TableLayout { TableLayout(offsetType: .uint8) }
 
     @usableFromInline
-    let _reader: TableReader
+    let _bytes: RawSpan
 
     /// Reads an `Overflow` from `bytes`, which it can't outlive
     @inlinable
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) {
-        _reader = TableReader(bytes, layout: Self.layout)
+        _bytes = bytes
+    }
+
+    /// The reader of the bytes in `layout`, made where a getter is inlined
+    @inlinable
+    @inline(__always)
+    var _reader: TableReader {
+        @_lifetime(copy self)
+        get { TableReader(_bytes, layout: Self.layout) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt8 {
         get throws(DecodeError) { try _reader.uint8(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var block: Block {
         get throws(DecodeError) {
             let field = try _reader.rootOffset(1)
