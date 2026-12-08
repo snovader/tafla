@@ -373,8 +373,8 @@ fn cpp_renames_the_members_of_structs_and_fields_structs_and_keywords() {
 /// Swift's fields structs and structs have `serialize()`, which a property
 /// of its name clashes with, and a field named `self` would hide the instance
 /// in an initializer, so both take a `_`, where other keywords are escaped in
-/// backticks. A message or table holds its reader and position in
-/// properties whose names start with a `_`, which no field's does.
+/// backticks. A message or table holds its bytes and position, and makes its
+/// reader, in properties whose names start with a `_`, which no field's does.
 #[test]
 fn swift_renames_serialize_and_self() {
     let schema = "\
@@ -409,7 +409,8 @@ struct Frame {
         schema,
         &[
             "    public var reader: UInt8 {",
-            "    let _reader: TableReader\n",
+            "    let _bytes: RawSpan\n",
+            "    var _reader: TableReader {",
             "    public var serialize_: UInt8 {",
             "    public func serialize() throws(BuildError) -> [UInt8] {",
             "    public static func version(of bytes: RawSpan) throws(DecodeError) -> UInt32 {",

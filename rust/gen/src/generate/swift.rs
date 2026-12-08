@@ -23,7 +23,8 @@
 //! structs are `@frozen`, so that a module built with library evolution, as a
 //! binary framework is, can still set their stored properties in an
 //! inlinable initializer. That commits them to those properties: a view's
-//! reader of its bytes, and a struct's fields, which the format fixes. What
+//! bytes, a table's position in them, and a struct's fields, which the format
+//! fixes. What
 //! writes isn't inlinable: the optimizer doesn't inline a `serialize()` into
 //! its caller, which then calls the same code, and nested tables' `add(to:)`
 //! and `write(to:)` are called within the module.
@@ -33,7 +34,13 @@
 //! `TableLayout.default` is. A caller reaches a `static let` of another
 //! module through an accessor that it can't see into, and the getters inlined
 //! into it would then load the layout's offset type from memory and switch on
-//! it at each field, rather than know it.
+//! it at each field, rather than know it. For the same reason a view holds
+//! its bytes rather than a reader, and each getter makes the reader of its
+//! type's layout: a function that takes a view as a parameter, as a caller's
+//! helper that reads an item does, would otherwise load the stored reader's
+//! layout and switch on it at each read, and then grow too large to inline
+//! into its loop. Only messages of `uint32` offsets nest tables, so a table
+//! is read in the default layout.
 //!
 //! An enum is a `RawRepresentable` struct of its integer, whose values are
 //! inlinable computed static properties, for the same reason, so that a value
@@ -137,8 +144,8 @@ const KEYWORDS: [&str; 55] = [
 /// The names that fields take a `_` after: `serialize()` of fields structs
 /// and structs, which a property of its name clashes with, and `self`, which
 /// an initializer's parameter of its name would hide, even in backticks. The
-/// stored properties of messages and tables, `_reader` and `_position`, start
-/// with a `_`, which no field does.
+/// properties of messages and tables, `_bytes`, `_position` and `_reader`,
+/// start with a `_`, which no field does.
 const MEMBERS: [&str; 2] = ["self", "serialize"];
 
 pub fn generate(
@@ -248,7 +255,7 @@ impl Generator<'_> {
         ));
         writer.blank();
         writer.line("@usableFromInline");
-        writer.line("let _reader: TableReader");
+        writer.line("let _bytes: RawSpan");
         let holds_version = definition.holds_version();
         if holds_version {
             swift_doc(
@@ -290,10 +297,16 @@ impl Generator<'_> {
             writer.line("@inlinable");
             writer.line("@_lifetime(copy bytes)");
             writer.open("public init(_ bytes: RawSpan) {");
-            writer.line("_reader = TableReader(bytes, layout: Self.layout)");
+            writer.line("_bytes = bytes");
             writer.close("}");
         }
 
+        writer.blank();
+        reader_property(
+            writer,
+            "TableReader(_bytes, layout: Self.layout)",
+            "The reader of the bytes in `layout`, made where a getter is inlined",
+        );
         self.getters(writer, definition, true);
         writer.close("}");
     }
@@ -303,24 +316,30 @@ impl Generator<'_> {
         writer.line("@frozen");
         writer.open(format!("public struct {}: ~Escapable {{", definition.name));
         writer.line("@usableFromInline");
-        writer.line("let _reader: TableReader");
+        writer.line("let _bytes: RawSpan");
         writer.line("@usableFromInline");
         writer.line("let _position: Int");
         writer.blank();
 
         swift_doc(
             writer,
-            &[
-                "Reads the table at `position` in the bytes that `reader` reads, as its parent's getter finds it",
-            ],
+            &["Reads the table at `position` in `bytes`, as its parent's getter finds it"],
         );
         writer.line("@inlinable");
-        writer.line("@_lifetime(copy reader)");
-        writer.open("init(reader: TableReader, position: Int) {");
-        writer.line("_reader = reader");
+        writer.line("@_lifetime(copy bytes)");
+        writer.open("init(bytes: RawSpan, position: Int) {");
+        writer.line("_bytes = bytes");
         writer.line("_position = position");
         writer.close("}");
 
+        writer.blank();
+        // Only messages of `uint32` offsets nest tables, as the checker
+        // requires, so a nested table is read in the default layout
+        reader_property(
+            writer,
+            "TableReader(_bytes)",
+            "The reader of the bytes in the default layout, made where a getter is inlined",
+        );
         self.getters(writer, definition, false);
         writer.close("}");
     }
@@ -527,7 +546,7 @@ impl Generator<'_> {
                 let name = &self.schema.definition(index).name;
                 (
                     name.clone(),
-                    Read::FromPosition(format!("{name}(reader: _reader, position: field)")),
+                    Read::FromPosition(format!("{name}(bytes: _bytes, position: field)")),
                 )
             }
             FieldType::Vector(index) => {
@@ -1169,6 +1188,21 @@ fn enumeration_struct(writer: &mut CodeWriter, enumeration: &Enum) {
     writer.close("}");
 }
 
+/// The reader of a message's or table's bytes, made where a getter reads
+/// them. The layout is the type's own, so it's a constant in every caller
+/// that the getters are inlined into, even one that takes the message or table
+/// as a parameter, where a stored reader's layout would be loaded and
+/// switched on at every read.
+fn reader_property(writer: &mut CodeWriter, reader: &str, doc: &str) {
+    swift_doc(writer, &[doc]);
+    writer.line("@inlinable");
+    writer.line("@inline(__always)");
+    writer.open("var _reader: TableReader {");
+    writer.line("@_lifetime(copy self)");
+    writer.line(format!("get {{ {reader} }}"));
+    writer.close("}");
+}
+
 /// A versioned message's initializer, which checks that the version is
 /// the message's own, or within the versions that it reads when it has a
 /// first version, which it then holds when the getters of the fields that
@@ -1194,9 +1228,9 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
     writer.line("@inline(__always)");
     writer.line("@_lifetime(copy bytes)");
     writer.open("public init(_ bytes: RawSpan) throws(DecodeError) {");
-    writer.line("_reader = TableReader(bytes, layout: Self.layout)");
+    writer.line("_bytes = bytes");
     writer.blank();
-    writer.line("let version = try _reader.version");
+    writer.line("let version = try TableReader(bytes, layout: Self.layout).version");
     if layout.since.is_some() {
         writer.line("let supported = Self.firstVersion...Self.formatVersion");
         writer.open("guard supported.contains(version) else {");
@@ -1262,7 +1296,7 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     writer.open("get throws(DecodeError) {");
     // In place, from the item's bytes and those after it in its parent's
     writer.line(format!(
-        "try {name}(reader: TableReader(vector.itemInPlace(at: index)), position: 0)"
+        "try {name}(bytes: vector.itemInPlace(at: index), position: 0)"
     ));
     writer.close("}");
     writer.close("}");

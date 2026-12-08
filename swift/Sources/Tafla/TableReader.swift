@@ -457,10 +457,21 @@ public struct TableReader: ~Escapable {
     @inlinable
     @inline(__always)
     func check(_ position: Int, _ byteLength: Int) throws(DecodeError) {
-        // The difference can't overflow, since both are non-negative
-        guard position >= 0, position <= bytes.byteCount, byteLength <= bytes.byteCount &- position else {
+        guard contains(position, byteLength) else {
             try throwOutOfRange(position, byteLength)
         }
+    }
+
+    /// Whether `byteLength` bytes, which isn't negative, at `position` lie
+    /// within the bytes
+    @inlinable
+    @inline(__always)
+    func contains(_ position: Int, _ byteLength: Int) -> Bool {
+        // A negative position is past any end as a UInt. The difference is
+        // then the last position that the bytes fit at, and a constant length
+        // checks against the bytes once for every read of a function.
+        byteLength <= bytes.byteCount
+            && UInt(bitPattern: position) <= UInt(bitPattern: bytes.byteCount &- byteLength)
     }
 
     @inlinable

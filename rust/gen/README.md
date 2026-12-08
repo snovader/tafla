@@ -789,8 +789,9 @@ module for each field. The getters, a versioned message's initializer and a
 vector's subscript are `@inline(__always)`, as the runtime's reads are, so
 that the optimizer inlines them whatever their size before the caller's
 layout makes them small. A message's `layout` is a computed property, built
-where it's read rather than stored, so that the inlined getters know its
-offset type. The views and structs are `@frozen`, so that the code compiles
+where it's read rather than stored, and a view holds its bytes and makes its
+reader in each getter, so that the inlined getters know its offset type, even
+in a function that takes the view as a parameter. The views and structs are `@frozen`, so that the code compiles
 with library evolution too, as a binary framework's does.
 A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`, every field
