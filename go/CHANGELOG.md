@@ -108,6 +108,13 @@ first commits, for code built from its source before the release.
   and errors. The benchmarks' hand-written reader of the record takes about
   22.7 ns rather than 28.2, and of the vector of 100 nested tables 1.43 µs
   rather than 1.66.
+- `TableReader`'s getters of arrays, strings, structs and arrays of structs
+  check an array's byte length with a 64-bit multiplication's high word
+  rather than a division, and take its bytes without the bounds checks that
+  Go's compiler added after the reader's own. They return the same bytes and
+  errors. In Go 1.27 on an Apple M2 Pro, the benchmarks read the last item
+  of the array of 100 structs in 0.91 of the time, and the hand-written
+  reader of the document of 100 rows takes 0.95 of the time.
 
 ### Fixed
 
