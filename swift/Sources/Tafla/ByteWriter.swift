@@ -237,7 +237,8 @@ extension TableHeader {
             next &+= 1
 
             let offset = UInt64(truncatingIfNeeded: writer.position &- start)
-            writer.writeZeros(Int(truncatingIfNeeded: field.padding(at: offset, width: UInt64(width))))
+            // Fewer than 8 bytes, zeroed with a store rather than a call
+            writer.writePadding(Int(truncatingIfNeeded: field.padding(at: offset, width: UInt64(width))))
             // An absent field's offset is 0, rather than where its value
             // would be
             let position = field.isAbsent ? 0 : UInt32(truncatingIfNeeded: writer.position &- start)
