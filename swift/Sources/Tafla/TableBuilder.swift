@@ -293,7 +293,7 @@ public struct TableBuilder: Sendable {
             try BuildError.throwNotWholeStructs(length: bytes.count, size: size)
         }
 
-        try add(.structArray(bytes, size: size, alignment: alignment))
+        try add(.structArray(bytes, count: bytes.count / size, alignment: alignment))
     }
 
     /// Embeds a table, from its builder or its bytes, without a length
