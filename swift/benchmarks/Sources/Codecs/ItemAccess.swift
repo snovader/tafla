@@ -44,7 +44,7 @@ extension TaflaCodec: ItemAccess {
             throw NoItems()
         }
 
-        return try sumTable(TableReader(vector.itemInPlace(at: last)))
+        return try sumTable(vector.itemInPlace(at: last))
     }
 
     public func everyTable(_ bytes: [UInt8]) throws -> Double {
@@ -53,14 +53,17 @@ extension TaflaCodec: ItemAccess {
 
         var sum = 0.0
         for index in vector.indices {
-            sum += try sumTable(TableReader(vector.itemInPlace(at: index)))
+            sum += try sumTable(vector.itemInPlace(at: index))
         }
 
         return sum
     }
 
-    /// Sums an item of the vector, whose table starts at 0
-    func sumTable(_ reader: TableReader) throws -> Double {
+    /// Sums an item of the vector from its bytes, in place. It makes its
+    /// reader of the default layout itself, so that the layout is a constant:
+    /// a helper that takes a reader can't know its reader's layout.
+    func sumTable(_ item: RawSpan) throws -> Double {
+        let reader = TableReader(item)
         let pair = try reader.fieldOffset(1, inTableAt: 0)
 
         return sumItem(
