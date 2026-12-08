@@ -165,7 +165,11 @@ public struct TableBuilder: Sendable {
 
     /// Sets the scalar field of type `T`, as the setter of its type does
     public mutating func setScalar<T: ArrayElement>(_ value: T) throws(BuildError) {
-        try add(.scalar(bits: UInt64(value._taflaBits), size: MemoryLayout<T>.size))
+        // A caller in another module calls this unspecialized, where
+        // `UInt64(_:)`, generic over both integers, took some 20 calls of
+        // witnesses, and the truncating conversion of the bits, which are
+        // never wider, takes one. Specialized, both are a move.
+        try add(.scalar(bits: UInt64(truncatingIfNeeded: value._taflaBits), size: MemoryLayout<T>.size))
     }
 
     /// Sets an array field of `int8`s, and throws as ``setInt8(_:)`` does.
