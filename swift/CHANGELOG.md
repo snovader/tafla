@@ -156,5 +156,22 @@ The first release.
   writes through `ByteWriter` too, takes 0.60–0.99 of its time on most of
   the builder suite's shapes, and the same on the rest, within the
   measurement's noise.
+- `TableBuilder` throws its errors from functions of their own, rather than
+  building and throwing a `BuildError` inline in every setter, and its
+  `setScalar`, which a caller in another module calls unspecialized,
+  converts a scalar's bits with one call rather than about 20 to its
+  witnesses: 89 instructions rather than 325. The table's header, slots
+  and vectors are written without overflow checks, within the length that
+  the setters checked, a field is put in its empty slot without destroying
+  the placeholder there, and padding is written with one store. A setter
+  of a `Double` is 40 instructions rather than 79. The hand-written codec
+  of the comparison suite writes its vector of 100 nested tables in 0.92
+  of the time it took, and its record and document of 100 rows in
+  0.97–0.98. The builder
+  suite's tables recorded in place take 0.78–0.97 of their time on 14 of
+  its 26 shapes, and its nested builders 0.90–0.99 on 19, and both the
+  same on the rest, within the measurement's noise: the one that measured
+  1.04, nested builders of 1,000 arrays of 63 bytes, measured 1.01 when
+  timed again.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
