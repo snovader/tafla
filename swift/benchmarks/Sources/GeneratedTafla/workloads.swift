@@ -21,24 +21,28 @@ public struct Record: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var x: Double {
         get throws(DecodeError) { try _reader.float64(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var y: Double {
         get throws(DecodeError) { try _reader.float64(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: Int64 {
         get throws(DecodeError) { try _reader.int64(at: _reader.rootOffset(2)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(3)) }
     }
@@ -95,6 +99,7 @@ public struct Document: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -116,24 +121,28 @@ public struct Document: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var x: Double {
         get throws(DecodeError) { try _reader.float64(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var y: Double {
         get throws(DecodeError) { try _reader.float64(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(2)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var columns: Columns {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -196,12 +205,14 @@ public struct Columns: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var base: Int64 {
         get throws(DecodeError) { try _reader.int64(at: _reader.fieldOffset(0, inTableAt: _position)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var keys: ArrayView<UInt32> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint32Array(at: _reader.fieldOffset(1, inTableAt: _position)) }
@@ -209,6 +220,7 @@ public struct Columns: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var a: ArrayView<Float> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.float32Array(at: _reader.fieldOffset(2, inTableAt: _position)) }
@@ -216,6 +228,7 @@ public struct Columns: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var b: ArrayView<Float> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.float32Array(at: _reader.fieldOffset(3, inTableAt: _position)) }
@@ -284,6 +297,7 @@ public struct ItemList: ~Escapable {
     /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
     /// outside the bytes.
     @inlinable
+    @inline(__always)
     public var items: ItemVector {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -339,12 +353,14 @@ public struct Item: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var value: Float {
         get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(0, inTableAt: _position)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var pair: Pair {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -415,6 +431,7 @@ public struct ItemVector: ~Escapable {
     ///
     /// Throws a `DecodeError` if the item lies outside the bytes.
     @inlinable
+    @inline(__always)
     public subscript(index: Int) -> Item {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -440,12 +457,14 @@ public struct Pair: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var first: Float {
         get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(0, inTableAt: _position)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var second: Float {
         get throws(DecodeError) { try _reader.float32(at: _reader.fieldOffset(1, inTableAt: _position)) }
     }
@@ -503,6 +522,7 @@ public struct Triples: ~Escapable {
     ///
     /// Throws a `DecodeError` if the field, or its structs, lie outside the bytes.
     @inlinable
+    @inline(__always)
     public var items: TripleArray {
         @_lifetime(copy self)
         get throws(DecodeError) {

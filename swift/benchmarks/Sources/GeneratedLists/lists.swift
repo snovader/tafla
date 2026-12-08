@@ -25,6 +25,7 @@ public struct StringList: ~Escapable {
     /// Throws a `DecodeError` if the field, or the vector's count or the ends of its strings,
     /// lie outside the bytes.
     @inlinable
+    @inline(__always)
     public var items: StringVector {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.stringVector(at: _reader.rootOffset(0)) }
@@ -75,6 +76,7 @@ public struct NameList: ~Escapable {
     /// Throws a `DecodeError` if the field, or the vector's count or the ends of its items, lie
     /// outside the bytes.
     @inlinable
+    @inline(__always)
     public var items: NameVector {
         @_lifetime(copy self)
         get throws(DecodeError) {
@@ -129,6 +131,7 @@ public struct Name: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var value: String {
         get throws(DecodeError) { try _reader.string(at: _reader.fieldOffset(0, inTableAt: _position)) }
     }
@@ -189,6 +192,7 @@ public struct NameVector: ~Escapable {
     ///
     /// Throws a `DecodeError` if the item lies outside the bytes.
     @inlinable
+    @inline(__always)
     public subscript(index: Int) -> Name {
         @_lifetime(copy self)
         get throws(DecodeError) {

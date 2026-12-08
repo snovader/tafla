@@ -21,18 +21,21 @@ public struct Uint8Offsets: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -87,18 +90,21 @@ public struct Uint8OffsetsSized: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -151,6 +157,7 @@ public struct Uint8OffsetsVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -172,18 +179,21 @@ public struct Uint8OffsetsVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -236,6 +246,7 @@ public struct Uint8OffsetsSizedVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -257,18 +268,21 @@ public struct Uint8OffsetsSizedVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -323,18 +337,21 @@ public struct Uint16Offsets: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -389,18 +406,21 @@ public struct Uint16OffsetsSized: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -453,6 +473,7 @@ public struct Uint16OffsetsVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -474,18 +495,21 @@ public struct Uint16OffsetsVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -538,6 +562,7 @@ public struct Uint16OffsetsSizedVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -559,18 +584,21 @@ public struct Uint16OffsetsSizedVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -625,18 +653,21 @@ public struct Uint32Offsets: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -691,18 +722,21 @@ public struct Uint32OffsetsSized: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -755,6 +789,7 @@ public struct Uint32OffsetsVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -776,18 +811,21 @@ public struct Uint32OffsetsVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }
@@ -840,6 +878,7 @@ public struct Uint32OffsetsSizedVersioned: ~Escapable {
     ///
     /// Throws a `DecodeError` if `bytes` are in another format version.
     @inlinable
+    @inline(__always)
     @_lifetime(copy bytes)
     public init(_ bytes: RawSpan) throws(DecodeError) {
         _reader = TableReader(bytes, layout: Self.layout)
@@ -861,18 +900,21 @@ public struct Uint32OffsetsSizedVersioned: ~Escapable {
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var id: UInt32 {
         get throws(DecodeError) { try _reader.uint32(at: _reader.rootOffset(0)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var name: String {
         get throws(DecodeError) { try _reader.string(at: _reader.rootOffset(1)) }
     }
 
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var values: ArrayView<UInt16> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint16Array(at: _reader.rootOffset(2)) }

@@ -14,7 +14,12 @@
 //! What reads is `@inlinable`, as the runtime's getters are, and the views'
 //! stored properties are `@usableFromInline`: the package manager's release
 //! build optimizes each module on its own, so that otherwise each getter of
-//! each item would be a call into the generated module. The views and
+//! each item would be a call into the generated module. The getters, a
+//! versioned message's initializer and a vector's subscript are
+//! `@inline(__always)` too, as the runtime's reads are: the optimizer judges
+//! a getter by its size before the caller's layout folds its offset type's
+//! switches away, and left the getters out of line once the runtime's reads
+//! were inlined into them. The views and
 //! structs are `@frozen`, so that a module built with library evolution, as a
 //! binary framework is, can still set their stored properties in an
 //! inlinable initializer. That commits them to those properties: a view's
@@ -373,6 +378,7 @@ impl Generator<'_> {
             swift_doc(writer, &docs);
 
             writer.line("@inlinable");
+            writer.line("@inline(__always)");
             writer.open(format!(
                 "public var {}: {returned} {{",
                 identifier(&field.name)
@@ -1185,6 +1191,7 @@ fn versioned_initializer(writer: &mut CodeWriter, name: &str, layout: Layout, ho
         ],
     );
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.line("@_lifetime(copy bytes)");
     writer.open("public init(_ bytes: RawSpan) throws(DecodeError) {");
     writer.line("_reader = TableReader(bytes, layout: Self.layout)");
@@ -1249,6 +1256,7 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
         ],
     );
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.open(format!("public subscript(index: Int) -> {name} {{"));
     writer.line("@_lifetime(copy self)");
     writer.open("get throws(DecodeError) {");
@@ -1365,6 +1373,7 @@ fn presence_property(
     swift_doc(writer, &docs);
 
     writer.line("@inlinable");
+    writer.line("@inline(__always)");
     writer.open(format!(
         "public var {}: Bool {{",
         presence_identifier(field)
@@ -1606,6 +1615,7 @@ mod tests {
     ///
     /// Throws a `DecodeError` if the field lies outside the bytes.
     @inlinable
+    @inline(__always)
     public var flags: ArrayView<UInt8> {
         @_lifetime(copy self)
         get throws(DecodeError) { try _reader.uint8Array(at: _reader.rootOffset(0)) }

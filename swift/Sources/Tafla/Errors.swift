@@ -51,6 +51,35 @@ public enum DecodeError: Error, Hashable, Sendable, CustomStringConvertible {
     }
 }
 
+// Readers throw their errors through these functions, which are never
+// inlined, so that the code that builds and throws an error stays out of the
+// readers that are inlined into their callers. Each throw inlined takes about
+// 22 instructions: the error built on the stack, a check of the OS's version,
+// and calls for `DecodeError`'s witness table and `swift_willThrowTypedImpl`.
+extension DecodeError {
+    /// Throws ``outOfRange(position:byteLength:available:)``
+    @usableFromInline
+    @inline(never)
+    static func throwOutOfRange(position: Int, byteLength: UInt64, available: Int) throws(DecodeError) -> Never {
+        throw .outOfRange(position: position, byteLength: byteLength, available: available)
+    }
+
+    /// Throws ``outOfRange(position:byteLength:available:)`` for a
+    /// `byteLength` that isn't negative
+    @usableFromInline
+    @inline(never)
+    static func throwOutOfRange(position: Int, byteLength: Int, available: Int) throws(DecodeError) -> Never {
+        throw .outOfRange(position: position, byteLength: UInt64(byteLength), available: available)
+    }
+
+    /// Throws ``invalidUTF8(position:)``
+    @usableFromInline
+    @inline(never)
+    static func throwInvalidUTF8(position: Int) throws(DecodeError) -> Never {
+        throw .invalidUTF8(position: position)
+    }
+}
+
 /// Thrown when a `TableBuilder`, or a `TableSizer` and its `TableWriter`,
 /// can't write a table, whatever the values' bytes. A setter that throws
 /// leaves the builder as it was.

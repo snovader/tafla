@@ -29,6 +29,22 @@ The first release.
   a reader built with it, such as
   `TableReader(vector.itemInPlace(at: index))`, reads with a constant offset
   type in the code that its getters are inlined into.
+- `TableReader`'s getters, and `Vector`'s and `StringVector`'s reads of an
+  item, are `@inline(__always)`, down to the reads of slots that they're
+  made of, so that the optimizer inlines them into the caller, where the
+  layout folds the switches on its offset type away. Inlined at only some
+  levels, the larger levels stayed calls, which switched on the offset type
+  at run time: each item of a vector was a call to find its bounds. Their
+  `DecodeError`s, with the same values, are thrown by functions that are
+  never inlined, rather than built and thrown inline at each check, and an
+  item's or array's bytes are taken from a range that its checks have already
+  ordered, without checking it again. Swift's comparison suite read the last
+  of a vector's 100 nested tables in 7.5 ns rather than 18.5 ns, summed a
+  document's column in 35 ns rather than 46 ns, and read its record in 59 ns
+  rather than 62 ns. A function that takes a `TableReader` whose layout it
+  can't see grows by the switches, so the optimizer may no longer inline it
+  into its caller: the suite's sum of every nested table, through such a
+  function, took 383 ns rather than 364 ns.
 - A layout holds its table's version, `TableLayout(sized: true, version: 1)`,
   which `TableBuilder` and `TableSizer` write to the header, and throw
   `BuildError.versionTooLarge` for when it doesn't fit the layout's offset

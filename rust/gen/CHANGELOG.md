@@ -488,6 +488,16 @@ first commits, for code built from its source before the release.
   then read the last struct of its array of 100 in 4.1 ns rather than 7.1 ns,
   the last item of its vector of 100 nested tables in 21.8 ns rather than
   25.3 ns, and its record in 115 ns rather than 122 ns.
+- Generated Swift getters, a versioned message's initializer and a vector
+  view's subscript are `@inline(__always)`, as the runtime's reads are, so
+  that they're inlined into the caller, whose layout folds the switches on
+  the offset type away, rather than judged by their size before it. Swift's
+  comparison suite read a vector of 100 nested tables in 0.271 µs rather
+  than 0.420 µs, its last item in 9.2 ns rather than 21.9 ns, and summed a
+  document's column in 35 ns rather than 52 ns. Its sum of every nested
+  table, through a function that takes each item, took 0.559 µs rather than
+  0.355 µs: the getters inlined into that function, which can't see the
+  layout, made it too large for the optimizer to inline into the loop.
 - Generated TypeScript and JavaScript modules are named in kebab-case,
   rather than in camelCase: the schema's file name with a `-` for each `_`,
   such as `point-cloud.ts` of `point_cloud.tafla` rather than

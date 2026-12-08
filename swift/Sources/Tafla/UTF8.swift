@@ -6,7 +6,7 @@
 @usableFromInline
 func decodeString(_ bytes: RawSpan, at position: Int) throws(DecodeError) -> String {
     guard let string = validatedString(bytes) else {
-        throw .invalidUTF8(position: position)
+        try DecodeError.throwInvalidUTF8(position: position)
     }
 
     return string
