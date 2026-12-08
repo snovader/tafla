@@ -77,6 +77,8 @@ struct Fields: Sendable, RandomAccessCollection {
     /// `Field.unset`, a scalar, holds none.
     @inline(__always)
     private static func fill(_ slot: inout Field, with field: Field) {
+        assert(slot.isUnset, "A field put in a slot that holds one would leak it")
+
         withUnsafeMutablePointer(to: &slot) { slot in
             slot.initialize(to: field)
         }
@@ -95,6 +97,7 @@ struct Fields: Sendable, RandomAccessCollection {
     mutating func replace(at index: Int, with field: Field) {
         guard spilled.isEmpty else {
             spilled.withUnsafeMutableBufferPointer { fields in
+                assert(fields[index].isUnset, "A field put in a slot that holds one would leak it")
                 (fields.baseAddress.unsafelyUnwrapped + index).initialize(to: field)
             }
             return

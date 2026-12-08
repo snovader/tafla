@@ -167,11 +167,10 @@ The first release.
   of a `Double` is 40 instructions rather than 79. The hand-written codec
   of the comparison suite writes its vector of 100 nested tables in 0.92
   of the time it took, and its record and document of 100 rows in
-  0.97–0.98. The builder
-  suite's tables recorded in place take 0.78–0.97 of their time on 14 of
-  its 26 shapes, and its nested builders 0.90–0.99 on 19, and both the
-  same on the rest, within the measurement's noise: the one that measured
-  1.04, nested builders of 1,000 arrays of 63 bytes, measured 1.01 when
-  timed again.
+  0.97–0.98. The builder suite's tables recorded in place take 0.78–0.97
+  of their time on 14 of its 26 shapes, and its nested builders 0.90–0.99
+  on 19, and both the same on the rest, within the measurement's noise:
+  the one that measured 1.04, nested builders of 1,000 arrays of 63 bytes,
+  measured 1.01 when timed again.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

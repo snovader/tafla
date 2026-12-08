@@ -29,6 +29,15 @@ enum Field: Sendable {
     /// written: a scalar of no size, which stops the program if it is
     static var unset: Field { .scalar(bits: 0, size: 0) }
 
+    /// Whether this is what ``unset`` returns, which holds nothing to
+    /// release
+    var isUnset: Bool {
+        if case .scalar(bits: 0, size: 0) = self {
+            return true
+        }
+        return false
+    }
+
     /// Whether the field was left out, so that its offset is 0
     var isAbsent: Bool {
         if case .absent = self {
