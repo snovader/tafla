@@ -115,6 +115,14 @@ first commits, for code built from its source before the release.
   errors. In Go 1.27 on an Apple M2 Pro, the benchmarks read the last item
   of the array of 100 structs in 0.91 of the time, and the hand-written
   reader of the document of 100 rows takes 0.95 of the time.
+- `Vector` and `StringVector` read the ends of items in fewer instructions:
+  `Items()` and `ItemsInPlace()` compute the start of the first item once
+  and keep each item's end as the next one's start, an item's errors are
+  built outside the loop, and `GetInPlace()` inlines its item. They return
+  the same items and errors. In Go 1.27 on an Apple M2 Pro, the benchmarks
+  deserialize the vector of 100 nested tables and sum its items in 0.90–0.94
+  of the time, and read the lists suite's vectors of tables of a string in
+  0.92–0.98.
 
 ### Fixed
 

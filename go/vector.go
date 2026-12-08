@@ -62,9 +62,10 @@ func (v Vector) GetInPlace(index int) ([]byte, error) {
 // the others from being read.
 func (v Vector) Items() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		start := v.itemsStart()
-		for index := range v.length {
-			end := v.end(index)
+		width := v.offsetType.Size()
+		start := uint64(v.length+1) * uint64(width)
+		for slot := width; slot <= v.length*width; slot += width {
+			end := v.endAt(slot)
 			if !yield(v.item(start, end)) {
 				return
 			}
@@ -78,9 +79,10 @@ func (v Vector) Items() iter.Seq2[[]byte, error] {
 // that fails doesn't keep the others from being read.
 func (v Vector) ItemsInPlace() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		start := v.itemsStart()
-		for index := range v.length {
-			end := v.end(index)
+		width := v.offsetType.Size()
+		start := uint64(v.length+1) * uint64(width)
+		for slot := width; slot <= v.length*width; slot += width {
+			end := v.endAt(slot)
 			if !yield(v.itemInPlace(start, end)) {
 				return
 			}
@@ -96,13 +98,15 @@ func (v Vector) bounds(index int) (start, end uint64) {
 		panic(indexOutOfRange{index: index, length: v.length, of: "a vector"})
 	}
 
+	width := v.offsetType.Size()
+	slot := (index + 1) * width
 	if index == 0 {
-		start = v.itemsStart()
+		start = uint64(slot) * uint64(v.length+1)
 	} else {
-		start = v.end(index - 1)
+		start = v.endAt(slot - width)
 	}
 
-	return start, v.end(index)
+	return start, v.endAt(slot)
 }
 
 // itemsStart returns where item 0 starts, from the vector's position: after
@@ -111,58 +115,54 @@ func (v Vector) itemsStart() uint64 {
 	return uint64(v.length+1) * uint64(v.offsetType.Size())
 }
 
-// end reads the end of item index, from the vector's position. The
-// vector's reader checked that the ends lie within the bytes. Ends are
-// uint64s, as starts are, so that an end past any int, which only a 32-bit
-// int can't hold, fails as any end past the bytes does.
-func (v Vector) end(index int) uint64 {
-	slot := (index + 1) * v.offsetType.Size()
-
-	switch v.offsetType {
-	case Uint8:
-		return uint64(v.bytes[slot])
-	case Uint16:
-		return uint64(binary.LittleEndian.Uint16(v.bytes[slot:]))
-	default:
+// endAt reads the item end at slot, from the vector's position, which is the
+// end of item slot/width - 1. The vector's reader checked that the ends lie
+// within the bytes. Ends are uint64s, as starts are, so that an end past any
+// int, which only a 32-bit int can't hold, fails as any end past the bytes
+// does.
+func (v Vector) endAt(slot int) uint64 {
+	// Uint32, the default, first, and Uint8 last, since a layout holds no
+	// other offset type
+	if v.offsetType == Uint32 {
 		return uint64(binary.LittleEndian.Uint32(v.bytes[slot:]))
+	} else if v.offsetType == Uint16 {
+		return uint64(binary.LittleEndian.Uint16(v.bytes[slot:]))
 	}
+
+	return uint64(v.bytes[slot])
 }
 
 // item returns the bytes of the item from start to end, from the vector's
 // position
 func (v Vector) item(start, end uint64) ([]byte, error) {
-	if start > end {
-		return nil, v.endsBeforeStart(start, end)
+	if start <= end && end <= uint64(len(v.bytes)) {
+		return v.bytes[start:end:end], nil
 	}
 
-	if end > uint64(len(v.bytes)) {
-		return nil, v.outside(start, end)
-	}
-
-	return v.bytes[start:end:end], nil
+	return nil, v.itemError(start, end)
 }
 
 // itemInPlace returns the bytes from the start of the item from start to
 // end, from the vector's position, to the end of the buffer
 func (v Vector) itemInPlace(start, end uint64) ([]byte, error) {
+	if start <= end && end <= uint64(len(v.bytes)) {
+		return v.bytes[start:], nil
+	}
+
+	return nil, v.itemError(start, end)
+}
+
+// itemError returns the error of the item from start to end, from the
+// vector's position, which ends before it starts or past the bytes. It isn't
+// inlined, which keeps itemInPlace small enough to inline into each read of
+// an item in place.
+//
+//go:noinline
+func (v Vector) itemError(start, end uint64) error {
 	if start > end {
-		return nil, v.endsBeforeStart(start, end)
+		return &DecodeError{Kind: ItemEndsBeforeStart, Position: v.positionOf(start), End: v.positionOf(end)}
 	}
 
-	if end > uint64(len(v.bytes)) {
-		return nil, v.outside(start, end)
-	}
-
-	return v.bytes[start:], nil
-}
-
-func (v Vector) endsBeforeStart(start, end uint64) error {
-	return &DecodeError{Kind: ItemEndsBeforeStart, Position: v.positionOf(start), End: v.positionOf(end)}
-}
-
-// outside returns the error of an item from start to end that ends past the
-// bytes
-func (v Vector) outside(start, end uint64) error {
 	return outOfRange(v.positionOf(start), end-start, v.available())
 }
 
