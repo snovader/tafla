@@ -53,20 +53,33 @@ struct Fields: Sendable, RandomAccessCollection {
     mutating func append(_ field: consuming Field, fieldCount: Int) {
         guard spilled.isEmpty else {
             spilled.append(field)
-            count += 1
+            count &+= 1
             return
         }
 
         switch count {
-        case 0: first = field
-        case 1: second = field
-        case 2: third = field
-        case 3: fourth = field
+        case 0: Self.fill(&first, with: field)
+        case 1: Self.fill(&second, with: field)
+        case 2: Self.fill(&third, with: field)
+        case 3: Self.fill(&fourth, with: field)
         default:
             spill(reserving: fieldCount)
             spilled.append(field)
         }
-        count += 1
+        // There are never as many fields as an Int counts
+        count &+= 1
+    }
+
+    /// Puts `field` in a slot past the fields, which holds `Field.unset`.
+    /// The slot is initialized rather than assigned, since an assignment
+    /// destroys the slot's value first, with a call that switches on its
+    /// case for an array or a string to release, at every field set, and
+    /// `Field.unset`, a scalar, holds none.
+    @inline(__always)
+    private static func fill(_ slot: inout Field, with field: Field) {
+        withUnsafeMutablePointer(to: &slot) { slot in
+            slot.initialize(to: field)
+        }
     }
 
     /// Appends the fields of a nested builder, which are within it
@@ -76,19 +89,22 @@ struct Fields: Sendable, RandomAccessCollection {
         }
     }
 
-    /// Replaces the field at `index`, which held a table recorded in place
-    /// until its fields were
-    mutating func replace(at index: Int, with field: consuming Field) {
+    /// Replaces `Field.unset` at `index`, which held a table recorded in
+    /// place until its fields were, and is initialized, as a slot past the
+    /// fields is
+    mutating func replace(at index: Int, with field: Field) {
         guard spilled.isEmpty else {
-            spilled[index] = field
+            spilled.withUnsafeMutableBufferPointer { fields in
+                (fields.baseAddress.unsafelyUnwrapped + index).initialize(to: field)
+            }
             return
         }
 
         switch index {
-        case 0: first = field
-        case 1: second = field
-        case 2: third = field
-        case 3: fourth = field
+        case 0: Self.fill(&first, with: field)
+        case 1: Self.fill(&second, with: field)
+        case 2: Self.fill(&third, with: field)
+        case 3: Self.fill(&fourth, with: field)
         default: preconditionFailure("A field past the builder's")
         }
     }
@@ -102,9 +118,10 @@ struct Fields: Sendable, RandomAccessCollection {
             return
         }
 
-        for slot in index..<count {
-            replace(at: slot, with: .unset)
-        }
+        if index <= 0 { first = .unset }
+        if index <= 1 { second = .unset }
+        if index <= 2 { third = .unset }
+        if index <= 3 { fourth = .unset }
         count = index
     }
 
