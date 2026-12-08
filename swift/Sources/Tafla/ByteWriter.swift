@@ -106,6 +106,12 @@ enum Field: Sendable {
     /// table of `offsetType` offsets. A table nested from a builder whose
     /// fields follow it takes them from `fields`, from `next`, and moves
     /// `next` past them.
+    ///
+    /// It's always inlined into ``TableHeader/write(fields:from:to:)``: the
+    /// slot writes and reservations that it inlines in turn make it too long
+    /// for the inliner, and a call of it for each field made `TableBuilder`
+    /// 4–12% slower on tables of many arrays or scalars.
+    @inline(__always)
     func write<Records: RandomAccessCollection<Field>>(
         to writer: inout ByteWriter,
         offsetType: OffsetType,
