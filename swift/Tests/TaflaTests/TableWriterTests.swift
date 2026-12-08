@@ -333,6 +333,32 @@ struct TableWriterTests {
         }
     #endif
 
+    // The bytes of a struct that no scalar is stored into are zeros, rather
+    // than what the memory held before. Each round frees an array of marked
+    // bytes of the table's length first, which the table's bytes then reuse.
+    @Test func zerosTheBytesOfAStructThatNoScalarIsStoredInto() throws {
+        let size = 4096
+
+        for round in 0..<8 {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: size)
+            let length = try sizer.byteLength
+            do {
+                let marked = [UInt8](repeating: UInt8(0xA0 + round), count: length)
+                #expect(marked.count == length)
+            }
+
+            let bytes = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: size).store(UInt8(1), at: 1)
+            }
+
+            var scalars = [UInt8](repeating: 0, count: size)
+            scalars[1] = 1
+            #expect(Array(bytes.suffix(size)) == scalars)
+        }
+    }
+
     @Test func writesTheExampleOfItsDocumentation() throws {
         var sizer = try TableSizer(fields: 2)
         sizer.addFloat64()

@@ -346,7 +346,8 @@ public struct TableWriter: ~Copyable {
     ///
     /// The table's length is checked once for the whole struct, rather than
     /// for each scalar, and the returned bytes keep the writer from being
-    /// used while they're stored into.
+    /// used while they're stored into. They're zeroed, so that a byte that the
+    /// caller stores no scalar into is a 0 in the table.
     ///
     /// ```swift
     /// writer.setStruct(0)
@@ -359,7 +360,14 @@ public struct TableWriter: ~Copyable {
     @inline(__always)
     @_lifetime(&self)
     public mutating func writeStruct(size: Int) -> StructWriter {
-        let start = output.reserve(size)
+        // The bytes are zeroed before they're returned, since one that no
+        // scalar was stored into would otherwise be uninitialized memory in
+        // the bytes that TableSizer.bytes(_:) returns. Where the caller
+        // stores a scalar over each, at constant offsets, as generated code
+        // does, the compiler drops the zeros' stores.
+        let start = output.position
+        output.writeZeros(size)
+
         return StructWriter(base: output.base, start: start, size: size)
     }
 

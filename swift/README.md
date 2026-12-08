@@ -310,7 +310,7 @@ and so do each vector item's, after the vector's `addVector(count:)` and
 `setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`. A
 struct's scalars follow its `setStruct(_:)`, and an array's structs its
 `setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
-struct's bytes, after a check of the table's length, and its `StructWriter`
+struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
 stores each scalar at its offset in them, so that the generated code writes
 its structs without collecting their bytes first, and checks each struct's
 length once rather than each scalar's. An absent field isn't added to the sizer, and

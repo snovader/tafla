@@ -112,8 +112,8 @@ The first release.
   has them, from macOS 26 and iOS 26 on and on Linux, in about half the time
   that `String(validating:as:)`, which older systems use, takes for each
   string.
-- `TableWriter.writeStruct(size:)`, which reserves a struct's bytes after
-  one check of the table's length, and returns a `StructWriter`, a
+- `TableWriter.writeStruct(size:)`, which reserves a struct's bytes, zeroed,
+  after one check of the table's length, and returns a `StructWriter`, a
   nonescapable view of them whose `store(_:at:)` stores a scalar at its
   offset, little-endian, and stops the program for one past the struct. The
   code that tafla-gen generates writes its structs so, at constant offsets,
