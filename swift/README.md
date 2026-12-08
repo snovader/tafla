@@ -144,11 +144,12 @@ returns depend on the same bytes, so they can't outlive them either:
   valid.
 
 A function that reads a table, such as an item of a vector, takes the
-table's bytes and makes its `TableReader` where it reads, as the views that
-tafla-gen generates do. There the layout is a constant, and the compiler reads
+table's bytes and makes its `TableReader` where it reads, of the table's
+layout, as the views that tafla-gen generates do: `TableReader(item)` for the
+default layout, and a layout of its parent's offset type and no header for an
+item read in place. There the layout is a constant, and the compiler reads
 each offset at its width. A reader passed to a function that isn't inlined
-holds a layout that each read checks the offset type of, which made summing a
-vector of 100 nested tables 1.6 times as slow.
+holds a layout that each read checks the offset type of, which is slower.
 
 The views are nonescapable types of the package's own, which Swift 6.2 to 6.4
 declare with the experimental feature `Lifetimes` and the attribute
