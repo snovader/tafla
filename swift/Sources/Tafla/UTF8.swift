@@ -51,15 +51,44 @@ func decodeUTF8(_ bytes: UnsafeRawBufferPointer) -> String? {
 /// bytes took 2 to 5% longer, for the call between them.
 @usableFromInline
 func validatedString(_ bytes: RawSpan) -> String? {
-    if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-        guard let utf8 = try? UTF8Span(validating: Span<UInt8>(_bytes: bytes)) else {
-            return nil
-        }
+    stringValidator(bytes)
+}
 
-        return String(copying: utf8)
+/// The function that ``validatedString(_:)`` calls: ``validatedUTF8Span(_:)``
+/// where the system has `UTF8Span`, and ``validatedBytes(_:)`` where it
+/// hasn't.
+///
+/// `#available` checks the system's version with a call to the runtime,
+/// unless the package's platforms already guarantee it, as macOS 12 doesn't
+/// guarantee macOS 26. Checked for every string, it took about 10 ns of the
+/// 61 that the comparison suite's record took to read, on an M2 Pro in macOS
+/// 27. A global is initialized once, so a read checks only that it is, and
+/// then calls the function. A `Bool` chosen once wouldn't do, since the
+/// compiler allows a call of `UTF8Span`'s initializer only within a check of
+/// its own.
+let stringValidator: @Sendable (RawSpan) -> String? = {
+    if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+        return validatedUTF8Span
     }
 
-    return bytes.withUnsafeBytes(decodeUTF8)
+    return validatedBytes
+}()
+
+/// Returns the string of UTF-8 `bytes`, or `nil` if they aren't valid UTF-8,
+/// as ``validatedString(_:)`` does where the system has `UTF8Span`
+@available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *)
+func validatedUTF8Span(_ bytes: RawSpan) -> String? {
+    guard let utf8 = try? UTF8Span(validating: Span<UInt8>(_bytes: bytes)) else {
+        return nil
+    }
+
+    return String(copying: utf8)
+}
+
+/// Returns the string of UTF-8 `bytes`, or `nil` if they aren't valid UTF-8,
+/// as ``validatedString(_:)`` does where the system has no `UTF8Span`
+func validatedBytes(_ bytes: RawSpan) -> String? {
+    bytes.withUnsafeBytes(decodeUTF8)
 }
 
 /// Returns whether `bytes` are valid UTF-8, as Unicode's table 3-7 of
