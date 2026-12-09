@@ -705,6 +705,36 @@ func TestRejectsAHeaderTooLong(t *testing.T) {
 	expectPanic(t, "a negative number of fields", func() { _, _ = tafla.NewTableBuilder(-1, tafla.TableLayout{}) })
 }
 
+// A table recorded in place has the default layout of its parent's offset
+// type, and fails for its header as a builder of it does. A vector of no
+// items records none, and fails for none.
+func TestRejectsAHeaderTooLongInPlace(t *testing.T) {
+	setNone := func(tafla.Item) error { return nil }
+	setNoItem := func(int, tafla.Item) error { return nil }
+
+	for _, offsetType := range []tafla.OffsetType{tafla.Uint8, tafla.Uint16, tafla.Uint32} {
+		layout := tafla.TableLayout{}.WithOffsetType(offsetType)
+		fields := int(offsetType.MaxValue()) / offsetType.Size()
+		tooLong := &tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: fields + 1, OffsetType: offsetType}
+
+		builder := must(tafla.NewTableBuilder(1, layout))
+		if offsetType != tafla.Uint32 {
+			// Fails for the fields that fill leaves unset, past the header
+			err := builder.SetTableFunc(fields, setNone)
+			expectError(t, err, &tafla.BuildError{Kind: tafla.Incomplete, Fields: fields})
+		}
+		expectError(t, builder.SetTableFunc(fields+1, setNone), tooLong)
+		expectError(t, builder.SetVectorFunc(1, fields+1, setNoItem), tooLong)
+		check(t, builder.SetVectorFunc(0, fields+1, setNoItem))
+	}
+
+	builder := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+	expectError(t, builder.SetTableFunc(math.MaxInt, setNone),
+		&tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: math.MaxInt, OffsetType: tafla.Uint32})
+	expectPanic(t, "a table of negative fields", func() { _ = builder.SetTableFunc(-1, setNone) })
+	expectPanic(t, "a vector of no tables of negative fields", func() { _ = builder.SetVectorFunc(0, -1, setNoItem) })
+}
+
 // A table of 4 GiB can't be allocated in a test, but a vector that nests a
 // builder of 64 MiB 64 times is that long without allocating more
 func TestRejectsATableOfUint32OffsetsPast4GiBBeforeWritingIt(t *testing.T) {
