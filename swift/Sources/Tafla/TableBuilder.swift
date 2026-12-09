@@ -164,6 +164,12 @@ public struct TableBuilder: Sendable {
     }
 
     /// Sets the scalar field of type `T`, as the setter of its type does
+    ///
+    /// It's always inlined into the setter of each type and the item's, which
+    /// otherwise called it and then rebuilt its typed throw's result, so
+    /// couldn't call it as their last step: 11 instructions and a call more
+    /// for each scalar.
+    @inline(__always)
     public mutating func setScalar<T: ArrayElement>(_ value: T) throws(BuildError) {
         // A caller in another module calls this unspecialized, where
         // `UInt64(_:)`, generic over both integers, took some 20 calls of
