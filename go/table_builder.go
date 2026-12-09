@@ -745,6 +745,13 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 	for index := range fields {
 		f := &values[next]
 		next++
+		// A scalar is written here, rather than through write, whose frame
+		// and jump table cost more than the scalar's store. The fields of
+		// tables recorded in place are written here, and are often scalars.
+		if f.kind == scalarField {
+			writer.setScalar(index, f.bits, int(f.size))
+			continue
+		}
 		if f.kind < tableInPlaceField {
 			f.write(writer, index, offsetType)
 			continue
@@ -954,16 +961,7 @@ func nestedLength(table NestedTable) uint64 {
 func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	switch f.kind {
 	case scalarField:
-		switch f.size {
-		case 1:
-			writer.SetUint8(index, uint8(f.bits))
-		case 2:
-			writer.SetUint16(index, uint16(f.bits))
-		case 4:
-			writer.SetUint32(index, uint32(f.bits))
-		default:
-			writer.SetUint64(index, f.bits)
-		}
+		writer.setScalar(index, f.bits, int(f.size))
 	case arrayField:
 		f.writeArray(writer, index)
 	case stringField:

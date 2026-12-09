@@ -922,6 +922,37 @@ func (w *TableWriter) putOffsetAndCount(bytes []byte, index, position, width, co
 	putSlot(bytes, position, width, uint32(count))
 }
 
+// setScalar writes scalar field index of size bytes, 1, 2, 4 or 8, from
+// its bits, for TableBuilder, which records scalars of every size alike. It
+// writes the bits whole, in one store of 8 bytes, wherever the table has 8
+// bytes left from the field's start, rather than choosing a store by the
+// size. The bytes past the size are zeros, since the setters record a
+// scalar's bits zero-extended, and the fields after it overwrite them: the
+// writer writes forward, so no byte after the field is written yet.
+//
+// It reads the writer's bytes and position once, into registers, as
+// putOffsetAndCount's callers do.
+func (w *TableWriter) setScalar(index int, bits uint64, size int) {
+	bytes := w.bytes
+	position := w.position
+	putSlot(bytes, w.slots+index*w.width, w.width, uint32(position-w.table))
+
+	if len(bytes)-position >= 8 {
+		binary.LittleEndian.PutUint64(bytes[position:], bits)
+	} else {
+		putScalarTail(bytes[position:position+size], bits)
+	}
+	w.position = position + size
+}
+
+// putScalarTail writes a scalar's bytes, little-endian, at the end of a
+// table, where fewer than 8 bytes are left
+func putScalarTail(bytes []byte, bits uint64) {
+	for index := range bytes {
+		bytes[index] = byte(bits >> (8 * index))
+	}
+}
+
 // pad writes count zeros of padding, at most 7
 func (w *TableWriter) pad(count int) {
 	padding := w.bytes[w.position : w.position+count]
