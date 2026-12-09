@@ -59,7 +59,9 @@ which checks the layout's offset type once, and whose `RootOffset()` and
 `FieldOffset()` read only uint32 offsets, in a few instructions that inline
 into their caller, with the same results and errors. In Go 1.27 on an Apple
 M2 Pro, the benchmarks' hand-written reader of the vector of 100 nested
-tables, which finds 400 fields, takes 0.6 of the time with them. Records at fixed offsets without a
+tables, which finds 400 fields, takes 0.6 of the time with them.
+
+Records at fixed offsets without a
 header or offsets, such as stream frames, are better written and read with
 `encoding/binary`'s `LittleEndian`.
 
