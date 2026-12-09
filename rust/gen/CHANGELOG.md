@@ -388,6 +388,15 @@ first commits, for code built from its source before the release.
   `Uint32FieldOffset()`, which the compiler inlines, at the slot of each
   field, rather than through `TableReader.FieldOffset()` or `RootOffset()`, so
   that a getter is one call rather than two.
+- Generated Go's `Fields()` reads a nested table's fields into the member of
+  its parent's struct of fields, in place, through an unexported
+  `readFields()` that the nested table's own `Fields()` calls too, rather
+  than returning a struct of them that its parent copies. A message or table
+  that holds a nested table reads into a pointer the same way, except an
+  item of a vector, whose small struct is faster returned. In Go 1.27 on an
+  Apple M2 Pro, the Go comparison suite's generated reader deserializes the
+  document of 100 rows in 0.86 of the time, and the vector of 100 nested
+  tables in the same time.
 - The generated C++ getter of a vector or an array of structs returns its
   view, a `<Table>Vector` or a `<Struct>Array`, which reads each item when
   it's asked for, rather than a `std::vector` of every item, and

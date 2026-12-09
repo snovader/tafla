@@ -3,6 +3,7 @@ package tafla
 import (
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"strconv"
 	"unicode/utf8"
 	"unsafe"
@@ -173,18 +174,24 @@ func (r TableReader) fieldOffset(tablePosition, index int) (int, error) {
 // its position, and a root's its header, from position 0. table is a
 // position that a read returned, which isn't negative.
 func Uint32FieldOffset(bytes []byte, table, slot int) (int, error) {
-	if slot < 0 || slot > len(bytes)-4 {
-		return 0, outOfRange(slot, 4, len(bytes))
+	// The bytes past the slot are compared with the offset's width, which
+	// leaves the read without a bounds check where the slot is a sum, as a
+	// nested table's position and the slot's offset from it are
+	if uint(slot) < uint(len(bytes)) {
+		if rest := bytes[slot:]; len(rest) >= 4 {
+			// Only a 32-bit int can overflow, at a position past any bytes,
+			// where the offset is the position less the table, modulo the
+			// width of a uint
+			position := uint(table) + uint(binary.LittleEndian.Uint32(rest))
+			if intIs64 || position >= uint(table) && position <= math.MaxInt {
+				return int(position), nil
+			}
+
+			return 0, outOfRange(table, uint64(position-uint(table)), len(bytes))
+		}
 	}
 
-	// Only a 32-bit int can overflow, at a position past any bytes
-	offset := binary.LittleEndian.Uint32(bytes[slot:])
-	position := uint(table) + uint(offset)
-	if !intIs64 && (position < uint(table) || position > math.MaxInt) {
-		return 0, outOfRange(table, uint64(offset), len(bytes))
-	}
-
-	return int(position), nil
+	return 0, outOfRange(slot, 4, len(bytes))
 }
 
 // GetInt8 reads the int8 at position. It fails with OutOfRange if the value
@@ -487,33 +494,57 @@ func (r TableReader) getSlot(position int) (uint32, error) {
 	}
 }
 
+// readSlot reads the slot of offsetType at position in bytes, and whether it
+// lies within them. Each offset type checks its own constant width, which
+// leaves the read without the bounds checks that getSlot's one check of a
+// variable width keeps, at a cost that keeps getSlot from inlining.
+func readSlot(bytes []byte, position int, offsetType OffsetType) (uint32, bool) {
+	// Uint32, the default, first, and Uint8 last, since a layout holds no
+	// other offset type
+	if offsetType == Uint32 {
+		if position >= 0 && position <= len(bytes)-4 {
+			return binary.LittleEndian.Uint32(bytes[position:]), true
+		}
+	} else if offsetType == Uint16 {
+		if position >= 0 && position <= len(bytes)-2 {
+			return uint32(binary.LittleEndian.Uint16(bytes[position:])), true
+		}
+	} else if uint(position) < uint(len(bytes)) {
+		return uint32(bytes[position]), true
+	}
+
+	return 0, false
+}
+
 // arrayBytes returns the bytes of the elements, each of elementSize bytes,
 // after the count at position
 func (r TableReader) arrayBytes(position int, elementSize uint64) ([]byte, error) {
-	count, err := r.getSlot(position)
-	if err != nil {
-		return nil, err
+	count, ok := readSlot(r.bytes, position, r.layout.offsetType)
+	if !ok {
+		return nil, outOfRange(position, uint64(r.layout.offsetType.Size()), len(r.bytes))
 	}
 
 	// The count lies within the bytes, so the start doesn't overflow. A
 	// struct can be as large as an int, and a byte length past a uint64 lies
 	// past any bytes, so the product saturates.
 	start := position + r.layout.offsetType.Size()
-	byteLength := uint64(count) * elementSize
-	if elementSize != 0 && byteLength/elementSize != uint64(count) {
+	high, byteLength := bits.Mul64(uint64(count), elementSize)
+	if high != 0 {
 		byteLength = math.MaxUint64
 	}
 
 	return r.byteRange(start, byteLength)
 }
 
-// byteRange returns the byteLength bytes at position
+// byteRange returns the byteLength bytes at position. byteLength is compared
+// with the length of the bytes past position, which leaves their slice
+// without a bounds check of its own.
 func (r TableReader) byteRange(position int, byteLength uint64) ([]byte, error) {
-	available := len(r.bytes)
-	if position < 0 || position > available || byteLength > uint64(available-position) {
-		return nil, outOfRange(position, byteLength, available)
+	if uint(position) <= uint(len(r.bytes)) {
+		if rest := r.bytes[position:]; byteLength <= uint64(len(rest)) {
+			return rest[:byteLength:byteLength], nil
+		}
 	}
 
-	end := position + int(byteLength)
-	return r.bytes[position:end:end], nil
+	return nil, outOfRange(position, byteLength, len(r.bytes))
 }

@@ -823,25 +823,35 @@ func (t PointV1) Y() (float64, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t PointV1) Fields() (PointV1Fields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields PointV1Fields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return PointV1Fields{}, err
-	}
-	if fields.X, err = reader.GetFloat64(position); err != nil {
-		return PointV1Fields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return PointV1Fields{}, err
-	}
-	if fields.Y, err = reader.GetFloat64(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return PointV1Fields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [PointV1] into fields, as Fields reads
+// them, which a table that holds it reads into its own.
+func (t PointV1) readFields(fields *PointV1Fields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.X, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	if fields.Y, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // PointV1Fields are the fields of a [PointV1], to write.
@@ -2250,18 +2260,28 @@ func (t DetailV1) Count() (uint8, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t DetailV1) Fields() (DetailV1Fields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields DetailV1Fields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return DetailV1Fields{}, err
-	}
-	if fields.Count, err = reader.GetUint8(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return DetailV1Fields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [DetailV1] into fields, as Fields reads
+// them, which a table that holds it reads into its own.
+func (t DetailV1) readFields(fields *DetailV1Fields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.Count, err = reader.GetUint8(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // DetailV1Fields are the fields of a [DetailV1], to write.

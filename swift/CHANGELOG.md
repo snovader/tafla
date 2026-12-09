@@ -48,6 +48,17 @@ The first release.
   optimizer may no longer inline it into its caller: the suite's sum of
   every nested table, through such a function, took 382 ns rather than
   361 ns.
+- `TableReader.fieldOffset(_:inTableAt:)` checks a table's position that
+  the optimizer can't see, such as the one that a view that tafla-gen
+  generates holds, with the checks of a constant position and a sign check.
+  The slot's position wraps past `Int.max` to a negative position, which
+  the check of the bytes rejects, rather than saturating, and with a 64-bit
+  `Int` the offset is added to the position without an overflow check,
+  since no bytes reach `Int.max - UInt32.max`. Its errors carry the same
+  values. Swift's comparison suite summed every nested table through a
+  function that takes a generated view in 247 ns rather than 335 ns, as
+  fast as the same function that takes the item's bytes, and read the last
+  one in 6.1 ns rather than 7.0 ns.
 - A layout holds its table's version, `TableLayout(sized: true, version: 1)`,
   which `TableBuilder` and `TableSizer` write to the header, and throw
   `BuildError.versionTooLarge` for when it doesn't fit the layout's offset
