@@ -5,8 +5,10 @@ import Testing
 // TableReader validates strings with the standard library where its runtime
 // can, as a UTF8Span from Swift 6.2's on, and with String(validating:as:)
 // from Swift 6.0's, and with a validator of its own on older Apple systems,
-// which CI's hosts don't run. Each must accept exactly the bytes that the
-// standard library's String(validating:as:) accepts.
+// which CI's hosts don't run. validatedString() chooses between the first and
+// the others once, so the tests call each of its functions too. Each must
+// accept exactly the bytes that the standard library's
+// String(validating:as:) accepts.
 
 @Suite("UTF-8")
 struct UTF8Tests {
@@ -36,8 +38,7 @@ struct UTF8Tests {
                 #expect(isValidUTF8(bytes) == (expected != nil))
                 #expect(decodeUTF8(bytes) == expected)
 
-                let validated = validatedString(RawSpan(_unsafeBytes: bytes))
-                #expect(validated.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+                expectValidated(RawSpan(_unsafeBytes: bytes), expected.map { Array($0.utf8) })
             }
         }
     }
@@ -69,8 +70,17 @@ struct UTF8Tests {
         bytes.withUnsafeBytes { bytes in
             #expect(isValidUTF8(bytes) == valid)
 
-            let validated = validatedString(RawSpan(_unsafeBytes: bytes))
-            #expect(validated.map { Array($0.utf8) } == (valid ? Array(bytes) : nil))
+            expectValidated(RawSpan(_unsafeBytes: bytes), valid ? Array(bytes) : nil)
         }
+    }
+}
+
+/// Expects ``validatedString(_:)``, and each function that it may call, to
+/// return the string of `expected`, or `nil` where `expected` is
+func expectValidated(_ bytes: RawSpan, _ expected: [UInt8]?) {
+    #expect(validatedString(bytes).map { Array($0.utf8) } == expected)
+    #expect(validatedBytes(bytes).map { Array($0.utf8) } == expected)
+    if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
+        #expect(validatedUTF8Span(bytes).map { Array($0.utf8) } == expected)
     }
 }

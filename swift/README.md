@@ -465,10 +465,11 @@ The tests are:
   string that fails does, in overwritten and arbitrary bytes, with examples
   of each decode error, of an end that splits a character and of a string
   that starts within the ends.
-- `UTF8Tests.swift`: the decoders of strings, as a `UTF8Span` where the
-  standard library has one, and through a validator of its own on Apple's
-  systems before 2024, whose standard library can't validate UTF-8, against
-  the standard library's `String(validating:as:)`.
+- `UTF8Tests.swift`: the decoders of strings, each of those that a reader
+  chooses between, as a `UTF8Span` where the standard library has one, and
+  through a validator of its own on Apple's systems before 2024, whose
+  standard library can't validate UTF-8, against the standard library's
+  `String(validating:as:)`.
 - `FieldPresenceTests.swift`: tables of the same descriptions with fields
   left out at every depth, which read back, write the offset 0 for each
   absent field, and are written by `TableSizer` and `TableWriter` as by
