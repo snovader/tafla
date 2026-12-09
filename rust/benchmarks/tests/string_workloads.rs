@@ -18,7 +18,7 @@ struct PrintedShape {
 /// Printed by the TypeScript suite's `shape()`, with the seeds of
 /// `string_workloads()`. The hashes of the shapes that the C++ suite has too
 /// are the same as its test's.
-const TYPESCRIPT_SHAPES: [PrintedShape; 22] = [
+const TYPESCRIPT_SHAPES: [PrintedShape; 27] = [
     printed("empty", 0, 0),
     printed("8 chars of ASCII", 8, 2_912_978_722),
     printed("8 chars, one of 2 bytes", 9, 1_437_720_515),
@@ -26,6 +26,11 @@ const TYPESCRIPT_SHAPES: [PrintedShape; 22] = [
     printed("16 chars, two of 2 bytes", 18, 629_651_658),
     printed("15 chars, one of 4 bytes", 18, 210_269_755),
     printed("8 chars of 3 bytes", 24, 1_717_679_536),
+    printed("16 chars of 2 bytes", 32, 4_178_324_344),
+    printed("31 chars, last of 2 bytes", 32, 1_337_183_168),
+    printed("33 chars, last of 2 bytes", 34, 1_963_782_152),
+    printed("16 chars of 3 bytes", 48, 229_154_373),
+    printed("40 chars, every 4th of 2 bytes", 50, 2_378_919_843),
     printed("64 chars of ASCII", 64, 1_948_179_883),
     printed("32 chars of 2 bytes", 64, 2_385_880_485),
     printed("16 chars of 4 bytes", 64, 3_602_692_366),
