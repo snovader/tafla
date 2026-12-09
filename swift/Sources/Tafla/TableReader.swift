@@ -132,9 +132,10 @@ public struct TableReader: ~Escapable {
         let offset = try readPosition(unchecked: slot)
 
         #if _pointerBitWidth(_64)
-            // The table's position lies within the bytes, which lie in
-            // memory, far below Int.max - UInt32.max, so adding an offset
-            // doesn't overflow
+            // The slot lies within the bytes, as checked above, and the
+            // table's position isn't past it. The bytes lie in memory, far
+            // below Int.max - UInt32.max, so adding an offset doesn't
+            // overflow.
             return tablePosition &+ offset
         #else
             // Bytes of over 2 GiB reach Int.max
