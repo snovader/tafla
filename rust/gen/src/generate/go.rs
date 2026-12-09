@@ -297,7 +297,6 @@ struct Fast {
     locals: usize,
     declared_position: bool,
     declared_err: bool,
-    declared_boolean: bool,
 }
 
 /// Where the fast path reads a table's fields: from the slice `table`, which
@@ -328,7 +327,6 @@ impl Fast {
             locals: 0,
             declared_position: false,
             declared_err: false,
-            declared_boolean: false,
         }
     }
 
@@ -1366,13 +1364,9 @@ impl<'a> Generator<'a> {
                         position: &in_message,
                         fail,
                     };
-                    self.read_whole_field(
-                        writer,
-                        fast.locals,
-                        field,
-                        &read,
-                        &mut fast.declared_boolean,
-                    );
+                    // The fast path reads every scalar itself, so none of
+                    // these reads declares a boolean
+                    self.read_whole_field(writer, fast.locals, field, &read, &mut false);
                 }
             }
         }
@@ -2065,12 +2059,6 @@ impl<'a> Generator<'a> {
     }
 }
 
-/// The expression of the offset of field `index` of a message, of `layout`,
-/// or of a nested table, without one: a call that returns its position and
-/// an error. Uint32 offsets, which nested tables have, are read with the
-/// runtime's `Uint32FieldOffset()`, which inlines, from the slot that follows
-/// the table's position or the message's header, and other messages' with
-/// the reader's `RootOffset()`.
 /// The documentation of a message's or table's `Fields()`
 fn fields_docs(definition: &Definition) -> Vec<String> {
     let name = &definition.name;
@@ -2116,6 +2104,12 @@ fn checked_fields(writer: &mut CodeWriter, name: &str) {
     ));
 }
 
+/// The expression of the offset of field `index` of a message, of `layout`,
+/// or of a nested table, without one: a call that returns its position and
+/// an error. Uint32 offsets, which nested tables have, are read with the
+/// runtime's `Uint32FieldOffset()`, which inlines, from the slot that follows
+/// the table's position or the message's header, and other messages' with
+/// the reader's `RootOffset()`.
 fn field_offset(layout: Option<Layout>, index: usize) -> String {
     match layout {
         None => {
@@ -2560,8 +2554,6 @@ fn is_negative_zero(value: f64) -> bool {
     value == 0.0 && value.is_sign_negative()
 }
 
-/// The lines that find a field's position from `offset`, a call that returns
-/// it and an error, returning `zero` and the error if it fails
 /// The lines that declare `local`, of the value of `read`, a call that
 /// returns it and an error, running `fail`, a statement that returns, if it
 /// fails
@@ -2584,12 +2576,15 @@ fn assign_or(writer: &mut CodeWriter, value: &str, read: &str, fail: &str) {
     writer.close("}");
 }
 
+/// The lines that run `fail`, a statement that returns, if `err` is set
 fn fail_on_error(writer: &mut CodeWriter, fail: &str) {
     writer.open("if err != nil {");
     writer.line(fail);
     writer.close("}");
 }
 
+/// The lines that find a field's position from `offset`, a call that returns
+/// it and an error, returning `zero` and the error if it fails
 fn find_field(writer: &mut CodeWriter, offset: &str, zero: &str) {
     writer.line(format!("position, err := {offset}"));
     return_on_error(writer, zero);
