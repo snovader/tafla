@@ -529,6 +529,19 @@ first commits, for code built from its source before the release.
   21.6 ns, summed every item, through a function that takes each one, in
   0.327 µs rather than 0.353 µs, and summed a document's column in 35 ns
   rather than 52 ns.
+- Generated Swift forces a nested table's `add(to:)` and `write(to:)` inline
+  into its parent's, with `@inline(always)` from Swift 6.3 and
+  `@inline(__always)` in Swift 6.2, so that the root's layout is a constant
+  in the writes of the tables nested in it too, rather than loaded from the
+  writer and switched on at each field. Swift 6.4 weighs
+  `@inline(__always)` against the function's size, and left a table of
+  three arrays out of line. `@inline(always)` makes the public methods
+  `@inlinable`. A table that holds itself, or whose methods write more than
+  8 fields with those of the tables inlined into them, is left to the
+  optimizer, as C++'s are past 64, so that the code of tables nested many
+  levels deep grows linearly. Swift's comparison suite wrote a vector of 100
+  nested tables in 0.59 µs rather than 0.94 µs, but its document of 100 rows
+  in 148 ns rather than 140 ns.
 - Generated TypeScript and JavaScript modules are named in kebab-case,
   rather than in camelCase: the schema's file name with a `-` for each `_`,
   such as `point-cloud.ts` of `point_cloud.tafla` rather than

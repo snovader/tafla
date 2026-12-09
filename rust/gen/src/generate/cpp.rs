@@ -51,12 +51,13 @@
 use std::collections::HashSet;
 
 use super::fixed::FixedSizes;
+use super::inlining::inlined_tables;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
     Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
+    Presence, Scalar, ScalarValue, Schema,
 };
 
 /// The runtime's header, unless [`Options::runtime`] names another
@@ -225,9 +226,7 @@ const TYPE_MACROS: [&str; 14] = [
 
 /// The most fields that a table's `size()` and `write()` write, with those
 /// of the tables nested in it that they inline, for them to be inlined into
-/// their parent's in turn. Forcing every table's inline would copy a table's
-/// code into each field that holds it, so that tables that hold others in
-/// pairs, a few levels deep, compiled for minutes.
+/// their parent's in turn, as [`inlined_tables()`] describes
 const INLINE_FIELDS: usize = 64;
 
 /// The longest table that the generated code lays out itself: the longest
@@ -268,10 +267,9 @@ pub fn generate(
             .join("::"),
         None => namespace_of(stem),
     };
-    let recursive = recursive_tables(schema);
     let generator = Generator {
         schema,
-        inlined: inlined_tables(schema, &recursive),
+        inlined: inlined_tables(schema, INLINE_FIELDS),
         fixed: FixedSizes::new(schema, MAX_LAID_OUT),
         generic: generic_fields(schema, &namespace),
         namespace: namespace.clone(),
@@ -2522,95 +2520,6 @@ fn view_aliases(writer: &mut CodeWriter, schema: &Schema) {
             ));
         }
     }
-}
-
-/// Whether each definition is a table that can hold itself, through vectors
-/// and nested tables, which a vector of its own type, or of a table that
-/// nests it, makes it
-fn recursive_tables(schema: &Schema) -> Vec<bool> {
-    let tables = |definition: &Definition| {
-        definition
-            .fields
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(index) | FieldType::Vector(index) => Some(index),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-    };
-    let components = strongly_connected_components(&schema.definitions, tables);
-
-    // Counted once, so that a schema of many definitions takes linear time
-    let mut sizes = vec![0_usize; schema.definitions.len()];
-    for &component in &components {
-        sizes[component] += 1;
-    }
-
-    (0..schema.definitions.len())
-        .map(|index| {
-            sizes[components[index]] > 1
-                || tables(schema.definition(index)).any(|nested| nested == index)
-        })
-        .collect()
-}
-
-/// Whether each table's `size()` and `write()` are forced inline into their
-/// parent's: those of a table that doesn't hold itself, whose code, with
-/// that of the tables that it inlines in turn, writes at most
-/// [`INLINE_FIELDS`] fields. The code of a function that's forced inline is
-/// then at most that long, wherever it's inlined, and the code of the
-/// others is that of their own fields, with that of the tables they inline,
-/// so that the code of a schema grows linearly with its definitions.
-fn inlined_tables(schema: &Schema, recursive: &[bool]) -> Vec<bool> {
-    let nested = |index: usize| {
-        schema
-            .definition(index)
-            .fields
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(nested) | FieldType::Vector(nested) => Some(nested),
-                _ => None,
-            })
-    };
-
-    // The fields that each table's functions write, counted after those of
-    // the tables nested in it, which, but for tables that hold themselves,
-    // nest without cycles. A stack, rather than recursion, visits them,
-    // since vectors may nest tables arbitrarily deep.
-    let mut fields: Vec<Option<usize>> = vec![None; schema.definitions.len()];
-    for root in 0..schema.definitions.len() {
-        let mut stack = vec![(root, false)];
-        while let Some((index, counted_nested)) = stack.pop() {
-            if fields[index].is_some() || recursive[index] {
-                continue;
-            }
-            if !counted_nested {
-                stack.push((index, true));
-                stack.extend(nested(index).map(|table| (table, false)));
-                continue;
-            }
-
-            let written = schema
-                .definition(index)
-                .fields
-                .iter()
-                .map(|field| match field.field_type {
-                    FieldType::Table(table) | FieldType::Vector(table) => match fields[table] {
-                        Some(inlined) if inlined <= INLINE_FIELDS => inlined.saturating_add(1),
-                        _ => 1,
-                    },
-                    _ => 1,
-                })
-                .fold(0, usize::saturating_add);
-            fields[index] = Some(written);
-        }
-    }
-
-    fields
-        .iter()
-        .map(|written| written.is_some_and(|written| written <= INLINE_FIELDS))
-        .collect()
 }
 
 /// The definitions that `selected` selects, each after those that it holds
