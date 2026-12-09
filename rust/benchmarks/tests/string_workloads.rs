@@ -93,8 +93,10 @@ fn hash_strings(strings: &[String]) -> u32 {
 #[test]
 fn only_prost_copies_the_strings() -> Result<(), Error> {
     let workloads = string_workloads();
-    let workload = &workloads[11];
-    assert_eq!(workload.name, "32 chars of 3 bytes");
+    let workload = workloads
+        .iter()
+        .find(|workload| workload.name == "32 chars of 3 bytes")
+        .expect("a shape of 32 chars of 3 bytes");
 
     for_each_codec!(|codec| assert_reads_in_place(codec, &workload.input())?);
     Ok(())
