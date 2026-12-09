@@ -398,11 +398,11 @@ iterates over their values, and `item_field_values(index)`. Go's messages
 and tables have `Fields()`, which reads every field at once into the
 `<Name>Fields` that writes it, nested tables into their members in place,
 and the items of vectors with their own `Fields()`, in one function rather
-than a getter's call for each field. A table has none when a vector of it holds tables that allocate when
-they're read whole, with arrays, arrays of structs or vectors, which
-corrupted offsets could lead every item to, so that what `Fields()`
-allocates stays in proportion to the bytes; no table that holds itself has
-one. Go lays out the same fields itself, at positions that
+than a getter's call for each field. A table has none when a vector of it
+holds tables that allocate when they're read whole, with arrays, arrays of
+structs or vectors, which corrupted offsets could lead every item to, so
+that what `Fields()` allocates stays in proportion to the bytes; no table
+that holds itself has one. Go lays out the same fields itself, at positions that
 the generator works out, since Go's compiler keeps a sizer's and a writer's
 fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields

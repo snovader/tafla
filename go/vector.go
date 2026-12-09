@@ -62,6 +62,8 @@ func (v Vector) GetInPlace(index int) ([]byte, error) {
 // the others from being read.
 func (v Vector) Items() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
+		// The start of item 0, as itemsStart() returns it, from the width
+		// that the loop steps by, rather than a second shift for it
 		width := v.offsetType.Size()
 		start := uint64(v.length+1) * uint64(width)
 		for slot := width; slot <= v.length*width; slot += width {
@@ -79,6 +81,8 @@ func (v Vector) Items() iter.Seq2[[]byte, error] {
 // that fails doesn't keep the others from being read.
 func (v Vector) ItemsInPlace() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
+		// The start of item 0, as itemsStart() returns it, from the width
+		// that the loop steps by, rather than a second shift for it
 		width := v.offsetType.Size()
 		start := uint64(v.length+1) * uint64(width)
 		for slot := width; slot <= v.length*width; slot += width {
@@ -101,7 +105,8 @@ func (v Vector) bounds(index int) (start, end uint64) {
 	width := v.offsetType.Size()
 	slot := (index + 1) * width
 	if index == 0 {
-		start = uint64(slot) * uint64(v.length+1)
+		// As itemsStart() returns it, from the width read above
+		start = uint64(v.length+1) * uint64(width)
 	} else {
 		start = v.endAt(slot - width)
 	}
