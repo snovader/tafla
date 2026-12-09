@@ -71,10 +71,11 @@ func (v StringVector) Strings() ([]string, error) {
 	}
 
 	bytes := vector.bytes
+	width := vector.offsetType.Size()
 	first := vector.itemsStart()
 	start := first
 	for index := range strings {
-		end := vector.end(index)
+		end := vector.endAt((index + 1) * width)
 		if end < start || end > uint64(len(bytes)) || (start < end && !utf8.RuneStart(bytes[start])) {
 			return v.eachString(strings)
 		}
