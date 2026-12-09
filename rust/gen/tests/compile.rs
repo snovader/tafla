@@ -467,7 +467,9 @@ fn a_schema_without_definitions_generates_modules_without_imports() {
 fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
     // Go writes a message's fields of fixed size itself, with
     // encoding/binary for offsets and scalars wider than a byte, and math
-    // for floats, and others with the runtime's writer
+    // for floats, and others with the runtime's writer. Fields() reads those
+    // of a message or table with uint32 offsets itself, with encoding/binary
+    // for every offset, and math for floats, and others with the reader.
     for (source, binary, math) in [
         (
             "message M (offset_type: uint8) { b: bool; s: string; }",
@@ -477,7 +479,8 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
         ("message M (offset_type: uint16) { a: uint8; }", true, false),
         ("message M (offset_type: uint8) { a: int16; }", true, false),
         ("message M (offset_type: uint8) { a: float32; }", true, true),
-        ("message M { a: float32; s: [uint8]; }", false, false),
+        ("message M { a: float32; s: [uint8]; }", true, true),
+        ("message M { s: [uint8]; }", true, false),
         (
             "message M { a: [uint8]; }\ntable T { a: float64; }",
             true,

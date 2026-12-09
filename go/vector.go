@@ -62,11 +62,14 @@ func (v Vector) GetInPlace(index int) ([]byte, error) {
 // the others from being read.
 func (v Vector) Items() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		// The start of item 0, as itemsStart() returns it, from the width
-		// that the loop steps by, rather than a second shift for it
+		// The slot of the last end, which the loop stops at, once rather
+		// than for each item, and the start of item 0, as itemsStart()
+		// returns it, after that end: the vector's reader checked that the
+		// ends lie within the bytes, so neither overflows
 		width := v.offsetType.Size()
-		start := uint64(v.length+1) * uint64(width)
-		for slot := width; slot <= v.length*width; slot += width {
+		last := v.length * width
+		start := uint64(last + width)
+		for slot := width; slot <= last; slot += width {
 			end := v.endAt(slot)
 			if !yield(v.item(start, end)) {
 				return
@@ -81,11 +84,14 @@ func (v Vector) Items() iter.Seq2[[]byte, error] {
 // that fails doesn't keep the others from being read.
 func (v Vector) ItemsInPlace() iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
-		// The start of item 0, as itemsStart() returns it, from the width
-		// that the loop steps by, rather than a second shift for it
+		// The slot of the last end, which the loop stops at, once rather
+		// than for each item, and the start of item 0, as itemsStart()
+		// returns it, after that end: the vector's reader checked that the
+		// ends lie within the bytes, so neither overflows
 		width := v.offsetType.Size()
-		start := uint64(v.length+1) * uint64(width)
-		for slot := width; slot <= v.length*width; slot += width {
+		last := v.length * width
+		start := uint64(last + width)
+		for slot := width; slot <= last; slot += width {
 			end := v.endAt(slot)
 			if !yield(v.itemInPlace(start, end)) {
 				return
