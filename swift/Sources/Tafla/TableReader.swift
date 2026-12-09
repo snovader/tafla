@@ -121,16 +121,30 @@ public struct TableReader: ~Escapable {
             try throwOutOfRange(tablePosition, layout.offsetSize)
         }
 
-        let offset = try readPosition(at: saturatingSlot(of: index, from: tablePosition))
-
-        // Only a table's position that the caller made up overflows, past
-        // any bytes
-        let (position, overflow) = tablePosition.addingReportingOverflow(offset)
-        guard !overflow else {
-            try throwOutOfRange(tablePosition, offset)
+        // A slot past Int.max wraps to a negative position, past any end as
+        // a UInt, so that the check rejects it without checking the addition.
+        // Its error names Int.max.
+        let slot = tablePosition &+ saturatingSlot(of: index, from: 0)
+        guard contains(slot, layout.offsetSize) else {
+            try throwOutOfRange(slot < 0 ? .max : slot, layout.offsetSize)
         }
 
-        return position
+        let offset = try readPosition(unchecked: slot)
+
+        #if _pointerBitWidth(_64)
+            // The table's position lies within the bytes, which lie in
+            // memory, far below Int.max - UInt32.max, so adding an offset
+            // doesn't overflow
+            return tablePosition &+ offset
+        #else
+            // Bytes of over 2 GiB reach Int.max
+            let (position, overflow) = tablePosition.addingReportingOverflow(offset)
+            guard !overflow else {
+                try throwOutOfRange(tablePosition, offset)
+            }
+
+            return position
+        #endif
     }
 
     @inlinable
@@ -441,7 +455,16 @@ public struct TableReader: ~Escapable {
     @inlinable
     @inline(__always)
     func readPosition(at position: Int) throws(DecodeError) -> Int {
-        let value = try readSlot(at: position)
+        try check(position, layout.offsetSize)
+        return try readPosition(unchecked: position)
+    }
+
+    /// Reads a length or offset at `position`, which the bytes must hold, as
+    /// an `Int`
+    @inlinable
+    @inline(__always)
+    func readPosition(unchecked position: Int) throws(DecodeError) -> Int {
+        let value = loadSlot(bytes, at: position, offsetType: layout.offsetType)
 
         // Only a 32-bit Int can't hold it, and no bytes reach it
         guard let size = Int(exactly: value) else {
