@@ -41,7 +41,6 @@ functions='
 (*TableSizer).AddVector
 (*TableSizer).AddFields
 (*TableSizer).AddTableBytes
-(*TableBuilder).setScalar
 (*TableBuilder).SetInt8
 (*TableBuilder).SetUint8
 (*TableBuilder).SetInt16

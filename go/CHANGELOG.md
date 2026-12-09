@@ -125,6 +125,18 @@ first commits, for code built from its source before the release.
   0.92–0.98.
 - `Uint32FieldOffset()` reads the offset without the bounds checks that Go's
   compiler added after its own, and returns the same positions and errors.
+- `TableBuilder` records a scalar without computing its length through the
+  general case, keeps its fields in registers rather than copying them
+  through the stack, and writes a scalar with its offset in one 8-byte
+  store. `SetTableFunc()` reserves the nested table's fields up front, as a
+  builder of the table does, so that a table recorded in place no longer
+  grows the builder's fields one by one. `TableWriter` tests for uint32
+  offsets first and reads its position once per string, vector and array.
+  The bytes written and the errors are the same. The benchmarks'
+  hand-written record serializes in about 75 ns rather than 84, and the
+  vector of 100 nested tables in 4.4 µs rather than 5.6. In the nesting
+  suite, a table of 20,000 uint32s recorded in place takes about 150 µs
+  rather than 450, and from builders 165 µs rather than 210.
 
 ### Fixed
 

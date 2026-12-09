@@ -714,27 +714,27 @@ func (w *TableWriter) SetBoolArray(index int, values []bool) {
 // SetString writes string field index, as its bytes, which are UTF-8 if it
 // is.
 func (w *TableWriter) SetString(index int, value string) {
-	w.setOffset(index)
-	w.putSlot(w.position, uint32(len(value)))
-	w.position += w.width
-	w.position += copy(w.bytes[w.position:w.position+len(value)], value)
+	bytes, position, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, position, width, len(value))
+
+	position += width
+	w.position = position + copy(bytes[position:position+len(value)], value)
 }
 
 // SetStringVector writes field index, a vector of strings: its count, the
 // end of each string from the vector's position, and then the strings'
 // bytes, which are UTF-8 if they are, one after another.
 func (w *TableWriter) SetStringVector(index int, values []string) {
-	w.setOffset(index)
+	bytes, vector, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, vector, width, len(values))
 
-	// The count, and then the end of each string, which is written after
-	// the string
-	vector := w.position
-	w.putSlot(vector, uint32(len(values)))
-	w.position += (len(values) + 1) * w.width
+	// The end of each string, which is written after the string
+	position := vector + (len(values)+1)*width
 	for item, value := range values {
-		w.position += copy(w.bytes[w.position:w.position+len(value)], value)
-		w.putSlot(vector+(item+1)*w.width, uint32(w.position-vector))
+		position += copy(bytes[position:position+len(value)], value)
+		putSlot(bytes, vector+(item+1)*width, width, uint32(position-vector))
 	}
+	w.position = position
 }
 
 // SetAbsent writes field index as absent: an offset of 0 and no value, which
@@ -851,13 +851,11 @@ func (w *TableWriter) SetTable(index int, alignment Alignment) {
 // tables, whose items then follow, each between [TableWriter.StartTable] and
 // [TableWriter.EndTable] and then [TableWriter.SetItemEnd].
 func (w *TableWriter) SetVector(index, count int) VectorPosition {
-	w.setOffset(index)
-
 	// The count, and then the end of each item, which is written after the
 	// item
-	position := w.position
-	w.putSlot(position, uint32(count))
-	w.position += (count + 1) * w.width
+	position, width := w.position, w.width
+	w.putOffsetAndCount(w.bytes, index, position, width, count)
+	w.position = position + (count+1)*width
 
 	return VectorPosition{position: position}
 }
@@ -899,15 +897,60 @@ func (w *TableWriter) reserveArray(index, count int, alignment Alignment) []byte
 // aligned, and writes its offset and count
 func (w *TableWriter) startArray(index, count int, alignment Alignment) {
 	w.pad(int(alignment.padding(uint64(w.position + w.width - w.table))))
-	w.setOffset(index)
-	w.putSlot(w.position, uint32(count))
-	w.position += w.width
+
+	bytes, position, width := w.bytes, w.position, w.width
+	w.putOffsetAndCount(bytes, index, position, width, count)
+	w.position = position + width
 }
 
 // setOffset writes the offset of field index of the table being written,
 // which is where the field starts
 func (w *TableWriter) setOffset(index int) {
 	w.putSlot(w.slots+index*w.width, uint32(w.position-w.table))
+}
+
+// putOffsetAndCount writes the offset of field index, which starts at
+// position, the writer's position, with a count of width bytes, of a
+// string's bytes, an array's elements or a vector's items, and that count.
+// Its callers read the writer's bytes, position and width once, into
+// registers, and write the field and the position after it from them: read
+// again from the writer, as the setters of other fields read them, they're
+// loaded after each store into the bytes, which the compiler can't tell from
+// the writer's own fields.
+func (w *TableWriter) putOffsetAndCount(bytes []byte, index, position, width, count int) {
+	putSlot(bytes, w.slots+index*width, width, uint32(position-w.table))
+	putSlot(bytes, position, width, uint32(count))
+}
+
+// setScalar writes scalar field index of size bytes, 1, 2, 4 or 8, from
+// its bits, for TableBuilder, which records scalars of every size alike. It
+// writes the bits whole, in one store of 8 bytes, wherever the table has 8
+// bytes left from the field's start, rather than choosing a store by the
+// size. The bytes past the size are zeros, since the setters record a
+// scalar's bits zero-extended, and the fields after it overwrite them: the
+// writer writes forward, so no byte after the field is written yet.
+//
+// It reads the writer's bytes and position once, into registers, as
+// putOffsetAndCount's callers do.
+func (w *TableWriter) setScalar(index int, bits uint64, size int) {
+	bytes := w.bytes
+	position := w.position
+	putSlot(bytes, w.slots+index*w.width, w.width, uint32(position-w.table))
+
+	if len(bytes)-position >= 8 {
+		binary.LittleEndian.PutUint64(bytes[position:], bits)
+	} else {
+		putScalarTail(bytes[position:position+size], bits)
+	}
+	w.position = position + size
+}
+
+// putScalarTail writes a scalar's bytes, little-endian, at the end of a
+// table, where fewer than 8 bytes are left
+func putScalarTail(bytes []byte, bits uint64) {
+	for index := range bytes {
+		bytes[index] = byte(bits >> (8 * index))
+	}
 }
 
 // pad writes count zeros of padding, at most 7
@@ -926,14 +969,16 @@ func (w *TableWriter) putSlot(position int, value uint32) {
 	putSlot(w.bytes, position, w.width, value)
 }
 
-// putSlot writes value at position in bytes, in width bytes
+// putSlot writes value at position in bytes, in width bytes. It tests for
+// uint32 offsets first, the default layout's, which every nested table
+// recorded in place and most generated tables have, so that they take one
+// comparison rather than two.
 func putSlot(bytes []byte, position, width int, value uint32) {
-	switch width {
-	case 1:
-		bytes[position] = uint8(value)
-	case 2:
-		binary.LittleEndian.PutUint16(bytes[position:], uint16(value))
-	default:
+	if width == 4 {
 		binary.LittleEndian.PutUint32(bytes[position:], value)
+	} else if width == 2 {
+		binary.LittleEndian.PutUint16(bytes[position:], uint16(value))
+	} else {
+		bytes[position] = uint8(value)
 	}
 }
