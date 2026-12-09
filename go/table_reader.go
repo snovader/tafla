@@ -398,7 +398,7 @@ func (r TableReader) GetString(position int) (string, error) {
 		return "", err
 	}
 
-	if !utf8.Valid(bytes) {
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) && !utf8.Valid(bytes[ascii:]) {
 		return "", &DecodeError{Kind: InvalidUTF8, Position: position}
 	}
 

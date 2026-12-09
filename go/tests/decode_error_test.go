@@ -572,6 +572,78 @@ func TestRejectsInvalidUTF8(t *testing.T) {
 	}
 }
 
+// Strings of up to 256 bytes are checked for ASCII 16 bytes at a time, the
+// last 16 overlapping the 16 before them, and shorter strings as their first
+// and last 8 or 4 bytes, or their first, middle and last byte, before
+// utf8.Valid checks the rest. Every length on either side of those parts and
+// of 256 reads an ASCII string and its characters of 2 and 4 bytes at every
+// position, in the last part too, and fails at a continuation or a leading
+// byte alone at every position, at every alignment in memory, through
+// GetString and a vector of strings.
+func TestChecksEveryByteOfAStringOfAnyLength(t *testing.T) {
+	lengths := slices.Concat(intRange(0, 41), intRange(56, 73), intRange(248, 265))
+	for _, length := range lengths {
+		ascii := bytes.Repeat([]byte("abcdefgh"), 34)[:length]
+		expectString(t, ascii, true)
+
+		for at := range length {
+			for _, character := range []string{"é", "🌍"} {
+				if at+len(character) <= length {
+					expectString(t, slices.Concat(ascii[:at], []byte(character), ascii[at+len(character):]), true)
+				}
+			}
+			for _, alone := range []byte{0x80, 0xe2} {
+				invalid := slices.Clone(ascii)
+				invalid[at] = alone
+				expectString(t, invalid, false)
+			}
+		}
+	}
+}
+
+// intRange returns the ints from start up to end
+func intRange(start, end int) []int {
+	ints := make([]int, 0, end-start)
+	for value := start; value < end; value++ {
+		ints = append(ints, value)
+	}
+
+	return ints
+}
+
+// expectString reads value as a string, from the start of bytes shifted by
+// 0 to 7 bytes, and as the only string of a vector, and expects it back if
+// valid, or InvalidUTF8
+func expectString(t *testing.T, value []byte, valid bool) {
+	t.Helper()
+
+	for shift := range 8 {
+		table := make([]byte, shift, shift+4+len(value))
+		table = binary.LittleEndian.AppendUint32(table, uint32(len(value)))
+		table = append(table, value...)
+
+		read, err := tafla.NewTableReader(table[shift:], tafla.TableLayout{}).GetString(0)
+		if valid && (err != nil || read != string(value)) {
+			t.Fatalf("read % x, %v, shifted by %d, rather than % x", read, err, shift, value)
+		}
+		if !valid && !sameError(err, &tafla.DecodeError{Kind: tafla.InvalidUTF8, Position: 0}) {
+			t.Fatalf("read % x, %v, shifted by %d, rather than InvalidUTF8", read, err, shift)
+		}
+	}
+
+	// After the offset, the count and the one end
+	view := must(viewOf(must(tableOf([]string{string(value)}, tafla.TableLayout{})), tafla.TableLayout{}))
+	read, err := view.Get(0)
+	strings, stringsErr := view.Strings()
+	if valid && (err != nil || read != string(value) || stringsErr != nil || strings[0] != string(value)) {
+		t.Fatalf("read % x, %v and %q, %v from a vector rather than % x", read, err, strings, stringsErr, value)
+	}
+	expected := &tafla.DecodeError{Kind: tafla.InvalidUTF8, Position: 12}
+	if !valid && (!sameError(err, expected) || !sameError(stringsErr, expected)) {
+		t.Fatalf("read % x, %v and %q, %v from a vector rather than InvalidUTF8", read, err, strings, stringsErr)
+	}
+}
+
 func TestDescribesAnUnsupportedVersion(t *testing.T) {
 	layout := tafla.TableLayout{}.Sized().WithVersion(2)
 	builder := must(tafla.NewTableBuilder(1, layout))
