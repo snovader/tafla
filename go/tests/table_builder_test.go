@@ -714,7 +714,8 @@ func TestRejectsAHeaderTooLongInPlace(t *testing.T) {
 
 	for _, offsetType := range []tafla.OffsetType{tafla.Uint8, tafla.Uint16, tafla.Uint32} {
 		layout := tafla.TableLayout{}.WithOffsetType(offsetType)
-		fields := int(offsetType.MaxValue()) / offsetType.Size()
+		// Divided as a uint32, whose largest value an int of 32 bits can't hold
+		fields := int(offsetType.MaxValue() / uint32(offsetType.Size()))
 		tooLong := &tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: fields + 1, OffsetType: offsetType}
 
 		builder := must(tafla.NewTableBuilder(1, layout))
