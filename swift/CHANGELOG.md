@@ -184,11 +184,11 @@ The first release.
   the one that measured 1.04, nested builders of 1,000 arrays of 63 bytes,
   measured 1.01 when timed again.
 - `TableBuilder.setScalar(_:)` is always inlined into the setter of each
-  scalar type, `setFloat64(_:)` and the others, and into the item's, which
-  called it and then rebuilt its typed throw's result: a call and 11
-  instructions less for each scalar. The builder suite's table of 20,000
-  `uint32`s takes 0.89 of the time it took from builders and 0.92 in place,
-  its trees in place 0.97 and its vectors of tables 0.97–0.99, and the rest
-  the same, within the measurement's noise.
+  scalar type, `setFloat64(_:)` and the others, which called it and then
+  rebuilt its typed throw's result: a call and 11 instructions less for each
+  scalar. An item's setters still call the builder's. The builder suite's
+  table of 20,000 `uint32`s takes 0.89 of the time it took from builders and
+  0.92 in place, its trees in place 0.97 and its vectors of tables 0.97–0.99,
+  and the rest the same, within the measurement's noise.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
