@@ -398,7 +398,9 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 // SetTable pads a builder, so the bytes are those that SetTable writes.
 //
 // fill sets the fields on the Item, not on this builder, and the Item is
-// valid only while fill runs.
+// valid only while fill runs. The builder makes room for fields fields
+// before fill runs, as [NewTableBuilder] does for a builder of them, so
+// fields costs its memory even if fill then fails.
 //
 // It fails with TooManyFields if this table holds all its fields already,
 // with HeaderTooLong if the nested table's offsets alone are too long for
@@ -557,10 +559,6 @@ func checkNested(table NestedTable) error {
 	}
 }
 
-func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
-	return b.addScalar(bits, size)
-}
-
 func setArray[T Element](b *TableBuilder, values []T) error {
 	elements := elementBytes(values)
 	return b.addField(field{
@@ -592,12 +590,12 @@ func (b *TableBuilder) addField(f field) error {
 	return nil
 }
 
-// addScalar records a scalar field of size bytes, as addField records any
+// setScalar records a scalar field of size bytes, as addField records any
 // other field. A scalar needs no padding and no alignment from the table's
 // start, so its length is its size, without a call to byteLength, and it's
 // recorded from its bits and size, which its setters pass in two registers,
 // rather than from a field that addField stores to pass byteLength.
-func (b *TableBuilder) addScalar(bits uint64, size uint8) error {
+func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
@@ -878,7 +876,7 @@ const (
 //
 // Its kind, size and alignment are a struct of their own, so that it has 4
 // members, which the compiler keeps in registers: a struct of more stays in
-// memory, so that addField and addScalar built each field on the stack and
+// memory, so that addField and setScalar built each field on the stack and
 // copied it into the values through runtime.wbMove.
 type field struct {
 	data   unsafe.Pointer
