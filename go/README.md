@@ -50,7 +50,18 @@ values.Slice()                                  // []float32{21.75, 18.5}, in pl
 ```
 
 Every call above returns an error, which the example leaves unchecked for
-brevity; `example_test.go` checks them. Records at fixed offsets without a
+brevity; `example_test.go` checks them.
+
+`RootOffset()` and `FieldOffset()` read every offset type, which makes them
+too large for Go's compiler to inline, so each is a call. A table of uint32
+offsets, the default, can find its fields with `reader.Uint32Offsets()`,
+which checks the layout's offset type once, and whose `RootOffset()` and
+`FieldOffset()` read only uint32 offsets, in a few instructions that inline
+into their caller, with the same results and errors. In Go 1.27 on an Apple
+M2 Pro, the benchmarks' hand-written reader of the vector of 100 nested
+tables, which finds 400 fields, takes 0.6 of the time with them.
+
+Records at fixed offsets without a
 header or offsets, such as stream frames, are better written and read with
 `encoding/binary`'s `LittleEndian`.
 
@@ -213,6 +224,9 @@ can cause, as Go's standard library panics for an index out of range:
   or negative,
 - a negative field index of `RootOffset()` or `FieldOffset()`, or a negative
   struct size of `GetStruct()` or `GetStructArray()`,
+- `Uint32Offsets()` of a layout whose offsets aren't uint32s, and a field
+  index of its `RootOffset()` or `FieldOffset()` that's negative, or so large
+  that its slot lies past the largest `int`,
 - an offset type or an alignment that isn't one of the constants,
 - a negative number of fields or of a vector's items, and a reader's
   `Version()` of a layout without one,

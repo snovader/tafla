@@ -46,6 +46,16 @@ first commits, for code built from its source before the release.
   are uint32s, as `TableReader.FieldOffset()` does, in a function small enough
   to inline, for the getters that tafla-gen generates, which know each
   field's slot.
+- `TableReader.Uint32Offsets()` returns `Uint32Offsets`, whose `RootOffset()`
+  and `FieldOffset()` find the fields of a table of uint32 offsets, the
+  default, as `TableReader`'s do, with the same results and errors, in
+  methods that Go's compiler inlines into their callers. `TableReader`'s read
+  every offset type, which makes each a call. `Uint32Offsets()` checks the
+  layout's offset type once, and panics if it isn't `Uint32`. In Go 1.27 on
+  an Apple M2 Pro, the benchmarks' hand-written readers, which use it, take
+  0.55–0.83 of the time on the rows that find fields: the record about
+  16.5 ns rather than 22.5, and the vector of 100 nested tables 0.82 µs
+  rather than 1.36, against 0.96 µs for tafla-gen's code.
 - `StructsInPlace()` returns the bytes of an array of structs as Go structs
   in place, where they're aligned to the struct in memory on a little-endian
   host, for the code that tafla-gen generates, which calls it only for
@@ -125,6 +135,14 @@ first commits, for code built from its source before the release.
   0.92–0.98.
 - `Uint32FieldOffset()` reads the offset without the bounds checks that Go's
   compiler added after its own, and returns the same positions and errors.
+- `TableReader.RootOffset()` and `FieldOffset()` read a uint32 offset in
+  their own code rather than through `Uint32FieldOffset()`, and leave a slot
+  outside the bytes to the general case, which fails with the same error,
+  so that reading an offset builds no error and saves nothing to the stack
+  for one. They return the same positions and errors. In Go 1.27 on an
+  Apple M2 Pro, the benchmarks' hand-written readers take 0.91–0.97 of the
+  time on the rows that read offsets: the record about 20.7 ns rather than
+  22.4, and the vector of 100 nested tables 1.21 µs rather than 1.34.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte

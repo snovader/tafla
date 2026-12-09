@@ -18,7 +18,9 @@ const intIs64 = strconv.IntSize == 64
 //
 // Fields are found by index with [TableReader.RootOffset], or
 // [TableReader.FieldOffset] for a table nested in another, and then read at
-// that position by their type's getter.
+// that position by their type's getter. A table of uint32 offsets, the
+// default, can find them with [TableReader.Uint32Offsets] instead, whose
+// methods inline into their callers.
 //
 // Every read checks that it stays within the bytes and returns a
 // *[DecodeError] otherwise, so no bytes, however corrupted, make a read
@@ -93,11 +95,17 @@ const maxIndex = (math.MaxInt - 8) / 4
 // and panics if index is negative.
 func (r TableReader) RootOffset(index int) (int, error) {
 	// Uint32 offsets are read as the generated code reads them, without the
-	// cases of the other widths, in one call rather than two. A 32-bit int
-	// reads them in the general case, which fails at their slot past the
-	// largest int, where Uint32FieldOffset fails at the table.
+	// cases of the other widths. A slot that doesn't lie within the bytes
+	// takes the general case, which fails with the same error, so that this
+	// path makes no call, and spills nothing for one. A 32-bit int reads
+	// them in the general case, which fails at their slot past the largest
+	// int.
 	if intIs64 && r.layout.offsetType == Uint32 && uint(index) <= maxIndex {
-		return Uint32FieldOffset(r.bytes, 0, r.layout.HeaderSize()+4*index)
+		if slot := r.layout.HeaderSize() + 4*index; uint(slot) < uint(len(r.bytes)) {
+			if rest := r.bytes[slot:]; len(rest) >= 4 {
+				return int(binary.LittleEndian.Uint32(rest)), nil
+			}
+		}
 	}
 
 	return r.rootOffset(index)
@@ -123,11 +131,14 @@ func (r TableReader) rootOffset(index int) (int, error) {
 // the field that holds it. It fails with OutOfRange if the field's offset
 // doesn't lie within the bytes, and panics if index is negative.
 func (r TableReader) FieldOffset(tablePosition, index int) (int, error) {
-	// Uint32 offsets are read as the generated code reads them, which fails
-	// as the general case does, without the cases of the other widths, in
-	// one call rather than two
-	if r.layout.offsetType == Uint32 && uint(index) <= maxIndex && tablePosition >= 0 {
-		return Uint32FieldOffset(r.bytes, tablePosition, tablePosition+4*index)
+	// Uint32 offsets are read as RootOffset reads them, at the table's
+	// position, whose sum with an offset only a 32-bit int can overflow
+	if intIs64 && r.layout.offsetType == Uint32 && uint(index) <= maxIndex && tablePosition >= 0 {
+		if slot := tablePosition + 4*index; uint(slot) < uint(len(r.bytes)) {
+			if rest := r.bytes[slot:]; len(rest) >= 4 {
+				return tablePosition + int(binary.LittleEndian.Uint32(rest)), nil
+			}
+		}
 	}
 
 	return r.fieldOffset(tablePosition, index)

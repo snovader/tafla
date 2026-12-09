@@ -160,6 +160,12 @@ func checkHeader(t *testing.T, reader tafla.TableReader) {
 
 		offset, err := reader.RootOffset(index)
 		checkResult(t, bytes, offset, err, int(expected), ok && fitsInt(uint64(expected)))
+
+		// Uint32Offsets panics for an index past any table's
+		if layout.OffsetType() == tafla.Uint32 && index <= len(bytes) {
+			offset, err := reader.Uint32Offsets().RootOffset(index)
+			checkResult(t, bytes, offset, err, int(expected), ok && fitsInt(uint64(expected)))
+		}
 	}
 }
 
@@ -216,6 +222,11 @@ func checkPosition(t *testing.T, reader tafla.TableReader, position int) {
 		offset, err := reader.FieldOffset(position, index)
 		ok = ok && fitsInt(uint64(position)+uint64(expected))
 		checkResult(t, bytes, offset, err, position+int(expected), ok)
+
+		if offsetType == tafla.Uint32 && index != math.MaxInt {
+			offset, err := reader.Uint32Offsets().FieldOffset(position, index)
+			checkResult(t, bytes, offset, err, position+int(expected), ok)
+		}
 	}
 
 	checkVector(t, reader, position)
