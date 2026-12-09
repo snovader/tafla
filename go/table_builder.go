@@ -670,15 +670,13 @@ func (b *TableBuilder) restore(counters counters) {
 
 // nestedHeader returns the length of the offsets of a table of fields fields
 // nested in this one in place, in the default layout of its offset type,
-// and whether they fit in it: no more fields than the offsets address, the
-// offset type's largest value divided by its size, a power of two. Negative
-// fields are more, as a uint64. Its callers call nestedHeaderError when
-// they don't fit, rather than headerLength for every table, whose call took
-// a third of the instructions that recording a table of 2 float32s added to
-// SetTableFunc's.
+// and whether they fit in it: no more fields than that layout's maxFields.
+// Negative fields are more, as a uint64. Its callers call nestedHeaderError
+// when they don't fit, rather than headerLength for every table, whose call
+// took a third of the instructions that recording a table of 2 float32s
+// added to SetTableFunc's.
 func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
-	offsetType := b.layout.offsetType
-	if uint64(fields) > uint64(offsetType.MaxValue())>>(2-offsetType) {
+	if uint64(fields) > (TableLayout{offsetType: b.layout.offsetType}).maxFields() {
 		return 0, false
 	}
 
