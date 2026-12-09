@@ -775,6 +775,16 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 			f.write(writer, index, offsetType)
 			continue
 		}
+		// A table recorded in place is written here too, rather than through
+		// writeInPlace, which costs a frame more for each nested table, and
+		// a level more of recursion for each level of nesting
+		if f.kind == tableInPlaceField {
+			writer.SetTable(index, f.alignment)
+			parent := writer.StartTable(f.length)
+			next = writeFields(writer, values, next, f.length, offsetType)
+			writer.EndTable(parent)
+			continue
+		}
 
 		next = f.writeInPlace(writer, index, values, next, offsetType)
 	}
@@ -784,7 +794,8 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 
 // writeInPlace writes field index, a table or a vector of tables recorded in
 // place, whose fields start at values[next], and returns the index after
-// them
+// them. writeFields writes a table itself, and field.write one of no fields
+// through it.
 func (f *field) writeInPlace(writer *TableWriter, index int, values []field, next int, offsetType OffsetType) int {
 	if f.kind == tableInPlaceField {
 		writer.SetTable(index, f.alignment)
