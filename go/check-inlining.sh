@@ -11,8 +11,15 @@
 # tafla-gen generates, and addArray into each array's adder, which doesn't
 # inline itself; TableBuilder's setters into the code that sets its fields;
 # Uint32Offsets and its methods into the readers that find fields with them.
-# A method that doesn't inline today, such as AddStringVector, SetBool or
-# SetFloat16, isn't listed.
+# TableReader's getters of scalars, arrays and structs inline into the code
+# that reads fields, and Uint32FieldOffset into tafla-gen's getters of a
+# nested table's fields; byteRange into the getters of structs and arrays,
+# readSlot into the read of an array's or a string's count and getSlot into
+# the reads of offsets and the version; endAt, itemsStart and itemInPlace
+# into the loops over a vector's items, so that each item is read without a
+# call. itemInPlace costs exactly the budget. A function that doesn't inline
+# today, such as AddStringVector, SetBool, SetFloat16, GetFloat16 or
+# GetString, isn't listed.
 set -eu
 
 cd "$(dirname "$0")"
@@ -70,6 +77,37 @@ functions='
 TableReader.Uint32Offsets
 Uint32Offsets.RootOffset
 Uint32Offsets.FieldOffset
+Uint32FieldOffset
+readSlot
+TableReader.byteRange
+TableReader.getSlot
+TableReader.GetInt8
+TableReader.GetUint8
+TableReader.GetInt16
+TableReader.GetUint16
+TableReader.GetInt32
+TableReader.GetUint32
+TableReader.GetInt64
+TableReader.GetUint64
+TableReader.GetFloat32
+TableReader.GetFloat64
+TableReader.GetInt8Array
+TableReader.GetUint8Array
+TableReader.GetInt16Array
+TableReader.GetUint16Array
+TableReader.GetInt32Array
+TableReader.GetUint32Array
+TableReader.GetInt64Array
+TableReader.GetUint64Array
+TableReader.GetFloat16Array
+TableReader.GetFloat32Array
+TableReader.GetFloat64Array
+TableReader.GetStruct
+TableReader.GetStructArray
+TableReader.GetStringVector
+Vector.itemsStart
+Vector.endAt
+Vector.itemInPlace
 '
 
 # The compiler's report of each function that it can or can't inline, which
