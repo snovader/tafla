@@ -271,6 +271,30 @@ type, offset size, vector, builder and decode error.
   took as long or up to 55% less time. A string whose first byte isn't
   ASCII, which a branch tests on its own, took up to 0.8 ns longer, such as
   6-byte strings of 2- and 3-byte characters, 14 to 17% longer.
+- **Strings of 16 bytes or more that aren't ASCII are checked in blocks of
+  16 bytes with NEON or SSSE3**, by John Keiser's and Daniel Lemire's
+  algorithm as simdjson implements it, where the target has them: NEON on
+  little-endian AArch64, and SSSE3 where the compiler targets it, with
+  `-mssse3` or a `-march` that includes it. C++ has no portable way to
+  choose an instruction set at run time, so an x86-64 build without either,
+  as CMake's default, and every other target, check a character at a time,
+  as before. Every translation unit of a program must be compiled for the
+  same target, as for `TAFLA_FORCE_BYTE_SWAP`: `valid_utf8()` would differ
+  otherwise, against the one-definition rule. The blocks start at the first
+  byte that isn't ASCII, or 16 bytes before the end, whichever is first,
+  where 8 bytes or more remain from that byte: fewer are checked one by one,
+  which took as long as before for the character or two that end a string
+  of ASCII, rather than 1.45 times as long for a block. The check is out of
+  line, so that the readers that inline `valid_utf8()` don't grow, and with
+  Clang it's called with the preserve_most convention: otherwise every
+  inlined `get_string()` saved registers for the call in its prologue, and
+  reading a string of 16 bytes of ASCII took 1.10 to 1.19 times as long. On
+  an Apple M2 Pro, reading the strings benchmark's tables of 16 strings
+  then took 0.39 to 0.66 times as long for 18 and 24 bytes of characters
+  that aren't all ASCII, 0.21 to 0.32 for 63 to 96 bytes, and 0.16 to 0.20
+  for 768 bytes to 1 KiB, and 0.70 to 0.75 for 256 bytes of ASCII after a
+  character of 2 bytes. ASCII, empty strings, the comparison's record and
+  its document of 100 rows took 0.94 to 1.03 times as long.
 - **Short strings and structs are copied by their ends.** A writer copies up
   to 16 bytes as it zeroes them, with two loads and two stores of 8 or 4
   bytes, which overlap, or as the first, middle and last of one to three,
@@ -351,12 +375,16 @@ The options of the build:
 | `-DTAFLA_BUILD_BENCHMARKS=ON`    | Builds the comparison in `benchmarks/`, as its README describes          |
 
 CI builds the tests with AddressSanitizer and UndefinedBehaviorSanitizer,
-with the byte-swapping path, for 32-bit x86, with `-DCMAKE_CXX_FLAGS=-m32`,
-and on s390x, a big-endian host, under QEMU:
+on x86-64 and on arm64, with the byte-swapping path, for 32-bit x86, with
+`-DCMAKE_CXX_FLAGS=-m32`, on s390x, a big-endian host, under QEMU, and with
+SSSE3, with `-DCMAKE_CXX_FLAGS=-mssse3`, with GCC and with the sanitizers, so
+that both the check of UTF-8 in blocks and the check of a character at a
+time run on x86:
 
 ```sh
 cmake -S . -B build-sanitized -G Ninja -DCMAKE_BUILD_TYPE=Debug -DTAFLA_SANITIZERS=address,undefined
 cmake -S . -B build-swapped -G Ninja -DTAFLA_FORCE_BYTE_SWAP=ON
+cmake -S . -B build-ssse3 -G Ninja -DCMAKE_CXX_FLAGS=-mssse3
 ```
 
 ### Tests
@@ -389,7 +417,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from
   bytes, float16s rounded from any float and widened from every float16,
-  UTF-8 at its limits, layouts, and tables that the TypeScript runtime
+  UTF-8 at its limits, at every position of strings of any length to 104
+  bytes, and across the boundaries of the blocks that NEON and SSSE3 check
+  it in, from every start, layouts, and tables that the TypeScript runtime
   wrote.
 - `string_vector_test`: vectors of strings read back every string, at once
   and each from its ends alone, take the bytes of a vector of tables whose

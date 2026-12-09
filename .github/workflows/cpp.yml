@@ -103,6 +103,22 @@ jobs:
             os: ubuntu-latest
             cxx: clang++
             options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          # Strings of 16 bytes or more are checked as UTF-8 with NEON on
+          # arm64, as on macOS, and with SSSE3 on x86 only where the compiler
+          # targets it, which the jobs above don't, so that they test the
+          # check of a character at a time
+          - name: Sanitizers on arm64
+            os: ubuntu-24.04-arm
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          - name: GCC with SSSE3
+            os: ubuntu-latest
+            cxx: g++
+            options: -DCMAKE_CXX_FLAGS=-mssse3
+          - name: Sanitizers with SSSE3
+            os: ubuntu-latest
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-mssse3
           # Reads and writes every array element by element, as a big-endian
           # host does
           - name: Byte swapping
