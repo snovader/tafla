@@ -572,6 +572,9 @@ the length of each string in bytes, they are:
 - ASCII of 8, 16, 64, 256 and 1,024 bytes
 - 8 characters with one of 2 bytes, 16 with two of 2 bytes, 15 with one of 4
   bytes, and 8, 32 and 256 characters of 3 bytes
+- 31 and 33 characters with the last of 2 bytes, 16 characters of 2 bytes
+  and of 3 bytes, and 40 with every fourth of 2 bytes, as in Latin prose:
+  32 to 50 bytes, which part blocks of 16 bytes below a chunk of 64
 - 64 bytes of characters of 2, 3 and 4 bytes, and about 1,024 bytes of them:
   32 and 512 characters of 2 bytes, 22 and 342 of 3 bytes, which take 66 and
   1,026 bytes, and 16 and 256 of 4 bytes
@@ -584,21 +587,27 @@ TypeScript suite's generator, with its seeds, its alphabets and its lengths
 in characters, so that the shapes that both suites have hold the same bytes,
 and `tests/string_workloads.rs` checks every shape against a hash of the
 bytes that the TypeScript generator made of it. The TypeScript suite's shapes
-of 31 to 33 characters sit on V8's limits, and are left out. The shapes that
-the C++ suite has too, such as 512 characters of 2 bytes, take its seeds, and
-hold its strings, and those of 22, 342 and 1,023 characters are Rust's alone.
+of 32 and 33 characters of ASCII sit on V8's limits, and are left out. The
+shapes that the C++ suite has too, such as 512 characters of 2 bytes, take
+its seeds, and hold its strings, and those of 16 characters of 2 and 3
+bytes, of 40 characters, and of 22, 342 and 1,023 characters are Rust's
+alone.
 
-tafla's `get_str()` checks whether a string is ASCII, and then checks it with
-`str::from_utf8()` if it isn't. It tests 8 bytes at a time below 64 bytes,
-as `is_ascii()` does, and calls `is_ascii()` from 64, which on aarch64 tests
-blocks of 64 bytes with NEON. `str::from_utf8()` skips ASCII two words at a
-time where they're aligned and checks every other character on its own.
-simdutf8, with which rkyv's
-bytecheck checks strings, checks blocks of 64 bytes with NEON, and strings
-shorter than 64 bytes with `str::from_utf8()`. So the shapes of 64 and 1,024
-bytes that aren't ASCII part a check character by character from one with
-SIMD, and those with one character of 2 bytes first or last show what a check
-that skips ASCII first costs when the character comes late.
+tafla's `get_str()` checks whether a string is ASCII, and then checks it as
+UTF-8 if it isn't. It tests 8 bytes at a time below 64 bytes, as
+`is_ascii()` does, and calls `is_ascii()` from 64, which on aarch64 tests
+blocks of 64 bytes with NEON. From 16 bytes, it checks UTF-8 with a
+validator of its own, with NEON on aarch64 and SSSE3 on x86-64: Keiser and
+Lemire's lookups, 16 bytes at a time, which skip chunks of 64 bytes of
+ASCII. Shorter strings, and every string on other targets, it checks with
+`str::from_utf8()`, which skips ASCII two words at a time where they're
+aligned and checks every other character on its own. simdutf8, with which
+rkyv's bytecheck checks strings, checks blocks of 64 bytes with NEON, and
+strings shorter than 64 bytes with `str::from_utf8()`. So the shapes of 16
+to 64 bytes that aren't ASCII part tafla's check from simdutf8's, those of
+1,024 bytes compare the two with SIMD, and those with one character of 2
+bytes first or last show what a check that skips ASCII first costs when the
+character comes late.
 
 Each crate writes the 16 strings as it would an array of them, except tafla,
 whose string fields the comparison times, rather than a vector of strings,

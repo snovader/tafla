@@ -218,12 +218,16 @@ jobs:
       matrix:
         include:
           # Checks the runtime's unsafe code for undefined behavior, with
-          # arrays read in place where they're aligned
+          # arrays read in place where they're aligned. Miri detects no SSSE3
+          # at run time, so it's enabled at build time, for the UTF-8
+          # validator's SIMD path.
           - name: host
             target: x86_64-unknown-linux-gnu
+            rustflags: -D warnings -C target-feature=+ssse3
           # Reads every array through its byte-swapping path
           - name: big-endian
             target: powerpc-unknown-linux-gnu
+            rustflags: -D warnings
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -234,6 +238,7 @@ jobs:
         with:
           toolchain: nightly
           components: miri, rust-src
+          rustflags: ${{ matrix.rustflags }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: rust -> target
           cache-directories: ~/.cache/miri
@@ -294,6 +299,32 @@ jobs:
       # The runtime's tests, including the conformance suite
       - name: Run tests on a 32-bit target
         run: cargo test -p tafla --target i686-unknown-linux-gnu
+
+  # The other jobs run on x86-64, and this one on aarch64, where the UTF-8
+  # validator checks strings with NEON rather than SSSE3
+  arm64:
+    name: Test (arm64)
+    needs: changes
+    if: needs.changes.outputs.runtime == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: rust -> target
+          cache-key: arm64
+
+      # The runtime's tests, including the conformance suite
+      - name: Run tests on arm64
+        run: cargo test -p tafla
 
   benchmark:
     name: Benchmark
@@ -416,7 +447,7 @@ jobs:
   # passed, or was skipped because the change doesn't touch Rust.
   checks:
     name: Rust checks
-    needs: [changes, formatting, lint, test, miri, i686, benchmark, wasm, pypi]
+    needs: [changes, formatting, lint, test, miri, i686, arm64, benchmark, wasm, pypi]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

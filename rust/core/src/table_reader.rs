@@ -1,6 +1,8 @@
 use std::str;
 
-use crate::{ArrayView, DecodeError, Element, F16, OffsetType, StringVector, TableLayout, Vector};
+use crate::{
+    ArrayView, DecodeError, Element, F16, OffsetType, StringVector, TableLayout, Vector, utf8,
+};
 
 /// Reads a table from the supplied bytes, in the layout it was written with.
 ///
@@ -433,7 +435,8 @@ pub fn decode_str(bytes: &[u8], position: usize) -> Result<&str, DecodeError> {
         return Ok(unsafe { str::from_utf8_unchecked(bytes) });
     }
 
-    str::from_utf8(bytes).map_err(|source| DecodeError::InvalidUtf8 { position, source })
+    // Other strings with SIMD from 16 bytes, where the target has it
+    utf8::from_utf8(bytes).map_err(|source| DecodeError::InvalidUtf8 { position, source })
 }
 
 /// The length from which [`is_ascii()`] calls the standard library's
