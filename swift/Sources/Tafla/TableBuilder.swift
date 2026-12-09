@@ -163,8 +163,16 @@ public struct TableBuilder: Sendable {
         try setScalar(value)
     }
 
-    /// Sets the scalar field of type `T`, as the setter of its type does
+    /// Sets the scalar field of type `T`, as the setter of its type does.
+    @inline(__always)
     public mutating func setScalar<T: ArrayElement>(_ value: T) throws(BuildError) {
+        // It's always inlined into the setter of each type, which otherwise
+        // called it and then rebuilt its typed throw's result, so couldn't
+        // call it as its last step: 11 instructions and a call more for each
+        // scalar. An item's setter of a type still calls the builder's, and
+        // rebuilds its result: calling this instead left it 14 instructions
+        // and a call fewer, and measured no faster.
+        //
         // A caller in another module calls this unspecialized, where
         // `UInt64(_:)`, generic over both integers, took some 20 calls of
         // witnesses, and the truncating conversion of the bits, which are
