@@ -58,6 +58,12 @@ type TableBuilder struct {
 	// The largest alignment that a field needs from the table's start, which
 	// a parent pads this table to when it nests it
 	alignment Alignment
+	// The layout's offset size, and the longest table that its offset type
+	// addresses and an int holds, which the setters read rather than
+	// computing them from the layout for every field. Both fit in the padding
+	// after alignment, so the builder is no larger for them.
+	width     uint8
+	maxLength uint32
 }
 
 // NewTableBuilder starts a table of fields fields in layout, which its
@@ -83,6 +89,8 @@ func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
 	builder.length = header
 	builder.layout = layout
 	builder.alignment = Align1
+	builder.width = uint8(layout.offsetType.Size())
+	builder.maxLength = uint32(layout.maxLength())
 
 	return builder, nil
 }
@@ -238,9 +246,9 @@ func (b *TableBuilder) SetBoolArray(values []bool) error { return setArray(b, bo
 // fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetString(value string) error {
 	return b.addField(field{
-		data:   unsafe.Pointer(unsafe.StringData(value)),
-		length: len(value),
-		kind:   stringField,
+		data:      unsafe.Pointer(unsafe.StringData(value)),
+		length:    len(value),
+		fieldType: fieldType{kind: stringField},
 	})
 }
 
@@ -253,10 +261,10 @@ func (b *TableBuilder) SetString(value string) error {
 // between. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetStringVector(values []string) error {
 	return b.addField(field{
-		data:   unsafe.Pointer(unsafe.SliceData(values)),
-		length: len(values),
-		bits:   stringVectorBytes(values, uint64(b.layout.offsetType.Size())),
-		kind:   stringVectorField,
+		data:      unsafe.Pointer(unsafe.SliceData(values)),
+		length:    len(values),
+		bits:      stringVectorBytes(values, uint64(b.width)),
+		fieldType: fieldType{kind: stringVectorField},
 	})
 }
 
@@ -267,7 +275,7 @@ func (b *TableBuilder) SetStringVector(values []string) error {
 // format whose readers make that check for the field can leave it out. It
 // fails with TooManyFields if the table holds all its fields already.
 func (b *TableBuilder) SetAbsent() error {
-	return b.addField(field{kind: absentField})
+	return b.addField(field{fieldType: fieldType{kind: absentField}})
 }
 
 // SetStruct sets a struct field from its bytes: its scalars, little-endian,
@@ -275,7 +283,7 @@ func (b *TableBuilder) SetAbsent() error {
 // builder keeps the bytes until the table is written. It fails as
 // [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetStruct(bytes []byte) error {
-	return b.addField(field{data: bytesData(bytes), length: len(bytes), kind: structField})
+	return b.addField(field{data: bytesData(bytes), length: len(bytes), fieldType: fieldType{kind: structField}})
 }
 
 // SetStructArray sets an array of structs of size bytes each, from their
@@ -295,8 +303,7 @@ func (b *TableBuilder) SetStructArray(bytes []byte, size int, alignment Alignmen
 		data:      bytesData(bytes),
 		length:    len(bytes),
 		bits:      uint64(size),
-		kind:      structArrayField,
-		alignment: alignment,
+		fieldType: fieldType{kind: structArrayField, alignment: alignment},
 	})
 }
 
@@ -375,7 +382,11 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 
 	// A copy, so that the caller's slice can change
 	items = append([]NestedTable(nil), items...)
-	return b.addField(field{data: unsafe.Pointer(unsafe.SliceData(items)), length: len(items), kind: vectorField})
+	return b.addField(field{
+		data:      unsafe.Pointer(unsafe.SliceData(items)),
+		length:    len(items),
+		fieldType: fieldType{kind: vectorField},
+	})
 }
 
 // SetTableFunc records a table of fields fields nested in this one, in
@@ -408,7 +419,7 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 
 	parent := b.counters()
 	start := len(b.values)
-	b.values = append(b.values, field{length: fields, kind: tableInPlaceField})
+	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
 	b.startInPlace(fields, header)
 	err = fill(Item{builder: b})
 	if err == nil {
@@ -457,10 +468,9 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	// The table's length with the count and the ends of the items, which
 	// fail before any item is recorded, as does a count past what any table
 	// holds
-	width := uint64(b.layout.offsetType.Size())
 	length := uint64(math.MaxUint64)
 	if uint64(count) < math.MaxUint32 {
-		length = uint64(b.length) + vectorBytes(uint64(count), width)
+		length = uint64(b.length) + vectorBytes(uint64(count), uint64(b.width))
 	}
 	if err := b.checkLength(b.set(), length); err != nil {
 		return err
@@ -473,7 +483,7 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 
 	parent := b.counters()
 	start := len(b.values)
-	b.values = append(b.values, field{length: count, bits: uint64(fields), kind: vectorInPlaceField})
+	b.values = append(b.values, field{length: count, bits: uint64(fields), fieldType: fieldType{kind: vectorInPlaceField}})
 
 	for index := range count {
 		b.startInPlace(fields, header)
@@ -510,10 +520,14 @@ func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
 
 	switch table := table.(type) {
 	case *TableBuilder:
-		return b.addField(field{data: unsafe.Pointer(table), kind: builderField, alignment: alignment})
+		return b.addField(field{data: unsafe.Pointer(table), fieldType: fieldType{kind: builderField, alignment: alignment}})
 	default:
 		bytes := table.(TableBytes)
-		return b.addField(field{data: bytesData(bytes), length: len(bytes), kind: bytesField, alignment: alignment})
+		return b.addField(field{
+			data:      bytesData(bytes),
+			length:    len(bytes),
+			fieldType: fieldType{kind: bytesField, alignment: alignment},
+		})
 	}
 }
 
@@ -533,16 +547,15 @@ func checkNested(table NestedTable) error {
 }
 
 func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
-	return b.addField(field{bits: bits, kind: scalarField, size: size})
+	return b.addScalar(bits, size)
 }
 
 func setArray[T Element](b *TableBuilder, values []T) error {
 	elements := elementBytes(values)
 	return b.addField(field{
-		data:   bytesData(elements),
-		length: len(elements),
-		kind:   arrayField,
-		size:   uint8(sizeOf[T]()),
+		data:      bytesData(elements),
+		length:    len(elements),
+		fieldType: fieldType{kind: arrayField, size: uint8(sizeOf[T]())},
 	})
 }
 
@@ -556,15 +569,35 @@ func (b *TableBuilder) addField(f field) error {
 		return b.tooManyFields()
 	}
 
-	width := uint64(b.layout.offsetType.Size())
-	length := uint64(b.length) + f.byteLength(uint64(b.length), width)
-	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
+	length := uint64(b.length) + f.byteLength(uint64(b.length), uint64(b.width))
+	if length > uint64(b.maxLength) {
 		return b.tooLong(b.set(), length)
 	}
 
 	b.length = uint32(length)
 	b.alignment = max(b.alignment, f.alignmentFromStart())
 	b.values = append(b.values, f)
+
+	return nil
+}
+
+// addScalar records a scalar field of size bytes, as addField records any
+// other field. A scalar needs no padding and no alignment from the table's
+// start, so its length is its size, without a call to byteLength, and it's
+// recorded from its bits and size, which its setters pass in two registers,
+// rather than from a field that addField stores to pass byteLength.
+func (b *TableBuilder) addScalar(bits uint64, size uint8) error {
+	if len(b.values) == b.end {
+		return b.tooManyFields()
+	}
+
+	length := uint64(b.length) + uint64(size)
+	if length > uint64(b.maxLength) {
+		return b.tooLong(b.set(), length)
+	}
+
+	b.length = uint32(length)
+	b.values = append(b.values, field{bits: bits, fieldType: fieldType{kind: scalarField, size: size}})
 
 	return nil
 }
@@ -577,7 +610,7 @@ func (b *TableBuilder) set() int {
 // checkLength checks that the table's length with field index fits in its
 // offset type, and in an int
 func (b *TableBuilder) checkLength(index int, length uint64) error {
-	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
+	if length > uint64(b.maxLength) {
 		return b.tooLong(index, length)
 	}
 
@@ -661,8 +694,7 @@ func (b *TableBuilder) setAt(start int) int {
 // the table's length so far, so it never reserves more than a table that
 // fits in its offset type records.
 func (b *TableBuilder) reserveItems(count, values int, length uint64) {
-	width := uint64(b.layout.offsetType.Size())
-	room := (min(uint64(b.layout.offsetType.MaxValue()), math.MaxInt) - length) / width
+	room := (uint64(b.maxLength) - length) / uint64(b.width)
 	b.values = slices.Grow(b.values, int(min(uint64(count)*uint64(values), room)))
 }
 
@@ -830,10 +862,21 @@ const (
 // field is a field that a setter recorded, in 32 bytes: data points at its
 // value, so that the garbage collector keeps it while the builder holds it,
 // and the kind says what it points at
+//
+// Its kind, size and alignment are a struct of their own, so that it has 4
+// members, which the compiler keeps in registers: a struct of more stays in
+// memory, so that addField and addScalar built each field on the stack and
+// copied it into the values through runtime.wbMove.
 type field struct {
-	data      unsafe.Pointer
-	length    int
-	bits      uint64
+	data   unsafe.Pointer
+	length int
+	bits   uint64
+	fieldType
+}
+
+// fieldType is what kind of field a field is, and the size and alignment
+// that its kind uses
+type fieldType struct {
 	kind      fieldKind
 	size      uint8
 	alignment Alignment
