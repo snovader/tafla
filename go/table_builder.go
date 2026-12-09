@@ -141,7 +141,18 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 	// the table's length, so the writer writes the fields as counted
 	writer := newTableWriter(nil, int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		b.writeValues(&writer)
+		// Each field as writeNested writes it, and in a loop of its own for
+		// the same reason: through a function of the loop, which doesn't
+		// inline, the benchmarks' hand-written record serialized 2% slower
+		values, offsetType := b.values, b.layout.offsetType
+		for index := range values {
+			f := &values[index]
+			if f.kind == scalarField {
+				writer.setScalar(index, f.bits, int(f.size))
+				continue
+			}
+			f.write(&writer, index, offsetType)
+		}
 	} else {
 		b.writeRecorded(&writer)
 	}
@@ -712,20 +723,9 @@ func (b *TableBuilder) checkComplete() error {
 
 // valuePerField returns whether each field is one of the values, which they
 // are unless tables were recorded in place, or only tables of no fields were,
-// which writeValues writes too
+// which field.write writes too
 func (b *TableBuilder) valuePerField() bool {
 	return len(b.values) == int(b.fields)
-}
-
-// writeValues writes the fields into the table that writer is writing, each
-// at its index, when each is one of the values. Its callers check that
-// themselves, so that the loop inlines into them: through a function that
-// checked, which doesn't inline, the call for each nested builder made the
-// benchmarks' vector of 100 nested builders about 2% slower.
-func (b *TableBuilder) writeValues(writer *TableWriter) {
-	for index := range b.values {
-		b.values[index].write(writer, index, b.layout.offsetType)
-	}
 }
 
 // writeRecorded writes the fields of a table that recorded tables in place
@@ -790,11 +790,29 @@ func (f *field) writeInPlace(writer *TableWriter, index int, values []field, nex
 // writes it as it is, with that offset type and without a header. Otherwise
 // it's written by a writer of its own into the bytes that it takes in its
 // parent, rather than into bytes of its own that are then copied.
+//
+// When each field is one of the values, it writes them itself, as Bytes
+// does: a scalar through the writer's setScalar, since field.write's frame
+// and jump table cost more than the scalar's store, and any other field
+// through field.write. A function of that loop, with its two calls, costs
+// more than the compiler inlines, and its call for each nested builder made
+// the benchmarks' chains of 200 and 400 builders 8-9% slower, and padded
+// nesting of depth 100 12%. The loop reads the values and the offset type
+// once, before it: read from the builder, the compiler reloads them after
+// each call, which a string field took 3 instructions more for.
 func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
 	if b.layout.offsetType == offsetType && !b.layout.sized && !b.layout.versioned {
 		parent := writer.StartTable(int(b.fields))
 		if b.valuePerField() {
-			b.writeValues(writer)
+			values := b.values
+			for index := range values {
+				f := &values[index]
+				if f.kind == scalarField {
+					writer.setScalar(index, f.bits, int(f.size))
+					continue
+				}
+				f.write(writer, index, offsetType)
+			}
 		} else {
 			b.writeRecorded(writer)
 		}
@@ -806,7 +824,15 @@ func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
 	end := start + int(b.length)
 	nested := newTableWriter(writer.bytes[start:start:end], int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		b.writeValues(&nested)
+		values, own := b.values, b.layout.offsetType
+		for index := range values {
+			f := &values[index]
+			if f.kind == scalarField {
+				nested.setScalar(index, f.bits, int(f.size))
+				continue
+			}
+			f.write(&nested, index, own)
+		}
 	} else {
 		b.writeRecorded(&nested)
 	}
@@ -955,11 +981,10 @@ func nestedLength(table NestedTable) uint64 {
 }
 
 // write writes the field as field index of the table that writer is
-// writing, of offsetType offsets
+// writing, of offsetType offsets, unless it's a scalar, which its callers
+// write themselves, through the writer's setScalar
 func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	switch f.kind {
-	case scalarField:
-		writer.setScalar(index, f.bits, int(f.size))
 	case arrayField:
 		f.writeArray(writer, index)
 	case stringField:
@@ -987,7 +1012,7 @@ func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	case absentField:
 		writer.SetAbsent(index)
 	case tableInPlaceField, vectorInPlaceField:
-		// Of no fields, when writeValues writes every field
+		// Of no fields, when each field is one of the values
 		f.writeInPlace(writer, index, nil, 0, offsetType)
 	}
 }
