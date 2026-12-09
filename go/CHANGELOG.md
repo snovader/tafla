@@ -108,6 +108,18 @@ first commits, for code built from its source before the release.
   and errors. The benchmarks' hand-written reader of the record takes about
   22.7 ns rather than 28.2, and of the vector of 100 nested tables 1.43 µs
   rather than 1.66.
+- `TableBuilder` records a scalar without computing its length through the
+  general case, keeps its fields in registers rather than copying them
+  through the stack, and writes a scalar with its offset in one 8-byte
+  store. `SetTableFunc()` reserves the nested table's fields up front, as a
+  builder of the table does, so that a table recorded in place no longer
+  grows the builder's fields one by one. `TableWriter` tests for uint32
+  offsets first and reads its position once per string, vector and array.
+  The bytes written and the errors are the same. The benchmarks'
+  hand-written record serializes in about 75 ns rather than 84, and the
+  vector of 100 nested tables in 4.4 µs rather than 5.6. In the nesting
+  suite, a table of 20,000 uint32s recorded in place takes about 150 µs
+  rather than 450, and from builders 165 µs rather than 210.
 
 ### Fixed
 
