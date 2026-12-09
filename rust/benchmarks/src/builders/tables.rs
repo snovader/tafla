@@ -204,7 +204,8 @@ impl<C: TableContents> Shape for NestedShape<C> {
 /// The builder of a nested table, its fields set
 #[inline]
 fn table_builder<C: TableContents>(contents: &C) -> Result<TableBuilder<'_>, BuildError> {
-    let mut table = TableBuilder::new(contents.fields(), TableLayout::DEFAULT)?;
+    let mut table =
+        TableBuilder::with_room(contents.fields(), contents.fields(), TableLayout::DEFAULT)?;
     contents.fill(&mut table)?;
 
     Ok(table)
@@ -216,7 +217,7 @@ fn table_builder<C: TableContents>(contents: &C) -> Result<TableBuilder<'_>, Bui
 fn nested_builders<C: TableContents>(input: &NestedShape<C>) -> Result<Vec<u8>, BuildError> {
     let table = table_builder(&input.contents)?;
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_table(table)?;
 
     root.to_bytes()
@@ -228,7 +229,7 @@ fn nested_builders<C: TableContents>(input: &NestedShape<C>) -> Result<Vec<u8>, 
 fn nested_by_reference<C: TableContents>(input: &NestedShape<C>) -> Result<Vec<u8>, BuildError> {
     let table = table_builder(&input.contents)?;
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_table(&table)?;
 
     root.to_bytes()
@@ -573,7 +574,11 @@ fn item_builders<C: ItemContents>(
 ) -> Result<Vec<TableBuilder<'_>>, BuildError> {
     let mut items = Vec::with_capacity(input.count);
     for index in 0..input.count {
-        let mut item = TableBuilder::new(input.item.fields(), TableLayout::DEFAULT)?;
+        let mut item = TableBuilder::with_room(
+            input.item.fields(),
+            input.item.fields(),
+            TableLayout::DEFAULT,
+        )?;
         input.item.fill(&mut item, index)?;
         items.push(item);
     }
@@ -586,7 +591,7 @@ fn item_builders<C: ItemContents>(
 fn vector_builders<C: ItemContents>(input: &VectorShape<C>) -> Result<Vec<u8>, BuildError> {
     let items = item_builders(input)?;
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items)?;
 
     root.to_bytes()
@@ -597,7 +602,7 @@ fn vector_builders<C: ItemContents>(input: &VectorShape<C>) -> Result<Vec<u8>, B
 fn vector_by_reference<C: ItemContents>(input: &VectorShape<C>) -> Result<Vec<u8>, BuildError> {
     let items = item_builders(input)?;
 
-    let mut root = TableBuilder::new(1, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(1, 1, TableLayout::DEFAULT)?;
     root.set_vector(items.iter())?;
 
     root.to_bytes()
@@ -793,7 +798,7 @@ fn fill_document<'a, T: Fields<'a>>(
 /// The builder of the document, its fields set
 #[inline]
 fn document_builder(input: &PaddedDocument) -> Result<TableBuilder<'_>, BuildError> {
-    let mut document = TableBuilder::new(3, TableLayout::DEFAULT)?;
+    let mut document = TableBuilder::with_room(3, 3, TableLayout::DEFAULT)?;
     fill_document(&mut document, input)?;
 
     Ok(document)
@@ -805,7 +810,7 @@ fn document_builder(input: &PaddedDocument) -> Result<TableBuilder<'_>, BuildErr
 fn document_builders(input: &PaddedDocument) -> Result<Vec<u8>, BuildError> {
     let document = document_builder(input)?;
 
-    let mut root = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     root.set_u8_array(input.prefix.as_slice())?;
     root.set_table(document)?;
 
@@ -818,7 +823,7 @@ fn document_builders(input: &PaddedDocument) -> Result<Vec<u8>, BuildError> {
 fn document_by_reference(input: &PaddedDocument) -> Result<Vec<u8>, BuildError> {
     let document = document_builder(input)?;
 
-    let mut root = TableBuilder::new(2, TableLayout::DEFAULT)?;
+    let mut root = TableBuilder::with_room(2, 2, TableLayout::DEFAULT)?;
     root.set_u8_array(input.prefix.as_slice())?;
     root.set_table(&document)?;
 
