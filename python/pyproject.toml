@@ -18,7 +18,7 @@ members = ["core", "benchmarks"]
 config-settings-package = { tafla = { build-args = "--features test-hooks" } }
 
 [dependency-groups]
-dev = ["hypothesis>=6.170.28", "ruff>=0.17.6", "ty>=1.2.0"]
+dev = ["hypothesis>=6.170.29", "ruff>=0.17.6", "ty>=1.2.0"]
 
 [tool.ty.src]
 include = ["core/src", "core/tests", "benchmarks/src", "benchmarks/tests"]
