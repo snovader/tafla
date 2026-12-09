@@ -417,6 +417,12 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 		return err
 	}
 
+	// Room for the table's field and a value for each of its own, as a
+	// builder of the table allocates them, rather than growing the values
+	// field by field: for a table of 20,000 uint32s, that took twice as long
+	// as a builder of it did
+	b.reserve(1+uint64(fields), uint64(b.length))
+
 	parent := b.counters()
 	start := len(b.values)
 	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
@@ -497,9 +503,14 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		}
 
 		length += uint64(b.length)
-		// Room for the other items, once the first shows what one records
+		// Room for the other items, once the first shows what one records,
+		// so that recording them grows the values once, unless they record
+		// more. Against room for one value per field of each item, reserved
+		// before the first, which nested tables recorded in place outgrow,
+		// the benchmarks' vector of 100 nested tables took 8% less time and
+		// 26% fewer bytes.
 		if index == 0 {
-			b.reserveItems(count-1, len(b.values)-start-1, length)
+			b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
 		}
 	}
 
@@ -685,17 +696,12 @@ func (b *TableBuilder) setAt(start int) int {
 	return start - b.end + int(b.fields)
 }
 
-// reserveItems makes room for count more items of a vector that record
-// values values each, as its first item did, so that recording them grows
-// the values once, unless they record more. Against room for one value per
-// field of each item, reserved before the first, which nested tables
-// recorded in place outgrow, the benchmarks' vector of 100 nested tables
-// took 8% less time and 26% fewer bytes. Each value takes an offset after
-// the table's length so far, so it never reserves more than a table that
-// fits in its offset type records.
-func (b *TableBuilder) reserveItems(count, values int, length uint64) {
+// reserve makes room for values more values, after a table of length bytes
+// so far. Each value takes an offset after that length, so it never reserves
+// more than a table that fits in its offset type records.
+func (b *TableBuilder) reserve(values, length uint64) {
 	room := (uint64(b.maxLength) - length) / uint64(b.width)
-	b.values = slices.Grow(b.values, int(min(uint64(count)*uint64(values), room)))
+	b.values = slices.Grow(b.values, int(min(values, room)))
 }
 
 func (b *TableBuilder) checkComplete() error {
