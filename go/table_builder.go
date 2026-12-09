@@ -141,7 +141,9 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 	// the table's length, so the writer writes the fields as counted
 	writer := newTableWriter(nil, int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		// Each field as writeNested writes it
+		// Each field as writeNested writes it, and in a loop of its own for
+		// the same reason: through a function of the loop, which doesn't
+		// inline, the benchmarks' hand-written record serialized 2% slower
 		values, offsetType := b.values, b.layout.offsetType
 		for index := range values {
 			f := &values[index]
@@ -822,14 +824,14 @@ func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
 	end := start + int(b.length)
 	nested := newTableWriter(writer.bytes[start:start:end], int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		values, offsetType := b.values, b.layout.offsetType
+		values, own := b.values, b.layout.offsetType
 		for index := range values {
 			f := &values[index]
 			if f.kind == scalarField {
 				nested.setScalar(index, f.bits, int(f.size))
 				continue
 			}
-			f.write(&nested, index, offsetType)
+			f.write(&nested, index, own)
 		}
 	} else {
 		b.writeRecorded(&nested)
@@ -979,11 +981,10 @@ func nestedLength(table NestedTable) uint64 {
 }
 
 // write writes the field as field index of the table that writer is
-// writing, of offsetType offsets
+// writing, of offsetType offsets, unless it's a scalar, which its callers
+// write themselves, through the writer's setScalar
 func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	switch f.kind {
-	case scalarField:
-		writer.setScalar(index, f.bits, int(f.size))
 	case arrayField:
 		f.writeArray(writer, index)
 	case stringField:
