@@ -824,6 +824,34 @@ func (t PointV1) Y() (float64, error) {
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t PointV1) Fields() (PointV1Fields, error) {
 	var fields PointV1Fields
+
+	if t.position < 0 || t.position > len(t.bytes)-8 {
+		return t.checkedFields()
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	fields.X = math.Float64frombits(binary.LittleEndian.Uint64(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	fields.Y = math.Float64frombits(binary.LittleEndian.Uint64(table[position:]))
+
+	return fields, nil
+}
+
+// checkedFields reads every field of a [PointV1] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t PointV1) checkedFields() (PointV1Fields, error) {
+	var fields PointV1Fields
 	if err := t.readFields(&fields); err != nil {
 		return PointV1Fields{}, err
 	}
@@ -1304,6 +1332,28 @@ func (t SampleV1) Key() (uint32, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t SampleV1) Fields() (SampleV1Fields, error) {
+	var fields SampleV1Fields
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Key = binary.LittleEndian.Uint32(table[position:])
+
+	return fields, nil
+}
+
+// checkedFields reads every field of a [SampleV1] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t SampleV1) checkedFields() (SampleV1Fields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields SampleV1Fields
 
@@ -2261,6 +2311,28 @@ func (t DetailV1) Count() (uint8, error) {
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t DetailV1) Fields() (DetailV1Fields, error) {
 	var fields DetailV1Fields
+
+	if t.position < 0 || t.position > len(t.bytes)-4 {
+		return t.checkedFields()
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-1 {
+		return t.checkedFields()
+	}
+	fields.Count = table[position]
+
+	return fields, nil
+}
+
+// checkedFields reads every field of a [DetailV1] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t DetailV1) checkedFields() (DetailV1Fields, error) {
+	var fields DetailV1Fields
 	if err := t.readFields(&fields); err != nil {
 		return DetailV1Fields{}, err
 	}
@@ -2482,6 +2554,28 @@ func (t WideV1) Id() (uint32, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t WideV1) Fields() (WideV1Fields, error) {
+	var fields WideV1Fields
+
+	table := t.bytes
+	if len(table) < 8 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	return fields, nil
+}
+
+// checkedFields reads every field of a [WideV1] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t WideV1) checkedFields() (WideV1Fields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields WideV1Fields
 
@@ -2591,6 +2685,34 @@ func (t Interval) Stop() (int32, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Interval) Fields() (IntervalFields, error) {
+	var fields IntervalFields
+
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Start = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Stop = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	return fields, nil
+}
+
+// checkedFields reads every field of an [Interval] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Interval) checkedFields() (IntervalFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields IntervalFields
 
@@ -2706,6 +2828,34 @@ func (t IntervalV1) Stop() (int32, error) {
 // share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
 // the bytes.
 func (t IntervalV1) Fields() (IntervalV1Fields, error) {
+	var fields IntervalV1Fields
+
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Start = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	fields.Stop = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	return fields, nil
+}
+
+// checkedFields reads every field of an [IntervalV1] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t IntervalV1) checkedFields() (IntervalV1Fields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields IntervalV1Fields
 

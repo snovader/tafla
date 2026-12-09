@@ -397,6 +397,20 @@ first commits, for code built from its source before the release.
   Apple M2 Pro, the Go comparison suite's generated reader deserializes the
   document of 100 rows in 0.86 of the time, and the vector of 100 nested
   tables in the same time.
+- Generated Go's `Fields()` of a message or table with uint32 offsets reads
+  every offset, scalar and struct itself, after one comparison of each with
+  the bytes past its table, rather than through a getter's call for each,
+  and its nested tables and the items of its vectors inline, from the
+  items' uint32 ends, which the vector's reader has checked. A nested table
+  or item that would read more than 16 fields inline is read through its own
+  `Fields()`. Where any read fails, `Fields()` reads the table again through
+  an unexported `checkedFields()`, which reads it as before, so that it
+  fails with the same error. In Go 1.27 on an Apple M2 Pro, a vector of
+  nested tables reads each item in 60 instructions rather than 212, and the
+  Go comparison suite's generated reader deserializes the vector of 100
+  nested tables in 0.66–0.68 of the time, sums every item in 0.62–0.63, and
+  deserializes the record in 0.93–0.95 and the document of 100 rows in
+  0.92.
 - The generated C++ getter of a vector or an array of structs returns its
   view, a `<Table>Vector` or a `<Struct>Array`, which reads each item when
   it's asked for, rather than a `std::vector` of every item, and
