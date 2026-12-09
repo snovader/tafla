@@ -76,8 +76,8 @@ func validatedUTF8Span(_ bytes: RawSpan) -> String? {
 /// on, in macOS 15 and iOS 18
 @available(macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2, *)
 func validatedByStringValidating(_ bytes: RawSpan) -> String? {
-    bytes.withUnsafeBytes { bytes in
-        String(validating: bytes, as: UTF8.self)
+    bytes.withUnsafeBytes { buffer in
+        String(validating: buffer, as: UTF8.self)
     }
 }
 
@@ -87,12 +87,12 @@ func validatedByStringValidating(_ bytes: RawSpan) -> String? {
 /// ``isValidUTF8(_:)`` first, since `String(decoding:as:)` replaces invalid
 /// bytes rather than rejecting them.
 func validatedByIsValidUTF8(_ bytes: RawSpan) -> String? {
-    bytes.withUnsafeBytes { bytes in
-        guard isValidUTF8(bytes) else {
+    bytes.withUnsafeBytes { buffer in
+        guard isValidUTF8(buffer) else {
             return nil
         }
 
-        return String(decoding: bytes, as: UTF8.self)
+        return String(decoding: buffer, as: UTF8.self)
     }
 }
 

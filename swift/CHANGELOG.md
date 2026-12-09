@@ -147,8 +147,9 @@ The first release.
   precede macOS 15 and 26, the check is a call to the runtime, which took
   about 10 ns of each string's read on macOS 27. The comparison suite's
   record reads in 0.84 of the time it took, its document of 100 rows in
-  0.96 to 0.97, and the lists suite's strings in 0.78 to 0.90, and through
-  `String(validating:as:)`, as in macOS 15, in 0.92, 0.98 and 0.90 to
+  0.96 to 0.97, and the lists suite's strings in 0.78 to 0.90. Through
+  `String(validating:as:)`, the path that macOS 15 takes, timed on macOS 27
+  with its first check made to fail, they read in 0.92, 0.98 and 0.90 to
   0.94.
 - `TableWriter.writeStruct(size:)`, which reserves a struct's bytes, zeroed,
   after one check of the table's length, and returns a `StructWriter`, a
