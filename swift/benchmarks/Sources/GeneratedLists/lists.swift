@@ -174,6 +174,11 @@ public struct NameFields: Hashable, Sendable {
     }
 
     /// Adds a `Name` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 1)
         sizer.addString(self.value)
@@ -181,6 +186,11 @@ public struct NameFields: Hashable, Sendable {
     }
 
     /// Writes a `Name` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 1)
         writer.setString(0, self.value)

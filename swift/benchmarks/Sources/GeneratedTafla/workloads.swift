@@ -278,6 +278,11 @@ public struct ColumnsFields: Hashable, Sendable {
     }
 
     /// Adds a `Columns` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 4)
         sizer.addInt64()
@@ -288,6 +293,11 @@ public struct ColumnsFields: Hashable, Sendable {
     }
 
     /// Writes a `Columns` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 4)
         writer.setInt64(0, self.base)
@@ -425,6 +435,11 @@ public struct ItemFields: Hashable, Sendable {
     }
 
     /// Adds an `Item` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
@@ -434,6 +449,11 @@ public struct ItemFields: Hashable, Sendable {
     }
 
     /// Writes an `Item` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setFloat32(0, self.value)
@@ -533,6 +553,11 @@ public struct PairFields: Hashable, Sendable {
     }
 
     /// Adds a `Pair` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat32()
@@ -541,6 +566,11 @@ public struct PairFields: Hashable, Sendable {
     }
 
     /// Writes a `Pair` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setFloat32(0, self.first)

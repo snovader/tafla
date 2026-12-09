@@ -300,6 +300,11 @@ public struct RangeFields: Hashable, Sendable {
     }
 
     /// Adds a `Range` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addUInt32()
@@ -308,6 +313,11 @@ public struct RangeFields: Hashable, Sendable {
     }
 
     /// Writes a `Range` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setUInt32(0, self.start)
@@ -424,6 +434,11 @@ public struct FrameFields: Hashable, Sendable {
     }
 
     /// Adds a `Frame` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 3)
         sizer.addStruct(size: Vec2.size)
@@ -434,6 +449,11 @@ public struct FrameFields: Hashable, Sendable {
     }
 
     /// Writes a `Frame` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 3)
         writer.setStruct(0)

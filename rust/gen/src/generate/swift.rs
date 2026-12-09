@@ -24,10 +24,15 @@
 //! binary framework is, can still set their stored properties in an
 //! inlinable initializer. That commits them to those properties: a view's
 //! bytes, a table's position in them, and a struct's fields, which the format
-//! fixes. What
-//! writes isn't inlinable: the optimizer doesn't inline a `serialize()` into
-//! its caller, which then calls the same code, and nested tables' `add(to:)`
-//! and `write(to:)` are called within the module.
+//! fixes. A message's `serialize()` isn't inlinable: the optimizer doesn't
+//! inline it into its caller, which then calls the same code. Nested tables'
+//! `add(to:)` and `write(to:)` are forced inline into their parent's, as the
+//! sizer's and the writer's methods are, so that the root's layout, a
+//! constant in its `serialize()`, is the layout of the tables nested in it
+//! too: out of line, each nested table loads the writer's offset type and
+//! switches on it at each field. A table that holds itself, or whose code
+//! with that of the tables inlined into it writes many fields, is left to the
+//! optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
@@ -56,6 +61,7 @@
 //! Swift writes every table field by field, through the sizer and the writer,
 //! so no table is written or read whole without the checks.
 
+use super::inlining::inlined_tables;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
@@ -155,7 +161,10 @@ pub fn generate(
     options: &Options,
 ) -> Vec<GeneratedFile> {
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
-    let generator = Generator { schema };
+    let generator = Generator {
+        schema,
+        inlined: inlined_tables(schema, INLINE_FIELDS),
+    };
 
     let mut writer = CodeWriter::new(STYLE.indent);
     writer.line(format!("// {header}"));
@@ -199,8 +208,20 @@ pub fn generate(
     }]
 }
 
+/// The most fields that a table's `add(to:)` and `write(to:)` write, with
+/// those of the tables nested in it that they inline, for them to be inlined
+/// into their parent's in turn, as [`inlined_tables()`] describes. Fewer than
+/// C++'s, since a field takes some 50 to 90 instructions with the writer's
+/// checks: Swift 6.4 compiled the code of `cpp/tests/nesting.tafla` in 174 s
+/// with C++'s 64, in 82 s with 16 and in 45 s with 8, against 32 s with no
+/// table forced inline.
+const INLINE_FIELDS: usize = 8;
+
 struct Generator<'a> {
     schema: &'a Schema,
+    /// Whether each table's `add(to:)` and `write(to:)` are forced inline
+    /// into their parent's, by its index
+    inlined: Vec<bool>,
 }
 
 /// How a getter reads its field
@@ -639,7 +660,7 @@ impl Generator<'_> {
 
         match definition.kind {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
-            Kind::Table => self.size_and_write(writer, definition),
+            Kind::Table => self.size_and_write(writer, index),
             Kind::Struct(_) => unreachable!("structs are written by their own methods"),
         }
         writer.close("}");
@@ -716,9 +737,14 @@ impl Generator<'_> {
     }
 
     /// The methods with which a table's parent sizes and writes it in place
-    fn size_and_write(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn size_and_write(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let count = definition.fields.len();
+        // Inlined into their parent's, so that the root's layout stays a
+        // constant, but for a table that holds itself, which they'd inline
+        // without end, and a table whose code inlined would be long
+        let inlined = self.inlined[index];
 
         swift_doc(
             writer,
@@ -727,6 +753,9 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        if inlined {
+            always_inline(writer);
+        }
         writer.open("public func add(to sizer: inout TableSizer) {");
         writer.line(format!("let parent = sizer.startTable(fields: {count})"));
         self.adds(writer, definition);
@@ -741,6 +770,9 @@ impl Generator<'_> {
                 article(name)
             )],
         );
+        if inlined {
+            always_inline(writer);
+        }
         writer.open("public func write(to writer: inout TableWriter) {");
         writer.line(format!("let parent = writer.startTable(fields: {count})"));
         self.writes(writer, definition);
@@ -1208,6 +1240,21 @@ fn enumeration_struct(writer: &mut CodeWriter, enumeration: &Enum) {
         }
     }
     writer.close("}");
+}
+
+/// Forces the declaration after it inline: with `@inline(always)` from
+/// Swift 6.3, which inlines every direct call or fails to compile, and
+/// otherwise with `@inline(__always)`, which the optimizer weighs against the
+/// callee's size, and declined for a table of three arrays in Swift 6.4.
+/// `#if compiler` keeps Swift 6.2 from parsing the attribute that it doesn't
+/// know. On a public function, `@inline(always)` implies `@inlinable`.
+fn always_inline(writer: &mut CodeWriter) {
+    writer.open("#if compiler(>=6.3)");
+    writer.line("@inline(always)");
+    writer.close("#else");
+    writer.indent();
+    writer.line("@inline(__always)");
+    writer.close("#endif");
 }
 
 /// The reader of a message's or table's bytes, made where a getter reads

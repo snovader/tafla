@@ -21,6 +21,9 @@ mod csharp;
 mod fixed;
 #[cfg(feature = "go")]
 mod go;
+// Which tables C++'s and Swift's generated code writes inline in their parent
+#[cfg(any(feature = "cpp", feature = "swift"))]
+mod inlining;
 #[cfg(feature = "java")]
 mod java;
 // Options name a Java package in every build

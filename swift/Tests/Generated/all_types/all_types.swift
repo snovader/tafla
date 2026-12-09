@@ -789,6 +789,11 @@ public struct OuterFields: Hashable, Sendable {
     }
 
     /// Adds an `Outer` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addUInt32()
@@ -798,6 +803,11 @@ public struct OuterFields: Hashable, Sendable {
     }
 
     /// Writes an `Outer` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setUInt32(0, self.count)
@@ -861,6 +871,11 @@ public struct InnerFields: Hashable, Sendable {
     }
 
     /// Adds an `Inner` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addString(self.name)
@@ -869,6 +884,11 @@ public struct InnerFields: Hashable, Sendable {
     }
 
     /// Writes an `Inner` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setString(0, self.name)
@@ -1090,6 +1110,11 @@ public struct KeywordsFields: Hashable, Sendable {
     }
 
     /// Adds a `Keywords` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 6)
         sizer.addUInt8()
@@ -1102,6 +1127,11 @@ public struct KeywordsFields: Hashable, Sendable {
     }
 
     /// Writes a `Keywords` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 6)
         writer.setUInt8(0, self.`class`)
@@ -1343,6 +1373,11 @@ public struct LabelsFields: Hashable, Sendable {
     }
 
     /// Adds a `Labels` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 1)
         sizer.addStringVector(self.values)
@@ -1350,6 +1385,11 @@ public struct LabelsFields: Hashable, Sendable {
     }
 
     /// Writes a `Labels` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 1)
         writer.setStringVector(0, self.values)
@@ -1416,6 +1456,11 @@ public struct EntryFields: Hashable, Sendable {
     }
 
     /// Adds an `Entry` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addString(self.key)
@@ -1424,6 +1469,11 @@ public struct EntryFields: Hashable, Sendable {
     }
 
     /// Writes an `Entry` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setString(0, self.key)
@@ -1744,6 +1794,11 @@ public struct PathFields: Hashable, Sendable {
     }
 
     /// Adds a `Path` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addStruct(size: Point.size)
@@ -1752,6 +1807,11 @@ public struct PathFields: Hashable, Sendable {
     }
 
     /// Writes a `Path` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 2)
         writer.setStruct(0)
@@ -2646,6 +2706,11 @@ public struct StepFields: Hashable, Sendable {
     }
 
     /// Adds a `Step` to its parent's sizer, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 3)
         sizer.addUInt8()
@@ -2655,6 +2720,11 @@ public struct StepFields: Hashable, Sendable {
     }
 
     /// Writes a `Step` where its parent's writer is, after the field or vector that holds it
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     public func write(to writer: inout TableWriter) {
         let parent = writer.startTable(fields: 3)
         writer.setUInt8(0, self.level.rawValue)
