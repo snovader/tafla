@@ -18,7 +18,9 @@ const intIs64 = strconv.IntSize == 64
 //
 // Fields are found by index with [TableReader.RootOffset], or
 // [TableReader.FieldOffset] for a table nested in another, and then read at
-// that position by their type's getter.
+// that position by their type's getter. A table of uint32 offsets, the
+// default, can find them with [TableReader.Uint32Offsets] instead, whose
+// methods inline into their callers.
 //
 // Every read checks that it stays within the bytes and returns a
 // *[DecodeError] otherwise, so no bytes, however corrupted, make a read

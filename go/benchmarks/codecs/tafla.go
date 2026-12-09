@@ -44,9 +44,10 @@ func (Tafla) SerializeRecord(record workloads.Record) ([]byte, error) {
 
 func (Tafla) DeserializeRecord(bytes []byte) (workloads.Record, error) {
 	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
+	offsets := reader.Uint32Offsets()
 	var record workloads.Record
 
-	position, err := reader.RootOffset(0)
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return workloads.Record{}, err
 	}
@@ -54,21 +55,21 @@ func (Tafla) DeserializeRecord(bytes []byte) (workloads.Record, error) {
 		return workloads.Record{}, err
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
+	if position, err = offsets.RootOffset(1); err != nil {
 		return workloads.Record{}, err
 	}
 	if record.Y, err = reader.GetFloat64(position); err != nil {
 		return workloads.Record{}, err
 	}
 
-	if position, err = reader.RootOffset(2); err != nil {
+	if position, err = offsets.RootOffset(2); err != nil {
 		return workloads.Record{}, err
 	}
 	if record.ID, err = reader.GetInt64(position); err != nil {
 		return workloads.Record{}, err
 	}
 
-	if position, err = reader.RootOffset(3); err != nil {
+	if position, err = offsets.RootOffset(3); err != nil {
 		return workloads.Record{}, err
 	}
 	if record.Name, err = reader.GetString(position); err != nil {
@@ -105,13 +106,14 @@ func (Tafla) SerializeDocument(document workloads.Document) ([]byte, error) {
 
 func (Tafla) DeserializeDocument(bytes []byte) (workloads.Document, error) {
 	reader := tafla.NewTableReader(bytes, documentLayout)
+	offsets := reader.Uint32Offsets()
 	if err := checkVersion(reader); err != nil {
 		return workloads.Document{}, err
 	}
 
 	var document workloads.Document
 
-	position, err := reader.RootOffset(0)
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return workloads.Document{}, err
 	}
@@ -119,21 +121,21 @@ func (Tafla) DeserializeDocument(bytes []byte) (workloads.Document, error) {
 		return workloads.Document{}, err
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
+	if position, err = offsets.RootOffset(1); err != nil {
 		return workloads.Document{}, err
 	}
 	if document.Y, err = reader.GetFloat64(position); err != nil {
 		return workloads.Document{}, err
 	}
 
-	if position, err = reader.RootOffset(2); err != nil {
+	if position, err = offsets.RootOffset(2); err != nil {
 		return workloads.Document{}, err
 	}
 	if document.Name, err = reader.GetString(position); err != nil {
 		return workloads.Document{}, err
 	}
 
-	columns, err := reader.RootOffset(3)
+	columns, err := offsets.RootOffset(3)
 	if err != nil {
 		return workloads.Document{}, err
 	}
@@ -147,7 +149,9 @@ func (Tafla) DeserializeDocument(bytes []byte) (workloads.Document, error) {
 // readColumns reads the document's nested table of columns, at columns,
 // with each column in place where it's aligned
 func readColumns(reader tafla.TableReader, columns int, document *workloads.Document) error {
-	position, err := reader.FieldOffset(columns, 0)
+	offsets := reader.Uint32Offsets()
+
+	position, err := offsets.FieldOffset(columns, 0)
 	if err != nil {
 		return err
 	}
@@ -155,7 +159,7 @@ func readColumns(reader tafla.TableReader, columns int, document *workloads.Docu
 		return err
 	}
 
-	if position, err = reader.FieldOffset(columns, 1); err != nil {
+	if position, err = offsets.FieldOffset(columns, 1); err != nil {
 		return err
 	}
 	keys, err := reader.GetUint32Array(position)
@@ -163,7 +167,7 @@ func readColumns(reader tafla.TableReader, columns int, document *workloads.Docu
 		return err
 	}
 
-	if position, err = reader.FieldOffset(columns, 2); err != nil {
+	if position, err = offsets.FieldOffset(columns, 2); err != nil {
 		return err
 	}
 	a, err := reader.GetFloat32Array(position)
@@ -171,7 +175,7 @@ func readColumns(reader tafla.TableReader, columns int, document *workloads.Docu
 		return err
 	}
 
-	if position, err = reader.FieldOffset(columns, 3); err != nil {
+	if position, err = offsets.FieldOffset(columns, 3); err != nil {
 		return err
 	}
 	b, err := reader.GetFloat32Array(position)
@@ -186,15 +190,16 @@ func readColumns(reader tafla.TableReader, columns int, document *workloads.Docu
 
 func (Tafla) SumA(bytes []byte) (float64, error) {
 	reader := tafla.NewTableReader(bytes, documentLayout)
+	offsets := reader.Uint32Offsets()
 	if err := checkVersion(reader); err != nil {
 		return 0, err
 	}
 
-	columns, err := reader.RootOffset(3)
+	columns, err := offsets.RootOffset(3)
 	if err != nil {
 		return 0, err
 	}
-	position, err := reader.FieldOffset(columns, 2)
+	position, err := offsets.FieldOffset(columns, 2)
 	if err != nil {
 		return 0, err
 	}
@@ -238,7 +243,8 @@ func setListItem(table tafla.Item, item workloads.Item) error {
 
 func (Tafla) DeserializeList(bytes []byte) (workloads.List, error) {
 	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
-	position, err := reader.RootOffset(0)
+	offsets := reader.Uint32Offsets()
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return workloads.List{}, err
 	}
@@ -266,9 +272,11 @@ func (Tafla) DeserializeList(bytes []byte) (workloads.List, error) {
 
 // readListItem reads an item of the vector, whose table starts at 0
 func readListItem(reader tafla.TableReader) (workloads.Item, error) {
+	offsets := reader.Uint32Offsets()
+
 	var item workloads.Item
 
-	position, err := reader.FieldOffset(0, 0)
+	position, err := offsets.FieldOffset(0, 0)
 	if err != nil {
 		return workloads.Item{}, err
 	}
@@ -276,19 +284,19 @@ func readListItem(reader tafla.TableReader) (workloads.Item, error) {
 		return workloads.Item{}, err
 	}
 
-	pair, err := reader.FieldOffset(0, 1)
+	pair, err := offsets.FieldOffset(0, 1)
 	if err != nil {
 		return workloads.Item{}, err
 	}
 
-	if position, err = reader.FieldOffset(pair, 0); err != nil {
+	if position, err = offsets.FieldOffset(pair, 0); err != nil {
 		return workloads.Item{}, err
 	}
 	if item.First, err = reader.GetFloat32(position); err != nil {
 		return workloads.Item{}, err
 	}
 
-	if position, err = reader.FieldOffset(pair, 1); err != nil {
+	if position, err = offsets.FieldOffset(pair, 1); err != nil {
 		return workloads.Item{}, err
 	}
 	if item.Second, err = reader.GetFloat32(position); err != nil {
@@ -322,7 +330,8 @@ func (Tafla) SerializeStructs(list workloads.List) ([]byte, error) {
 
 func (Tafla) DeserializeStructs(bytes []byte) (workloads.List, error) {
 	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
-	position, err := reader.RootOffset(0)
+	offsets := reader.Uint32Offsets()
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return workloads.List{}, err
 	}

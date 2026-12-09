@@ -112,7 +112,8 @@ func (ByHand) EveryStruct(bytes []byte) (float64, error) {
 
 func vectorOf(bytes []byte) (tafla.Vector, error) {
 	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
-	position, err := reader.RootOffset(0)
+	offsets := reader.Uint32Offsets()
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return tafla.Vector{}, err
 	}
@@ -122,7 +123,8 @@ func vectorOf(bytes []byte) (tafla.Vector, error) {
 
 func structsOf(bytes []byte) ([]byte, error) {
 	reader := tafla.NewTableReader(bytes, tafla.TableLayout{})
-	position, err := reader.RootOffset(0)
+	offsets := reader.Uint32Offsets()
+	position, err := offsets.RootOffset(0)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +135,8 @@ func structsOf(bytes []byte) ([]byte, error) {
 // sumTable sums an item read in place: its value and its pair's two floats
 func sumTable(item []byte) (float64, error) {
 	reader := tafla.NewTableReader(item, tafla.TableLayout{})
-	position, err := reader.FieldOffset(0, 0)
+	offsets := reader.Uint32Offsets()
+	position, err := offsets.FieldOffset(0, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -142,11 +145,11 @@ func sumTable(item []byte) (float64, error) {
 		return 0, err
 	}
 
-	pair, err := reader.FieldOffset(0, 1)
+	pair, err := offsets.FieldOffset(0, 1)
 	if err != nil {
 		return 0, err
 	}
-	position, err = reader.FieldOffset(pair, 0)
+	position, err = offsets.FieldOffset(pair, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -154,7 +157,7 @@ func sumTable(item []byte) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	position, err = reader.FieldOffset(pair, 1)
+	position, err = offsets.FieldOffset(pair, 1)
 	if err != nil {
 		return 0, err
 	}

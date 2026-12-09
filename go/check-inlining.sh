@@ -9,7 +9,8 @@
 # the budget while the function that it inlines stays within it, and the
 # functions that they inline. TableSizer's adders inline into the code that
 # tafla-gen generates, and addArray into each array's adder, which doesn't
-# inline itself; TableBuilder's setters into the code that sets its fields.
+# inline itself; TableBuilder's setters into the code that sets its fields;
+# Uint32Offsets and its methods into the readers that find fields with them.
 # A method that doesn't inline today, such as AddStringVector, SetBool or
 # SetFloat16, isn't listed.
 set -eu
@@ -66,6 +67,9 @@ functions='
 (*TableBuilder).SetString
 (*TableBuilder).SetAbsent
 (*TableBuilder).SetStruct
+TableReader.Uint32Offsets
+Uint32Offsets.RootOffset
+Uint32Offsets.FieldOffset
 '
 
 # The compiler's report of each function that it can or can't inline, which

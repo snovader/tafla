@@ -49,7 +49,8 @@ reader can find without reading the others, and **sum every item**. Each way
 sums the three float32s of the items it reads as float64s, rather than
 collecting items of its own, and `itemaccess/` holds them:
 
-- **tafla** reads with `TableReader`'s getters by hand: each item in place,
+- **tafla** reads with `TableReader`'s getters by hand, finding fields with
+  `Uint32Offsets()`, as the codec does: each item in place,
   from `Vector.GetInPlace()` of the last item or `Vector.ItemsInPlace()`, and
   `GetStructArray()`'s bytes.
 - **tafla-gen** reads with the generated getters, `Items()`, which return
@@ -107,8 +108,10 @@ comparison uses its counterpart:
   fields, with `SetTableFunc()` and `SetVectorFunc()`. The builders keep the
   columns and write each array in bulk into a table of its exact size.
   Readers check the document's version, return each read's error as it
-  comes, as the runtime's examples do, and read columns as `ArrayView`s, whose
-  `Slice()` shares the bytes. The array of structs is written with `encoding/binary` into a slice, which the
+  comes, as the runtime's examples do, find fields with
+  `TableReader.Uint32Offsets()`, whose methods inline, since every table's
+  offsets are uint32s, and read columns as `ArrayView`s, whose `Slice()`
+  shares the bytes. The array of structs is written with `encoding/binary` into a slice, which the
   builder takes with `SetStructArray()`, and read from `GetStructArray()`'s
   bytes with `encoding/binary`.
 - **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,

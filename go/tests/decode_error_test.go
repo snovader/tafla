@@ -156,6 +156,42 @@ func TestUint32FieldOffsetReadsTheOffsetsThatTheBufferReads(t *testing.T) {
 	})
 }
 
+// Uint32Offsets reads what RootOffset and FieldOffset read, and fails as they
+// do, from any bytes, in every layout of uint32 offsets: with the same error,
+// and with OutOfRange at a negative table position, where they name the
+// position and it names the slot
+func TestUint32OffsetsReadWhatTheReaderReads(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		bytes := drawBytes(t, 64, "bytes")
+		table := drawLarge(t, 80, "table")
+		index := rapid.IntRange(0, 20).Draw(t, "index")
+
+		for _, layout := range []tafla.TableLayout{
+			{}, tafla.TableLayout{}.Sized(), tafla.TableLayout{}.WithVersion(0), tafla.TableLayout{}.Sized().WithVersion(0),
+		} {
+			reader := tafla.NewTableReader(bytes, layout)
+			offsets := reader.Uint32Offsets()
+
+			position, err := offsets.RootOffset(index)
+			expected, expectedErr := reader.RootOffset(index)
+			if position != expected || !reflect.DeepEqual(err, expectedErr) {
+				t.Fatalf("%+v: read the root's %d, %v rather than %d, %v", layout, position, err, expected, expectedErr)
+			}
+
+			position, err = offsets.FieldOffset(table, index)
+			expected, expectedErr = reader.FieldOffset(table, index)
+			if table < 0 {
+				var decodeError *tafla.DecodeError
+				if !errors.As(err, &decodeError) || decodeError.Kind != tafla.OutOfRange || expectedErr == nil {
+					t.Fatalf("%+v: read %d, %v at %d", layout, position, err, table)
+				}
+			} else if position != expected || !reflect.DeepEqual(err, expectedErr) {
+				t.Fatalf("%+v: read %d, %v rather than %d, %v", layout, position, err, expected, expectedErr)
+			}
+		}
+	})
+}
+
 // RootOffset and FieldOffset read the offset at a field's slot, as wide as
 // the offset type, after the root's header or from the nested table's
 // position, in every offset type, and fail where the general case fails:
@@ -428,6 +464,18 @@ func TestPanicsForANegativeFieldIndexOrStructSize(t *testing.T) {
 
 	expectPanic(t, "a negative root index", func() { _, _ = reader.RootOffset(-1) })
 	expectPanic(t, "a negative nested index", func() { _, _ = reader.FieldOffset(0, -1) })
+
+	offsets := reader.Uint32Offsets()
+	expectPanic(t, "a negative root index of Uint32Offsets", func() { _, _ = offsets.RootOffset(-1) })
+	expectPanic(t, "a negative nested index of Uint32Offsets", func() { _, _ = offsets.FieldOffset(0, -1) })
+	expectPanic(t, "the largest root index of Uint32Offsets", func() { _, _ = offsets.RootOffset(math.MaxInt) })
+	expectPanic(t, "the largest nested index of Uint32Offsets", func() { _, _ = offsets.FieldOffset(0, math.MaxInt) })
+	for _, offsetType := range []tafla.OffsetType{tafla.Uint16, tafla.Uint8} {
+		layout := tafla.TableLayout{}.WithOffsetType(offsetType)
+		expectPanic(t, "Uint32Offsets of "+offsetType.String()+" offsets", func() {
+			_ = tafla.NewTableReader(sliceOf(8, 0), layout).Uint32Offsets()
+		})
+	}
 	expectPanic(t, "a negative struct size", func() { _, _ = reader.GetStruct(0, -1) })
 	expectPanic(t, "a negative struct array size", func() { _, _ = reader.GetStructArray(4, -1) })
 	expectPanic(t, "the smallest struct size", func() { _, _ = reader.GetStructArray(4, math.MinInt) })
