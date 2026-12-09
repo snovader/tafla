@@ -125,6 +125,14 @@ first commits, for code built from its source before the release.
   0.92–0.98.
 - `Uint32FieldOffset()` reads the offset without the bounds checks that Go's
   compiler added after its own, and returns the same positions and errors.
+- `TableReader.RootOffset()` and `FieldOffset()` read a uint32 offset in
+  their own code rather than through `Uint32FieldOffset()`, and leave a slot
+  outside the bytes to the general case, which fails with the same error,
+  so that reading an offset builds no error and saves nothing to the stack
+  for one. They return the same positions and errors. In Go 1.27 on an
+  Apple M2 Pro, the benchmarks' hand-written readers take 0.91–0.97 of the
+  time on the rows that read offsets: the record about 20.7 ns rather than
+  22.4, and the vector of 100 nested tables 1.21 µs rather than 1.34.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte
