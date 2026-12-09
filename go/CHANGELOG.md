@@ -160,6 +160,15 @@ first commits, for code built from its source before the release.
   vector of 100 nested tables in 4.4 µs rather than 5.6. In the nesting
   suite, a table of 20,000 uint32s recorded in place takes about 150 µs
   rather than 450, and from builders 140 µs rather than 210.
+- A table recorded in place costs less to record and write:
+  `SetTableFunc()` and `SetVectorFunc()` compute the nested table's offsets
+  without a call, `TableWriter.SetTable()` doesn't set up padding for a
+  table that needs no alignment, and the builder writes each table
+  recorded in place without a call of its own. The bytes written and the
+  errors are the same. The benchmarks' hand-written vector of 100 nested
+  tables serializes in about 4.0 µs rather than 4.3, and in the nesting
+  suite a chain of 200 tables recorded in place takes about 13.3 µs rather
+  than 14.7, as long as from builders.
 
 ### Fixed
 

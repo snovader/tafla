@@ -425,9 +425,9 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
-	header, err := b.nestedHeader(fields)
-	if err != nil {
-		return err
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		return b.nestedHeaderError(fields)
 	}
 
 	// Room for the table's field and a value for each of its own, as a
@@ -440,7 +440,7 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	start := len(b.values)
 	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
 	b.startInPlace(fields, header)
-	err = fill(Item{builder: b})
+	err := fill(Item{builder: b})
 	if err == nil {
 		err = b.checkComplete()
 	}
@@ -494,10 +494,13 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	if err := b.checkLength(b.set(), length); err != nil {
 		return err
 	}
-	// Only an item fails for its header, as its builder would
-	header, err := b.nestedHeader(fields)
-	if err != nil && count > 0 {
-		return err
+	// Only an item fails for its header, as its builder would, but negative
+	// fields panic
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		if err := b.nestedHeaderError(fields); count > 0 {
+			return err
+		}
 	}
 
 	parent := b.counters()
@@ -666,9 +669,25 @@ func (b *TableBuilder) restore(counters counters) {
 }
 
 // nestedHeader returns the length of the offsets of a table of fields fields
-// nested in this one in place, in the default layout of its offset type
-func (b *TableBuilder) nestedHeader(fields int) (uint32, error) {
-	return TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+// nested in this one in place, in the default layout of its offset type,
+// and whether they fit in it: no more fields than that layout's maxFields.
+// Negative fields are more, as a uint64. Its callers call nestedHeaderError
+// when they don't fit, rather than headerLength for every table, whose call
+// took a third of the instructions that recording a table of 2 float32s
+// added to SetTableFunc's.
+func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
+	if uint64(fields) > (TableLayout{offsetType: b.layout.offsetType}).maxFields() {
+		return 0, false
+	}
+
+	return uint32(fields) * uint32(b.width), true
+}
+
+// nestedHeaderError returns the error of a nested table's offsets that don't
+// fit, as headerLength does, which panics if fields is negative
+func (b *TableBuilder) nestedHeaderError(fields int) error {
+	_, err := TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+	return err
 }
 
 // startInPlace starts counting the fields of a table of fields fields that
@@ -754,6 +773,16 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 			f.write(writer, index, offsetType)
 			continue
 		}
+		// A table recorded in place is written here too, rather than through
+		// writeInPlace, which costs a frame more for each nested table, and
+		// a level more of recursion for each level of nesting
+		if f.kind == tableInPlaceField {
+			writer.SetTable(index, f.alignment)
+			parent := writer.StartTable(f.length)
+			next = writeFields(writer, values, next, f.length, offsetType)
+			writer.EndTable(parent)
+			continue
+		}
 
 		next = f.writeInPlace(writer, index, values, next, offsetType)
 	}
@@ -763,7 +792,8 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 
 // writeInPlace writes field index, a table or a vector of tables recorded in
 // place, whose fields start at values[next], and returns the index after
-// them
+// them. writeFields writes a table itself, and field.write one of no fields
+// through it.
 func (f *field) writeInPlace(writer *TableWriter, index int, values []field, next int, offsetType OffsetType) int {
 	if f.kind == tableInPlaceField {
 		writer.SetTable(index, f.alignment)
