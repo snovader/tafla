@@ -141,12 +141,16 @@ The first release.
   `UTF8Span` and copied with `String(copying:)`, where the standard library
   has them, from macOS 26 and iOS 26 on and on Linux, in about half the time
   that `String(validating:as:)`, which older systems use, takes for each
-  string. Which of them a reader uses is chosen once, with one check of the
-  system's version, rather than for each string: since the package's
-  platforms precede macOS 26, the check is a call to the runtime, which
-  took about 10 ns of each string's read on macOS 27. The comparison
-  suite's record reads in 0.84 of the time it took, its document of 100
-  rows in 0.96 to 0.97, and the lists suite's strings in 0.78 to 0.90.
+  string. Which of them a reader uses, or its own validator on Apple's
+  systems before 2024, is chosen once, with one check of the system's
+  version, rather than for each string: since the package's platforms
+  precede macOS 15 and 26, the check is a call to the runtime, which took
+  about 10 ns of each string's read on macOS 27. The comparison suite's
+  record reads in 0.84 of the time it took, its document of 100 rows in
+  0.96 to 0.97, and the lists suite's strings in 0.78 to 0.90. Through
+  `String(validating:as:)`, the path that macOS 15 takes, timed on macOS 27
+  with its first check made to fail, they read in 0.92, 0.98 and 0.90 to
+  0.94.
 - `TableWriter.writeStruct(size:)`, which reserves a struct's bytes, zeroed,
   after one check of the table's length, and returns a `StructWriter`, a
   nonescapable view of them whose `store(_:at:)` stores a scalar at its
