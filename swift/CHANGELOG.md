@@ -80,10 +80,10 @@ The first release.
   the same fields, in the same order, into new bytes of that length.
   `BuildError.notAsSized` reports fields that don't fill the table, and a
   write past it stops the program.
-- `TableBuilder` records up to four fields within itself, and a builder
-  nested with `setTable(_:alignment:)` records its fields among its
-  parent's, so that a small table, nested or not, allocates nothing until
-  `bytes()` writes it.
+- `TableBuilder` records its fields within itself, in up to 12 words and
+  two values, and a builder nested with `setTable(_:alignment:)` records its
+  fields among its parent's, so that a small table, nested or not,
+  allocates nothing until `bytes()` writes it.
 - `TableBuilder.setTable(fields:_:)` and `setVector(count:fields:_:)`,
   which record a nested table, or each item of a vector, in place among the
   builder's own fields through a `TableBuilder.Item`, without a builder of
@@ -199,5 +199,25 @@ The first release.
   table of 20,000 `uint32`s takes 0.89 of the time it took from builders and
   0.92 in place, its trees in place 0.97 and its vectors of tables 0.97–0.99,
   and the rest the same, within the measurement's noise.
+- `TableBuilder` records each field as a word of 8 bytes, which holds its
+  kind, its alignment and a count or a scalar's bits, and a second word for
+  a scalar of 8 bytes or a nested table's header, rather than as a `Field`
+  enum of 32 bytes. Strings, arrays and other values are kept apart, two
+  within the builder. A builder holds 12 words within itself: a sweep of
+  8, 12 and 16 words and of 2 and 4 values found 12 and 2 fastest on
+  nested builders, where the builder's size is copied with it, and the same
+  as 16 elsewhere. A builder nested in another shares its words and values
+  each as the array they're in, or copies them while they're within it.
+  `bytes()` writes the table with code specialized for its offset type,
+  and each scalar with one store of 8 bytes where the table has room. The
+  hand-written codec of the comparison suite writes its record in 0.90 of
+  the time it took, its document of 100 rows in 0.81 and its vector of 100
+  nested tables in 0.68, and the rest the same, within the measurement's
+  noise. The builder suite's tables recorded in place take 0.65–0.95 of
+  their time on 24 of its 26 shapes, and the same on the rest. Its nested
+  builders take 0.67–0.95 on 7 shapes, 0.99–1.02 on 7, and longer on 12:
+  chains 1.27–1.39, where each level copies the builder and then its
+  records, padded nesting 1.08–1.09, tables of arrays 1.05–1.09, and of 16
+  strings 1.12.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

@@ -178,10 +178,12 @@ straight into its parent, in its own layout, so the outermost table allocates
 and writes all the bytes once. `bytes()` allocates an array of the table's
 exact length and writes every byte of it once.
 
-A builder records up to four fields within itself, and a builder nested with
+A builder records its fields within itself, in up to 12 words of 8 bytes, one
+for most fields and two for a scalar of 8 bytes, and up to two of their
+strings, arrays and other values, and a builder nested with
 `setTable(.builder(_:))` records its fields among its parent's, so a small
-table, nested or not, allocates nothing until it's written. A table of more
-fields keeps them in an array, which a parent shares rather than copies.
+table, nested or not, allocates nothing until it's written. More go in
+arrays, which a parent shares rather than copies.
 
 ## Recording nested tables in place
 

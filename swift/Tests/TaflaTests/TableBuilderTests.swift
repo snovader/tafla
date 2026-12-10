@@ -208,29 +208,37 @@ struct TableBuilderTests {
     }
 
     // A builder nested in another writes the bytes that it writes alone,
-    // whether its fields, and its parent's with it, are as few as a builder
-    // holds within itself or more, and with a builder nested in it in turn
-    @Test func aNestedBuilderWritesItsOwnBytesWithAnyNumberOfFields() throws {
+    // whether its records, and its parent's with it, are as few as a builder
+    // holds within itself or more: its scalars past the words it holds, its
+    // strings past the values, either or both, with a builder nested in it
+    // in turn
+    @Test(arguments: [0, 1, 2, 3, 4])
+    func aNestedBuilderWritesItsOwnBytesWithAnyNumberOfFields(strings: Int) throws {
         var pair = try TableBuilder(fields: 2)
         try pair.setUInt8(1)
         try pair.setString("𝄞")
 
-        for nestedFields in 1...6 {
-            var nested = try TableBuilder(fields: nestedFields)
-            for index in 1..<nestedFields {
-                try nested.setUInt16(UInt16(index))
+        for scalars in 0...20 {
+            var nested = try TableBuilder(fields: scalars + strings + 1)
+            for index in 0..<scalars {
+                try nested.setUInt64(UInt64(index) &* 0x0101_0101_0101_0101)
+            }
+            for index in 0..<strings {
+                try nested.setString(String(repeating: "a", count: index))
             }
             try nested.setTable(.builder(pair))
 
-            for parentFields in 1...6 {
-                var fromBuilder = try TableBuilder(fields: parentFields)
-                var fromBytes = try TableBuilder(fields: parentFields)
+            for parentFields in 1...4 {
+                var fromBuilder = try TableBuilder(fields: parentFields + 1)
+                var fromBytes = try TableBuilder(fields: parentFields + 1)
                 for index in 1..<parentFields {
                     try fromBuilder.setInt32(Int32(index))
                     try fromBytes.setInt32(Int32(index))
                 }
                 try fromBuilder.setTable(.builder(nested))
-                try fromBytes.setTable(.bytes(nested.bytes()), alignment: .one)
+                try fromBytes.setTable(.bytes(nested.bytes()), alignment: .eight)
+                try fromBuilder.setString("after")
+                try fromBytes.setString("after")
 
                 #expect(try fromBuilder.bytes() == fromBytes.bytes())
             }
@@ -318,6 +326,54 @@ struct TableBuilderTests {
             try builder.setUInt8(0xff)
             try expected.setUInt8(0xff)
             #expect(try builder.bytes() == expected.bytes())
+        }
+    }
+
+    // A table recorded in place that fails after it recorded strings and a
+    // nested builder takes their values back with its words, whether they
+    // were within the builder or had moved into its arrays, before the table
+    // or while it was recorded: the fields set afterwards are written as if
+    // the table had never been recorded
+    @Test(arguments: [0, 1, 2, 3])
+    func aTableRecordedInPlaceThatFailsTakesBackItsValues(before: Int) throws {
+        // More values than a builder holds within itself, so its parent
+        // shares them
+        var nested = try TableBuilder(fields: 4)
+        for index in 0..<3 {
+            try nested.setString("nested \(index)")
+        }
+        try nested.setUInt8(1)
+
+        for strings in 0...4 {
+            for scalars in [0, 14] {
+                var builder = try TableBuilder(fields: before + 3)
+                var expected = try TableBuilder(fields: before + 3)
+                for index in 0..<before {
+                    try builder.setString("field \(index)")
+                    try expected.setString("field \(index)")
+                }
+
+                let set = strings + scalars + 1
+                #expect(throws: BuildError.incomplete(set: set, fields: set + 1)) {
+                    try builder.setTable(fields: set + 1) { table throws(BuildError) in
+                        for index in 0..<strings {
+                            try table.setString("string \(index)")
+                        }
+                        for index in 0..<scalars {
+                            try table.setUInt64(UInt64(index))
+                        }
+                        try table.setTable(.builder(nested))
+                    }
+                }
+
+                try builder.setString("after")
+                try expected.setString("after")
+                try builder.setTable(.builder(nested))
+                try expected.setTable(.builder(nested))
+                try builder.setUInt8(0xff)
+                try expected.setUInt8(0xff)
+                #expect(try builder.bytes() == expected.bytes())
+            }
         }
     }
 

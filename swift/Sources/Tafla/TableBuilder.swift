@@ -15,10 +15,12 @@
 /// changes, so changing them afterwards changes neither the builder nor its
 /// table. Nested builders are written straight into their parent.
 ///
-/// A builder records up to four fields within itself, and a builder nested
-/// in it with ``setTable(_:alignment:)`` records its fields among them, so
-/// that a small table, nested or not, allocates nothing until it's written.
-/// More fields go in an array, which a parent shares rather than copies.
+/// A builder records its fields within itself, in up to 12 words of 8
+/// bytes, one for most fields and two for a scalar of 8 bytes, and up to two
+/// of their strings, arrays and other values, and a builder nested in it
+/// with ``setTable(_:alignment:)`` records its fields among them, so that a
+/// small table, nested or not, allocates nothing until it's written. More go
+/// in arrays, which a parent shares rather than copies.
 /// ``setTable(fields:_:)`` and ``setVector(count:fields:_:)`` record a
 /// nested table, or each item of a vector, in place, without a builder of
 /// its own.
@@ -43,9 +45,9 @@ public struct TableBuilder: Sendable {
     /// The table's layout, version and number of fields, and its length so
     /// far, which is where the next field goes
     var header: TableHeader
-    /// The fields set so far, each followed by those of a table nested from
-    /// a builder that it records
-    var fields: Fields
+    /// The fields set so far, each followed by those of a table that it
+    /// nests, other than a builder whose records it shares
+    var records: Records
     /// The number of fields set so far
     var fieldsSet: Int
     /// The largest alignment that a field needs from the table's start, which
@@ -75,7 +77,7 @@ public struct TableBuilder: Sendable {
             headerLength: headerLength,
             length: headerLength
         )
-        self.fields = Fields()
+        self.records = Records()
         self.fieldsSet = 0
         self.alignment = .one
     }
@@ -386,15 +388,15 @@ public struct TableBuilder: Sendable {
         let table = try nestedHeader(fields: fields)
 
         let parent = counters
-        let start = self.fields.count
-        self.fields.append(.unset, fieldCount: Int(header.fieldCount))
+        let start = records.end
+        records.words.append(0, fieldCount: Int(header.fieldCount))
 
         do {
             try record(table, fill)
 
             let field = Field.table(header, alignment: alignment)
             counters = parent
-            try add(field, at: start)
+            try add(field, at: start.word)
         } catch {
             rollBack(to: start, parent: parent)
             try BuildError.throwing(error)
@@ -430,24 +432,24 @@ public struct TableBuilder: Sendable {
         let itemHeader = try nestedHeader(fields: count > 0 ? fields : 0)
 
         let parent = counters
-        let start = self.fields.count
-        self.fields.append(.unset, fieldCount: Int(header.fieldCount))
+        let start = records.end
+        records.words.append(0, fieldCount: Int(header.fieldCount))
 
         do {
             for index in 0..<count {
-                let itemStart = self.fields.count
-                self.fields.append(.unset, fieldCount: Int(header.fieldCount))
+                let itemStart = records.words.count
+                records.words.append(0, fieldCount: Int(header.fieldCount))
                 try record(itemHeader) { item throws(BuildError) in try fill(index, &item) }
 
-                self.fields.replace(at: itemStart, with: .table(header, alignment: .one))
+                records.setHead(of: .table(header, alignment: .one), at: itemStart)
                 length = saturating(length, plus: UInt64(header.length))
                 if index == 0 {
-                    reserveItems(count - 1, records: self.fields.count - itemStart, length: parent.header.length)
+                    reserveItems(count - 1, words: records.words.count - itemStart, length: parent.header.length)
                 }
             }
 
             counters = parent
-            try add(.vectorInPlace(count: count, length: length), at: start)
+            try add(.vectorInPlace(count: count, length: length), at: start.word)
         } catch {
             rollBack(to: start, parent: parent)
             try BuildError.throwing(error)
@@ -464,11 +466,11 @@ public struct TableBuilder: Sendable {
 
         header.length = length
         alignment = max(alignment, field.alignment)
-        fields.append(field, fieldCount: Int(header.fieldCount))
+        records.append(field, fieldCount: Int(header.fieldCount))
         fieldsSet += 1
     }
 
-    /// Records a table, or vector of tables, recorded in place, in the field
+    /// Records a table, or vector of tables, recorded in place, in the word
     /// at `start` that it held while its fields were recorded after it, as
     /// ``add(_:)`` records a field
     mutating func add(_ field: consuming Field, at start: Int) throws(BuildError) {
@@ -476,7 +478,7 @@ public struct TableBuilder: Sendable {
 
         header.length = length
         alignment = max(alignment, field.alignment)
-        fields.replace(at: start, with: field)
+        records.setHead(of: field, at: start)
         fieldsSet += 1
     }
 
@@ -504,16 +506,13 @@ public struct TableBuilder: Sendable {
     }
 
     /// Records a table nested from its builder, as ``add(_:)`` records a
-    /// field: the builder's fields follow it while they're within the
-    /// builder, and otherwise it shares the builder's array of them
+    /// field: the builder's words and values each follow it while they're
+    /// within the builder, and otherwise it shares the builder's array of
+    /// them
     mutating func add(_ builder: TableBuilder, alignment: Alignment) throws(BuildError) {
-        guard let shared = builder.fields.array else {
-            try add(.table(builder.header, alignment: alignment))
-            fields.append(contentsOf: builder.fields, fieldCount: Int(header.fieldCount))
-            return
-        }
-
-        try add(.sharedTable(fields: shared, builder.header, alignment: alignment))
+        let head = records.words.count
+        try add(.table(builder.header, alignment: alignment))
+        records.append(nested: builder.records, head: head, fieldCount: Int(header.fieldCount))
     }
 
     /// The header of a table of `fields` fields recorded in place, with no
@@ -546,22 +545,23 @@ public struct TableBuilder: Sendable {
     }
 
     /// Makes room for `count` more items of a vector recorded in place, each
-    /// of `records` fields with their tables', as its first item recorded,
+    /// of `words` words with their tables', as its first item recorded,
     /// though for no more than the table, whose length is `length` before
-    /// the vector, can hold, since each takes an offset or an item's end
-    mutating func reserveItems(_ count: Int, records: Int, length: UInt32) {
+    /// the vector, can hold, since each word records a field, which takes an
+    /// offset, an item, which takes an end, or a scalar's 8 bytes
+    mutating func reserveItems(_ count: Int, words: Int, length: UInt32) {
         let maxLength = min(UInt64(layout.offsetType.maxValue), UInt64(Int.max))
         let room = (maxLength - min(UInt64(length), maxLength)) / UInt64(layout.offsetSize)
-        let (wanted, overflow) = UInt64(count).multipliedReportingOverflow(by: UInt64(records))
+        let (wanted, overflow) = UInt64(count).multipliedReportingOverflow(by: UInt64(words))
 
-        self.fields.reserveCapacity(self.fields.count + Int(min(overflow ? .max : wanted, room)))
+        records.words.reserveCapacity(records.words.count + Int(min(overflow ? .max : wanted, room)))
     }
 
     /// Removes the fields of a table, or vector of tables, recorded in place
     /// from `start` on, and counts the parent's fields again, after the table
     /// failed
-    mutating func rollBack(to start: Int, parent: Counters) {
-        fields.removeFields(from: start)
+    mutating func rollBack(to start: RecordsPosition, parent: Counters) {
+        records.removeRecords(from: start)
         counters = parent
     }
 
