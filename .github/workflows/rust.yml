@@ -88,6 +88,8 @@ jobs:
               # The strings suites' schemas and generated code
               - "cpp/benchmarks/strings.tafla"
               - "cpp/benchmarks/generated/strings/**"
+              - "go/benchmarks/strings.tafla"
+              - "go/benchmarks/generated/strings/**"
               - "java/benchmarks/src/main/tafla/strings.tafla"
               - "java/benchmarks/src/main/java/io/github/snovader/tafla/benchmarks/generated/strings/**"
               - "typescript/benchmarks/strings/strings.tafla"
