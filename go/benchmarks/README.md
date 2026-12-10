@@ -443,9 +443,10 @@ comparison's `workloads.Xorshift`, which the lists of strings share.
 tafla's `GetString()` checks a string of up to 256 bytes for ASCII two words
 at a time, with `asciiPrefix()`, and checks the rest with `utf8.Valid()`,
 from the part of 16 bytes, or the word, in which it finds a byte that isn't
-ASCII. `utf8.Valid()` checks every string longer than 256 bytes whole. `utf8.Valid()` is scalar Go on every platform: it skips
-ASCII up to four words at a time, and checks every other character on its
-own, with a lookup of its first byte.
+ASCII. `utf8.Valid()` checks every string longer than 256 bytes whole.
+`utf8.Valid()` is scalar Go on every platform: it skips ASCII up to four
+words at a time, and checks every other character on its own, with a lookup
+of its first byte.
 
 Each library writes the 16 strings as it would an array of them, except
 tafla, whose string fields the suite times, rather than a vector of strings,
@@ -477,17 +478,23 @@ which [Lists of strings](#lists-of-strings) times:
 - **vtprotobuf** writes and reads the same message with the `MarshalVT()` and
   `UnmarshalVT()` that `protoc-gen-go-vtproto` generates, which copy each
   string as they read it, and check none.
-- **msgpack** packs the strings as an array with `msgpack.Marshal()`, and
-  unpacks them into a slice with `msgpack.Unmarshal()`, which copies each
-  string without checking it. Unpacked into an array of 16, it would leave
-  the strings that the bytes lack empty, without an error.
+- **msgpack** packs the strings as an array with `msgpack.Marshal()` of a
+  slice of them, and unpacks them into a slice with `msgpack.Unmarshal()`,
+  which copies each string without checking it. The library packs and
+  unpacks a slice of strings directly, and an array of them a string at a
+  time through reflection, which took 0.15 µs longer to pack 16 strings.
+  Unpacked into an array of 16, it would also leave the strings that the
+  bytes lack empty, without an error.
 
 Each read returns the 16 strings in an array of strings, sharing tafla's
 bytes and copied by the others. Before timing, every codec must read back
-every string, which the tests check too, as they check that every codec
-fails for bytes of 15 strings. The method is the comparison's, with its
-harness and its options, and the report is the comparison's tables, with
-each shape's encoded size after them.
+every string, which the tests check too, as they check that FlatBuffers',
+protobuf's, vtprotobuf's and msgpack's codecs fail for bytes of 15 strings.
+A tafla table doesn't hold the number of its fields, which its schema gives,
+so tafla's codecs read a table of 15 strings as they read any other bytes.
+The method is the comparison's, with its harness and its options, and the
+report is the comparison's tables, with each shape's encoded size after
+them.
 
 ```sh
 uptime
@@ -513,127 +520,135 @@ go run ./cmd/strings -run '× 256 chars'
 
 ### Results
 
-One full run on 2026-12-10, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
-with Go 1.27.4, through the machine's benchmark lock. It took 3 minutes 11
-seconds. Other processes kept the 1-minute load average at 2.93 when it
-started and 2.91 when it ended, on the 10 cores. The median round was within
-5% of the fastest for 200 of the 252 benchmarks' variants, and within 10%
-for 242, with a median of 3.3% and a largest of 17.1%, FlatBuffers' write of
-256 characters of ASCII. The A/A pair agreed within 0.954–1.011.
+One full run on 2026-12-11, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
+with Go 1.27.4, through the machine's benchmark lock. It took 3 minutes 10
+seconds. The 1-minute load average was 1.90 when it started and 3.01 when
+it ended, on the 10 cores. The median round was within 5% of the fastest
+for 201 of the 252 benchmarks' variants, and within 10% for 229, with a
+median of 3.0% and a largest of 26.8%, FlatBuffers' write of 32 characters
+of 3 bytes. The A/A pair agreed within 0.987–1.035, its largest difference
+in the write of 256 characters of ASCII.
 
 Fastest round in µs per call, and its ratio to tafla's:
 
 | Benchmark | tafla | tafla-gen | flatbuffers | protobuf | vtprotobuf | msgpack | tafla A/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 × empty: serialize | 0.257 | 0.135 (0.528×) | 0.477 (1.859×) | 0.152 (0.591×) | 0.0634 (0.247×) | 0.333 (1.297×) | 0.257 (1.000×) |
-| 16 × empty: deserialize | 0.113 | 0.122 (1.086×) | 0.132 (1.174×) | 0.347 (3.079×) | 0.212 (1.876×) | 0.220 (1.947×) | 0.112 (0.996×) |
-| 16 × 8 chars of ASCII: serialize | 0.272 | 0.153 (0.562×) | 0.583 (2.140×) | 0.257 (0.944×) | 0.0873 (0.321×) | 0.447 (1.643×) | 0.273 (1.002×) |
-| 16 × 8 chars of ASCII: deserialize | 0.107 | 0.118 (1.109×) | 0.231 (2.168×) | 0.554 (5.188×) | 0.323 (3.027×) | 0.434 (4.064×) | 0.107 (1.006×) |
-| 16 × 8 chars, one of 2 bytes: serialize | 0.282 | 0.158 (0.560×) | 0.554 (1.967×) | 0.277 (0.984×) | 0.0935 (0.332×) | 0.441 (1.567×) | 0.284 (1.009×) |
-| 16 × 8 chars, one of 2 bytes: deserialize | 0.215 | 0.226 (1.048×) | 0.264 (1.227×) | 0.615 (2.854×) | 0.351 (1.630×) | 0.467 (2.167×) | 0.217 (1.005×) |
-| 16 × 8 chars of 3 bytes: serialize | 0.294 | 0.171 (0.581×) | 0.779 (2.645×) | 0.377 (1.279×) | 0.109 (0.369×) | 0.514 (1.745×) | 0.293 (0.994×) |
-| 16 × 8 chars of 3 bytes: deserialize | 0.314 | 0.322 (1.028×) | 0.251 (0.800×) | 0.679 (2.167×) | 0.344 (1.098×) | 0.462 (1.473×) | 0.314 (1.001×) |
-| 16 × 16 chars, two of 2 bytes: serialize | 0.290 | 0.168 (0.578×) | 0.515 (1.776×) | 0.432 (1.489×) | 0.0981 (0.338×) | 0.522 (1.799×) | 0.291 (1.003×) |
-| 16 × 16 chars, two of 2 bytes: deserialize | 0.368 | 0.377 (1.024×) | 0.256 (0.694×) | 0.758 (2.058×) | 0.348 (0.946×) | 0.467 (1.266×) | 0.366 (0.994×) |
-| 16 × 15 chars, one of 4 bytes: serialize | 0.291 | 0.168 (0.578×) | 0.526 (1.808×) | 0.415 (1.425×) | 0.0985 (0.338×) | 0.537 (1.845×) | 0.287 (0.987×) |
-| 16 × 15 chars, one of 4 bytes: deserialize | 0.345 | 0.352 (1.018×) | 0.255 (0.739×) | 0.733 (2.122×) | 0.348 (1.009×) | 0.465 (1.348×) | 0.345 (0.998×) |
-| 16 × 16 chars of ASCII: serialize | 0.289 | 0.164 (0.569×) | 0.578 (2.003×) | 0.281 (0.974×) | 0.0993 (0.344×) | 0.520 (1.801×) | 0.291 (1.009×) |
-| 16 × 16 chars of ASCII: deserialize | 0.110 | 0.121 (1.099×) | 0.247 (2.243×) | 0.584 (5.306×) | 0.337 (3.057×) | 0.455 (4.133×) | 0.110 (1.000×) |
-| 16 × 31 chars, last of 2 bytes: serialize | 0.311 | 0.184 (0.590×) | 0.767 (2.463×) | 0.310 (0.996×) | 0.116 (0.372×) | 0.695 (2.233×) | 0.309 (0.991×) |
-| 16 × 31 chars, last of 2 bytes: deserialize | 0.227 | 0.234 (1.034×) | 0.262 (1.155×) | 0.617 (2.721×) | 0.355 (1.566×) | 0.515 (2.275×) | 0.226 (0.997×) |
-| 16 × 32 chars of ASCII: serialize | 0.312 | 0.185 (0.592×) | 0.766 (2.453×) | 0.308 (0.986×) | 0.117 (0.375×) | 0.691 (2.215×) | 0.311 (0.997×) |
-| 16 × 32 chars of ASCII: deserialize | 0.115 | 0.124 (1.084×) | 0.260 (2.273×) | 0.613 (5.354×) | 0.356 (3.106×) | 0.510 (4.454×) | 0.115 (1.007×) |
-| 16 × 32 chars of 3 bytes: serialize | 0.384 | 0.272 (0.708×) | 1.152 (2.999×) | 1.060 (2.761×) | 0.213 (0.554×) | 0.919 (2.393×) | 0.379 (0.987×) |
-| 16 × 32 chars of 3 bytes: deserialize | 0.878 | 0.884 (1.006×) | 0.376 (0.428×) | 1.438 (1.637×) | 0.463 (0.527×) | 0.633 (0.721×) | 0.875 (0.996×) |
-| 16 × 33 chars of ASCII: serialize | 0.320 | 0.189 (0.591×) | 0.748 (2.337×) | 0.321 (1.002×) | 0.120 (0.373×) | 0.691 (2.157×) | 0.317 (0.989×) |
-| 16 × 33 chars of ASCII: deserialize | 0.127 | 0.137 (1.079×) | 0.286 (2.250×) | 0.651 (5.113×) | 0.378 (2.973×) | 0.534 (4.196×) | 0.127 (1.000×) |
-| 16 × 33 chars, last of 2 bytes: serialize | 0.319 | 0.193 (0.605×) | 0.724 (2.270×) | 0.334 (1.047×) | 0.120 (0.375×) | 0.675 (2.116×) | 0.316 (0.990×) |
-| 16 × 33 chars, last of 2 bytes: deserialize | 0.158 | 0.175 (1.106×) | 0.286 (1.813×) | 0.661 (4.188×) | 0.376 (2.384×) | 0.537 (3.402×) | 0.157 (0.994×) |
-| 16 × 64 chars of ASCII: serialize | 0.347 | 0.224 (0.644×) | 1.116 (3.216×) | 0.353 (1.018×) | 0.163 (0.470×) | 0.875 (2.521×) | 0.350 (1.009×) |
-| 16 × 64 chars of ASCII: deserialize | 0.134 | 0.144 (1.077×) | 0.301 (2.244×) | 0.658 (4.905×) | 0.391 (2.917×) | 0.545 (4.061×) | 0.134 (0.998×) |
-| 16 × 256 chars of ASCII: serialize | 0.624 | 0.522 (0.837×) | 2.961 (4.746×) | 0.671 (1.076×) | 0.444 (0.712×) | 1.320 (2.117×) | 0.602 (0.965×) |
-| 16 × 256 chars of ASCII: deserialize | 0.192 | 0.208 (1.085×) | 0.598 (3.116×) | 0.984 (5.127×) | 0.678 (3.533×) | 0.985 (5.135×) | 0.193 (1.008×) |
-| 16 × 255 chars, first of 2 bytes: serialize | 0.669 | 0.542 (0.810×) | 3.259 (4.873×) | 0.697 (1.042×) | 0.487 (0.728×) | 1.419 (2.122×) | 0.662 (0.990×) |
-| 16 × 255 chars, first of 2 bytes: deserialize | 0.290 | 0.286 (0.985×) | 0.602 (2.078×) | 0.994 (3.430×) | 0.678 (2.339×) | 0.985 (3.400×) | 0.276 (0.954×) |
-| 16 × 255 chars, last of 2 bytes: serialize | 0.628 | 0.514 (0.818×) | 3.061 (4.873×) | 0.673 (1.072×) | 0.461 (0.734×) | 1.345 (2.140×) | 0.618 (0.984×) |
-| 16 × 255 chars, last of 2 bytes: deserialize | 0.305 | 0.321 (1.054×) | 0.606 (1.989×) | 0.992 (3.257×) | 0.695 (2.279×) | 0.989 (3.246×) | 0.305 (1.001×) |
-| 16 × 256 chars of 3 bytes: serialize | 1.311 | 1.196 (0.912×) | 5.474 (4.176×) | 7.226 (5.513×) | 1.141 (0.870×) | 3.291 (2.511×) | 1.292 (0.986×) |
-| 16 × 256 chars of 3 bytes: deserialize | 6.219 | 6.245 (1.004×) | 1.392 (0.224×) | 7.744 (1.245×) | 1.472 (0.237×) | 1.805 (0.290×) | 6.219 (1.000×) |
-| 16 × 1,024 chars of ASCII: serialize | 1.731 | 1.556 (0.899×) | 11.48 (6.634×) | 1.848 (1.067×) | 1.582 (0.914×) | 3.993 (2.307×) | 1.750 (1.011×) |
-| 16 × 1,024 chars of ASCII: deserialize | 0.455 | 0.465 (1.021×) | 1.769 (3.888×) | 2.253 (4.952×) | 1.823 (4.006×) | 2.180 (4.791×) | 0.455 (1.000×) |
+| 16 × empty: serialize | 0.264 | 0.138 (0.523×) | 0.492 (1.862×) | 0.156 (0.592×) | 0.0650 (0.246×) | 0.178 (0.676×) | 0.266 (1.006×) |
+| 16 × empty: deserialize | 0.113 | 0.122 (1.078×) | 0.133 (1.169×) | 0.349 (3.075×) | 0.213 (1.883×) | 0.218 (1.919×) | 0.114 (1.003×) |
+| 16 × 8 chars of ASCII: serialize | 0.275 | 0.153 (0.555×) | 0.582 (2.115×) | 0.257 (0.935×) | 0.0876 (0.318×) | 0.270 (0.982×) | 0.277 (1.006×) |
+| 16 × 8 chars of ASCII: deserialize | 0.107 | 0.119 (1.105×) | 0.234 (2.178×) | 0.556 (5.170×) | 0.321 (2.992×) | 0.432 (4.021×) | 0.106 (0.990×) |
+| 16 × 8 chars, one of 2 bytes: serialize | 0.281 | 0.153 (0.546×) | 0.550 (1.958×) | 0.273 (0.972×) | 0.0923 (0.328×) | 0.269 (0.956×) | 0.280 (0.997×) |
+| 16 × 8 chars, one of 2 bytes: deserialize | 0.214 | 0.225 (1.052×) | 0.264 (1.233×) | 0.608 (2.839×) | 0.350 (1.635×) | 0.466 (2.175×) | 0.215 (1.005×) |
+| 16 × 8 chars of 3 bytes: serialize | 0.291 | 0.172 (0.592×) | 0.774 (2.657×) | 0.375 (1.289×) | 0.109 (0.376×) | 0.323 (1.109×) | 0.294 (1.011×) |
+| 16 × 8 chars of 3 bytes: deserialize | 0.314 | 0.322 (1.027×) | 0.252 (0.803×) | 0.666 (2.122×) | 0.339 (1.081×) | 0.455 (1.448×) | 0.314 (1.001×) |
+| 16 × 16 chars, two of 2 bytes: serialize | 0.287 | 0.165 (0.575×) | 0.515 (1.797×) | 0.431 (1.503×) | 0.0973 (0.339×) | 0.335 (1.170×) | 0.288 (1.003×) |
+| 16 × 16 chars, two of 2 bytes: deserialize | 0.365 | 0.374 (1.025×) | 0.253 (0.694×) | 0.744 (2.038×) | 0.340 (0.932×) | 0.459 (1.256×) | 0.368 (1.008×) |
+| 16 × 15 chars, one of 4 bytes: serialize | 0.284 | 0.166 (0.584×) | 0.517 (1.817×) | 0.407 (1.431×) | 0.0964 (0.339×) | 0.337 (1.186×) | 0.288 (1.012×) |
+| 16 × 15 chars, one of 4 bytes: deserialize | 0.345 | 0.353 (1.024×) | 0.254 (0.737×) | 0.724 (2.099×) | 0.341 (0.988×) | 0.458 (1.326×) | 0.344 (0.998×) |
+| 16 × 16 chars of ASCII: serialize | 0.286 | 0.162 (0.565×) | 0.568 (1.982×) | 0.276 (0.963×) | 0.0986 (0.344×) | 0.335 (1.168×) | 0.285 (0.994×) |
+| 16 × 16 chars of ASCII: deserialize | 0.109 | 0.121 (1.103×) | 0.245 (2.244×) | 0.578 (5.289×) | 0.334 (3.057×) | 0.451 (4.121×) | 0.109 (0.997×) |
+| 16 × 31 chars, last of 2 bytes: serialize | 0.307 | 0.182 (0.593×) | 0.755 (2.462×) | 0.307 (1.000×) | 0.114 (0.372×) | 0.514 (1.675×) | 0.306 (0.998×) |
+| 16 × 31 chars, last of 2 bytes: deserialize | 0.227 | 0.236 (1.041×) | 0.259 (1.142×) | 0.610 (2.689×) | 0.352 (1.551×) | 0.504 (2.222×) | 0.226 (0.998×) |
+| 16 × 32 chars of ASCII: serialize | 0.314 | 0.184 (0.587×) | 0.774 (2.463×) | 0.309 (0.985×) | 0.115 (0.367×) | 0.528 (1.682×) | 0.314 (0.998×) |
+| 16 × 32 chars of ASCII: deserialize | 0.115 | 0.124 (1.076×) | 0.262 (2.278×) | 0.610 (5.310×) | 0.352 (3.060×) | 0.511 (4.448×) | 0.115 (0.998×) |
+| 16 × 32 chars of 3 bytes: serialize | 0.384 | 0.277 (0.719×) | 1.110 (2.887×) | 1.036 (2.694×) | 0.215 (0.558×) | 0.729 (1.896×) | 0.394 (1.025×) |
+| 16 × 32 chars of 3 bytes: deserialize | 0.876 | 0.886 (1.012×) | 0.374 (0.427×) | 1.413 (1.613×) | 0.471 (0.538×) | 0.609 (0.696×) | 0.877 (1.001×) |
+| 16 × 33 chars of ASCII: serialize | 0.315 | 0.189 (0.602×) | 0.719 (2.286×) | 0.314 (0.999×) | 0.119 (0.377×) | 0.506 (1.609×) | 0.310 (0.987×) |
+| 16 × 33 chars of ASCII: deserialize | 0.128 | 0.138 (1.080×) | 0.284 (2.226×) | 0.644 (5.041×) | 0.366 (2.865×) | 0.527 (4.127×) | 0.128 (1.003×) |
+| 16 × 33 chars, last of 2 bytes: serialize | 0.314 | 0.191 (0.608×) | 0.711 (2.266×) | 0.331 (1.056×) | 0.120 (0.381×) | 0.494 (1.575×) | 0.317 (1.011×) |
+| 16 × 33 chars, last of 2 bytes: deserialize | 0.157 | 0.174 (1.111×) | 0.281 (1.790×) | 0.653 (4.162×) | 0.370 (2.361×) | 0.529 (3.371×) | 0.157 (1.000×) |
+| 16 × 64 chars of ASCII: serialize | 0.345 | 0.223 (0.647×) | 1.119 (3.245×) | 0.354 (1.027×) | 0.163 (0.474×) | 0.704 (2.041×) | 0.347 (1.005×) |
+| 16 × 64 chars of ASCII: deserialize | 0.134 | 0.146 (1.086×) | 0.299 (2.223×) | 0.653 (4.861×) | 0.392 (2.914×) | 0.549 (4.089×) | 0.133 (0.991×) |
+| 16 × 256 chars of ASCII: serialize | 0.644 | 0.535 (0.831×) | 3.196 (4.961×) | 0.704 (1.093×) | 0.486 (0.755×) | 1.263 (1.959×) | 0.667 (1.035×) |
+| 16 × 256 chars of ASCII: deserialize | 0.192 | 0.209 (1.088×) | 0.581 (3.030×) | 0.990 (5.160×) | 0.675 (3.518×) | 0.952 (4.965×) | 0.192 (1.000×) |
+| 16 × 255 chars, first of 2 bytes: serialize | 0.620 | 0.535 (0.864×) | 3.200 (5.162×) | 0.655 (1.058×) | 0.451 (0.728×) | 1.120 (1.808×) | 0.617 (0.995×) |
+| 16 × 255 chars, first of 2 bytes: deserialize | 0.275 | 0.284 (1.033×) | 0.594 (2.159×) | 0.979 (3.560×) | 0.671 (2.439×) | 0.973 (3.537×) | 0.275 (1.000×) |
+| 16 × 255 chars, last of 2 bytes: serialize | 0.597 | 0.511 (0.856×) | 2.927 (4.906×) | 0.643 (1.077×) | 0.457 (0.767×) | 1.137 (1.906×) | 0.604 (1.012×) |
+| 16 × 255 chars, last of 2 bytes: deserialize | 0.302 | 0.320 (1.059×) | 0.581 (1.923×) | 0.966 (3.197×) | 0.674 (2.230×) | 0.951 (3.145×) | 0.302 (1.000×) |
+| 16 × 256 chars of 3 bytes: serialize | 1.298 | 1.178 (0.907×) | 5.391 (4.152×) | 7.167 (5.520×) | 1.131 (0.871×) | 3.143 (2.421×) | 1.311 (1.009×) |
+| 16 × 256 chars of 3 bytes: deserialize | 6.223 | 6.209 (0.998×) | 1.366 (0.219×) | 7.644 (1.228×) | 1.432 (0.230×) | 1.786 (0.287×) | 6.238 (1.002×) |
+| 16 × 1,024 chars of ASCII: serialize | 1.756 | 1.605 (0.914×) | 11.19 (6.371×) | 1.862 (1.060×) | 1.574 (0.896×) | 3.851 (2.193×) | 1.760 (1.002×) |
+| 16 × 1,024 chars of ASCII: deserialize | 0.453 | 0.462 (1.018×) | 1.762 (3.887×) | 2.211 (4.878×) | 1.763 (3.890×) | 2.148 (4.740×) | 0.453 (1.000×) |
 
-- tafla reads ASCII in 0.11–0.46 µs, 2.2–5.4 times faster than the other
+- tafla reads ASCII in 0.11–0.45 µs, 2.2–5.3 times faster than the other
   libraries, which copy each string: its strings share the bytes, and
   `asciiPrefix()` checks strings of up to 256 bytes two words at a time.
   tafla-gen's `Fields()` takes 1.0–1.1 times tafla's time.
-- tafla trails the libraries that don't check UTF-8 in its reads of
-  strings of characters of 3 bytes, and of strings of 15 and 16 characters
-  with one of 4 bytes or two of 2 bytes. 256 characters of 3 bytes take tafla 6.2 µs, against
-  FlatBuffers' 1.4 µs (0.224×), vtprotobuf's 1.5 µs and msgpack's 1.8 µs,
-  which copy them unchecked, and protobuf's 7.7 µs, which checks them too:
-  `utf8.Valid()` takes about 0.5 ns a byte, 1.5 ns a character, of them. 32
-  characters of 3 bytes take tafla 0.88 µs, against FlatBuffers' 0.38 µs
-  (0.428×), and 16 characters with two of 2 bytes, 15 with one of 4 bytes
-  and 8 of 3 bytes take it 0.31–0.37 µs, against FlatBuffers' 0.25–0.26 µs
-  (0.69–0.80×).
-- A character of 2 bytes late in a string costs less, since
-  `asciiPrefix()` hands `utf8.Valid()` only the rest from the part of 16
-  bytes where it's found: 7 ns a string for 31 characters with the last of
-  2 bytes, 2 ns for 33, and 6–7 ns for 255 characters with the first or the
-  last of 2 bytes, over the time of the ASCII shape of their length.
-- tafla-gen writes every shape in 0.53–0.91 times the time of tafla's
+- tafla trails FlatBuffers, vtprotobuf and msgpack, which don't check
+  UTF-8, in its reads of 32 and 256 characters of 3 bytes. 256 of them take
+  tafla 6.2 µs, against FlatBuffers' 1.4 µs (0.219×), vtprotobuf's 1.4 µs
+  and msgpack's 1.8 µs, which copy them unchecked, and protobuf's 7.6 µs,
+  which checks them too: `utf8.Valid()` takes about 0.5 ns a byte, 1.5 ns a
+  character, of them. 32 of them take tafla 0.88 µs, against FlatBuffers'
+  0.37 µs (0.427×), vtprotobuf's 0.47 µs and msgpack's 0.61 µs.
+- Of the shorter strings beyond ASCII, 16 characters with two of 2 bytes,
+  15 with one of 4 bytes and 8 of 3 bytes take tafla 0.31–0.37 µs, which
+  only FlatBuffers reads faster, in 0.25 µs (0.69–0.80×). vtprotobuf reads
+  them within 9% of tafla's time, and msgpack in 1.26–1.45 times.
+- A single character of 2 bytes costs a read 5–7 ns a string over the time
+  of the ASCII shape of its length, whether the string is short or long,
+  and whether the character is first or last: 7 ns in 8 characters, 7 ns
+  as the last of 31, and 5 and 7 ns as the first and the last of 255. It
+  costs 2 ns as the last of 33. `asciiPrefix()` hands `utf8.Valid()` the
+  rest from the part of 16 bytes where it finds the character, which is the
+  whole string when it's first.
+- tafla-gen writes every shape in 0.52–0.91 times the time of tafla's
   `TableBuilder`, which allocates the builder and its fields besides the
   table: 704 bytes in 3 allocations for 16 empty strings, against
   tafla-gen's 128 in one. vtprotobuf writes short strings fastest: 16 empty
-  strings in 63 ns, against tafla-gen's 135 ns and `TableBuilder`'s 257 ns,
-  and 16 strings of 8 characters of ASCII in 87 ns, against 153 and 272 ns.
+  strings in 65 ns, against tafla-gen's 138 ns and `TableBuilder`'s 264 ns,
+  and 16 strings of 8 characters of ASCII in 88 ns, against 153 and 275 ns.
   The gap narrows as copying the strings takes over: 256 characters of
-  ASCII take vtprotobuf 0.44 µs and tafla-gen 0.52 µs, and 1,024 take them
-  1.58 and 1.56 µs.
+  ASCII take vtprotobuf 0.49 µs and tafla-gen 0.54 µs, and 1,024 take them
+  1.57 and 1.61 µs.
+- msgpack writes 16 empty strings in 178 ns, 0.68 of `TableBuilder`'s time
+  and 1.29 times tafla-gen's, and 8 characters of ASCII in `TableBuilder`'s
+  time. It trails both from there, at 1.1–2.4 times `TableBuilder`'s time,
+  as its buffer grows: 8 allocations for 256 characters and more.
 - protobuf checks every string as it writes it, so it writes 256 characters
   of 3 bytes in 7.2 µs, against 1.1–1.3 µs for tafla and vtprotobuf.
   FlatBuffers' builder starts empty and doubles, so it writes 1,024
-  characters of ASCII in 11.5 µs, against tafla's 1.7 µs.
+  characters of ASCII in 11.2 µs, against tafla's 1.8 µs.
 
 Bytes allocated per call, and the allocations that ask for them:
 
 | Benchmark | tafla | tafla-gen | flatbuffers | protobuf | vtprotobuf | msgpack | tafla A/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 × empty: serialize | 704 (3) | 128 (1) | 768 (10) | 96 (2) | 32 (1) | 112 (2) | 704 (3) |
+| 16 × empty: serialize | 704 (3) | 128 (1) | 768 (10) | 96 (2) | 32 (1) | 136 (3) | 704 (3) |
 | 16 × empty: deserialize | 0 (0) | 0 (0) | 0 (0) | 560 (6) | 496 (5) | 328 (3) | 0 (0) |
-| 16 × 8 chars of ASCII: serialize | 832 (3) | 256 (1) | 1,536 (12) | 224 (2) | 160 (1) | 496 (4) | 832 (3) |
+| 16 × 8 chars of ASCII: serialize | 832 (3) | 256 (1) | 1,536 (12) | 224 (2) | 160 (1) | 520 (5) | 832 (3) |
 | 16 × 8 chars of ASCII: deserialize | 0 (0) | 0 (0) | 128 (16) | 688 (22) | 624 (21) | 456 (19) | 0 (0) |
-| 16 × 8 chars, one of 2 bytes: serialize | 864 (3) | 288 (1) | 1,536 (12) | 240 (2) | 176 (1) | 496 (4) | 864 (3) |
+| 16 × 8 chars, one of 2 bytes: serialize | 864 (3) | 288 (1) | 1,536 (12) | 240 (2) | 176 (1) | 520 (5) | 864 (3) |
 | 16 × 8 chars, one of 2 bytes: deserialize | 0 (0) | 0 (0) | 256 (16) | 816 (22) | 752 (21) | 584 (19) | 0 (0) |
-| 16 × 8 chars of 3 bytes: serialize | 1,088 (3) | 512 (1) | 3,328 (14) | 480 (2) | 416 (1) | 1,008 (5) | 1,088 (3) |
+| 16 × 8 chars of 3 bytes: serialize | 1,088 (3) | 512 (1) | 3,328 (14) | 480 (2) | 416 (1) | 1,032 (6) | 1,088 (3) |
 | 16 × 8 chars of 3 bytes: deserialize | 0 (0) | 0 (0) | 384 (16) | 944 (22) | 880 (21) | 712 (19) | 0 (0) |
-| 16 × 16 chars, two of 2 bytes: serialize | 992 (3) | 416 (1) | 1,536 (12) | 384 (2) | 320 (1) | 1,008 (5) | 992 (3) |
+| 16 × 16 chars, two of 2 bytes: serialize | 992 (3) | 416 (1) | 1,536 (12) | 384 (2) | 320 (1) | 1,032 (6) | 992 (3) |
 | 16 × 16 chars, two of 2 bytes: deserialize | 0 (0) | 0 (0) | 384 (16) | 944 (22) | 880 (21) | 712 (19) | 0 (0) |
-| 16 × 15 chars, one of 4 bytes: serialize | 992 (3) | 416 (1) | 1,536 (12) | 384 (2) | 320 (1) | 1,008 (5) | 992 (3) |
+| 16 × 15 chars, one of 4 bytes: serialize | 992 (3) | 416 (1) | 1,536 (12) | 384 (2) | 320 (1) | 1,032 (6) | 992 (3) |
 | 16 × 15 chars, one of 4 bytes: deserialize | 0 (0) | 0 (0) | 384 (16) | 944 (22) | 880 (21) | 712 (19) | 0 (0) |
-| 16 × 16 chars of ASCII: serialize | 960 (3) | 384 (1) | 1,536 (12) | 352 (2) | 288 (1) | 1,008 (5) | 960 (3) |
+| 16 × 16 chars of ASCII: serialize | 960 (3) | 384 (1) | 1,536 (12) | 352 (2) | 288 (1) | 1,032 (6) | 960 (3) |
 | 16 × 16 chars of ASCII: deserialize | 0 (0) | 0 (0) | 256 (16) | 816 (22) | 752 (21) | 584 (19) | 0 (0) |
-| 16 × 31 chars, last of 2 bytes: serialize | 1,216 (3) | 640 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,033 (6) | 1,216 (3) |
+| 16 × 31 chars, last of 2 bytes: serialize | 1,216 (3) | 640 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,057 (7) | 1,216 (3) |
 | 16 × 31 chars, last of 2 bytes: deserialize | 0 (0) | 0 (0) | 512 (16) | 1,072 (22) | 1,008 (21) | 840 (19) | 0 (0) |
-| 16 × 32 chars of ASCII: serialize | 1,216 (3) | 640 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,033 (6) | 1,216 (3) |
+| 16 × 32 chars of ASCII: serialize | 1,216 (3) | 640 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,057 (7) | 1,216 (3) |
 | 16 × 32 chars of ASCII: deserialize | 0 (0) | 0 (0) | 512 (16) | 1,072 (22) | 1,008 (21) | 840 (19) | 0 (0) |
-| 16 × 32 chars of 3 bytes: serialize | 2,368 (3) | 1,792 (1) | 7,040 (16) | 1,856 (2) | 1,792 (1) | 4,082 (7) | 2,368 (3) |
+| 16 × 32 chars of 3 bytes: serialize | 2,368 (3) | 1,792 (1) | 7,040 (16) | 1,856 (2) | 1,792 (1) | 4,106 (8) | 2,368 (3) |
 | 16 × 32 chars of 3 bytes: deserialize | 0 (0) | 0 (0) | 1,536 (16) | 2,096 (22) | 2,032 (21) | 1,865 (19) | 0 (0) |
-| 16 × 33 chars of ASCII: serialize | 1,280 (3) | 704 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,033 (6) | 1,280 (3) |
+| 16 × 33 chars of ASCII: serialize | 1,280 (3) | 704 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,057 (7) | 1,280 (3) |
 | 16 × 33 chars of ASCII: deserialize | 0 (0) | 0 (0) | 768 (16) | 1,328 (22) | 1,264 (21) | 1,096 (19) | 0 (0) |
-| 16 × 33 chars, last of 2 bytes: serialize | 1,280 (3) | 704 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,033 (6) | 1,280 (3) |
+| 16 × 33 chars, last of 2 bytes: serialize | 1,280 (3) | 704 (1) | 3,328 (14) | 640 (2) | 576 (1) | 2,057 (7) | 1,280 (3) |
 | 16 × 33 chars, last of 2 bytes: deserialize | 0 (0) | 0 (0) | 768 (16) | 1,328 (22) | 1,264 (21) | 1,096 (19) | 0 (0) |
-| 16 × 64 chars of ASCII: serialize | 1,728 (3) | 1,152 (1) | 7,040 (16) | 1,216 (2) | 1,152 (1) | 4,082 (7) | 1,728 (3) |
+| 16 × 64 chars of ASCII: serialize | 1,728 (3) | 1,152 (1) | 7,040 (16) | 1,216 (2) | 1,152 (1) | 4,106 (8) | 1,728 (3) |
 | 16 × 64 chars of ASCII: deserialize | 0 (0) | 0 (0) | 1,024 (16) | 1,584 (22) | 1,520 (21) | 1,353 (19) | 0 (0) |
-| 16 × 256 chars of ASCII: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,300 (7.01) | 5,440 (3) |
+| 16 × 256 chars of ASCII: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,324 (8.01) | 5,440 (3) |
 | 16 × 256 chars of ASCII: deserialize | 0 (0) | 0 (0) | 4,096 (16) | 4,656 (22) | 4,592 (21) | 4,426 (19) | 0 (0) |
-| 16 × 255 chars, first of 2 bytes: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,300 (7.01) | 5,440 (3) |
+| 16 × 255 chars, first of 2 bytes: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,324 (8.01) | 5,440 (3) |
 | 16 × 255 chars, first of 2 bytes: deserialize | 0 (0) | 0 (0) | 4,096 (16) | 4,656 (22) | 4,592 (21) | 4,426 (19) | 0 (0) |
-| 16 × 255 chars, last of 2 bytes: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,300 (7.01) | 5,440 (3) |
+| 16 × 255 chars, last of 2 bytes: serialize | 5,440 (3) | 4,864 (1) | 28,288 (20) | 4,928 (2) | 4,864 (1) | 9,324 (8.01) | 5,440 (3) |
 | 16 × 255 chars, last of 2 bytes: deserialize | 0 (0) | 0 (0) | 4,096 (16) | 4,656 (22) | 4,592 (21) | 4,426 (19) | 0 (0) |
-| 16 × 256 chars of 3 bytes: serialize | 14,144 (3) | 13,568 (1) | 54,912 (22) | 13,632 (2) | 13,568 (1) | 31,486 (7.02) | 14,144 (3) |
+| 16 × 256 chars of 3 bytes: serialize | 14,144 (3) | 13,568 (1) | 54,912 (22) | 13,632 (2) | 13,568 (1) | 31,511 (8.02) | 14,144 (3) |
 | 16 × 256 chars of 3 bytes: deserialize | 0 (0) | 0 (0) | 12,288 (16) | 12,848 (22) | 12,784 (21) | 12,623 (19.01) | 0 (0) |
-| 16 × 1,024 chars of ASCII: serialize | 19,008 (3) | 18,432 (1) | 112,257 (24) | 18,496 (2) | 18,432 (1) | 38,660 (7.03) | 19,008 (3) |
+| 16 × 1,024 chars of ASCII: serialize | 19,008 (3) | 18,432 (1) | 112,257 (24) | 18,496 (2) | 18,432 (1) | 38,684 (8.03) | 19,008 (3) |
 | 16 × 1,024 chars of ASCII: deserialize | 0 (0) | 0 (0) | 16,384 (16) | 16,944 (22) | 16,880 (21) | 16,721 (19.01) | 0 (0) |
 
 tafla's reads allocate nothing, since their strings share the bytes. The
@@ -641,8 +656,8 @@ other libraries allocate each string they read, and protobuf, vtprotobuf
 and msgpack a slice of them too, which they grow as they append to it.
 
 Encoded size in bytes: tafla's table takes 8 bytes for each string beside
-its UTF-8, its offset and its length, protobuf's message 2, and msgpack's
-array 1 to 3, for the strings' lengths.
+its UTF-8, its offset and its length, protobuf's message 2, or 3 from 128
+bytes, and msgpack's array 1 to 3, for the strings' lengths.
 
 | Strings | tafla | tafla-gen | flatbuffers | protobuf | vtprotobuf | msgpack | tafla A/A |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

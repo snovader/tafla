@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	flatbuffers "github.com/google/flatbuffers/go"
-	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/benchmarks/generated/fbs"
 	"github.com/snovader/tafla/go/benchmarks/generated/pb"
 	"github.com/snovader/tafla/go/benchmarks/stringtables"
@@ -95,37 +94,31 @@ func TestTaflaGenWritesTableBuildersTable(t *testing.T) {
 	}
 }
 
-// Every codec fails, rather than reading 16 strings, from bytes of its
-// library's encoding of 15
-func TestEveryCodecFailsForFewerStrings(t *testing.T) {
+// Every codec of an encoding that holds the number of its strings fails,
+// rather than reading 16, from bytes of its library's encoding of 15. A
+// tafla table doesn't hold the number of its fields, which its schema
+// gives, so tafla's codecs read a table of 15 fields as they read any
+// other bytes that aren't a table of 16 strings.
+func TestEveryCountingCodecFailsForFewerStrings(t *testing.T) {
 	strings := stringtables.Shapes[1].Strings[:stringtables.Count-1]
 	fewer := fewerStrings(t, strings)
 
 	for _, codec := range stringtables.Codecs() {
-		if read, err := codec.Deserialize(fewer[codec.Name()]); err == nil {
+		bytes, counts := fewer[codec.Name()]
+		if !counts {
+			continue
+		}
+
+		if read, err := codec.Deserialize(bytes); err == nil {
 			t.Errorf("%s read 16 strings: %q", codec.Name(), read)
 		}
 	}
 }
 
-// fewerStrings returns each codec's library's encoding of strings, by the
-// codec's name
+// fewerStrings returns the encoding of strings of each library whose
+// encoding holds their number, by its codec's name
 func fewerStrings(t *testing.T, strings []string) map[string][]byte {
 	t.Helper()
-
-	builder, err := tafla.NewTableBuilder(len(strings), tafla.TableLayout{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range strings {
-		if err := builder.SetString(value); err != nil {
-			t.Fatal(err)
-		}
-	}
-	table, err := builder.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	message, err := proto.Marshal(&pb.Strings{Items: strings})
 	if err != nil {
@@ -137,9 +130,6 @@ func fewerStrings(t *testing.T, strings []string) map[string][]byte {
 	}
 
 	return map[string][]byte{
-		"tafla":       table,
-		"tafla-gen":   table,
-		"tafla A/A":   table,
 		"flatbuffers": flatBuffersVector(strings),
 		"protobuf":    message,
 		"vtprotobuf":  message,
