@@ -199,5 +199,19 @@ The first release.
   table of 20,000 `uint32`s takes 0.89 of the time it took from builders and
   0.92 in place, its trees in place 0.97 and its vectors of tables 0.97–0.99,
   and the rest the same, within the measurement's noise.
+- The arrays that `TableSizer.bytes(_:)` and `TableBuilder.bytes()` return,
+  and those that `Array(_:)` of an `ArrayView` and `boolArray(at:)` copy,
+  are allocated through `Array(_:)` of a collection that leaves them to be
+  written in place, rather than with
+  `Array(unsafeUninitializedCapacity:initializingWith:)`, whose allocation
+  isn't inlinable, and so looks up the metadata of the array's storage at
+  every call: 29 ns less for an array of 1,328 bytes on macOS, and 14 ns
+  less on Linux. In the comparison suite, tafla-gen writes its record in
+  0.63 of the time it took, its document of 100 rows in 0.77–0.82, its
+  array of 100 structs in 0.86 and its vector of 100 nested tables in 0.92,
+  and the hand-written codec in 0.76, 0.89, 0.84 and 0.98. Both read the
+  document of 100 rows, whose columns they copy into arrays, in 0.66–0.67.
+  The builder suite's smallest tables take 0.94–0.95 of their time, and the
+  rest the same, within the measurement's noise.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
