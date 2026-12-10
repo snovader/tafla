@@ -267,7 +267,9 @@ struct Words: Sendable {
             UInt64, UInt64, UInt64, UInt64, UInt64, UInt64
         ) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     /// Every word once there are more than `inlineCount`, and empty until
-    /// then
+    /// then. That it's empty is what says the words are within the builder:
+    /// it's never empty once it holds them, but when every word is removed,
+    /// and the builder then records within itself again, from its first.
     private var spilled: [UInt64] = []
     private(set) var count = 0
 
@@ -375,7 +377,7 @@ struct Words: Sendable {
             return spilled.withUnsafeBufferPointer { words in body(words.baseAddress.unsafelyUnwrapped) }
         }
 
-        // A copy of 128 bytes, as the builder isn't mutable here
+        // A copy of 96 bytes, as the builder isn't mutable here
         var inline = inline
         return withUnsafeBytes(of: &inline) { words in
             body(words.baseAddress.unsafelyUnwrapped.assumingMemoryBound(to: UInt64.self))
@@ -429,7 +431,11 @@ struct Values: Sendable {
     // a tuple, which Swift copies through its metadata.
     private var first = Value.unset
     private var second = Value.unset
-    /// Every value once there are more than two, and empty until then
+    /// Every value once there are more than two, and empty until then. That
+    /// it's empty is what says the values are within the builder: it's never
+    /// empty once it holds them, but when every value is removed, and the
+    /// builder then records within itself again, in slots that moving the
+    /// values out left unset.
     private var spilled: [Value] = []
     private(set) var count = 0
 

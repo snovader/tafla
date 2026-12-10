@@ -302,12 +302,13 @@ struct ByteWriter {
         }
     }
 
-    /// Writes a scalar of `size` bytes, 1, 2, 4 or 8, from its bits, which
-    /// are 0 past its size. Where 8 bytes remain, it stores all 8, one store
-    /// for any size, as ``writePadding(_:)`` does: the bytes past the scalar
-    /// are written again by the fields that follow, and a `TableBuilder`
-    /// writes every byte up to the table's length, which is the writer's
-    /// limit.
+    /// Writes a scalar of `size` bytes, 1, 2, 4 or 8, from the low bytes of
+    /// its bits. Where 8 bytes remain, it stores all 8, one store for any
+    /// size, as ``writePadding(_:)`` does. The bytes past the scalar then
+    /// hold whatever the bits hold past its size, which needn't be 0, and are
+    /// written again by the fields that follow: a `TableBuilder` writes its
+    /// bytes in order, every one up to the table's length, which is the
+    /// writer's limit.
     @inline(__always)
     mutating func writeScalar(_ bits: UInt64, size: Int) {
         let start = reserve(size)

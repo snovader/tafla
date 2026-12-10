@@ -329,6 +329,54 @@ struct TableBuilderTests {
         }
     }
 
+    // A table recorded in place that fails after it recorded strings and a
+    // nested builder takes their values back with its words, whether they
+    // were within the builder or had moved into its arrays, before the table
+    // or while it was recorded: the fields set afterwards are written as if
+    // the table had never been recorded
+    @Test(arguments: [0, 1, 2, 3])
+    func aTableRecordedInPlaceThatFailsTakesBackItsValues(before: Int) throws {
+        // More values than a builder holds within itself, so its parent
+        // shares them
+        var nested = try TableBuilder(fields: 4)
+        for index in 0..<3 {
+            try nested.setString("nested \(index)")
+        }
+        try nested.setUInt8(1)
+
+        for strings in 0...4 {
+            for scalars in [0, 14] {
+                var builder = try TableBuilder(fields: before + 3)
+                var expected = try TableBuilder(fields: before + 3)
+                for index in 0..<before {
+                    try builder.setString("field \(index)")
+                    try expected.setString("field \(index)")
+                }
+
+                let set = strings + scalars + 1
+                #expect(throws: BuildError.incomplete(set: set, fields: set + 1)) {
+                    try builder.setTable(fields: set + 1) { table throws(BuildError) in
+                        for index in 0..<strings {
+                            try table.setString("string \(index)")
+                        }
+                        for index in 0..<scalars {
+                            try table.setUInt64(UInt64(index))
+                        }
+                        try table.setTable(.builder(nested))
+                    }
+                }
+
+                try builder.setString("after")
+                try expected.setString("after")
+                try builder.setTable(.builder(nested))
+                try expected.setTable(.builder(nested))
+                try builder.setUInt8(0xff)
+                try expected.setUInt8(0xff)
+                #expect(try builder.bytes() == expected.bytes())
+            }
+        }
+    }
+
     @Test func rejectsATableRecordedInPlaceThatMakesItsParentTooLong() throws {
         var builder = try TableBuilder(fields: 2, layout: TableLayout(offsetType: .uint8))
         try builder.setUInt8Array(Array(repeating: 7, count: 240))
