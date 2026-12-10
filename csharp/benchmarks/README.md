@@ -254,8 +254,9 @@ those below.
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run 'document of 100,000 rows'
 ```
 
-After changing `workloads.tafla`, regenerate tafla-gen's code, from `rust/`,
-with `TAFLA_GEN_UPDATE=1 cargo test -p tafla-gen`, as `rust/gen/README.md`
+After changing `workloads.tafla`, `lists.tafla` or `strings.tafla`,
+regenerate tafla-gen's code, from `rust/`, with
+`TAFLA_GEN_UPDATE=1 cargo test -p tafla-gen`, as `rust/gen/README.md`
 describes. After changing `schemas/`, regenerate the libraries' code, with
 `protoc` of protobuf 36.2, whose C# runtime is `Google.Protobuf` 3.36.2, and
 `flatc`:
@@ -701,7 +702,10 @@ offsets and lengths, where protobuf's message is 32 bytes and MessagePack's
 19, and from 64 characters of ASCII, 1,152 bytes, at most 9% longer than
 the others'.
 
-- **Serializing with `TableBuilder` trails every library but FlatBuffers.**
+- **Serializing with `TableBuilder` trails MessagePack on every shape, and
+  MemoryPack on all but 8 characters of ASCII.** protobuf writes 6 shapes
+  faster, of 8 to 42 characters of 3 bytes and of 31 with the last of 2
+  bytes, in 0.78–0.96 of tafla's time, and FlatBuffers none.
   MessagePack writes every shape in 0.37–0.81 of tafla's time, and the
   fastest library in 0.37–0.70: tafla takes 2.53× and 2.67× MessagePack's
   time for 1,024 and 1,025 characters of ASCII, 2.47× for 15 characters
@@ -710,9 +714,10 @@ the others'.
   times the table's bytes, 50,736 bytes for a table of 16,512, as it
   doubles its bytes and copies the table into bytes of its length, where
   the libraries allocate about the message.
-- **tafla-gen writes in 0.55–0.86 of `TableBuilder`'s time, but for 16
-  empty strings, and still trails MessagePack and MemoryPack on every
-  shape**, at 1.08–2.50 times the fastest's time. It allocates the table
+- **tafla-gen writes in 0.54–0.97 of `TableBuilder`'s time, but for 16
+  empty strings, and still trails the faster of MessagePack and MemoryPack
+  on every shape**, at 1.08–2.50 times its time. It writes 2 shapes faster
+  than MessagePack, and 4 of ASCII faster than MemoryPack. It allocates the table
   alone, as they allocate about the message, so the difference is time
   spent: most for 16 empty strings, 170 ns to MessagePack's 68, where
   it's 1.12× `TableBuilder`, then short strings beyond ASCII, 2.12× for 15
@@ -725,7 +730,7 @@ the others'.
   and read faster than FlatBuffers, at 1.07–3.26 times their time, and
   protobuf, at 1.01–1.80 times, and than MessagePack on all but 4 shapes,
   where MessagePack takes 0.94–1.00 of their time. MemoryPack reads faster
-  on 24 of the 29 shapes, most where `GetString()` changes how it decodes:
+  on 23 of the 29 shapes, most where `GetString()` changes how it decodes:
   - 342 characters of 3 bytes, of 1,026 bytes, in 6.95 µs, to tafla's
     10.58 µs, 1.52×. tafla reads 341 characters, 1,023 bytes, in 7.49 µs:
     its decode in two passes above 1,024 bytes takes 41% longer for 3
@@ -738,7 +743,7 @@ the others'.
     one of Latin-1 a byte later.
   - 16 empty strings, 120 ns to MemoryPack's 66, 1.81×, the fixed cost of
     reading a string, with the same allocation, of the array alone.
-  - 42 and 43 characters of ASCII, 1.20× and 1.21×.
+  - 42 and 43 characters of ASCII, 1.21× and 1.20×.
 
 ### Limits of the comparison
 
