@@ -1,7 +1,8 @@
-//! UTF-8 validation 16 bytes at a time, with NEON on aarch64 and SSSE3 on
-//! x86-64, where the standard library's `str::from_utf8()` checks bytes that
-//! aren't ASCII one at a time: dense text other than ASCII of 64 bytes or
-//! more took 3 to 6 times as long as with SIMD (issue #365).
+//! UTF-8 validation 16 bytes at a time, with NEON on little-endian aarch64
+//! and SSSE3 on x86-64, where the standard library's `str::from_utf8()`
+//! checks bytes that aren't ASCII one at a time: dense text other than ASCII
+//! of 64 bytes or more took 3 to 6 times as long as with SIMD (issue #365).
+//! Big-endian aarch64, which no check runs, keeps `str::from_utf8()`.
 //!
 //! The algorithm is John Keiser's and Daniel Lemire's, "Validating UTF-8 In
 //! Less Than One Instruction Per Byte" (2021), as simdjson implements it:
@@ -20,7 +21,11 @@
 #![allow(clippy::inline_always)]
 #![cfg_attr(
     not(any(
-        all(target_arch = "aarch64", target_feature = "neon"),
+        all(
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little"
+        ),
         target_arch = "x86_64"
     )),
     expect(
@@ -30,7 +35,11 @@
 )]
 
 #[cfg(any(
-    all(target_arch = "aarch64", target_feature = "neon"),
+    all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ),
     target_arch = "x86_64"
 ))]
 use core::str::Utf8Error;
@@ -44,7 +53,11 @@ use core::str::Utf8Error;
 // Out of line, so that the getters that call it when a string isn't ASCII
 // don't grow: they're inlined into their callers, which is measured
 #[cfg(any(
-    all(target_arch = "aarch64", target_feature = "neon"),
+    all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ),
     target_arch = "x86_64"
 ))]
 #[inline(never)]
@@ -62,13 +75,21 @@ pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
 
 /// Reads bytes as UTF-8 on targets without SIMD
 #[cfg(not(any(
-    all(target_arch = "aarch64", target_feature = "neon"),
+    all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ),
     target_arch = "x86_64"
 )))]
 pub use core::str::from_utf8;
 
 /// Whether `bytes`, 16 or more, are valid UTF-8
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[cfg(all(
+    target_arch = "aarch64",
+    target_feature = "neon",
+    target_endian = "little"
+))]
 fn is_valid(bytes: &[u8]) -> bool {
     // SAFETY: the target has NEON, as the `cfg` requires
     unsafe { validate::<core::arch::aarch64::uint8x16_t>(bytes) }
@@ -271,7 +292,11 @@ unsafe fn check<V: Block>(input: V, previous: V) -> V {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[cfg(all(
+    target_arch = "aarch64",
+    target_feature = "neon",
+    target_endian = "little"
+))]
 mod neon {
     use core::arch::aarch64::{
         uint8x16_t, vandq_u8, vdupq_n_u8, veorq_u8, vextq_u8, vld1q_u8, vmaxvq_u8, vorrq_u8,
@@ -414,7 +439,11 @@ mod ssse3 {
 #[cfg(all(
     test,
     any(
-        all(target_arch = "aarch64", target_feature = "neon"),
+        all(
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little"
+        ),
         target_arch = "x86_64"
     )
 ))]
@@ -443,14 +472,14 @@ mod tests {
         }
     }
 
-    /// Characters of 1 to 4 bytes, valid and not, and the leads of those of 2 to
-    /// 4 bytes alone, starting on either side of the boundaries of the blocks of
-    /// 16 bytes and the chunks of 64, after ASCII
-    /// and after other characters, and before 0, 1, 20 and 70 bytes of ASCII,
-    /// are valid where `str::from_utf8()` finds them valid. A string of 17 bytes
-    /// or more that isn't a multiple of 16 ends with a block that overlaps the
-    /// block before it, and 70 bytes of ASCII after an incomplete character skip
-    /// a chunk.
+    /// Characters of 1 to 4 bytes, valid and not, and the leads of those of
+    /// 2 to 4 bytes alone, starting on either side of the boundaries of the
+    /// blocks of 16 bytes and the chunks of 64, after ASCII and after other
+    /// characters, and before 0, 1, 20 and 70 bytes of ASCII, are valid
+    /// where `str::from_utf8()` finds them valid. A string of 17 bytes or
+    /// more that isn't a multiple of 16 ends with a block that overlaps the
+    /// block before it, and 70 bytes of ASCII after an incomplete character
+    /// skip a chunk.
     #[test]
     fn test_characters_across_blocks_are_valid_where_the_standard_library_finds_them_valid() {
         let valid = [
