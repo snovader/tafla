@@ -797,15 +797,19 @@ A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`, every field
 in turn and a struct's scalars one after another, without laying out fields
 of fixed size itself as Go, C++, Rust, TypeScript and C# do. A nested table's
-`add(to:)` and `write(to:)` are forced inline into their parent's, with
-`@inline(always)` from Swift 6.3, which makes them `@inlinable` too, and
-`@inline(__always)` in Swift 6.2, so that the message's layout is a constant
-in the writes of the tables nested in it, rather than loaded from the writer
-at each field. A table that holds itself, or whose methods write more than 8
-fields with those of the tables inlined into them, is left to the optimizer,
-so that the code of tables nested many levels deep grows linearly. A struct
-reads itself from the start of bytes with `init(_:)`, and writes itself with
-`serialize()`, and an array of structs with `serializeArray(_:)`.
+`write(to:)` is forced inline into its parent's, with `@inline(always)` from
+Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
+6.2, so that the message's layout is a constant in the writes of the tables
+nested in it, rather than loaded from the writer at each field. Its
+`add(to:)` is forced inline too where a vector holds it, or a table that
+nests it, so that its parent sizes each item without a call. That of a table
+sized once is left to the optimizer: forced inline, a document's columns made
+its serialization some 5% slower. A table that holds itself, or whose methods
+write more than 8 fields with those of the tables inlined into them, is left
+to the optimizer, so that the code of tables nested many levels deep grows
+linearly. A struct reads itself from the start of bytes with `init(_:)`, and
+writes itself with `serialize()`, and an array of structs with
+`serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
 its runs of ASCII letters and digits, each from a capital letter, after

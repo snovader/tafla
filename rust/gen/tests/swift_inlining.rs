@@ -1,9 +1,10 @@
-//! Which nested tables' `add(to:)` and `write(to:)` generated Swift forces
-//! inline into their parent's: those that write at most 8 fields, with the
-//! fields of the tables that they inline in turn, and don't hold themselves.
-//! The example schemas' tables are all within the limit, so their golden code
-//! would stay the same without it, and a schema of tables nested many levels
-//! deep would then compile for minutes.
+//! Which nested tables' `write(to:)` generated Swift forces inline into their
+//! parent's: those that write at most 8 fields, with the fields of the tables
+//! that they inline in turn, and don't hold themselves. The example schemas'
+//! tables are all within the limit, so their golden code would stay the same
+//! without it, and a schema of tables nested many levels deep would then
+//! compile for minutes. Their `add(to:)` is forced inline too where their
+//! parent sizes them for each item of a vector.
 
 use tafla_gen::{Options, Target, compile};
 
@@ -40,38 +41,41 @@ fn table(name: &str, scalars: usize, nested: &[&str]) -> String {
     format!("table {name} {{\n{fields}}}\n")
 }
 
-/// Whether the code forces `table`'s `add(to:)` and `write(to:)` inline,
-/// which it does for both or for neither
-fn forces_inline(code: &str, table: &str) -> bool {
+/// Whether the code forces `table`'s `add(to:)` and `write(to:)` inline
+fn forces_inline(code: &str, table: &str) -> [bool; 2] {
     let declaration = format!("public struct {table}Fields: Hashable, Sendable {{\n");
     let start = code
         .find(&declaration)
         .unwrap_or_else(|| panic!("no `{table}Fields` in:\n{code}"));
     let fields = &code[start..];
 
-    let [add, write] = METHODS.map(|method| {
+    METHODS.map(|method| {
         let at = fields
             .find(method)
             .unwrap_or_else(|| panic!("`{table}Fields` lacks `{}`", method.trim()));
         fields[..at].ends_with(FORCED_INLINE)
-    });
-    assert_eq!(add, write, "`{table}Fields` forces only one method inline");
-
-    add
+    })
 }
 
-fn assert_forced(schema: &str, forced: &[&str], called: &[&str]) {
+/// Asserts that the code of `schema` forces the `write(to:)` of the tables
+/// `forced` inline and not that of the tables `called`, and the `add(to:)` of
+/// those of `forced` that are in `sized_per_item` but no other
+fn assert_forced(schema: &str, forced: &[&str], called: &[&str], sized_per_item: &[&str]) {
     let code = generate(schema);
 
     for table in forced {
-        assert!(
-            forces_inline(&code, table),
-            "`{table}` isn't forced inline:\n{code}"
+        let [add, write] = forces_inline(&code, table);
+        assert!(write, "`{table}`'s write(to:) isn't forced inline:\n{code}");
+        assert_eq!(
+            add,
+            sized_per_item.contains(table),
+            "`{table}`'s add(to:) is forced inline: {add}\n{code}"
         );
     }
     for table in called {
-        assert!(
-            !forces_inline(&code, table),
+        assert_eq!(
+            forces_inline(&code, table),
+            [false, false],
             "`{table}` is forced inline:\n{code}"
         );
     }
@@ -86,7 +90,7 @@ fn forces_a_table_of_8_fields_inline_and_leaves_one_of_9_to_the_optimizer() {
     ]
     .concat();
 
-    assert_forced(&schema, &["Eight"], &["Nine"]);
+    assert_forced(&schema, &["Eight"], &["Nine"], &[]);
 }
 
 /// A nested table that's inlined counts as its fields and the field that
@@ -108,6 +112,7 @@ fn counts_the_fields_of_the_tables_inlined_into_a_table() {
         &schema,
         &["Four", "Within", "WithinVector"],
         &["Past", "PastVector"],
+        &["Four"],
     );
 }
 
@@ -121,7 +126,23 @@ fn counts_a_table_that_is_called_as_one_field() {
     ]
     .concat();
 
-    assert_forced(&schema, &["Holder"], &["Nine"]);
+    assert_forced(&schema, &["Holder"], &["Nine"], &[]);
+}
+
+/// A table's parent sizes it for each item where a vector holds it, or holds
+/// a table that nests it, and once where only tables nest it, where forcing
+/// its `add(to:)` inline made the parent slower
+#[test]
+fn forces_sizing_inline_only_for_tables_sized_for_each_item() {
+    let schema = [
+        "message Root {\n    once: Once;\n    items: [Item];\n}\n".to_owned(),
+        table("Once", 2, &[]),
+        table("Item", 1, &["Pair"]),
+        table("Pair", 2, &[]),
+    ]
+    .concat();
+
+    assert_forced(&schema, &["Once", "Item", "Pair"], &[], &["Item", "Pair"]);
 }
 
 /// Forced inline, the methods of tables that hold themselves would inline
@@ -137,5 +158,12 @@ fn leaves_tables_that_hold_themselves_to_the_optimizer() {
     ]
     .concat();
 
-    assert_forced(&schema, &["Leaf"], &["Tree", "Looped", "Chained"]);
+    // Leaf is sized for each item of Looped's vector of Chained, which holds
+    // a Looped in turn
+    assert_forced(
+        &schema,
+        &["Leaf"],
+        &["Tree", "Looped", "Chained"],
+        &["Leaf"],
+    );
 }
