@@ -729,11 +729,6 @@ public struct PointFields: Hashable, Sendable {
     }
 
     /// Adds a `Point` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 4)
         sizer.addFloat64()
@@ -818,11 +813,6 @@ public struct PointV1Fields: Hashable, Sendable {
     }
 
     /// Adds a `PointV1` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addFloat64()
@@ -2158,11 +2148,6 @@ public struct DetailFields: Hashable, Sendable {
     }
 
     /// Adds a `Detail` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 4)
         sizer.addUInt8()
@@ -2250,11 +2235,6 @@ public struct DetailV1Fields: Hashable, Sendable {
     }
 
     /// Adds a `DetailV1` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 1)
         sizer.addUInt8()

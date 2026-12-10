@@ -789,11 +789,6 @@ public struct OuterFields: Hashable, Sendable {
     }
 
     /// Adds an `Outer` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addUInt32()
@@ -871,11 +866,6 @@ public struct InnerFields: Hashable, Sendable {
     }
 
     /// Adds an `Inner` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addString(self.name)
@@ -1110,11 +1100,6 @@ public struct KeywordsFields: Hashable, Sendable {
     }
 
     /// Adds a `Keywords` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 6)
         sizer.addUInt8()
@@ -1373,11 +1358,6 @@ public struct LabelsFields: Hashable, Sendable {
     }
 
     /// Adds a `Labels` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 1)
         sizer.addStringVector(self.values)
@@ -1794,11 +1774,6 @@ public struct PathFields: Hashable, Sendable {
     }
 
     /// Adds a `Path` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 2)
         sizer.addStruct(size: Point.size)
