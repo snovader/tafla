@@ -10,11 +10,12 @@ using Tafla.Benchmarks;
 
 // Times tafla's C# runtime and the libraries that it's compared with on every workload, interleaved,
 // and prints each benchmark's fastest call, its ratio to tafla's, the median call and what a call
-// allocates, or, with encoding, each codec's encoded sizes. With lists, it times the lists suite's
-// lists of strings instead, and with builders, the builders suite's nested tables, of which --long
-// adds the long rows. ../README.md describes the method.
+// allocates, or, with encoding, each codec's encoded sizes. With strings, it times the strings
+// suite's tables of 16 strings instead, and prints their encoded sizes, with lists, the lists suite's
+// lists of strings, and with builders, the builders suite's nested tables, of which --long adds the
+// long rows. ../README.md describes the method.
 //
-//   dotnet run -c Release -- [lists | builders [--long]] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--tsv path] [--markdown path]
+//   dotnet run -c Release -- [strings | lists | builders [--long]] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--tsv path] [--markdown path]
 //   dotnet run -c Release -- encoding
 
 var arguments = Arguments.Parse(args);
@@ -43,7 +44,8 @@ var options = arguments.Quick
 
 var selected = new Regex(arguments.Run, RegexOptions.CultureInvariant);
 var suite =
-    arguments.Lists ? StringLists.All()
+    arguments.Strings ? StringTables.All()
+    : arguments.Lists ? StringLists.All()
     : arguments.Builders ? Builders.All(arguments.Long)
     : Comparison.All();
 var benchmarks = suite.Where(benchmark => selected.IsMatch(benchmark.Name)).ToList();
@@ -76,6 +78,10 @@ Console.WriteLine(
 );
 Console.WriteLine();
 Report.Print(results);
+if (arguments.Strings)
+{
+    StringTables.PrintSizes();
+}
 
 if (arguments.Tsv is { } tsv)
 {
@@ -93,6 +99,7 @@ return 0;
 /// <summary>The command's options.</summary>
 internal sealed record Arguments(
     bool Encoding,
+    bool Strings,
     bool Lists,
     bool Builders,
     bool Long,
@@ -110,6 +117,7 @@ internal sealed record Arguments(
     {
         var parsed = new Arguments(
             Encoding: false,
+            Strings: false,
             Lists: false,
             Builders: false,
             Long: false,
@@ -127,6 +135,7 @@ internal sealed record Arguments(
             parsed = args[index] switch
             {
                 "encoding" when index == 0 => parsed with { Encoding = true },
+                "strings" when index == 0 => parsed with { Strings = true },
                 "lists" when index == 0 => parsed with { Lists = true },
                 "builders" when index == 0 => parsed with { Builders = true },
                 "--long" when parsed.Builders => parsed with { Long = true },

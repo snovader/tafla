@@ -13,9 +13,17 @@ namespace Tafla.Benchmarks.Codecs;
 /// copied into the document's arrays, and vector items are read in place, each with a reader of its
 /// bytes. The structs and the fixed-size
 /// record are written with <see cref="BinaryPrimitives"/>, and read from
-/// <see cref="TableReader.GetStructArray"/>'s bytes and with the getters.
+/// <see cref="TableReader.GetStructArray"/>'s bytes and with the getters. The strings suite's
+/// strings are a table of string fields, set with <see cref="TableBuilder.SetString"/> and read with
+/// <see cref="TableReader.GetString"/>.
 /// </summary>
-internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct TaflaCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     /// <summary>The document's header: its length and version</summary>
     public const uint DocumentVersion = 1;
@@ -220,6 +228,33 @@ internal readonly struct TaflaCodec : IRecordCodec, IDocumentCodec, IListCodec, 
             reader.GetFloat32(reader.FieldOffset(pair, 0)),
             reader.GetFloat32(reader.FieldOffset(pair, 1))
         );
+    }
+
+    /// <summary>A table of the strings, each a string field, rather than a vector of strings.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings)
+    {
+        var builder = new TableBuilder(strings.Length);
+        foreach (var value in strings)
+        {
+            builder.SetString(value);
+        }
+
+        return builder.ToArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes)
+    {
+        var reader = new TableReader(bytes);
+
+        var strings = new string[StringShapes.Count];
+        for (var index = 0; index < strings.Length; index++)
+        {
+            strings[index] = reader.GetString(reader.RootOffset(index));
+        }
+
+        return strings;
     }
 
     /// <summary>Returns the bytes of the structs, in place.</summary>

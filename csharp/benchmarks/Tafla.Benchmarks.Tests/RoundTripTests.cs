@@ -119,9 +119,10 @@ public class RoundTripTests
     public void EveryBenchmarkChecksWhatItsVariantsStore()
     {
         // Each variant's call once, and its check of what the call stored, as the program runs them
-        // before timing, of the comparison, of the lists of strings and of the nested builders, whose
-        // every way of writing a shape must write the bytes of its builders
-        foreach (var benchmark in Comparison.All().Concat(StringLists.All()).Concat(Builders.All(includeLong: true)))
+        // before timing, of the comparison, of the strings, of the lists of strings and of the nested
+        // builders, whose every way of writing a shape must write the bytes of its builders
+        var suites = Comparison.All().Concat(StringTables.All()).Concat(StringLists.All()).Concat(Builders.All(includeLong: true));
+        foreach (var benchmark in suites)
         {
             Comparison.Check(benchmark);
         }
