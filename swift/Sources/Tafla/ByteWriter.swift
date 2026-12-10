@@ -1,4 +1,5 @@
-/// A field that a `TableBuilder` recorded, with its value
+/// A field that a `TableBuilder` sets, with its value, which it checks the
+/// table's length with and then records as words, in `Records`
 enum Field: Sendable {
     /// A scalar's little-endian bits, of `size` bytes
     case scalar(bits: UInt64, size: Int)
@@ -9,12 +10,10 @@ enum Field: Sendable {
     case structArray([UInt8], count: Int, alignment: Alignment)
     /// A table nested from its bytes, aligned to `alignment`
     case tableBytes([UInt8], alignment: Alignment)
-    /// A table nested from a builder, aligned to `alignment`, whose fields
-    /// follow this one among its parent's
+    /// A table nested from a builder or recorded in place, aligned to
+    /// `alignment`, whose fields follow this one among its parent's records,
+    /// or are in the builder's arrays, which it shares
     case table(TableHeader, alignment: Alignment)
-    /// A table nested from a builder, aligned to `alignment`, whose fields
-    /// are those of the builder's array, which it shares
-    case sharedTable(fields: [Field], TableHeader, alignment: Alignment)
     case vector([NestedTable])
     /// A vector of `count` tables recorded in place, `length` bytes long with
     /// its count and the ends of its items, whose items follow it among its
@@ -25,33 +24,11 @@ enum Field: Sendable {
     /// A field left out, whose offset is 0, and which takes no bytes
     case absent
 
-    /// What a slot of `Fields` without a field holds, which is never
-    /// written: a scalar of no size, which stops the program if it is
-    static var unset: Field { .scalar(bits: 0, size: 0) }
-
-    /// Whether this is what ``unset`` returns, which holds nothing to
-    /// release
-    var isUnset: Bool {
-        if case .scalar(bits: 0, size: 0) = self {
-            return true
-        }
-        return false
-    }
-
-    /// Whether the field was left out, so that its offset is 0
-    var isAbsent: Bool {
-        if case .absent = self {
-            return true
-        }
-        return false
-    }
-
     /// The alignment that the field needs from the table's start
     var alignment: Alignment {
         switch self {
         case .array(let values): values.alignment
-        case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
-            .sharedTable(_, _, let alignment):
+        case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment):
             alignment
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
         }
@@ -67,7 +44,7 @@ enum Field: Sendable {
         // where the sizer's position saturates; each is one expression over
         // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
-        case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
+        case .tableBytes, .table: alignment.padding(at: offset)
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
         }
     }
@@ -89,7 +66,7 @@ enum Field: Sendable {
             return width + UInt64(bytes.count)
         case .tableBytes(let bytes, _):
             return UInt64(bytes.count)
-        case .table(let header, _), .sharedTable(_, let header, _):
+        case .table(let header, _):
             return UInt64(header.length)
         case .vector(let items):
             // What vectorBytes(count:width:) counts, the count and the end
@@ -108,171 +85,6 @@ enum Field: Sendable {
             return stringVectorBytes(count: strings.count, utf8Count: utf8Count, width: Int(width))
         case .absent:
             return 0
-        }
-    }
-
-    /// Writes the field at the writer's position, after its padding, in a
-    /// table of `offsetType` offsets. A table nested from a builder whose
-    /// fields follow it takes them from `fields`, from `next`, and moves
-    /// `next` past them.
-    ///
-    /// It's always inlined into ``TableHeader/write(fields:from:to:)``: the
-    /// slot writes and reservations that it inlines in turn make it too long
-    /// for the inliner, and a call of it for each field made `TableBuilder`
-    /// 4–12% slower on tables of many arrays or scalars.
-    @inline(__always)
-    func write<Records: RandomAccessCollection<Field>>(
-        to writer: inout ByteWriter,
-        offsetType: OffsetType,
-        following fields: Records,
-        from next: inout Int
-    ) where Records.Index == Int {
-        switch self {
-        case .scalar(let bits, let size):
-            writer.writeScalar(bits, size: size)
-        // A count is at most the table's length, which the setter checked
-        // fits in the offset type, so it converts without a check
-        case .array(let values):
-            writer.writeSlot(UInt32(truncatingIfNeeded: values.count), offsetType: offsetType)
-            values.write(to: &writer)
-        case .string(let value, let utf8Count):
-            writer.writeSlot(UInt32(truncatingIfNeeded: utf8Count), offsetType: offsetType)
-            writer.writeUTF8(of: value, count: utf8Count)
-        case .structBytes(let bytes):
-            writer.writeBytes(bytes)
-        case .structArray(let bytes, let count, _):
-            writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
-            writer.writeBytes(bytes)
-        case .tableBytes(let bytes, _):
-            writer.writeBytes(bytes)
-        case .table(let header, _):
-            header.write(fields: fields, from: &next, to: &writer)
-        case .sharedTable(let shared, let header, _):
-            var first = 0
-            header.write(fields: shared, from: &first, to: &writer)
-        case .vector(let items):
-            writeVector(items, to: &writer, offsetType: offsetType)
-        case .vectorInPlace(let count, _):
-            writeVector(count: count, following: fields, from: &next, to: &writer, offsetType: offsetType)
-        case .stringVector(let strings, _):
-            writer.writeStringVector(strings, offsetType: offsetType)
-        case .absent:
-            break
-        }
-    }
-
-    /// Writes a vector's count, then each item followed by its end, counted
-    /// from the vector's position, in the slots after the count
-    private func writeVector(_ items: [NestedTable], to writer: inout ByteWriter, offsetType: OffsetType) {
-        let position = writer.position
-        let width = offsetType.size
-
-        // The count, the ends and the items are within the table, whose
-        // length the setter checked, so they neither overflow nor need a
-        // check to convert
-        writer.writeSlot(UInt32(truncatingIfNeeded: items.count), offsetType: offsetType)
-        let ends = writer.reserve(items.count &* width)
-
-        for index in items.indices {
-            items[index].write(to: &writer)
-            let end = UInt32(truncatingIfNeeded: writer.position &- position)
-            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
-        }
-    }
-
-    /// Writes a vector of `count` tables recorded in place, as
-    /// ``writeVector(_:to:offsetType:)`` writes their builders, from the
-    /// fields from `next`: each item's `table` field and then its own. It's
-    /// kept out of ``write(to:offsetType:following:from:)``, which is inlined
-    /// into the writer of each table only while it's short.
-    @inline(never)
-    private func writeVector<Records: RandomAccessCollection<Field>>(
-        count: Int,
-        following fields: Records,
-        from next: inout Int,
-        to writer: inout ByteWriter,
-        offsetType: OffsetType
-    ) where Records.Index == Int {
-        let position = writer.position
-        let width = offsetType.size
-
-        // As in writeVector(_:to:offsetType:), within the table
-        writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
-        let ends = writer.reserve(count &* width)
-
-        for index in 0..<count {
-            guard case .table(let header, _) = fields[next] else {
-                preconditionFailure("A vector's item is a table")
-            }
-            next &+= 1
-
-            header.write(fields: fields, from: &next, to: &writer)
-            let end = UInt32(truncatingIfNeeded: writer.position &- position)
-            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
-        }
-    }
-}
-
-extension TableHeader {
-    /// Writes the table at the writer's position: its header, and then each
-    /// field after its padding, with its offset from the table's start. Its
-    /// fields are those of `fields` from `next`, each followed by those of a
-    /// table nested from a builder that it records, and it moves `next` past
-    /// them.
-    func write<Records: RandomAccessCollection<Field>>(
-        fields: Records,
-        from next: inout Int,
-        to writer: inout ByteWriter
-    ) where Records.Index == Int {
-        let start = writer.position
-        let width = layout.offsetSize
-        let offsetType = layout.offsetType
-
-        // The header, the slots and the offsets are within the table, whose
-        // length the setters checked fits in its offset type, and `next`
-        // within its records, so they neither overflow nor need a check to
-        // convert
-        let header = writer.reserve(Int(headerLength))
-        if layout.isSized {
-            writer.writeSlot(length, at: header, offsetType: offsetType)
-        }
-        if let version = layout.version {
-            writer.writeSlot(version, at: header &+ (layout.isSized ? width : 0), offsetType: offsetType)
-        }
-
-        var slot = header &+ layout.headerSize
-        for _ in 0..<Int(fieldCount) {
-            let field = fields[next]
-            next &+= 1
-
-            let offset = UInt64(truncatingIfNeeded: writer.position &- start)
-            // Fewer than 8 bytes, zeroed with a store rather than a call
-            writer.writePadding(Int(truncatingIfNeeded: field.padding(at: offset, width: UInt64(width))))
-            // An absent field's offset is 0, rather than where its value
-            // would be
-            let position = field.isAbsent ? 0 : UInt32(truncatingIfNeeded: writer.position &- start)
-            writer.writeSlot(position, at: slot, offsetType: offsetType)
-            field.write(to: &writer, offsetType: offsetType, following: fields, from: &next)
-            slot &+= width
-        }
-    }
-}
-
-extension TableBuilder {
-    /// Writes the table at the writer's position
-    func write(to writer: inout ByteWriter) {
-        var next = 0
-        header.write(fields: fields, from: &next, to: &writer)
-    }
-}
-
-extension NestedTable {
-    /// Writes the table at the writer's position, without padding: a builder
-    /// in its own layout, and bytes as they are
-    func write(to writer: inout ByteWriter) {
-        switch self {
-        case .builder(let builder): builder.write(to: &writer)
-        case .bytes(let bytes): writer.writeBytes(bytes)
         }
     }
 }
@@ -490,14 +302,25 @@ struct ByteWriter {
         }
     }
 
+    /// Writes a scalar of `size` bytes, 1, 2, 4 or 8, from its bits, which
+    /// are 0 past its size. Where 8 bytes remain, it stores all 8, one store
+    /// for any size, as ``writePadding(_:)`` does: the bytes past the scalar
+    /// are written again by the fields that follow, and a `TableBuilder`
+    /// writes every byte up to the table's length, which is the writer's
+    /// limit.
+    @inline(__always)
     mutating func writeScalar(_ bits: UInt64, size: Int) {
         let start = reserve(size)
+        if limit &- start >= 8 {
+            bits.store(to: address(start))
+            return
+        }
+
         switch size {
         case 1: UInt8(truncatingIfNeeded: bits).store(to: address(start))
         case 2: UInt16(truncatingIfNeeded: bits).store(to: address(start))
         case 4: UInt32(truncatingIfNeeded: bits).store(to: address(start))
-        case 8: bits.store(to: address(start))
-        default: preconditionFailure("A scalar of another size than an element's")
+        default: bits.store(to: address(start))
         }
     }
 
