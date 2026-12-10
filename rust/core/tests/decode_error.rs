@@ -12,7 +12,7 @@ use common::{
     read::{ReadError, read_field, read_root_field, read_table},
     strategy,
 };
-use proptest::{collection::vec, prelude::*, sample::Index};
+use proptest::{char, collection::vec, prelude::*, sample::Index};
 use tafla::{DecodeError, TableBuilder, TableLayout, TableReader};
 
 proptest! {
@@ -111,7 +111,9 @@ proptest! {
 
     /// A string's bytes, at any address, read as the string that
     /// `str::from_utf8()` reads, or fail with its error: ASCII, other UTF-8,
-    /// and ASCII with a byte of anything else anywhere in it
+    /// ASCII with a byte of anything else or a character anywhere in it,
+    /// and text of characters of every length, as it is, with bytes
+    /// overwritten, and cut anywhere
     #[test]
     fn test_strings_read_as_utf8_reads_them_at_any_address(
         utf8 in string_bytes(),
@@ -133,15 +135,25 @@ proptest! {
 /// standard library checks ASCII, with a byte that isn't ASCII at each
 /// position in turn, at any address, read as `str::from_utf8()` reads them:
 /// readers check short strings a word at a time, and the bytes that don't
-/// fill a word by words that overlap the others
+/// fill a word by words that overlap the others, and check UTF-8 from 16
+/// bytes in blocks of 16. Under Miri, which interprets each read about 100
+/// times slower, each position takes one of the bytes in turn.
 #[test]
 fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
+    const BYTES: [u8; 3] = [0x80, 0xc3, 0xff];
+
     for length in 0..=72 {
         let ascii: Vec<u8> = (b'!'..=b'~').cycle().take(length).collect();
         assert_reads_as_utf8(&ascii);
 
         for position in 0..length {
-            for byte in [0x80, 0xc3, 0xff] {
+            let bytes = if cfg!(miri) {
+                &BYTES[position % BYTES.len()..][..1]
+            } else {
+                &BYTES[..]
+            };
+
+            for &byte in bytes {
                 let mut bytes = ascii.clone();
                 bytes[position] = byte;
                 assert_reads_as_utf8(&bytes);
@@ -151,7 +163,8 @@ fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
 }
 
 /// Checks that a string field holding `utf8`, at any address, reads as
-/// `str::from_utf8()` reads it
+/// `str::from_utf8()` reads it: at every byte offset from a multiple of 8,
+/// or under Miri, at one that's aligned and one that isn't
 fn assert_reads_as_utf8(utf8: &[u8]) {
     let mut bytes = u32::try_from(utf8.len()).unwrap().to_le_bytes().to_vec();
     bytes.extend(utf8);
@@ -163,7 +176,12 @@ fn assert_reads_as_utf8(utf8: &[u8]) {
             source,
         });
 
-    for byte_offset in 0..8 {
+    let byte_offsets: &[usize] = if cfg!(miri) {
+        &[0, 3]
+    } else {
+        &[0, 1, 2, 3, 4, 5, 6, 7]
+    };
+    for &byte_offset in byte_offsets {
         let copy = at_byte_offset(&bytes, byte_offset);
         let read = TableReader::new(copy.bytes(), TableLayout::DEFAULT).get_str(0);
         // As bytes, which print where a reader returned a string that isn't
@@ -176,10 +194,14 @@ fn assert_reads_as_utf8(utf8: &[u8]) {
     }
 }
 
-/// The bytes of strings: ASCII, any UTF-8, any bytes, and ASCII with one
-/// byte of anything replaced, so that a string is ASCII but for that byte
+/// The bytes of strings: ASCII, any UTF-8, any bytes, ASCII with one byte
+/// of anything replaced, so that a string is ASCII but for that byte, or
+/// with a character of any length inserted, and text of characters of every
+/// length, with up to 3 bytes overwritten, and cut short anywhere, where a
+/// character can be incomplete
 fn string_bytes() -> impl Strategy<Value = Vec<u8>> {
-    let ascii = || vec(0..0x80_u8, 0..80);
+    // Up to past 2 chunks of 64 bytes, which readers skip when they're ASCII
+    let ascii = || vec(0..0x80_u8, 0..160);
     let one_other = (ascii(), any::<Index>(), any::<u8>()).prop_map(|(mut ascii, at, byte)| {
         if !ascii.is_empty() {
             let at = at.index(ascii.len());
@@ -187,13 +209,50 @@ fn string_bytes() -> impl Strategy<Value = Vec<u8>> {
         }
         ascii
     });
+    let one_character =
+        (ascii(), any::<Index>(), any::<char>()).prop_map(|(mut ascii, at, character)| {
+            let at = at.index(ascii.len() + 1);
+            let mut utf8 = [0; 4];
+            ascii.splice(at..at, character.encode_utf8(&mut utf8).bytes());
+            ascii
+        });
+    let overwritten =
+        (text(), vec((any::<Index>(), any::<u8>()), 1..=3)).prop_map(|(mut text, overwrites)| {
+            if !text.is_empty() {
+                for (at, byte) in overwrites {
+                    *at.get_mut(&mut text) = byte;
+                }
+            }
+            text
+        });
+    let cut = (text(), any::<Index>()).prop_map(|(mut text, at)| {
+        text.truncate(at.index(text.len() + 1));
+        text
+    });
 
     prop_oneof![
         ascii(),
         any::<String>().prop_map(String::into_bytes),
         vec(any::<u8>(), 0..80),
         one_other,
+        one_character,
+        text(),
+        overwritten,
+        cut,
     ]
+}
+
+/// Text of up to 480 bytes, of characters of 1 to 4 bytes in UTF-8, of which
+/// most aren't ASCII
+fn text() -> impl Strategy<Value = Vec<u8>> {
+    let character = prop_oneof![
+        2 => char::range(' ', '~'),
+        1 => char::range('\u{80}', '\u{7ff}'),
+        1 => char::range('\u{800}', '\u{ffff}'),
+        1 => char::range('\u{1_0000}', '\u{10_ffff}'),
+    ];
+
+    vec(character, 0..120).prop_map(|characters| String::from_iter(characters).into_bytes())
 }
 
 /// Bytes, mostly small, so that offsets, counts and lengths often lie

@@ -77,13 +77,16 @@ impl StringWorkload {
 /// Every shape, by the length of each string in bytes.
 ///
 /// Beside 16 empty strings, which time what a call takes without any, are
-/// the TypeScript suite's shapes but those either side of V8's lengths, and
-/// 64 and about 1,024 bytes of characters of 2, 3 and 4 bytes, and 256 and
-/// 1,024 bytes of ASCII with one character of 2 bytes first or last, which
-/// part a check of UTF-8 that skips ASCII from one that checks every
-/// character. A shape that the TypeScript or the C++ suite has takes that
-/// suite's seed, so that it holds that suite's strings. The others, of 22,
-/// 342 and 1,023 characters, which neither has, take seeds of their own.
+/// the TypeScript suite's shapes but its ASCII either side of V8's lengths,
+/// and 32 to 64 and about 1,024 bytes of characters of 2, 3 and 4 bytes, and
+/// 256 and 1,024 bytes of ASCII with one character of 2 bytes first or last,
+/// which part a check of UTF-8 that skips ASCII from one that checks every
+/// character. The shapes of 32 to 50 bytes reach the blocks of 16 bytes that
+/// tafla checks UTF-8 in, below the 64 bytes of a chunk. A shape that the
+/// TypeScript or the C++ suite has takes that suite's seed, so that it holds
+/// that suite's strings. The others, of 16 characters of 2 and 3 bytes, of
+/// 40 characters with every fourth of 2 bytes, and of 22, 342 and 1,023
+/// characters, which neither has, take seeds of their own.
 pub fn string_workloads() -> Vec<StringWorkload> {
     let none = |_| false;
     let every = |_| true;
@@ -105,6 +108,17 @@ pub fn string_workloads() -> Vec<StringWorkload> {
         ),
         shape("15 chars, one of 4 bytes", 15, 5, |i| i == 7, four_bytes),
         shape("8 chars of 3 bytes", 8, 3, every, three_bytes),
+        shape("16 chars of 2 bytes", 16, 35, every, two_bytes),
+        shape("31 chars, last of 2 bytes", 31, 18, |i| i == 30, two_bytes),
+        shape("33 chars, last of 2 bytes", 33, 12, |i| i == 32, two_bytes),
+        shape("16 chars of 3 bytes", 16, 36, every, three_bytes),
+        shape(
+            "40 chars, every 4th of 2 bytes",
+            40,
+            37,
+            |i| i % 4 == 3,
+            two_bytes,
+        ),
         shape("64 chars of ASCII", 64, 7, none, ascii),
         shape("32 chars of 2 bytes", 32, 25, every, two_bytes),
         shape("16 chars of 4 bytes", 16, 27, every, four_bytes),
