@@ -434,11 +434,6 @@ public struct FrameFields: Hashable, Sendable {
     }
 
     /// Adds a `Frame` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 3)
         sizer.addStruct(size: Vec2.size)

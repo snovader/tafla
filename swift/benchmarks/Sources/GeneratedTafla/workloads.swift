@@ -278,11 +278,6 @@ public struct ColumnsFields: Hashable, Sendable {
     }
 
     /// Adds a `Columns` to its parent's sizer, after the field or vector that holds it
-    #if compiler(>=6.3)
-        @inline(always)
-    #else
-        @inline(__always)
-    #endif
     public func add(to sizer: inout TableSizer) {
         let parent = sizer.startTable(fields: 4)
         sizer.addInt64()

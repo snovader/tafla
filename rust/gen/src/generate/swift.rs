@@ -26,13 +26,17 @@
 //! bytes, a table's position in them, and a struct's fields, which the format
 //! fixes. A message's `serialize()` isn't inlinable: the optimizer doesn't
 //! inline it into its caller, which then calls the same code. Nested tables'
-//! `add(to:)` and `write(to:)` are forced inline into their parent's, as the
-//! sizer's and the writer's methods are, so that the root's layout, a
-//! constant in its `serialize()`, is the layout of the tables nested in it
-//! too: out of line, each nested table loads the writer's offset type and
-//! switches on it at each field. A table that holds itself, or whose code
-//! with that of the tables inlined into it writes many fields, is left to the
-//! optimizer, as C++'s are.
+//! `write(to:)` is forced inline into their parent's, as the writer's methods
+//! are, so that the root's layout, a constant in its `serialize()`, is the
+//! layout of the tables nested in it too: out of line, each nested table
+//! loads the writer's offset type and switches on it at each field. So is the
+//! `add(to:)` of a table that a vector holds, or that is nested in one, which
+//! its parent calls for each item. The `add(to:)` of a table that's sized
+//! once is left to the optimizer: forced inline, that of a document's columns
+//! made its `serialize()` some 5% slower, though shorter, in the time of the
+//! runtime's array writes that followed it. A table that holds itself, or
+//! whose code with that of the tables inlined into it writes many fields, is
+//! left to the optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
@@ -164,6 +168,7 @@ pub fn generate(
     let generator = Generator {
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS),
+        sized_per_item: sized_per_item(schema),
     };
 
     let mut writer = CodeWriter::new(STYLE.indent);
@@ -208,6 +213,33 @@ pub fn generate(
     }]
 }
 
+/// Whether each definition is held by a vector, or nested in a table that
+/// is, through tables and vectors, so that its parent sizes and writes it for
+/// each item
+fn sized_per_item(schema: &Schema) -> Vec<bool> {
+    let mut reached = vec![false; schema.definitions.len()];
+    let mut stack: Vec<usize> = (0..schema.definitions.len())
+        .filter(|&index| schema.is_item(index))
+        .collect();
+    while let Some(index) = stack.pop() {
+        if reached[index] {
+            continue;
+        }
+        reached[index] = true;
+        let fields = &schema.definition(index).fields;
+        stack.extend(fields.iter().filter_map(nested_table));
+    }
+    reached
+}
+
+/// The definition of the table or the vector's items that a field holds
+fn nested_table(field: &Field) -> Option<usize> {
+    match field.field_type {
+        FieldType::Table(nested) | FieldType::Vector(nested) => Some(nested),
+        _ => None,
+    }
+}
+
 /// The most fields that a table's `add(to:)` and `write(to:)` write, with
 /// those of the tables nested in it that they inline, for them to be inlined
 /// into their parent's in turn, as [`inlined_tables()`] describes. Fewer than
@@ -219,9 +251,12 @@ const INLINE_FIELDS: usize = 8;
 
 struct Generator<'a> {
     schema: &'a Schema,
-    /// Whether each table's `add(to:)` and `write(to:)` are forced inline
-    /// into their parent's, by its index
+    /// Whether each table's `write(to:)` is forced inline into its parent's,
+    /// by its index
     inlined: Vec<bool>,
+    /// Whether each table's parent sizes it for each item of a vector, so that
+    /// its `add(to:)` is forced inline too if its `write(to:)` is
+    sized_per_item: Vec<bool>,
 }
 
 /// How a getter reads its field
@@ -743,8 +778,10 @@ impl Generator<'_> {
         let count = definition.fields.len();
         // Inlined into their parent's, so that the root's layout stays a
         // constant, but for a table that holds itself, which they'd inline
-        // without end, and a table whose code inlined would be long
+        // without end, and a table whose code inlined would be long. Sizing
+        // is inlined only where it's repeated for each item.
         let inlined = self.inlined[index];
+        let sizing_inlined = inlined && self.sized_per_item[index];
 
         swift_doc(
             writer,
@@ -753,7 +790,7 @@ impl Generator<'_> {
                 article(name)
             )],
         );
-        if inlined {
+        if sizing_inlined {
             always_inline(writer);
         }
         writer.open("public func add(to sizer: inout TableSizer) {");
