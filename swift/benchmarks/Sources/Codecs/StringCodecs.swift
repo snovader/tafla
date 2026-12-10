@@ -49,10 +49,10 @@ extension TaflaCodec: StringsCodec {
 }
 
 /// The same table, read as tafla's runtime reads a string on systems without
-/// `UTF8Span`, macOS 15 to 25 and their contemporaries: each string's bytes,
-/// which `uint8Array(at:)` checks as `string(at:)` checks them, validated and
-/// copied in one pass by `String(validating:as:)`. It writes as `TaflaCodec`
-/// does, so the suite times only its reads.
+/// `UTF8Span`, from macOS 15 and iOS 18 on, before macOS 26 and iOS 26: each
+/// string's bytes, which `uint8Array(at:)` checks as `string(at:)` checks
+/// them, validated and copied in one pass by `String(validating:as:)`. It
+/// writes as `TaflaCodec` does, so the suite times only its reads.
 public struct TaflaStringValidatingCodec: StringsCodec {
     public typealias Bytes = [UInt8]
 

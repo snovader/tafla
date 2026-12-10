@@ -759,7 +759,7 @@ Fastest call in µs, and its ratio to tafla's:
   their suites, with scalar checks of UTF-8, and Rust's rkyv, which checks
   it with simdutf8's NEON, in 1.1 µs.
 - `String(validating:as:)`, with which the runtime reads strings on systems
-  without `UTF8Span`, takes 1.10 to 4.53 times the time of `UTF8Span`: 47 to
+  without `UTF8Span`, takes 1.10 to 4.53 times the time of `UTF8Span`: 46 to
   50 ns more for each string of every shape, the empty ones too, a fixed
   cost that the long strings' validation hides.
 

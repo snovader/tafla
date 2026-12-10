@@ -227,8 +227,9 @@ jobs:
               Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Strings Sources/Builders \
               Sources/Encoding Sources/GeneratedTafla Sources/GeneratedLists Sources/GeneratedStrings
 
-      # The workloads' values and the lists' strings, and that every codec
-      # reads back what it wrote, built as the comparison is
+      # The workloads' values, the lists' strings and the strings suite's
+      # shapes, and that every codec reads back what it wrote, built as the
+      # comparison is
       - name: Run tests optimized
         run: swift test -c release
 
