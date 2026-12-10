@@ -287,6 +287,9 @@ jobs:
       - name: Run the lists of strings briefly
         run: go run ./cmd/lists -quick
 
+      - name: Run the tables of strings briefly
+        run: go run ./cmd/strings -quick
+
       - name: Run the nested tables briefly
         run: go run ./cmd/nesting -quick
 
