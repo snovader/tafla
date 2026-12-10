@@ -103,6 +103,22 @@ jobs:
             os: ubuntu-latest
             cxx: clang++
             options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          # Strings of 16 bytes or more are checked as UTF-8 with NEON on
+          # arm64, as on macOS, and with SSSE3 on x86 only where the compiler
+          # targets it, which the jobs above don't, so that they test the
+          # check of a character at a time
+          - name: Sanitizers on arm64
+            os: ubuntu-24.04-arm
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          - name: GCC with SSSE3
+            os: ubuntu-latest
+            cxx: g++
+            options: -DCMAKE_CXX_FLAGS=-mssse3
+          - name: Sanitizers with SSSE3
+            os: ubuntu-latest
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-mssse3
           # Reads and writes every array element by element, as a big-endian
           # host does
           - name: Byte swapping
@@ -230,7 +246,7 @@ jobs:
   # libFuzzer's targets, built with the sanitizers and run briefly, so that a
   # change that breaks them fails here; cpp/README.md runs them for longer
   fuzz:
-    name: Fuzz
+    name: Fuzz (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
@@ -238,6 +254,18 @@ jobs:
     defaults:
       run:
         working-directory: cpp
+    strategy:
+      fail-fast: false
+      # Strings' UTF-8 checked a character at a time, as x86-64 is built by
+      # default, and in blocks of 16 bytes, with SSSE3
+      matrix:
+        include:
+          - name: x86-64
+            cache: fuzz
+            options: ""
+          - name: SSSE3
+            cache: fuzz-ssse3
+            options: -DCMAKE_CXX_FLAGS=-mssse3
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -252,7 +280,7 @@ jobs:
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
 
       - name: Restore the fetched dependencies
         id: dependencies
@@ -261,7 +289,8 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++
-          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ steps.dependencies.outputs.options }}
+          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ matrix.options }}
+          ${{ steps.dependencies.outputs.options }}
 
       # Once they're fetched, so that a failing build doesn't discard them
       - name: Save the fetched dependencies
@@ -276,7 +305,7 @@ jobs:
       - name: Save the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
           save: true
 
       - name: Run each fuzz target for a minute
