@@ -492,10 +492,22 @@ mod tests {
             sequences.extend((1..=bytes.len()).map(|length| &bytes[..length]));
         }
 
+        // Under Miri, which interprets each check about 100 times slower, a
+        // start on either side of each boundary, and the ends that the last
+        // block and a skipped chunk check
+        let (starts, afters): (&[usize], &[usize]) = if cfg!(miri) {
+            (&[14, 16, 30, 63, 64], &[0, 1, 70])
+        } else {
+            (
+                &[13, 14, 15, 16, 29, 30, 31, 61, 62, 63, 64],
+                &[0, 1, 20, 70],
+            )
+        };
+
         for sequence in sequences {
-            for start in [13, 14, 15, 16, 29, 30, 31, 61, 62, 63, 64] {
+            for &start in starts {
                 for before in [ascii_of(start), text_of(start)] {
-                    for after in [0, 1, 20, 70] {
+                    for &after in afters {
                         let bytes = [&before, sequence, &ascii_of(after)].concat();
                         assert_valid_as_utf8_is(&bytes);
                     }

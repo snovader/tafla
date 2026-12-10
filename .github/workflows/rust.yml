@@ -220,10 +220,13 @@ jobs:
           # Checks the runtime's unsafe code for undefined behavior, with
           # arrays read in place where they're aligned. Miri detects no SSSE3
           # at run time, so it's enabled at build time, for the UTF-8
-          # validator's SIMD path.
+          # validator's SIMD path, and for the documentation's examples too,
+          # which rustdoc builds with its own flags: Miri runs them on a CPU
+          # with the features they were built with.
           - name: host
             target: x86_64-unknown-linux-gnu
             rustflags: -D warnings -C target-feature=+ssse3
+            rustdocflags: -C target-feature=+ssse3
           # Reads every array through its byte-swapping path
           - name: big-endian
             target: powerpc-unknown-linux-gnu
@@ -265,6 +268,8 @@ jobs:
 
       # nextest doesn't run the documentation's examples
       - name: Run the documentation's examples under Miri
+        env:
+          RUSTDOCFLAGS: ${{ matrix.rustdocflags }}
         run: cargo +nightly miri test -p tafla --target ${{ matrix.target }} --doc
 
   # A 32-bit usize, as in the generator's WebAssembly module and 32-bit

@@ -49,7 +49,8 @@ behavior, on the host and on a big-endian target, which reads every array
 through its byte-swapping path. Each takes several minutes. On x86-64,
 Miri detects no SSSE3 at run time, so the UTF-8 validator checks strings
 with `str::from_utf8()` there, unless
-`RUSTFLAGS='-C target-feature=+ssse3'` enables it at build time, as CI does:
+`RUSTFLAGS='-C target-feature=+ssse3'` enables it at build time, as CI does,
+with `RUSTDOCFLAGS` set the same for the documentation's examples:
 
 ```sh
 rustup +nightly component add miri rust-src

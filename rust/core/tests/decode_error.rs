@@ -135,15 +135,25 @@ proptest! {
 /// standard library checks ASCII, with a byte that isn't ASCII at each
 /// position in turn, at any address, read as `str::from_utf8()` reads them:
 /// readers check short strings a word at a time, and the bytes that don't
-/// fill a word by words that overlap the others
+/// fill a word by words that overlap the others, and check UTF-8 from 16
+/// bytes in blocks of 16. Under Miri, which interprets each read about 100
+/// times slower, each position takes one of the bytes in turn.
 #[test]
 fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
+    const BYTES: [u8; 3] = [0x80, 0xc3, 0xff];
+
     for length in 0..=72 {
         let ascii: Vec<u8> = (b'!'..=b'~').cycle().take(length).collect();
         assert_reads_as_utf8(&ascii);
 
         for position in 0..length {
-            for byte in [0x80, 0xc3, 0xff] {
+            let bytes = if cfg!(miri) {
+                &BYTES[position % BYTES.len()..][..1]
+            } else {
+                &BYTES[..]
+            };
+
+            for &byte in bytes {
                 let mut bytes = ascii.clone();
                 bytes[position] = byte;
                 assert_reads_as_utf8(&bytes);
@@ -153,7 +163,8 @@ fn test_strings_with_a_non_ascii_byte_anywhere_read_as_utf8_reads_them() {
 }
 
 /// Checks that a string field holding `utf8`, at any address, reads as
-/// `str::from_utf8()` reads it
+/// `str::from_utf8()` reads it: at every byte offset from a multiple of 8,
+/// or under Miri, at one that's aligned and one that isn't
 fn assert_reads_as_utf8(utf8: &[u8]) {
     let mut bytes = u32::try_from(utf8.len()).unwrap().to_le_bytes().to_vec();
     bytes.extend(utf8);
@@ -165,7 +176,12 @@ fn assert_reads_as_utf8(utf8: &[u8]) {
             source,
         });
 
-    for byte_offset in 0..8 {
+    let byte_offsets: &[usize] = if cfg!(miri) {
+        &[0, 3]
+    } else {
+        &[0, 1, 2, 3, 4, 5, 6, 7]
+    };
+    for &byte_offset in byte_offsets {
         let copy = at_byte_offset(&bytes, byte_offset);
         let read = TableReader::new(copy.bytes(), TableLayout::DEFAULT).get_str(0);
         // As bytes, which print where a reader returned a string that isn't
