@@ -248,6 +248,12 @@ pub const STRINGS_SCHEMAS: [BenchmarkSchema; 5] = [
         directory: "cpp/benchmarks/generated/strings",
         package: None,
     },
+    BenchmarkSchema {
+        target: "swift",
+        schema: "swift/benchmarks/strings.tafla",
+        directory: "swift/benchmarks/Sources/GeneratedStrings",
+        package: None,
+    },
 ];
 
 /// The schemas of the suites of lists of strings, which are copies of one

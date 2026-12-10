@@ -36,6 +36,12 @@ let package = Package(
             dependencies: [.product(name: "Tafla", package: "tafla")],
             swiftSettings: [lifetimes]
         ),
+        // The code that tafla-gen generates from the strings suite's schema
+        .target(
+            name: "GeneratedStrings",
+            dependencies: [.product(name: "Tafla", package: "tafla")],
+            swiftSettings: [lifetimes]
+        ),
         .target(
             name: "GeneratedFlatBuffers",
             dependencies: [.product(name: "FlatBuffers", package: "flatbuffers")]
@@ -44,15 +50,16 @@ let package = Package(
             name: "GeneratedProtobuf",
             dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")]
         ),
-        // Each library's codec of the workloads, the reads of tafla's items,
-        // tafla-gen's codecs of the lists of strings, and the shapes of
-        // nested builders
+        // Each library's codec of the workloads and of the strings suite's
+        // tables, the reads of tafla's items, tafla-gen's codecs of the lists
+        // of strings, and the shapes of nested builders
         .target(
             name: "Codecs",
             dependencies: [
                 "Workloads",
                 "GeneratedTafla",
                 "GeneratedLists",
+                "GeneratedStrings",
                 "GeneratedFlatBuffers",
                 "GeneratedProtobuf",
                 .product(name: "Tafla", package: "tafla"),
@@ -68,6 +75,7 @@ let package = Package(
         .target(name: "Reporting", dependencies: ["Harness", "Workloads"]),
         .executableTarget(name: "Comparison", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
         .executableTarget(name: "Lists", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
+        .executableTarget(name: "Strings", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
         .executableTarget(name: "Builders", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
         .executableTarget(name: "Encoding", dependencies: ["Codecs", "Workloads"]),
         .testTarget(name: "CodecsTests", dependencies: ["Codecs", "Workloads"]),

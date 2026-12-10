@@ -1379,6 +1379,7 @@ and `STRINGS_SCHEMAS` lists where:
 | Rust       | `rust/benchmarks/strings.tafla`, `rust/benchmarks/src/codecs/tafla_gen_strings/`                                         |
 | Go         | `go/benchmarks/strings.tafla`, `go/benchmarks/generated/strings/`                                                        |
 | C++        | `cpp/benchmarks/strings.tafla`, `cpp/benchmarks/generated/strings/`                                                      |
+| Swift      | `swift/benchmarks/strings.tafla`, `swift/benchmarks/Sources/GeneratedStrings/`, a module                                 |
 
 The suites of lists of strings, which compare vectors of strings with
 vectors of tables of one string each, have a schema of their own too, and

@@ -67,6 +67,14 @@ func table(
     }
 }
 
+/// `text` padded with spaces to `width` characters, on the left, or on the
+/// right when `width` is negative, as the suites print the sizes of their
+/// bytes
+public func padded(_ text: String, to width: Int) -> String {
+    let padding = String(repeating: " ", count: max(abs(width) - text.count, 0))
+    return width < 0 ? text + padding : padding + text
+}
+
 func summary(_ measurements: [Harness.Measurement]) -> String {
     measurements.map { "\($0.name) \(micros($0.fastest)) µs" }.joined(separator: ", ")
 }
