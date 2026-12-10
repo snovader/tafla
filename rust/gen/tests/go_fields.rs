@@ -103,3 +103,33 @@ fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
     assert!(!root.contains("return RootFields{}, err"), "{root}");
     assert!(go.contains("func (t Root) checkedFields() (RootFields, error) {\n"));
 }
+
+/// gofmt starts a new run of aligned values at a key longer than 40 bytes
+/// that is much longer than those before it, and at a much shorter key after
+/// it, and aligns keys of a similar length, whatever their length
+#[test]
+fn go_aligns_the_returned_fields_as_gofmt_does_around_a_long_name() {
+    let source = "\
+message Wide {
+    a: uint8;
+    a_field_with_a_name_that_is_much_longer_than_forty_bytes: uint32;
+    another_field_with_a_name_longer_than_forty_bytes: uint32;
+    b: uint8;
+    count: uint8;
+}
+";
+    let target = Target::from_name("go").unwrap();
+    let files = compile("wide.tafla", source, target, &Options::default()).unwrap();
+    let go: String = files.into_iter().map(|file| file.contents).collect();
+    let wide = fields_body(&go, "Wide");
+
+    let literal = "\
+\treturn WideFields{
+\t\tA: value1,
+\t\tAFieldWithANameThatIsMuchLongerThanFortyBytes: value2,
+\t\tAnotherFieldWithANameLongerThanFortyBytes:     value3,
+\t\tB:     value4,
+\t\tCount: value5,
+\t}, nil";
+    assert!(wide.ends_with(literal), "{wide}");
+}

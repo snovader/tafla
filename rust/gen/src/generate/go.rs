@@ -1258,8 +1258,8 @@ impl<'a> Generator<'a> {
     /// or a slice's capacity in 8 bytes, so that a load of the struct
     /// straddled two stores, which a store can't forward to a load. The
     /// composite literal is stored whole, in the 16-byte pairs that it's
-    /// loaded in. The Go comparison's document of 100 rows read in 0.86 of
-    /// the time, in Go 1.27 on an Apple M2 Pro, with 34 instructions more.
+    /// loaded in. The Go comparison's document of 100 rows read in 0.94–0.95
+    /// of the time, in Go 1.27 on an Apple M2 Pro, with 16 instructions more.
     fn fast_fields(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let fail = format!("return {READER}.checkedFields()");
@@ -2834,10 +2834,10 @@ fn wrap(text: &str) -> Vec<String> {
 
 /// A composite literal of the struct of fields `fields_type`, after `prefix`
 /// and before `suffix` on its first and last lines, with a line for each
-/// member, aligned as gofmt aligns them: the values of consecutive members on
-/// one line each start in one column, and a nested table's literal, on lines
-/// of its own, ends a run of them. gofmt aligns keys of up to 40 bytes so,
-/// and the names of Go's fields are shorter.
+/// member, aligned as gofmt aligns them: the values of a run of consecutive
+/// members on one line each start in one column. A nested table's literal,
+/// on lines of its own, ends a run, and so does a name much longer or shorter
+/// than those before it, as `KeyRuns` decides.
 fn fields_literal(
     writer: &mut CodeWriter,
     prefix: &str,
@@ -2846,40 +2846,118 @@ fn fields_literal(
     suffix: &str,
 ) {
     writer.open(format!("{prefix}{fields_type}{{"));
-    let mut start = 0;
-    while start < members.len() {
-        if let Member::Table {
-            name,
-            fields_type,
-            members,
-        } = &members[start]
-        {
-            fields_literal(writer, &format!("{name}: "), fields_type, members, ",");
-            start += 1;
-            continue;
-        }
 
-        let end = members[start..]
-            .iter()
-            .position(|member| matches!(member, Member::Table { .. }))
-            .map_or(members.len(), |end| start + end);
-        let run = &members[start..end];
-        let width = run
-            .iter()
-            .map(|member| match member {
-                Member::Local { name, .. } => name.len() + 1,
-                Member::Table { .. } => 0,
-            })
-            .max()
-            .unwrap_or(0);
-        for member in run {
-            if let Member::Local { name, local } = member {
-                writer.line(format!("{:width$} {local},", format!("{name}:")));
+    let mut runs = KeyRuns::default();
+    let mut run = Vec::new();
+    for member in members {
+        match member {
+            Member::Local { name, local } => {
+                if runs.starts_run(name.len()) {
+                    key_run(writer, &mut run);
+                }
+                run.push((name.as_str(), local.as_str()));
+            }
+            Member::Table {
+                name,
+                fields_type,
+                members,
+            } => {
+                runs.starts_run(0);
+                key_run(writer, &mut run);
+                fields_literal(writer, &format!("{name}: "), fields_type, members, ",");
             }
         }
-        start = end;
     }
+    key_run(writer, &mut run);
+
     writer.close(format!("}}{suffix}"));
+}
+
+/// The lines of a run of a composite literal's members, each a name and the
+/// local that holds its value, whose values start in one column, and which
+/// it leaves empty for the next run
+fn key_run(writer: &mut CodeWriter, run: &mut Vec<(&str, &str)>) {
+    let width = run
+        .iter()
+        .map(|(name, _)| name.len() + 1)
+        .max()
+        .unwrap_or(0);
+    for (name, local) in run.drain(..) {
+        writer.line(format!("{:width$} {local},", format!("{name}:")));
+    }
+}
+
+/// gofmt's rule for which keys of a composite literal, with an element on
+/// each line, it aligns the values of, from `exprList()` of Go 1.27's
+/// `go/printer`. A key starts a run of its own after an element on several
+/// lines, and where it or the key before it is longer than 40 bytes and it's
+/// at least 2.5 times as long, or at most 1/2.5 times as long, as the mean of
+/// the keys of the run so far. Otherwise it joins the run of the key before
+/// it. The mean is gofmt's approximation of the geometric mean, from
+/// `log2ish()` and `exp2ish()`, so that a key at the threshold falls on the
+/// side that gofmt puts it.
+#[derive(Default)]
+struct KeyRuns {
+    previous: usize,
+    log_sum: f64,
+    count: u32,
+}
+
+impl KeyRuns {
+    /// Whether the next key, of `size` bytes, starts a run: 0 for the key of
+    /// an element on several lines, which is in no run
+    fn starts_run(&mut self, size: usize) -> bool {
+        const SMALL: usize = 40;
+        const RATIO: f64 = 2.5;
+
+        // A name's length is far below the 2^53 that an f64 holds exactly
+        #[expect(clippy::cast_precision_loss)]
+        let length = size as f64;
+        let previous = std::mem::replace(&mut self.previous, size);
+
+        let starts = if previous == 0 || size == 0 {
+            true
+        } else if previous <= SMALL && size <= SMALL {
+            false
+        } else {
+            let ratio = length / exp2ish(self.log_sum / f64::from(self.count));
+            RATIO * ratio <= 1.0 || RATIO <= ratio
+        };
+
+        if starts {
+            self.log_sum = 0.0;
+            self.count = 0;
+        }
+        if size > 0 {
+            self.log_sum += log2ish(size);
+            self.count += 1;
+        }
+
+        starts
+    }
+}
+
+/// gofmt's approximation of the base-2 logarithm of `size`, which is at
+/// least 1: its exponent, and its fraction in place of the fraction's
+/// logarithm
+fn log2ish(size: usize) -> f64 {
+    let exponent = usize::BITS - size.leading_zeros();
+    // A name's length is far below the 2^53 that an f64 holds exactly
+    #[expect(clippy::cast_precision_loss)]
+    let fraction = size as f64 / 2f64.powi(exponent.cast_signed());
+
+    f64::from(exponent) + 2.0 * (fraction - 1.0)
+}
+
+/// gofmt's approximation of 2 to the power of `exponent`, the inverse of
+/// `log2ish()`
+fn exp2ish(exponent: f64) -> f64 {
+    let whole = exponent.floor();
+    // A mean of `log2ish()` of lengths is within 0 to 64
+    #[expect(clippy::cast_possible_truncation)]
+    let power = 2f64.powi(whole as i32);
+
+    (1.0 + exponent - whole) * power
 }
 
 /// The fields of a struct or the constants of a block, each a name and what
