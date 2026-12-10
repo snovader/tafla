@@ -411,6 +411,17 @@ first commits, for code built from its source before the release.
   nested tables in 0.66–0.68 of the time, sums every item in 0.62–0.63, and
   deserializes the record in 0.93–0.95 and the document of 100 rows in
   0.92.
+- The fast path of generated Go's `Fields()` reads each field, and each field
+  of a nested table that it reads inline, into a local, and returns them in
+  one composite literal, rather than assigning each to a struct of fields as
+  it reads it. Go returns a struct that doesn't fit in registers from the
+  stack, in loads of 16 bytes, and stored each field where it was assigned,
+  a scalar or a slice's capacity in 8 bytes, so that a load straddled two
+  stores, which a store can't forward to. Go stores the composite literal in
+  the pairs that it loads. In Go 1.27 on an Apple M2 Pro, the Go comparison
+  suite's generated reader deserializes the document of 100 rows in 0.94–0.95
+  of the time, with 16 instructions more, which the Go runtime's faster check
+  of short strings had made slower than before it.
 - The generated C++ getter of a vector or an array of structs returns its
   view, a `<Table>Vector` or a `<Struct>Array`, which reads each item when
   it's asked for, rather than a `std::vector` of every item, and

@@ -1119,7 +1119,6 @@ func (t Uint32Offsets) Values() (tafla.ArrayView[uint16], error) {
 // outside the bytes.
 func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsFields
 
 	table := t.bytes
 	if len(table) < 12 {
@@ -1130,14 +1129,15 @@ func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
 	if position < 0 || position > len(table)-4 {
 		return t.checkedFields()
 	}
-	fields.Id = binary.LittleEndian.Uint32(table[position:])
+	value1 := binary.LittleEndian.Uint32(table[position:])
 
 	position = int(binary.LittleEndian.Uint32(table[4:]))
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value2 string
 	var err error
-	if fields.Name, err = reader.GetString(position); err != nil {
+	if value2, err = reader.GetString(position); err != nil {
 		return t.checkedFields()
 	}
 
@@ -1145,13 +1145,18 @@ func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
 		return t.checkedFields()
 	}
-	fields.Values = array2.Slice()
+	value3 = array2.Slice()
 
-	return fields, nil
+	return Uint32OffsetsFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
 }
 
 // checkedFields reads every field of a [Uint32Offsets] as its getters read
@@ -1282,7 +1287,6 @@ func (t Uint32OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // field lies outside the bytes.
 func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsSizedFields
 
 	table := t.bytes
 	if len(table) < 16 {
@@ -1293,14 +1297,15 @@ func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
 	if position < 0 || position > len(table)-4 {
 		return t.checkedFields()
 	}
-	fields.Id = binary.LittleEndian.Uint32(table[position:])
+	value1 := binary.LittleEndian.Uint32(table[position:])
 
 	position = int(binary.LittleEndian.Uint32(table[8:]))
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value2 string
 	var err error
-	if fields.Name, err = reader.GetString(position); err != nil {
+	if value2, err = reader.GetString(position); err != nil {
 		return t.checkedFields()
 	}
 
@@ -1308,13 +1313,18 @@ func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
 		return t.checkedFields()
 	}
-	fields.Values = array2.Slice()
+	value3 = array2.Slice()
 
-	return fields, nil
+	return Uint32OffsetsSizedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
 }
 
 // checkedFields reads every field of a [Uint32OffsetsSized] as its getters read
@@ -1466,7 +1476,6 @@ func (t Uint32OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // if a field lies outside the bytes.
 func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsVersionedFields
 
 	table := t.bytes
 	if len(table) < 16 {
@@ -1477,14 +1486,15 @@ func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
 	if position < 0 || position > len(table)-4 {
 		return t.checkedFields()
 	}
-	fields.Id = binary.LittleEndian.Uint32(table[position:])
+	value1 := binary.LittleEndian.Uint32(table[position:])
 
 	position = int(binary.LittleEndian.Uint32(table[8:]))
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value2 string
 	var err error
-	if fields.Name, err = reader.GetString(position); err != nil {
+	if value2, err = reader.GetString(position); err != nil {
 		return t.checkedFields()
 	}
 
@@ -1492,13 +1502,18 @@ func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
 		return t.checkedFields()
 	}
-	fields.Values = array2.Slice()
+	value3 = array2.Slice()
 
-	return fields, nil
+	return Uint32OffsetsVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
 }
 
 // checkedFields reads every field of a [Uint32OffsetsVersioned] as its getters
@@ -1652,7 +1667,6 @@ func (t Uint32OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
 // [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsSizedVersionedFields
 
 	table := t.bytes
 	if len(table) < 20 {
@@ -1663,14 +1677,15 @@ func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields
 	if position < 0 || position > len(table)-4 {
 		return t.checkedFields()
 	}
-	fields.Id = binary.LittleEndian.Uint32(table[position:])
+	value1 := binary.LittleEndian.Uint32(table[position:])
 
 	position = int(binary.LittleEndian.Uint32(table[12:]))
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value2 string
 	var err error
-	if fields.Name, err = reader.GetString(position); err != nil {
+	if value2, err = reader.GetString(position); err != nil {
 		return t.checkedFields()
 	}
 
@@ -1678,13 +1693,18 @@ func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields
 	if position < 0 || position > len(table) {
 		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
 		return t.checkedFields()
 	}
-	fields.Values = array2.Slice()
+	value3 = array2.Slice()
 
-	return fields, nil
+	return Uint32OffsetsSizedVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
 }
 
 // checkedFields reads every field of a [Uint32OffsetsSizedVersioned] as its
