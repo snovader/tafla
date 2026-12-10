@@ -10,7 +10,7 @@
     <!-- The libraries that benchmarks/ compares the runtime with -->
     <ItemGroup>
         <PackageVersion Include="Google.FlatBuffers" Version="25.2.10" />
-        <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
+        <PackageVersion Include="Google.Protobuf" Version="3.37.0" />
         <PackageVersion Include="MemoryPack" Version="1.22.0" />
         <PackageVersion Include="MessagePack" Version="4.1.0" />
     </ItemGroup>
