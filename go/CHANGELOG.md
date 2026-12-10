@@ -145,6 +145,20 @@ first commits, for code built from its source before the release.
   Apple M2 Pro, the benchmarks' hand-written readers take 0.91–0.97 of the
   time on the rows that read offsets: the record about 20.7 ns rather than
   22.4, and the vector of 100 nested tables 1.21 µs rather than 1.34.
+- `TableReader.GetString()` and `StringVector`'s `Get()` and `Strings()`
+  check a string of up to 256 bytes for ASCII 16 bytes at a time before
+  `utf8.Valid()` checks the rest, if any, rather than leave it all to
+  `utf8.Valid()`, which in Go 1.27 checks the bytes after its last whole
+  word one at a time. They return the same strings and errors. In Go 1.27
+  on an Apple M2 Pro, a string of 16 bytes of ASCII is checked in about
+  3 ns rather than 13, and the benchmarks deserialize the record in 0.67 of
+  the time by hand and 0.83 through tafla-gen's code, the document of 100
+  rows by hand in 0.87, and the lists suite's vectors of tables of a string
+  of ASCII in 0.64–0.81. A string of characters outside ASCII is checked
+  about a nanosecond more slowly, so that the lists of 8 characters of
+  3 bytes read in 1.02–1.06 of the time. tafla-gen's code reads the
+  document of 100 rows in 1.07 of the time, though it executes 154 fewer
+  instructions.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte

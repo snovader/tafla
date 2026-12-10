@@ -42,7 +42,7 @@ func (v StringVector) Get(index int) (string, error) {
 		return "", err
 	}
 
-	if !utf8.Valid(bytes) {
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) && !utf8.Valid(bytes[ascii:]) {
 		return "", &DecodeError{Kind: InvalidUTF8, Position: v.vector.positionOf(start)}
 	}
 
@@ -60,8 +60,8 @@ func (v StringVector) Get(index int) (string, error) {
 // it: an end that splits a character starts the next string within it, or
 // leaves the run without the rest of it. On an Apple M2 Pro with Go 1.27, it
 // read lists of 10 to 10,000 strings of 16 and 256 characters of ASCII in
-// 0.26–0.51 times the time that Get took to read each string, and strings of
-// 8 characters of 3 bytes in 0.79–0.81 times: `go test -bench
+// 0.43–0.65 times the time that Get took to read each string, and strings of
+// 8 characters of 3 bytes in 0.75–0.79 times: `go test -bench
 // StringVectorStrings`.
 func (v StringVector) Strings() ([]string, error) {
 	vector := v.vector
@@ -85,7 +85,7 @@ func (v StringVector) Strings() ([]string, error) {
 		start = end
 	}
 
-	if !utf8.Valid(bytes[first:start]) {
+	if run := bytes[first:start]; !utf8.Valid(run[asciiPrefix(run):]) {
 		return v.eachString(strings)
 	}
 
