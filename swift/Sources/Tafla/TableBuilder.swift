@@ -90,14 +90,15 @@ public struct TableBuilder: Sendable {
         // Each setter checked that the table's length fits in an Int
         let length = Int(header.length)
 
-        return [UInt8](unsafeUninitializedCapacity: length) { buffer, initialized in
-            var writer = ByteWriter(bytes: UnsafeMutableRawBufferPointer(buffer))
+        var bytes = [UInt8](unwrittenCount: length)
+        bytes.withUnsafeMutableBytes { memory in
+            var writer = ByteWriter(bytes: memory)
             write(to: &writer)
 
             // The writer wrote every byte, since the lengths agree
             precondition(writer.position == length, "The table's length changed")
-            initialized = length
         }
+        return bytes
     }
 
     /// Sets an `int8` field.
