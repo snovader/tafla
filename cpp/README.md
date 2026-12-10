@@ -480,7 +480,9 @@ build-fuzz/fuzz/fuzz_table_reader build-fuzz/corpus/table_reader \
 ```
 
 The C++ workflow runs each target for a minute, and the fuzz workflow for
-five minutes every week, uploading what fails. A finding becomes a regression
+five minutes every week, uploading what fails, both as x86-64 is built by
+default and with `-DCMAKE_CXX_FLAGS=-mssse3`, so that they fuzz the check of
+UTF-8 a character at a time and in blocks. A finding becomes a regression
 test in `tests/`.
 
 ### Benchmarks

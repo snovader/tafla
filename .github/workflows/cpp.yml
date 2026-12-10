@@ -246,7 +246,7 @@ jobs:
   # libFuzzer's targets, built with the sanitizers and run briefly, so that a
   # change that breaks them fails here; cpp/README.md runs them for longer
   fuzz:
-    name: Fuzz
+    name: Fuzz (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
@@ -254,6 +254,18 @@ jobs:
     defaults:
       run:
         working-directory: cpp
+    strategy:
+      fail-fast: false
+      # Strings' UTF-8 checked a character at a time, as x86-64 is built by
+      # default, and in blocks of 16 bytes, with SSSE3
+      matrix:
+        include:
+          - name: x86-64
+            cache: fuzz
+            options: ""
+          - name: SSSE3
+            cache: fuzz-ssse3
+            options: -DCMAKE_CXX_FLAGS=-mssse3
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -268,7 +280,7 @@ jobs:
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
 
       - name: Restore the fetched dependencies
         id: dependencies
@@ -277,7 +289,8 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++
-          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ steps.dependencies.outputs.options }}
+          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ matrix.options }}
+          ${{ steps.dependencies.outputs.options }}
 
       # Once they're fetched, so that a failing build doesn't discard them
       - name: Save the fetched dependencies
@@ -292,7 +305,7 @@ jobs:
       - name: Save the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
           save: true
 
       - name: Run each fuzz target for a minute

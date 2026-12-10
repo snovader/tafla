@@ -86,12 +86,14 @@ bool valid_at(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
     return detail::valid_utf8(buffer.get() + offset, bytes.size());
 }
 
+#if defined(TAFLA_UTF8_BLOCKS)
 /// The position of the first byte of `bytes` that isn't ASCII, or their
 /// length
 std::size_t ascii_prefix(const std::vector<std::uint8_t>& bytes) {
     return static_cast<std::size_t>(std::ranges::find_if(bytes, [](auto byte) { return byte >= 0x80; }) -
                                     bytes.begin());
 }
+#endif
 
 /// Whether `valid_utf8_blocks()` validates `bytes`, if there are 16 or more,
 /// as the table matches them, and as `valid_utf8_from()` does, from each of
