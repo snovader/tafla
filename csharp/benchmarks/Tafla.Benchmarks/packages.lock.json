@@ -26,9 +26,9 @@
       },
       "MessagePack": {
         "type": "Direct",
-        "requested": "[4.0.0, )",
-        "resolved": "4.0.0",
-        "contentHash": "19yf1A4OnyYMhcen5HCf5dK9nSmLgblyNt2QHDfVhugev99CnH7aC3/CZAxxGMqckSTZPHktQfhI1JzVja71ag==",
+        "requested": "[4.1.0, )",
+        "resolved": "4.1.0",
+        "contentHash": "yYTWbTomcH7CMXxaFE0afxJRtN3MF29cTjqHeKv/Lu7ieSesPheIwuEOyVfMKWSlckOgJFCsBnJOGFtT8ZOHcQ==",
         "dependencies": {
           "SerializerFoundation": "1.4.2"
         }
