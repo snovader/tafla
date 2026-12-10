@@ -804,12 +804,13 @@ nested in it, rather than loaded from the writer at each field. Its
 `add(to:)` is forced inline too where a vector holds it, or a table that
 nests it, so that its parent sizes each item without a call. That of a table
 sized once is left to the optimizer: forced inline, a document's columns made
-its serialization some 5% slower. A table that holds itself, or whose methods
-write more than 8 fields with those of the tables inlined into them, is left
-to the optimizer, so that the code of tables nested many levels deep grows
-linearly. A struct reads itself from the start of bytes with `init(_:)`, and
-writes itself with `serialize()`, and an array of structs with
-`serializeArray(_:)`.
+its serialization some 5% slower. The rule is one for each table, so a table
+that a vector holds has its `add(to:)` forced inline where it's nested once
+too. A table that holds itself, or whose methods write more than 8 fields
+with those of the tables inlined into them, is left to the optimizer, so that
+the code of tables nested many levels deep grows linearly. A struct reads
+itself from the start of bytes with `init(_:)`, and writes itself with
+`serialize()`, and an array of structs with `serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
 its runs of ASCII letters and digits, each from a capital letter, after

@@ -34,9 +34,11 @@
 //! its parent calls for each item. The `add(to:)` of a table that's sized
 //! once is left to the optimizer: forced inline, that of a document's columns
 //! made its `serialize()` some 5% slower, though shorter, in the time of the
-//! runtime's array writes that followed it. A table that holds itself, or
-//! whose code with that of the tables inlined into it writes many fields, is
-//! left to the optimizer, as C++'s are.
+//! runtime's array writes that followed it. The rule is one for each table,
+//! not for each field that holds it, so a table that a vector holds has its
+//! `add(to:)` forced inline where it's nested once too. A table that holds
+//! itself, or whose code with that of the tables inlined into it writes many
+//! fields, is left to the optimizer, as C++'s are.
 //!
 //! A message's `layout` is an inlinable computed property, which builds the
 //! layout in the code that reads with it, as the runtime's
@@ -65,7 +67,7 @@
 //! Swift writes every table field by field, through the sizer and the writer,
 //! so no table is written or read whole without the checks.
 
-use super::inlining::inlined_tables;
+use super::inlining::{inlined_tables, sized_per_item};
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
@@ -211,33 +213,6 @@ pub fn generate(
         path: format!("{stem}.swift"),
         contents: writer.finish(),
     }]
-}
-
-/// Whether each definition is held by a vector, or nested in a table that
-/// is, through tables and vectors, so that its parent sizes and writes it for
-/// each item
-fn sized_per_item(schema: &Schema) -> Vec<bool> {
-    let mut reached = vec![false; schema.definitions.len()];
-    let mut stack: Vec<usize> = (0..schema.definitions.len())
-        .filter(|&index| schema.is_item(index))
-        .collect();
-    while let Some(index) = stack.pop() {
-        if reached[index] {
-            continue;
-        }
-        reached[index] = true;
-        let fields = &schema.definition(index).fields;
-        stack.extend(fields.iter().filter_map(nested_table));
-    }
-    reached
-}
-
-/// The definition of the table or the vector's items that a field holds
-fn nested_table(field: &Field) -> Option<usize> {
-    match field.field_type {
-        FieldType::Table(nested) | FieldType::Vector(nested) => Some(nested),
-        _ => None,
-    }
 }
 
 /// The most fields that a table's `add(to:)` and `write(to:)` write, with

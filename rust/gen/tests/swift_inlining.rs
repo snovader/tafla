@@ -131,11 +131,12 @@ fn counts_a_table_that_is_called_as_one_field() {
 
 /// A table's parent sizes it for each item where a vector holds it, or holds
 /// a table that nests it, and once where only tables nest it, where forcing
-/// its `add(to:)` inline made the parent slower
+/// its `add(to:)` inline made the parent slower. The rule is the table's, so
+/// a vector's item that is nested once too is still forced.
 #[test]
 fn forces_sizing_inline_only_for_tables_sized_for_each_item() {
     let schema = [
-        "message Root {\n    once: Once;\n    items: [Item];\n}\n".to_owned(),
+        "message Root {\n    once: Once;\n    items: [Item];\n    item: Item;\n}\n".to_owned(),
         table("Once", 2, &[]),
         table("Item", 1, &["Pair"]),
         table("Pair", 2, &[]),
