@@ -71,10 +71,3 @@ func printSizes(of codecs: [any StringListCodec]) throws {
         print("  " + padded(shape.name, to: -28) + sizes)
     }
 }
-
-/// `text` padded with spaces to `width` characters, on the left, or on the
-/// right when `width` is negative
-func padded(_ text: String, to width: Int) -> String {
-    let padding = String(repeating: " ", count: max(abs(width) - text.count, 0))
-    return width < 0 ? text + padding : padding + text
-}

@@ -90,6 +90,8 @@ jobs:
               - "cpp/benchmarks/generated/strings/**"
               - "java/benchmarks/src/main/tafla/strings.tafla"
               - "java/benchmarks/src/main/java/io/github/snovader/tafla/benchmarks/generated/strings/**"
+              - "swift/benchmarks/strings.tafla"
+              - "swift/benchmarks/Sources/GeneratedStrings/**"
               - "typescript/benchmarks/strings/strings.tafla"
               - "typescript/benchmarks/strings/generated/tafla/**"
               # The lists suites' schemas and generated code

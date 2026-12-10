@@ -217,7 +217,7 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 8] = [
 /// The schemas of the strings suites, which are copies of one schema, since
 /// the suites write and read the same table. Each directory holds the
 /// generated code and nothing else.
-pub const STRINGS_SCHEMAS: [BenchmarkSchema; 4] = [
+pub const STRINGS_SCHEMAS: [BenchmarkSchema; 5] = [
     BenchmarkSchema {
         target: "typescript",
         schema: "typescript/benchmarks/strings/strings.tafla",
@@ -240,6 +240,12 @@ pub const STRINGS_SCHEMAS: [BenchmarkSchema; 4] = [
         target: "cpp",
         schema: "cpp/benchmarks/strings.tafla",
         directory: "cpp/benchmarks/generated/strings",
+        package: None,
+    },
+    BenchmarkSchema {
+        target: "swift",
+        schema: "swift/benchmarks/strings.tafla",
+        directory: "swift/benchmarks/Sources/GeneratedStrings",
         package: None,
     },
 ];
