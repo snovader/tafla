@@ -10,6 +10,7 @@ package generated_test
 //     by iterating, the structs of arrays of structs all at once, and the
 //     strings of vectors of strings by index and all at once,
 //   - checkWhole checks that a reader's Fields() reads what its getters read,
+//     and its ReadFields() what Fields() reads,
 //   - describe describes a struct of fields as the conformance suite's
 //     description of the table that it writes, which TableBuilder builds,
 //   - drawFields draws a struct of fields of any values, and
@@ -247,7 +248,56 @@ func checkWhole(reader reflect.Value, fields reflect.Value, err error) error {
 		return fmt.Errorf("Fields() failed with %v where the getters failed with %v", wholeErr, err)
 	}
 
+	return checkReadFields(reader, whole, wholeErr)
+}
+
+// checkReadFields reads reader through its ReadFields(), into a struct of
+// fields that holds other values, and fails unless it writes every field as
+// Fields() read whole, or fails with Fields()' error, wholeErr, and leaves
+// the struct zero
+func checkReadFields(reader reflect.Value, whole reflect.Value, wholeErr error) error {
+	into := reflect.New(whole.Type())
+	fill(into.Elem())
+	results := reader.MethodByName("ReadFields").Call([]reflect.Value{into})
+	readErr, _ := results[0].Interface().(error)
+
+	switch {
+	case !sameError(readErr, wholeErr):
+		return fmt.Errorf("ReadFields() failed with %v where Fields() failed with %v", readErr, wholeErr)
+	case wholeErr == nil && !sameValues(into.Elem(), whole):
+		return fmt.Errorf("ReadFields() read %+v rather than %+v", into.Elem(), whole)
+	case wholeErr != nil && !into.Elem().IsZero():
+		return fmt.Errorf("ReadFields() failed and left %+v rather than zero", into.Elem())
+	}
+
 	return nil
+}
+
+// fill sets every member of a struct of fields, and of its structs, nested
+// tables and the one item of each slice, to a value other than zero, which
+// a read that leaves a member as it was doesn't replace
+func fill(value reflect.Value) {
+	switch value.Kind() {
+	case reflect.Bool:
+		value.SetBool(true)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		value.SetInt(-3)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		value.SetUint(3)
+	case reflect.Float32, reflect.Float64:
+		value.SetFloat(-3.5)
+	case reflect.String:
+		value.SetString("filled")
+	case reflect.Slice:
+		value.Set(reflect.MakeSlice(value.Type(), 1, 1))
+		fill(value.Index(0))
+	case reflect.Struct:
+		for index := range value.NumField() {
+			fill(value.Field(index))
+		}
+	default:
+		panic(fmt.Sprintf("fill doesn't fill a %v", value.Type()))
+	}
 }
 
 // sameValues reports whether two values are the same, with floats compared

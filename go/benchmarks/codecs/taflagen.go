@@ -13,9 +13,10 @@ import (
 // that tafla.AppendTable returns, without a sizer and a writer, and the
 // others with a TableSizer and a TableWriter, which take the document's
 // first scalars together and each of the vector's items whole. It reads the
-// record, the document and each of the vector's items whole, with their
-// Fields(), which shares strings and columns with the bytes, as tafla's
-// readers do.
+// record and the document whole into a struct of fields that it holds, with
+// their ReadFields(), and each of the vector's items, whose struct fits in
+// registers, with its Fields(), which share strings and columns with the
+// bytes, as tafla's readers do.
 //
 // It takes the workloads' types, as the other codecs do, so it collects the
 // generated fields of the vector's items into a slice in each call, as the
@@ -33,8 +34,8 @@ func (TaflaGen) SerializeRecord(record workloads.Record) ([]byte, error) {
 }
 
 func (TaflaGen) DeserializeRecord(bytes []byte) (workloads.Record, error) {
-	fields, err := gen.NewRecord(bytes).Fields()
-	if err != nil {
+	var fields gen.RecordFields
+	if err := gen.NewRecord(bytes).ReadFields(&fields); err != nil {
 		return workloads.Record{}, err
 	}
 
@@ -73,12 +74,12 @@ func (TaflaGen) DeserializeDocument(bytes []byte) (workloads.Document, error) {
 	if err != nil {
 		return workloads.Document{}, err
 	}
-	fields, err := reader.Fields()
-	if err != nil {
+	var fields gen.DocumentFields
+	if err := reader.ReadFields(&fields); err != nil {
 		return workloads.Document{}, err
 	}
 
-	columns := fields.Columns
+	columns := &fields.Columns
 	return workloads.Document{
 		X:    fields.X,
 		Y:    fields.Y,

@@ -299,6 +299,7 @@ message Members (version: 1) {
     new: uint8;
     version_of: uint8;
     fields: uint8;
+    read_fields: uint8;
 }
 
 struct Frame {
@@ -329,6 +330,8 @@ table Encodings {
             "func MembersVersionOf(bytes []byte) (uint32, error) {",
             "func (t Members) Fields_() (uint8, error) {",
             "func (t Members) Fields() (MembersFields, error) {",
+            "func (t Members) ReadFields_() (uint8, error) {",
+            "func (t Members) ReadFields(fields *MembersFields) error {",
             "\tMarshalBinary_ uint8\n",
             "func (f MembersFields) MarshalBinary() ([]byte, error) {",
             "\tUnmarshalBinary_ uint8\n",

@@ -94,6 +94,44 @@ func (t StringList) checkedFields() (StringListFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [StringList] into fields, as
+// [StringList.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t StringList) ReadFields(fields *StringListFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	strings1, err := reader.GetStringVector(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	if fields.Items, err = strings1.Strings(); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [StringList] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t StringList) checkedReadFields(fields *StringListFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // StringListFields are the fields of a [StringList], to write.
 type StringListFields struct {
 	Items []string
@@ -240,6 +278,67 @@ func (t NameList) checkedFields() (NameListFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [NameList] into fields, as
+// [NameList.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t NameList) ReadFields(fields *NameListFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	vector1, err := reader.GetVector(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	items1 := table[position:]
+	itemsBase1 := position
+	fields.Items = make([]NameFields, vector1.Len())
+	start1 := 4 * (len(fields.Items) + 1)
+	for index1 := range fields.Items {
+		end := int(binary.LittleEndian.Uint32(items1[4*index1+4:]))
+		if end < start1 || end > len(items1) {
+			return t.checkedReadFields(fields)
+		}
+		table1 := items1[start1:]
+		base1 := itemsBase1 + start1
+		start1 = end
+		item1 := &fields.Items[index1]
+		if len(table1) < 4 {
+			return t.checkedReadFields(fields)
+		}
+
+		position = int(binary.LittleEndian.Uint32(table1))
+		if position < 0 || position > len(table1) {
+			return t.checkedReadFields(fields)
+		}
+		var err error
+		if item1.Value, err = reader.GetString(base1 + position); err != nil {
+			return t.checkedReadFields(fields)
+		}
+	}
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [NameList] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t NameList) checkedReadFields(fields *NameListFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // NameListFields are the fields of a [NameList], to write.
 type NameListFields struct {
 	Items []NameFields
@@ -338,6 +437,40 @@ func (t Name) checkedFields() (NameFields, error) {
 	}
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Name] into fields, as [Name.Fields] reads
+// them, rather than returning them, which Go copies through the stack when they
+// don't fit in registers. It fails as Fields does, and then leaves fields zero.
+func (t Name) ReadFields(fields *NameFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	if t.position < 0 || t.position > len(t.bytes)-4 {
+		return t.checkedReadFields(fields)
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	var err error
+	if fields.Value, err = reader.GetString(t.position + position); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [Name] into fields as checkedFields
+// reads them, where ReadFields' own reads fail. It isn't inlined, which keeps
+// it out of ReadFields' code.
+//
+//go:noinline
+func (t Name) checkedReadFields(fields *NameFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
 }
 
 // NameFields are the fields of a [Name], to write.

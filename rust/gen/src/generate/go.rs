@@ -93,12 +93,13 @@ const KEYWORDS: [&str; 25] = [
 /// The methods that the generated types declare beside a schema's fields,
 /// which exported fields and getters would clash with, so names take a `_`
 /// after them: the binary marshaling methods of structs and of messages'
-/// fields, the readers' `Fields()`, which reads a table whole, and the
+/// fields, the readers' `Fields()` and `ReadFields()`, which read a table
+/// whole, and the
 /// methods whose signatures `go vet` checks, which a getter
 /// that takes no arguments and returns an error too would fail. They're Go's
 /// names, which a field's exported name is compared with, since several
 /// fields' names can export as one: `marshal_j_s_o_n` as `MarshalJSON`.
-const MEMBERS: [&str; 23] = [
+const MEMBERS: [&str; 24] = [
     "AppendBinary",
     "As",
     "Fields",
@@ -111,6 +112,7 @@ const MEMBERS: [&str; 23] = [
     "MarshalXML",
     "Peek",
     "ReadByte",
+    "ReadFields",
     "ReadFrom",
     "ReadRune",
     "Scan",
@@ -165,6 +167,7 @@ pub fn generate(
         if !definition.is_struct() {
             if generator.readable_whole[index] {
                 generator.fields_reader(&mut writer, index);
+                generator.read_fields(&mut writer, index);
             }
             generator.fields_struct(&mut writer, index);
         }
@@ -1261,10 +1264,33 @@ impl<'a> Generator<'a> {
     /// loaded in. The Go comparison's document of 100 rows read in 0.94–0.95
     /// of the time, in Go 1.27 on an Apple M2 Pro, with 16 instructions more.
     fn fast_fields(&self, writer: &mut CodeWriter, index: usize) {
-        let definition = self.schema.definition(index);
         let fail = format!("return {READER}.checkedFields()");
+        let members = self.fast_path(writer, index, Into::Locals, &fail);
+
+        writer.blank();
+        fields_literal(
+            writer,
+            "return ",
+            &format!("{}Fields", self.schema.definition(index).name),
+            &members,
+            ", nil",
+        );
+    }
+
+    /// The fast path of `Fields()` or `ReadFields()`, which reads the fields
+    /// of the message or table `index` into `into`, and runs `fail`, a
+    /// statement that returns, where a read fails, and the members that it
+    /// read into locals
+    fn fast_path(
+        &self,
+        writer: &mut CodeWriter,
+        index: usize,
+        into: Into,
+        fail: &str,
+    ) -> Vec<Member> {
+        let definition = self.schema.definition(index);
         let slots = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let mut fast = Fast::new(fail.clone());
+        let mut fast = Fast::new(fail.to_owned());
 
         let layout = match definition.kind {
             Kind::Message(layout) => Some(layout),
@@ -1281,38 +1307,84 @@ impl<'a> Generator<'a> {
             let header = layout.header_slots() * NESTED_OFFSET_SIZE;
             writer.line(format!("table := {READER}.bytes"));
             writer.open(format!("if len(table) < {} {{", header + slots));
-            writer.line(&fail);
+            writer.line(fail);
             writer.close("}");
             FastTable {
                 table: "table",
                 slots: header,
                 base: "0",
-                into: Into::Locals,
+                into,
             }
         } else {
             writer.open(format!(
                 "if {READER}.position < 0 || {READER}.position > len({READER}.bytes)-{slots} {{"
             ));
-            writer.line(&fail);
+            writer.line(fail);
             writer.close("}");
             writer.line(format!("table := {READER}.bytes[{READER}.position:]"));
             FastTable {
                 table: "table",
                 slots: 0,
                 base: &base,
-                into: Into::Locals,
+                into,
             }
         };
-        let members = self.fast_table(writer, index, &place, &mut fast);
+        self.fast_table(writer, index, &place, &mut fast)
+    }
+
+    /// A message's or table's `ReadFields()`, which reads every field into a
+    /// pointer to its struct of fields, as `Fields()` reads them, rather than
+    /// returning them. Go returns a struct that doesn't fit in registers on
+    /// the stack, which its caller copies again into its own, in loads that
+    /// straddle the stores of the return. With a fast path, `ReadFields()`
+    /// reads into the pointer on its own, and otherwise through `Fields()`.
+    /// It leaves the struct zero where it fails, as `Fields()` returns it.
+    fn read_fields(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
+        let name = &definition.name;
+        let fields_type = format!("{name}Fields");
 
         writer.blank();
-        fields_literal(
-            writer,
-            "return ",
-            &format!("{}Fields", definition.name),
-            &members,
-            ", nil",
-        );
+        writer.lines(&prose(&[format!(
+            "ReadFields reads every field of {} into fields, as [{name}.Fields] \
+             reads them, rather than returning them, which Go copies through the \
+             stack when they don't fit in registers. It fails as Fields does, and \
+             then leaves fields zero.",
+            article(name)
+        )]));
+        writer.open(format!(
+            "func ({READER} {name}) ReadFields(fields *{fields_type}) error {{"
+        ));
+        if !self.reads_fast(index) {
+            writer.line("var err error");
+            writer.line(format!("*fields, err = {READER}.Fields()"));
+            writer.line("return err");
+            writer.close("}");
+            return;
+        }
+
+        let fail = format!("return {READER}.checkedReadFields(fields)");
+        self.fast_path(writer, index, Into::Members("fields"), &fail);
+        writer.blank();
+        writer.line("return nil");
+        writer.close("}");
+
+        writer.blank();
+        writer.lines(&prose(&[format!(
+            "checkedReadFields reads every field of {} into fields as \
+             checkedFields reads them, where ReadFields' own reads fail. It isn't \
+             inlined, which keeps it out of ReadFields' code.",
+            article(name)
+        )]));
+        writer.line("//");
+        writer.line("//go:noinline");
+        writer.open(format!(
+            "func ({READER} {name}) checkedReadFields(fields *{fields_type}) error {{"
+        ));
+        writer.line("var err error");
+        writer.line(format!("*fields, err = {READER}.checkedFields()"));
+        writer.line("return err");
+        writer.close("}");
     }
 
     /// The fast path's reads of the fields of the table `index`, where

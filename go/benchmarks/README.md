@@ -122,9 +122,11 @@ comparison uses its counterpart:
   `tafla.AppendTable()` returns, without a sizer and a writer. The others it
   counts with a `TableSizer` and writes with a `TableWriter`, which take the
   document's first scalars together and each of the vector's items, a table
-  of only such fields, whole. It reads the record, the document and each of
-  the vector's items whole, with their generated `Fields()`, which shares
-  strings and columns with the bytes, as tafla's readers do. It takes the
+  of only such fields, whole. It reads the record and the document whole into
+  a struct of fields that it holds, with their generated `ReadFields()`, and
+  each of the vector's items, whose struct fits in registers, with its
+  `Fields()`, which share strings and columns with the bytes, as tafla's
+  readers do. It takes the
   workloads' types, as the other codecs do, so it collects the generated
   fields of the vector's items into a slice in each call, as the protobuf
   codecs collect their messages. The generated getters of the vector and of
