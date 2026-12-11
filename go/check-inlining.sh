@@ -18,9 +18,9 @@
 # the reads of offsets and the version; endAt, itemsStart and itemInPlace
 # into the loops over a vector's items, so that each item is read without a
 # call; longRest into the readers of strings, so that a short rest after
-# their ASCII takes one call. itemInPlace costs exactly the budget. A function that doesn't inline
-# today, such as AddStringVector, SetBool, SetFloat16, GetFloat16 or
-# GetString, isn't listed.
+# their ASCII takes one call. itemInPlace costs exactly the budget. A
+# function that doesn't inline today, such as AddStringVector, SetBool,
+# SetFloat16, GetFloat16 or GetString, isn't listed.
 set -eu
 
 cd "$(dirname "$0")"
