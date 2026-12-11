@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Unicode;
 using CsCheck;
 using Tafla.Tests.Tables;
 
@@ -289,27 +290,89 @@ public class DecodeExceptionTests
             [0xff],
         ];
 
-        int[] limits = [128, 129, 1024, 1025];
+        int[] limits = [128, 129, 1024, 1025, 2048, 2049];
 
         foreach (var value in strings)
         {
-            // After some valid bytes, and as the end of a string of exactly as many bytes as the
-            // reader decodes in each of its ways, 128 and 1,024, and of one byte more
+            // After some valid bytes, ASCII or of 2 bytes each, and as the end of a string of
+            // exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, of two
+            // of the 1,024-byte chunks that it checks for ASCII, and of one byte more
             int[] valids = [0, 1, 127, 300, 1100, .. limits.Select(limit => limit - value.Length)];
 
             foreach (var valid in valids)
             {
-                var bytes = new byte[sizeof(uint) + valid + value.Length];
-                BinaryPrimitives.WriteUInt32LittleEndian(bytes, (uint)(valid + value.Length));
-                bytes.AsSpan(sizeof(uint), valid).Fill((byte)'a');
-                value.CopyTo(bytes, sizeof(uint) + valid);
+                foreach (var before in (string[])["a", "é"])
+                {
+                    var prefix = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(before, valid / Encoding.UTF8.GetByteCount(before))));
+                    prefix = [.. prefix, .. Enumerable.Repeat((byte)'a', valid - prefix.Length)];
 
-                var error = Assert.Throws<DecodeException>(() => new TableReader(bytes).GetString(0));
-                Assert.Equal((DecodeErrorKind.InvalidUtf8, 0L), (error.Kind, error.Position));
-                Assert.Equal("The string at 0 isn't valid UTF-8", error.Message);
-                Assert.IsType<DecoderFallbackException>(error.InnerException);
+                    AssertInvalidUtf8([.. prefix, .. value]);
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// A string of only continuation bytes, which have no character, or of only lead bytes of 4,
+    /// which would have two each, is invalid at any length, as a decode that counts characters before
+    /// it decodes them must find too: these counts are none and twice the bytes
+    /// </summary>
+    [Fact]
+    public void RejectsInvalidUtf8OfNoCharactersOrOfTwiceAsManyAsBytes()
+    {
+        foreach (var length in (int[])[1, 7, 8, 9, 16, 17, 128, 129, 1024, 1025, 2049, 4100])
+        {
+            foreach (var value in (byte[])[0x80, 0xbf, 0xf0, 0xf4, 0xff])
+            {
+                AssertInvalidUtf8(Enumerable.Repeat(value, length).ToArray());
+            }
+        }
+    }
+
+    /// <summary>
+    /// UTF-8 of characters of any width, at any length, with bytes overwritten, reads as .NET's strict
+    /// UTF-8 decoder reads it: as the same string, or as invalid
+    /// </summary>
+    [Fact]
+    public void ReadsCorruptedUtf8AsDotNetsStrictDecoderDoes() =>
+        Gen.Select(
+                Gen.OneOf("a", "é", "€", "😀").Array[1, 1000].Select(string.Concat),
+                Gen.Select(Gen.Int[0, int.MaxValue], Gen.Byte).Array[1, 4]
+            )
+            .Check(sample =>
+            {
+                var (text, overwrites) = sample;
+                var utf8 = Encoding.UTF8.GetBytes(text);
+                foreach (var (at, value) in overwrites)
+                {
+                    utf8[at % utf8.Length] = value;
+                }
+
+                if (Utf8.IsValid(utf8))
+                {
+                    var bytes = new byte[sizeof(uint) + utf8.Length];
+                    BinaryPrimitives.WriteUInt32LittleEndian(bytes, (uint)utf8.Length);
+                    utf8.CopyTo(bytes, sizeof(uint));
+
+                    Assert.Equal(Encoding.UTF8.GetString(utf8), new TableReader(bytes).GetString(0));
+                }
+                else
+                {
+                    AssertInvalidUtf8(utf8);
+                }
+            });
+
+    /// <summary>Reads <paramref name="utf8"/>, invalid UTF-8, as a table's string at 0, which throws its decode error</summary>
+    private static void AssertInvalidUtf8(byte[] utf8)
+    {
+        var bytes = new byte[sizeof(uint) + utf8.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, (uint)utf8.Length);
+        utf8.CopyTo(bytes, sizeof(uint));
+
+        var error = Assert.Throws<DecodeException>(() => new TableReader(bytes).GetString(0));
+        Assert.Equal((DecodeErrorKind.InvalidUtf8, 0L), (error.Kind, error.Position));
+        Assert.Equal("The string at 0 isn't valid UTF-8", error.Message);
+        Assert.IsType<DecoderFallbackException>(error.InnerException);
     }
 
     /// <summary>

@@ -288,14 +288,15 @@ public class RoundTripTests
             .Check(AssertRoundTrips);
 
     /// <summary>
-    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, and
-    /// of one byte more, read back: of characters of each width in UTF-8, with ASCII before or after
-    /// them where their width doesn't divide the length
+    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, of
+    /// two of the 1,024-byte chunks that it checks for ASCII, and of one byte more, read back: of
+    /// characters of each width in UTF-8, with ASCII before or after them where their width doesn't
+    /// divide the length
     /// </summary>
     [Fact]
     public void RoundTripsStringsAtTheLimitsOfEachDecode()
     {
-        foreach (var byteLength in (int[])[128, 129, 1024, 1025])
+        foreach (var byteLength in (int[])[128, 129, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {
@@ -305,6 +306,34 @@ public class RoundTripTests
 
                 AssertRoundTrips(characters + ascii);
                 AssertRoundTrips(ascii + characters);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Strings of characters of any width in UTF-8, and at either end of each width's range, read
+    /// back at any length, up to 4,000 bytes
+    /// </summary>
+    [Fact]
+    public void RoundTripsStringsOfEveryWidthOfAnyLength() =>
+        Gen.OneOf("a", "\u007f", "\u0080", "é", "\u07ff", "\u0800", "€", "\uffff", "😀", "\U0010ffff")
+            .Array[0, 1000]
+            .Select(string.Concat)
+            .Check(AssertRoundTrips);
+
+    /// <summary>
+    /// A string of ASCII as long as whole chunks of the 1,024 bytes that the reader checks for ASCII,
+    /// or a byte shorter or longer, followed by characters of each width, reads back
+    /// </summary>
+    [Fact]
+    public void RoundTripsAStringThatTurnsFromAsciiAfterAnyChunk()
+    {
+        foreach (var asciiLength in (int[])[1023, 1024, 1025, 2047, 2048, 2049, 3072])
+        {
+            foreach (var character in (string[])["é", "€", "😀"])
+            {
+                AssertRoundTrips(new string('a', asciiLength) + character);
+                AssertRoundTrips(new string('a', asciiLength) + string.Concat(Enumerable.Repeat(character, 700)));
             }
         }
     }
