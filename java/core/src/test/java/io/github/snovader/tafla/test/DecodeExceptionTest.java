@@ -3,6 +3,7 @@ package io.github.snovader.tafla.test;
 import io.github.snovader.tafla.*;
 import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
+import org.junit.jupiter.api.function.Executable;
 
 import java.nio.ByteOrder;
 import java.nio.charset.*;
@@ -163,31 +164,40 @@ public class DecodeExceptionTest {
         for (var utf8 : invalid) {
             var reader = new TableReader(stringTable(utf8));
 
-            var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
-            assertInstanceOf(CharacterCodingException.class, exception.getCause());
+            assertThrowsForInvalidUtf8(() -> reader.getString(0));
         }
     }
 
     /**
      * Bytes that are mostly UTF-8, of 0 to about 140 bytes, with the forms that a decoder must
-     * reject among them
+     * reject among them, read as a string field and as the one string of a vector of strings,
+     * which has no count of its own
      */
     @Property(tries = 2000)
     void any_string_reads_as_a_strict_decoder_decodes_it_or_throws_DecodeException(
         @ForAll("mostlyUtf8") byte[] utf8
     ) {
         var reader = new TableReader(stringTable(utf8));
+        var vectorReader = new TableReader(stringVectorTable(utf8));
 
         String expected;
         try {
             expected = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
         } catch (CharacterCodingException ex) {
-            var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
-            assertInstanceOf(CharacterCodingException.class, exception.getCause());
+            assertThrowsForInvalidUtf8(() -> reader.getString(0));
+            assertThrowsForInvalidUtf8(() -> vectorReader.getStringVector(0));
+            assertThrowsForInvalidUtf8(() -> vectorReader.getStringVectorItem(0, 1, 0));
             return;
         }
 
         assertEquals(expected, reader.getString(0));
+        assertArrayEquals(new String[] {expected}, vectorReader.getStringVector(0));
+        assertEquals(expected, vectorReader.getStringVectorItem(0, 1, 0));
+    }
+
+    private static void assertThrowsForInvalidUtf8(Executable read) {
+        var exception = assertThrows(DecodeException.class, read);
+        assertInstanceOf(CharacterCodingException.class, exception.getCause());
     }
 
     @Provide
@@ -235,6 +245,18 @@ public class DecodeExceptionTest {
         return java.nio.ByteBuffer.allocate(Integer.BYTES + utf8.length)
             .order(ByteOrder.LITTLE_ENDIAN)
             .putInt(utf8.length)
+            .put(utf8)
+            .array();
+    }
+
+    /** A table of one vector of one string: its count, the string's end, and then its bytes */
+    private static byte[] stringVectorTable(byte[] utf8) {
+        var itemsStart = 2 * Integer.BYTES;
+
+        return java.nio.ByteBuffer.allocate(itemsStart + utf8.length)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(1)
+            .putInt(itemsStart + utf8.length)
             .put(utf8)
             .array();
     }
