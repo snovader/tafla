@@ -4,7 +4,7 @@
  * their times differ only by the layout. `benchmarks/README.md` describes
  * the suite.
  */
-import { bench, type Group } from 'benk';
+import { bench, type Group } from '@snovader/benk';
 import { printer } from '../../print.ts';
 import { LAYOUTS, type Layout } from './layouts.ts';
 import { LIST_SHAPES } from './shapes.ts';

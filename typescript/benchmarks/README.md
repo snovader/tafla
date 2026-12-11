@@ -137,9 +137,8 @@ size.
 
 ### Method
 
-[benk](https://github.com/snovader/benk) times the variants. It isn't on npm
-yet, so `package.json` installs it from GitHub at a fixed commit, which Yarn
-builds as it installs it, and `.yarnrc.yml` approves its repository.
+[benk](https://github.com/snovader/benk) times the variants, installed from
+npm as `@snovader/benk`.
 
 Each group runs its variants interleaved over at least 31 rounds of 1 ms each,
 after 10 warm-up rounds, in an order that rotates, so that each variant takes
