@@ -97,10 +97,13 @@ jobs:
       - name: Run vet
         run: go vet ./...
 
-      # The assembly that checks UTF-8 on arm64, whose arguments vet checks
-      # against its Go declaration, and the build without it
-      - name: Run vet for arm64
-        run: GOARCH=arm64 go vet . && GOARCH=arm64 go vet -tags purego .
+      # The assembly that checks UTF-8 on amd64 and arm64, whose arguments
+      # vet checks against its Go declarations, and the builds without it
+      - name: Run vet for each architecture's assembly
+        run: |
+          for goarch in amd64 arm64; do
+            GOARCH=$goarch go vet . && GOARCH=$goarch go vet -tags purego .
+          done
 
       - name: Run staticcheck
         run: staticcheck ./...
@@ -173,6 +176,12 @@ jobs:
         working-directory: go/tests
         run: go test -tags tafla_portable ./...
 
+      # Checks UTF-8 with utf8.Valid() alone, as without SSSE3 on amd64 and
+      # on every other architecture, rather than with the assembly
+      - name: Run tests without the assembly
+        working-directory: go/tests
+        run: go test -tags purego ./...
+
   # A big-endian host, which reads and writes every array through its
   # byte-swapping path, and a 32-bit one, where an int doesn't hold every
   # uint32 offset
@@ -221,13 +230,13 @@ jobs:
             (cd "$package" && go test -c -o "$RUNNER_TEMP/tafla.test" . && ${{ matrix.emulator }} "$RUNNER_TEMP/tafla.test")
           done
 
-  # On arm64, so that the readers' targets check strings with the assembly
-  # that checks UTF-8 there
+  # On amd64 and arm64, so that the readers' targets check strings with each
+  # architecture's assembly that checks UTF-8
   fuzz:
-    name: Fuzz (${{ matrix.target }})
+    name: Fuzz (${{ matrix.target }}, ${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
       run:
@@ -236,6 +245,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -260,7 +270,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-${{ matrix.target }}
+          name: fuzz-${{ matrix.target }}-${{ matrix.os }}
           path: go/tests/testdata/fuzz
 
   benchmark:

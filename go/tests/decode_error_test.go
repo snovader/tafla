@@ -575,20 +575,26 @@ func TestRejectsInvalidUTF8(t *testing.T) {
 
 // Strings of up to 256 bytes are checked for ASCII 16 bytes at a time, the
 // last 16 overlapping the 16 before them, and shorter strings as their first
-// and last 8 or 4 bytes, or their first, middle and last byte, before
-// the rest is checked. Every length on either side of those parts and
-// of 256 reads an ASCII string and its characters of 2 and 4 bytes at every
+// and last 8 or 4 bytes, or their first, middle and last byte, before the
+// rest is checked. Every length on either side of those parts and of 256
+// reads an ASCII string and its characters of 2, 3 and 4 bytes at every
 // position, in the last part too, and fails at a continuation or a leading
-// byte alone at every position, at every alignment in memory, through
-// GetString and a vector of strings.
+// byte alone at every position, and at a character cut short at its end, at
+// every alignment in memory, through GetString and a vector of strings.
 func TestChecksEveryByteOfAStringOfAnyLength(t *testing.T) {
 	lengths := slices.Concat(intRange(0, 41), intRange(56, 73), intRange(248, 265))
 	for _, length := range lengths {
 		ascii := bytes.Repeat([]byte("abcdefgh"), 34)[:length]
 		expectString(t, ascii, true)
 
+		for _, cut := range [][]byte{{0xc2}, {0xe2, 0x82}, {0xf0, 0x9f, 0x8c}} {
+			if len(cut) <= length {
+				expectString(t, slices.Concat(ascii[:length-len(cut)], cut), false)
+			}
+		}
+
 		for at := range length {
-			for _, character := range []string{"é", "🌍"} {
+			for _, character := range []string{"é", "€", "🌍"} {
 				if at+len(character) <= length {
 					expectString(t, slices.Concat(ascii[:at], []byte(character), ascii[at+len(character):]), true)
 				}
@@ -648,9 +654,9 @@ func expectString(t *testing.T, value []byte, valid bool) {
 // A string reads exactly when utf8.Valid accepts its bytes, through GetString
 // and a vector of strings: strings of runs of ASCII, characters of each
 // length and the sequences that aren't UTF-8, and then those with a byte
-// changed, removed or inserted, and arbitrary bytes. On arm64 a string's
-// bytes after its ASCII are checked 16 at a time, and the runs of ASCII are
-// long enough to fill whole blocks of 64.
+// changed, removed or inserted, and arbitrary bytes. On amd64 and arm64 a
+// string's bytes after its ASCII are checked 16 at a time, and the runs of
+// ASCII are long enough to fill whole blocks of 64.
 func TestReadsAStringExactlyWhenItIsValidUTF8(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		var value []byte
@@ -734,10 +740,10 @@ func drawText(t *rapid.T) []byte {
 }
 
 // Every pair of bytes, at each position about the ends of the blocks of 16
-// and 64 bytes that arm64 checks at a time, and in the last block, which
-// overlaps the one before, of strings otherwise of ASCII that are checked
-// from their first byte and from a run of ASCII, reads exactly when it's
-// valid UTF-8
+// and 64 bytes that amd64 and arm64 check at a time, and in the last block,
+// which overlaps the one before, of strings otherwise of ASCII that are
+// checked from their first byte and from a run of ASCII, reads exactly when
+// it's valid UTF-8
 func TestChecksEveryPairOfBytesAtTheEndsOfEachBlock(t *testing.T) {
 	positions := map[int][]int{
 		20:  {0, 3, 4, 14, 15, 16, 18},
