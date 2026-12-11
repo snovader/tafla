@@ -104,13 +104,16 @@ commits, for code built from its source before the release.
 - `TableReader.GetString()` widens ASCII of any length over 128 bytes into
   the string, as it did up to 1,024 bytes, checking it 1,024 bytes at a
   time, and decodes a string of more than 1,024 bytes that isn't ASCII in
-  two passes after the whole 1,024-byte chunks of ASCII that it starts
-  with, rather than over the whole string. Tables of 16 ASCII strings of
-  1,025 bytes were read in 0.78 of the time, and ASCII strings of 1,025
-  bytes to 16 KiB decoded in 0.79 to 0.86 of it, as were strings of 2 and
-  16 KiB whose last character isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
-  errors are unchanged, and a read of invalid UTF-8 still allocates nothing
-  but its error.
+  one pass rather than two: it counts the characters after the whole
+  1,024-byte chunks of ASCII that it starts with, and decodes them into a
+  string of that length. Tables of 16 ASCII strings of 1,025 bytes were
+  read in 0.78 of the time, and ASCII strings of 1,025 bytes to 16 KiB
+  decoded in 0.79 to 0.86 of it, and those of other UTF-8 of 1 KiB to 1 MiB
+  in 0.62 to 0.76. Strings of up to 1,024 bytes decode as before. Its
+  values and errors are unchanged, but a read of a string of more than
+  1,024 bytes that isn't valid UTF-8 may allocate the string, up to 2 bytes
+  for each of its bytes, before it throws. Every other read that throws
+  still allocates nothing but its error.
 - `TableBuilder.SetString()` and `SetStringVector()` encode each string's
   UTF-8 once, without counting it first. `SetString()` encodes it into room
   for 3 bytes a UTF-16 code unit, or into the room that the bytes have where

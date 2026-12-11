@@ -530,12 +530,11 @@ in UTF-8, the shapes are:
   string another way: up to 128 bytes in one pass, into characters on the
   stack, which it copies into the string, longer ASCII as Latin-1, whose
   characters are its bytes, other UTF-8 of up to 1,024 bytes in one pass
-  into the thread's characters, and longer UTF-8 in two passes after the
-  whole 1,024-byte chunks of ASCII that it starts with, counting the
-  characters of the rest first. These are 128 and 129 characters
-  of ASCII, 42 and 43 characters of 3 bytes, of 126 and 129 bytes, 1,024
-  and 1,025 characters of ASCII, and 341 and 342 characters of 3 bytes, of
-  1,023 and 1,026 bytes.
+  into the thread's characters, and longer UTF-8 by counting the
+  characters after its ASCII and decoding them into a string of that
+  length. These are 128 and 129 characters of ASCII, 42 and 43 characters
+  of 3 bytes, of 126 and 129 bytes, 1,024 and 1,025 characters of ASCII,
+  and 341 and 342 characters of 3 bytes, of 1,023 and 1,026 bytes.
 
 The characters of 2 bytes are Latin-1 letters, those of 3 bytes CJK
 ideographs, and those of 4 bytes emoji, each a surrogate pair in a .NET
