@@ -149,11 +149,13 @@ and of tables that a later revision of their format reads.
   another vector, copy it with `ToArray()`, since a `NestedTable` holds
   memory rather than a span.
 - **Strings are decoded.** `GetString()` checks that the bytes are valid
-  UTF-8 and decodes them into a new `string`: in one pass for a string of up
-  to 1,024 bytes, or of ASCII of any length, which is widened into the
-  `string`, and in two for a longer one that isn't ASCII, which count the
-  characters after its ASCII and then decode them. A string of 129 to 1,024
-  bytes that isn't ASCII is decoded into 1,024 chars that each thread
+  UTF-8 and decodes them into a new `string`. A string of up to 128 bytes is
+  decoded in one pass. A longer one is first checked for ASCII, 1,024 bytes
+  at a time, and if it's ASCII, it's widened into the `string`. One of more
+  than 1,024 bytes that isn't ASCII has the whole 1,024-byte chunks of ASCII
+  that it starts with widened, and the rest decoded in two passes, which
+  count its characters and then decode them. One of 129 to 1,024 bytes that
+  isn't ASCII is decoded in one pass into 1,024 chars that each thread
   allocates once, and from them copied into the `string`. They hold the last
   such string that the thread read until it reads another, or ends, so a
   secret read as a string may stay in memory after the `string` itself is

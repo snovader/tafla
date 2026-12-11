@@ -106,9 +106,9 @@ commits, for code built from its source before the release.
   time, and decodes a string of more than 1,024 bytes that isn't ASCII in
   two passes after the whole 1,024-byte chunks of ASCII that it starts
   with, rather than over the whole string. Tables of 16 ASCII strings of
-  1,025 bytes were read in 0.78 of the time, and strings of 2 to 16 KiB in
-  0.80 to 0.86 of it, as were strings of 2 and 16 KiB whose last character
-  isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
+  1,025 bytes were read in 0.78 of the time, and ASCII strings of 1,025
+  bytes to 16 KiB decoded in 0.79 to 0.86 of it, as were strings of 2 and
+  16 KiB whose last character isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
   errors are unchanged, and a read of invalid UTF-8 still allocates nothing
   but its error.
 
