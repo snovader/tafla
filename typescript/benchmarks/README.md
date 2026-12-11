@@ -137,8 +137,8 @@ size.
 
 ### Method
 
-[benk](https://github.com/snovader/benk) times the variants, installed from
-npm as `@snovader/benk`.
+[benk](https://github.com/snovader/benk) times the variants, installed from npm
+as `@snovader/benk`.
 
 Each group runs its variants interleaved over at least 31 rounds of 1 ms each,
 after 10 warm-up rounds, in an order that rotates, so that each variant takes
