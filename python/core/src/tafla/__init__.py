@@ -184,7 +184,8 @@ and the pure-Python classes:
   converts an iterable, at about 13 ns per element: a table of 27,028 floats
   took 3.9 µs to write from an ``array("f")`` and 0.35 ms from a list. The
   native classes convert an exact list or tuple of ints, floats and bools
-  themselves, at about 0.5 ns per element: 18 µs for that list.
+  themselves, at about 0.5 ns per element: they wrote that table in 18 µs
+  from the list, and in 3.2 µs from the ``array("f")``.
 - **Array reads return views.** A view shares the bytes' storage, so it's free
   and reflects later changes to the bytes. Unlike typed arrays in JavaScript,
   a ``memoryview`` reads elements at any alignment, so arrays received at an

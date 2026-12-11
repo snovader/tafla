@@ -353,19 +353,19 @@ generated code:
 
 ## Results
 
-One full run on 2026-12-11, of `main` at e7e3653, on an Apple M2 Pro with
-32 GB in macOS 27.0.1, with Homebrew's CPython 3.14.10, built with the GIL,
-PGO, LTO and the tail-calling interpreter, without the JIT, which
-`--python /opt/homebrew/bin/python3.14` selected, where `3.14+gil` selects
-uv's own build if it's installed. `uv run` built the native module with
-maturin 1.16.0 and Rust 1.100.0, in Cargo's release profile. The run held the machine's benchmark lock, and each of its six
-invocations started once the 1-minute load average was under 3. They took
-26 minutes, and the reports followed them. Other processes kept the 1-minute
-load average between 1.2 and 2.6 on the 10 cores, with a median of 1.7.
-pyperf's mean was within 5% of the fastest value for 121 of the 126
-benchmarks in `results.json`, and 40 of the 44 in `results-pure.json`. The
-others all write or read the large document, and their means were 5% to 14%
-above their fastest values.
+One full run on 2026-12-11, of `main` at e7e3653, on an Apple M2 Pro with 32
+GB in macOS 27.0.1, with Homebrew's CPython 3.14.10, built with the GIL, PGO,
+LTO and the tail-calling interpreter, without the JIT, which `--python
+/opt/homebrew/bin/python3.14` selected, where `3.14+gil` selects uv's own
+build if it's installed. `uv run` built the native module with maturin 1.16.0
+and Rust 1.100.0, in Cargo's release profile. The run held the machine's
+benchmark lock, and each of its six invocations started once the 1-minute load
+average was under 3. They took 26 minutes, and the reports followed them.
+Other processes kept the 1-minute load average between 1.2 and 2.6 on the 10
+cores, with a median of 1.7. pyperf's mean was within 5% of the fastest value
+for 121 of the 126 benchmarks in `results.json`, and 40 of the 44 in
+`results-pure.json`. The others all write or read the large document, and
+their means were 5% to 14% above their fastest values.
 
 A worker writes the large document in one of two modes, which all its values
 share: with the pure-Python classes, 4 of tafla's 10 workers took 25.9 µs
@@ -533,7 +533,7 @@ Peak bytes per call, as `tafla_benchmarks.allocation` traces them:
 | document of 100 rows: serialize lists              |     4,514 |     1,810 |        3,361 |            2,241 |       3,802 |     1,468 |           8,467 |     2,957 |          3,591 |        |
 | document of 100,000 rows: serialize lists          | 2,401,763 | 1,200,568 |    2,400,961 |        1,600,641 |   3,546,058 | 1,187,728 |       8,457,856 | 2,400,563 |      2,800,797 |        |
 
-The native classes' peaks are within 1.2 KB of the pure-Python ones', but for
+The native classes' peaks are within 1.4 KB of the pure-Python ones', but for
 tafla-gen's large document from lists, which the native writer converts
 into the table's bytes, without the arrays of 0.4 MB that the pure-Python
 one converts each list to first.
@@ -666,8 +666,9 @@ uv run --python 3.14+gil python -m tafla_benchmarks.report --lists lists.json
 The same commands with `TAFLA_PUREPYTHON=1` before each, and another file,
 time the pure-Python classes. The full run of either takes about 14 minutes,
 which the workers of the lists of 10,000 strings of 256 characters lengthen,
-since each makes its strings first, in about 2 seconds. A quick run of one worker per benchmark checks that every
-benchmark works in about 20 seconds, which CI runs too:
+since each makes its strings first, in about 2 seconds. A quick run of one
+worker per benchmark checks that every benchmark works in about 20 seconds,
+which CI runs too:
 
 ```sh
 uv run python -m tafla_benchmarks.lists --debug-single-value --quiet
@@ -863,9 +864,10 @@ done
 uv run --python 3.14+gil python -m tafla_benchmarks.report --builders builders.json
 ```
 
-The report gives each row's fastest value, and the pure-Python classes'
-ratio to the native ones'. The full run takes about 17 minutes. A quick run of one worker per row, without the longest rows,
-checks that every row works in a few seconds, which CI runs too:
+The report gives each row's fastest value, and the pure-Python classes' ratio
+to the native ones'. The full run takes about 17 minutes. A quick run of one
+worker per row, without the longest rows, checks that every row works in a few
+seconds, which CI runs too:
 
 ```sh
 uv run python -m tafla_benchmarks.builders --debug-single-value --quiet
