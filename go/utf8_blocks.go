@@ -14,7 +14,10 @@ const blockSize = 16
 // validBlocks or utf8.Valid themselves, after asciiPrefix, rather than
 // through a function that chooses, which with its two calls wouldn't
 // inline: a short rest took one more call through it, and read in 1.05–1.09
-// of the time on AMD EPYC rather than 0.99–1.00.
+// of the time on AMD EPYC rather than 0.99–1.00, and in 1.05–1.06 on an
+// Apple M2 Pro rather than 1.02–1.03. On the M2, NEON checks such a rest in
+// 0.18–0.50 of the time that utf8.Valid took for characters outside ASCII
+// and 0.76 for ASCII.
 func longRest(bytes []byte, start int) bool {
 	return len(bytes)-start >= blockSize && hasBlocks
 }
