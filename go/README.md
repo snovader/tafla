@@ -315,6 +315,8 @@ below from this directory.
 ```sh
 gofmt -l .
 go vet ./...
+GOARCH=arm64 go vet .
+GOARCH=arm64 go vet -tags purego .
 staticcheck ./...
 ./check-inlining.sh
 go test -race ./...
@@ -364,6 +366,18 @@ The tests in `tests/` are:
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
 package's `testdata/rapid`, which `.gitignore` leaves out.
+
+### UTF-8 on arm64
+
+Readers check that a string is valid UTF-8 after its run of ASCII. On arm64,
+a rest of 16 bytes or more is checked 16 at a time with NEON, in
+`utf8_arm64.s`, by the algorithm that the C++ and Rust runtimes use, and a
+shorter one by `utf8.Valid()`, as on every other architecture. The build
+tag `purego` leaves the assembly out, as in Go's own packages. The tests
+compare the check with `utf8.Valid()` on generated and changed strings, and
+on every pair of bytes at the ends of its blocks; CI runs them on macOS,
+which is arm64, and the fuzz targets on Linux on arm64, and vets the
+assembly's arguments with `GOARCH=arm64 go vet .`.
 
 ### Byte orders and word sizes
 
