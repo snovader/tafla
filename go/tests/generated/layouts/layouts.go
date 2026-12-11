@@ -91,6 +91,16 @@ func (t Uint8Offsets) Fields() (Uint8OffsetsFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint8Offsets] into fields, as
+// [Uint8Offsets.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t Uint8Offsets) ReadFields(fields *Uint8OffsetsFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
+}
+
 // Uint8OffsetsFields are the fields of a [Uint8Offsets], to write.
 type Uint8OffsetsFields struct {
 	Id     uint32
@@ -209,6 +219,16 @@ func (t Uint8OffsetsSized) Fields() (Uint8OffsetsSizedFields, error) {
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint8OffsetsSized] into fields, as
+// [Uint8OffsetsSized.Fields] reads them, rather than returning them, which Go
+// copies through the stack when they don't fit in registers. It fails as Fields
+// does, and then leaves fields zero.
+func (t Uint8OffsetsSized) ReadFields(fields *Uint8OffsetsSizedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
 }
 
 // Uint8OffsetsSizedFields are the fields of a [Uint8OffsetsSized], to write.
@@ -351,6 +371,16 @@ func (t Uint8OffsetsVersioned) Fields() (Uint8OffsetsVersionedFields, error) {
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint8OffsetsVersioned] into fields, as
+// [Uint8OffsetsVersioned.Fields] reads them, rather than returning them, which
+// Go copies through the stack when they don't fit in registers. It fails as
+// Fields does, and then leaves fields zero.
+func (t Uint8OffsetsVersioned) ReadFields(fields *Uint8OffsetsVersionedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
 }
 
 // Uint8OffsetsVersionedFields are the fields of a [Uint8OffsetsVersioned], to
@@ -497,6 +527,16 @@ func (t Uint8OffsetsSizedVersioned) Fields() (Uint8OffsetsSizedVersionedFields, 
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint8OffsetsSizedVersioned] into fields,
+// as [Uint8OffsetsSizedVersioned.Fields] reads them, rather than returning
+// them, which Go copies through the stack when they don't fit in registers. It
+// fails as Fields does, and then leaves fields zero.
+func (t Uint8OffsetsSizedVersioned) ReadFields(fields *Uint8OffsetsSizedVersionedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
+}
+
 // Uint8OffsetsSizedVersionedFields are the fields of a
 // [Uint8OffsetsSizedVersioned], to write.
 type Uint8OffsetsSizedVersionedFields struct {
@@ -619,6 +659,16 @@ func (t Uint16Offsets) Fields() (Uint16OffsetsFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint16Offsets] into fields, as
+// [Uint16Offsets.Fields] reads them, rather than returning them, which Go
+// copies through the stack when they don't fit in registers. It fails as Fields
+// does, and then leaves fields zero.
+func (t Uint16Offsets) ReadFields(fields *Uint16OffsetsFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
+}
+
 // Uint16OffsetsFields are the fields of a [Uint16Offsets], to write.
 type Uint16OffsetsFields struct {
 	Id     uint32
@@ -738,6 +788,16 @@ func (t Uint16OffsetsSized) Fields() (Uint16OffsetsSizedFields, error) {
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint16OffsetsSized] into fields, as
+// [Uint16OffsetsSized.Fields] reads them, rather than returning them, which Go
+// copies through the stack when they don't fit in registers. It fails as Fields
+// does, and then leaves fields zero.
+func (t Uint16OffsetsSized) ReadFields(fields *Uint16OffsetsSizedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
 }
 
 // Uint16OffsetsSizedFields are the fields of a [Uint16OffsetsSized], to write.
@@ -882,6 +942,16 @@ func (t Uint16OffsetsVersioned) Fields() (Uint16OffsetsVersionedFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint16OffsetsVersioned] into fields, as
+// [Uint16OffsetsVersioned.Fields] reads them, rather than returning them, which
+// Go copies through the stack when they don't fit in registers. It fails as
+// Fields does, and then leaves fields zero.
+func (t Uint16OffsetsVersioned) ReadFields(fields *Uint16OffsetsVersionedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
+}
+
 // Uint16OffsetsVersionedFields are the fields of a [Uint16OffsetsVersioned], to
 // write.
 type Uint16OffsetsVersionedFields struct {
@@ -1024,6 +1094,16 @@ func (t Uint16OffsetsSizedVersioned) Fields() (Uint16OffsetsSizedVersionedFields
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint16OffsetsSizedVersioned] into fields,
+// as [Uint16OffsetsSizedVersioned.Fields] reads them, rather than returning
+// them, which Go copies through the stack when they don't fit in registers. It
+// fails as Fields does, and then leaves fields zero.
+func (t Uint16OffsetsSizedVersioned) ReadFields(fields *Uint16OffsetsSizedVersionedFields) error {
+	var err error
+	*fields, err = t.Fields()
+	return err
 }
 
 // Uint16OffsetsSizedVersionedFields are the fields of a
@@ -1195,6 +1275,57 @@ func (t Uint32Offsets) checkedFields() (Uint32OffsetsFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint32Offsets] into fields, as
+// [Uint32Offsets.Fields] reads them, rather than returning them, which Go
+// copies through the stack when they don't fit in registers. It fails as Fields
+// does, and then leaves fields zero.
+func (t Uint32Offsets) ReadFields(fields *Uint32OffsetsFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	var err error
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	fields.Values = array2.Slice()
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [Uint32Offsets] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t Uint32Offsets) checkedReadFields(fields *Uint32OffsetsFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // Uint32OffsetsFields are the fields of a [Uint32Offsets], to write.
 type Uint32OffsetsFields struct {
 	Id     uint32
@@ -1361,6 +1492,57 @@ func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint32OffsetsSized] into fields, as
+// [Uint32OffsetsSized.Fields] reads them, rather than returning them, which Go
+// copies through the stack when they don't fit in registers. It fails as Fields
+// does, and then leaves fields zero.
+func (t Uint32OffsetsSized) ReadFields(fields *Uint32OffsetsSizedFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	var err error
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	fields.Values = array2.Slice()
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [Uint32OffsetsSized] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t Uint32OffsetsSized) checkedReadFields(fields *Uint32OffsetsSizedFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
 }
 
 // Uint32OffsetsSizedFields are the fields of a [Uint32OffsetsSized], to write.
@@ -1552,6 +1734,57 @@ func (t Uint32OffsetsVersioned) checkedFields() (Uint32OffsetsVersionedFields, e
 	return fields, nil
 }
 
+// ReadFields reads every field of a [Uint32OffsetsVersioned] into fields, as
+// [Uint32OffsetsVersioned.Fields] reads them, rather than returning them, which
+// Go copies through the stack when they don't fit in registers. It fails as
+// Fields does, and then leaves fields zero.
+func (t Uint32OffsetsVersioned) ReadFields(fields *Uint32OffsetsVersionedFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	var err error
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	fields.Values = array2.Slice()
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [Uint32OffsetsVersioned] into fields
+// as checkedFields reads them, where ReadFields' own reads fail. It isn't
+// inlined, which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t Uint32OffsetsVersioned) checkedReadFields(fields *Uint32OffsetsVersionedFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // Uint32OffsetsVersionedFields are the fields of a [Uint32OffsetsVersioned], to
 // write.
 type Uint32OffsetsVersionedFields struct {
@@ -1741,6 +1974,57 @@ func (t Uint32OffsetsSizedVersioned) checkedFields() (Uint32OffsetsSizedVersione
 	fields.Values = array2.Slice()
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [Uint32OffsetsSizedVersioned] into fields,
+// as [Uint32OffsetsSizedVersioned.Fields] reads them, rather than returning
+// them, which Go copies through the stack when they don't fit in registers. It
+// fails as Fields does, and then leaves fields zero.
+func (t Uint32OffsetsSizedVersioned) ReadFields(fields *Uint32OffsetsSizedVersionedFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 20 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	var err error
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return t.checkedReadFields(fields)
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[16:]))
+	if position < 0 || position > len(table) {
+		return t.checkedReadFields(fields)
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedReadFields(fields)
+	}
+	fields.Values = array2.Slice()
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [Uint32OffsetsSizedVersioned] into
+// fields as checkedFields reads them, where ReadFields' own reads fail. It
+// isn't inlined, which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t Uint32OffsetsSizedVersioned) checkedReadFields(fields *Uint32OffsetsSizedVersionedFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
 }
 
 // Uint32OffsetsSizedVersionedFields are the fields of a

@@ -152,6 +152,16 @@ first commits, for code built from its source before the release.
   getter's call for each field, except where a vector holds tables that
   allocate when they're read whole, so that what it allocates stays in
   proportion to the bytes. A field named `fields` is renamed `Fields_`.
+- Generated Go declares `ReadFields(fields *<Name>Fields) error` beside each
+  `Fields()`, which reads every field into a struct of fields that the
+  caller holds, as `Fields()` reads them, rather than returning them, and
+  leaves it zero where it fails with `Fields()`' error. Go returns a struct
+  too large for registers through the stack, and its caller copies it again,
+  in loads that straddle the stores of the return. In Go 1.27 on an Apple M2
+  Pro, the Go comparison suite's generated reader deserializes the document
+  of 100 rows in 0.74–0.76 of the time that it takes with `Fields()`, and
+  the record in 0.80–0.85. A field named `read_fields` is renamed
+  `ReadFields_`.
 - Generated TypeScript and JavaScript declare `fields()` on each message and
   table whose vectors hold tables of scalars, structs and such tables, which
   reads every field at once into the `<Name>Fields` that it's written from,

@@ -883,6 +883,42 @@ func (t PointV1) readFields(fields *PointV1Fields) error {
 	return nil
 }
 
+// ReadFields reads every field of a [PointV1] into fields, as [PointV1.Fields]
+// reads them, rather than returning them, which Go copies through the stack
+// when they don't fit in registers. It fails as Fields does, and then leaves
+// fields zero.
+func (t PointV1) ReadFields(fields *PointV1Fields) error {
+	if t.position < 0 || t.position > len(t.bytes)-8 {
+		return t.checkedReadFields(fields)
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedReadFields(fields)
+	}
+	fields.X = math.Float64frombits(binary.LittleEndian.Uint64(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Y = math.Float64frombits(binary.LittleEndian.Uint64(table[position:]))
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [PointV1] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t PointV1) checkedReadFields(fields *PointV1Fields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // PointV1Fields are the fields of a [PointV1], to write.
 type PointV1Fields struct {
 	X float64
@@ -1367,6 +1403,36 @@ func (t SampleV1) checkedFields() (SampleV1Fields, error) {
 	}
 
 	return fields, nil
+}
+
+// ReadFields reads every field of a [SampleV1] into fields, as
+// [SampleV1.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t SampleV1) ReadFields(fields *SampleV1Fields) error {
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Key = binary.LittleEndian.Uint32(table[position:])
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [SampleV1] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t SampleV1) checkedReadFields(fields *SampleV1Fields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
 }
 
 // SampleV1Fields are the fields of a [SampleV1], to write.
@@ -2357,6 +2423,36 @@ func (t DetailV1) readFields(fields *DetailV1Fields) error {
 	return nil
 }
 
+// ReadFields reads every field of a [DetailV1] into fields, as
+// [DetailV1.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t DetailV1) ReadFields(fields *DetailV1Fields) error {
+	if t.position < 0 || t.position > len(t.bytes)-4 {
+		return t.checkedReadFields(fields)
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-1 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Count = table[position]
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [DetailV1] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t DetailV1) checkedReadFields(fields *DetailV1Fields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // DetailV1Fields are the fields of a [DetailV1], to write.
 type DetailV1Fields struct {
 	Count uint8
@@ -2591,6 +2687,36 @@ func (t WideV1) checkedFields() (WideV1Fields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of a [WideV1] into fields, as [WideV1.Fields]
+// reads them, rather than returning them, which Go copies through the stack
+// when they don't fit in registers. It fails as Fields does, and then leaves
+// fields zero.
+func (t WideV1) ReadFields(fields *WideV1Fields) error {
+	table := t.bytes
+	if len(table) < 8 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Id = binary.LittleEndian.Uint32(table[position:])
+
+	return nil
+}
+
+// checkedReadFields reads every field of a [WideV1] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t WideV1) checkedReadFields(fields *WideV1Fields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // WideV1Fields are the fields of a [WideV1], to write.
 type WideV1Fields struct {
 	Id uint32
@@ -2736,6 +2862,42 @@ func (t Interval) checkedFields() (IntervalFields, error) {
 	return fields, nil
 }
 
+// ReadFields reads every field of an [Interval] into fields, as
+// [Interval.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t Interval) ReadFields(fields *IntervalFields) error {
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Start = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Stop = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	return nil
+}
+
+// checkedReadFields reads every field of an [Interval] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t Interval) checkedReadFields(fields *IntervalFields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
+}
+
 // IntervalFields are the fields of an [Interval], to write.
 type IntervalFields struct {
 	Start int32
@@ -2878,6 +3040,42 @@ func (t IntervalV1) checkedFields() (IntervalV1Fields, error) {
 	}
 
 	return fields, nil
+}
+
+// ReadFields reads every field of an [IntervalV1] into fields, as
+// [IntervalV1.Fields] reads them, rather than returning them, which Go copies
+// through the stack when they don't fit in registers. It fails as Fields does,
+// and then leaves fields zero.
+func (t IntervalV1) ReadFields(fields *IntervalV1Fields) error {
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedReadFields(fields)
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Start = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedReadFields(fields)
+	}
+	fields.Stop = int32(binary.LittleEndian.Uint32(table[position:]))
+
+	return nil
+}
+
+// checkedReadFields reads every field of an [IntervalV1] into fields as
+// checkedFields reads them, where ReadFields' own reads fail. It isn't inlined,
+// which keeps it out of ReadFields' code.
+//
+//go:noinline
+func (t IntervalV1) checkedReadFields(fields *IntervalV1Fields) error {
+	var err error
+	*fields, err = t.checkedFields()
+	return err
 }
 
 // IntervalV1Fields are the fields of an [IntervalV1], to write.

@@ -398,7 +398,10 @@ iterates over their values, and `item_field_values(index)`. Go's messages
 and tables have `Fields()`, which reads every field at once into the
 `<Name>Fields` that writes it, nested tables into their members in place,
 and the items of vectors with their own `Fields()`, in one function rather
-than a getter's call for each field. A table has none when a vector of it
+than a getter's call for each field, and `ReadFields(*<Name>Fields)`,
+which reads them into a struct that the caller holds rather than returning
+them, as Go returns a struct too large for registers through the stack, and
+leaves it zero where it fails. A table has none when a vector of it
 holds tables that allocate when they're read whole, with arrays, arrays of
 structs or vectors, which corrupted offsets could lead every item to, so
 that what `Fields()` allocates stays in proportion to the bytes; no table
