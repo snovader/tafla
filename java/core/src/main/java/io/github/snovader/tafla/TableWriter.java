@@ -302,6 +302,17 @@ public final class TableWriter {
     }
 
     /**
+     * Writes an empty string, its count of 0 alone, as {@link #setString} writes one.
+     * {@link TableBuilder} records it without capturing the string.
+     */
+    void setEmptyString(int index) {
+        setOffset(index);
+
+        setLength(position, 0);
+        position += offsetSize;
+    }
+
+    /**
      * Writes a string from its UTF-8 bytes, as {@link #setString} writes a long string from the
      * bytes that the sizer encoded. {@link TableBuilder} writes the long strings that it encoded
      * to count them with it.

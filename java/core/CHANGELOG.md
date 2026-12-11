@@ -89,6 +89,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder.setString()` records an empty string as its count alone,
+  without counting its bytes or a lambda that captures it. In the benchmarks'
+  strings suite, a table of 16 empty strings took 0.050 µs to write rather
+  than 0.080 on JDK 25, and 0.044 rather than 0.083 on JDK 27, and allocated
+  224 bytes rather than 480. The bytes written are the same.
 - `TableBuilder` and `TableSizer` encode a string of 32 `char`s or more with
   `String.getBytes` and copy it, rather than from 64, and write a shorter one
   a `char` at a time, in place. In the benchmarks' strings suite on JDK 25, a

@@ -241,9 +241,13 @@ public final class TableBuilder {
 
     /** Writes {@code string} as UTF-8, with lone surrogates replaced by U+FFFD */
     public void setString(String string) {
-        // As the sizer adds strings: a short one is counted, and the writer encodes it in place,
-        // and a long one is encoded once, faster than counting it, and the writer copies it
-        if (string.length() < Utf8.SHORT_LENGTH) {
+        // An empty string is its count of 0 alone, which needs no counting, nor a write that
+        // captures the string. As the sizer adds other strings: a short one is counted, and the
+        // writer encodes it in place, and a long one is encoded once, faster than counting it,
+        // and the writer copies it.
+        if (string.isEmpty()) {
+            addField(offsetType.size(), 0, TableWriter::setEmptyString);
+        } else if (string.length() < Utf8.SHORT_LENGTH) {
             var byteLength = offsetType.size() + Utf8.length(string);
             addField(byteLength, 0, (writer, index) -> writer.setString(index, string));
         } else {
