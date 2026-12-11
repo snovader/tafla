@@ -182,11 +182,11 @@ byte; its README describes them. This package writes them, and
   ```
 
   In Node 26, the comparison suite's vector of 100 nested tables took 8.5 µs so,
-  against 10.8 µs from a builder per item, and allocated 31 KB on V8's heap
-  rather than 54 KB. V8 optimizes the builder's code for every way that a
-  program uses it, so in a program that records tables in place, tables built
-  from builders took 2–8% longer than in one that doesn't, when recording in
-  place was added.
+  against 10.8 µs from a builder per item in the same process, and allocated 31
+  KB on V8's heap rather than 54 KB. In the suite's own process, the same code
+  took 9.8 µs. V8 optimizes the builder's code for every way that a program uses
+  it, so in a program that records tables in place, tables built from builders
+  took 2–8% longer than in one that doesn't, when recording in place was added.
 
 - **Write records of fixed size as arrays of structs.** An array of 100 structs
   of three float32s took about 1 µs to write and 1,208 bytes, against 11 µs and
@@ -207,8 +207,9 @@ byte; its README describes them. This package writes them, and
   27, the generated code wrote a table nesting 100,000 rows of three columns,
   1.2 MB, in 31–32 µs into new bytes and in 19 µs into reused ones, with
   `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.43 µs and 0.27 µs. A
-  vector of 100 nested tables, 3.2 KB, took the same 0.2 µs less, a quarter of
-  its write, and a table of 60 bytes, which V8 allocates on its heap, no less.
+  vector of 100 nested tables, 3.2 KB, written from fields that were created
+  beforehand, took the same 0.2 µs less, 0.6 µs rather than 0.8 µs, and a table
+  of 60 bytes, which V8 allocates on its heap, no less.
 - **Small tables cost about the allocation of their bytes.** A table of two
   float64s, a string and an int64 took 0.14 µs from `bytes()` in Node 27, and
   0.28–0.31 µs from `finalize()`, whose `TableReader` asks for the bytes'

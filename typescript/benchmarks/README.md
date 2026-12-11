@@ -357,7 +357,9 @@ Bytes of array buffers' contents allocated outside the heap per call, with Node
 - The array of structs is written in 470 ns against 957 ns: tafla-gen's code
   writes the structs straight into the table, where the `TableBuilder` code
   writes them into bytes of their own first, 2,408 bytes of array buffers
-  against 1,208.
+  against 1,208. The `TableBuilder` code's rounds fell into two modes with Node
+  26, and its A/A copy was at 0.83 and 0.92 times in the two runs, so its 957 ns
+  is known no closer than that. With Node 27, it took 462 ns against 824 ns.
 - The generated readers read the record and the documents within 6% of the
   hand-written reads, which call the same `TableReader` getters, and the array
   of structs and the fixed-size record, which they read whole, in 0.93 and 0.88
@@ -369,10 +371,10 @@ Bytes of array buffers' contents allocated outside the heap per call, with Node
   msgpackr writes the large document in 0.69 times tafla's time, into the buffer
   that its `Packr` reuses.
 - Node 27 took 0.85 to 1.03 times Node 26's time for most of tafla's and
-  tafla-gen's rows. It wrote the large document in 0.70 times the time, as every
-  codec did, read the vector in 0.60 and 0.66 times, summed its items in 0.62
-  and 0.57 times, and wrote the small document from `number[]` columns in 1.11
-  times.
+  tafla-gen's rows. It wrote the large document in 0.70 times the time, as
+  msgpackr did, where protobufjs took 0.75 times and flatbuffers 0.36 times,
+  read the vector in 0.60 and 0.66 times, summed its items in 0.62 and 0.57
+  times, and wrote the small document from `number[]` columns in 1.11 times.
 
 #### Reading items
 
@@ -474,9 +476,11 @@ they took as long as in the other processes.
 - msgpackr packs into a buffer that its `Packr` reuses, and returns a view of
   it, which a caller that keeps the bytes copies. The other libraries allocate a
   buffer for each table. On 2026-12-11, in a script written for the measurement,
-  a copy took 17 to 31 ns for the 16 empty strings, in Node 26 and 27, and 30 to
-  60 ns for 256 characters of 3 bytes, about the spread of that group's A/A
-  copy.
+  serializing and then copying the view with `slice()` took 17 to 31 ns longer
+  than serializing alone for the 16 empty strings, in Node 26 and 27. For 256
+  characters of 3 bytes, about 12 KB, it took 30 to 60 ns longer, of 2.8 to 3.0
+  µs, which is within the spread of that group's A/A copy, so the script didn't
+  resolve what that copy costs.
 - The suite uses msgpackr's plain JavaScript entry point, as the comparison
   does, without its native string extractor.
 - tafla-gen creates its generated fields from the input array in each call, as
