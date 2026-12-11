@@ -10,6 +10,10 @@
 // and they're compared on their own. A run of 64 bytes of ASCII is checked
 // only for following a whole character.
 
+// Go 1.23's assembler, which the module's go directive allows, lacks UQSUB and
+// UMAXV, so they're written as the words that Go 1.27 assembles them to,
+// with each instruction beside its word in Arm's operand order.
+
 #include "textflag.h"
 
 // The tables of the Keiser–Lemire check, as cpp/include/tafla/utf8_blocks.hpp
@@ -48,9 +52,9 @@ GLOBL	shifts<>(SB), RODATA|NOPTR, $32
 	VAND	V6.B16, V7.B16, V6.B16; \
 	VAND	V8.B16, V6.B16, V6.B16; \
 	VEXT	$14, in.B16, prev.B16, V9.B16; \
-	VUQSUB	V25.B16, V9.B16, V9.B16; \
+	WORD	$0x6e392d29; /* UQSUB V9.16B, V9.16B, V25.16B */ \
 	VEXT	$13, in.B16, prev.B16, V10.B16; \
-	VUQSUB	V26.B16, V10.B16, V10.B16; \
+	WORD	$0x6e3a2d4a; /* UQSUB V10.16B, V10.16B, V26.16B */ \
 	VORR	V9.B16, V10.B16, V9.B16; \
 	VAND	V27.B16, V9.B16, V9.B16; \
 	VEOR	V9.B16, V6.B16, V6.B16; \
@@ -95,12 +99,12 @@ loop64:
 	VORR	V0.B16, V1.B16, V4.B16
 	VORR	V2.B16, V3.B16, V5.B16
 	VORR	V4.B16, V5.B16, V4.B16
-	VUMAXV	V4.B16, V4
+	WORD	$0x6e30a884 // UMAXV B4, V4.16B
 	VMOV	V4.B[0], R8
 	CMP	$0x80, R8
 	BHS	nonascii64
 	// ASCII mustn't follow a character that the block before didn't finish
-	VUQSUB	V23.B16, V17.B16, V5.B16
+	WORD	$0x6e372e25 // UQSUB V5.16B, V17.16B, V23.16B
 	VORR	V5.B16, V16.B16, V16.B16
 	VMOV	V3.B16, V17.B16
 	B	loop64
@@ -145,7 +149,7 @@ last:
 	CHECK(V0, V1)
 
 done:
-	VUMAXV	V16.B16, V16
+	WORD	$0x6e30aa10 // UMAXV B16, V16.16B
 	VMOV	V16.B[0], R8
 	CMP	$0, R8
 	CSET	EQ, R8
