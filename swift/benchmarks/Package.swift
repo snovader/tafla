@@ -10,6 +10,12 @@ import PackageDescription
 // feature Lifetimes, as ../Package.swift explains
 let lifetimes: SwiftSetting = .enableExperimentalFeature("Lifetimes")
 
+// Keeps each variant's timing loop a function of its own: Swift's LLVM pass
+// that merges functions would fold loops that differ only in the function
+// that they call into one that calls each through a pointer, as README.md
+// describes
+let separateLoops: SwiftSetting = .unsafeFlags(["-Xfrontend", "-disable-llvm-merge-functions-pass"])
+
 let package = Package(
     name: "tafla-benchmarks",
     // Array's span, from which tafla reads the bytes that every codec returns
@@ -73,10 +79,26 @@ let package = Package(
         .target(name: "Harness"),
         // The command line and the report that the suites' executables share
         .target(name: "Reporting", dependencies: ["Harness", "Workloads"]),
-        .executableTarget(name: "Comparison", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
-        .executableTarget(name: "Lists", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
-        .executableTarget(name: "Strings", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
-        .executableTarget(name: "Builders", dependencies: ["Codecs", "Harness", "Reporting", "Workloads"]),
+        .executableTarget(
+            name: "Comparison",
+            dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
+            swiftSettings: [separateLoops]
+        ),
+        .executableTarget(
+            name: "Lists",
+            dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
+            swiftSettings: [separateLoops]
+        ),
+        .executableTarget(
+            name: "Strings",
+            dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
+            swiftSettings: [separateLoops]
+        ),
+        .executableTarget(
+            name: "Builders",
+            dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
+            swiftSettings: [separateLoops]
+        ),
         .executableTarget(name: "Encoding", dependencies: ["Codecs", "Workloads"]),
         .testTarget(name: "CodecsTests", dependencies: ["Codecs", "Workloads"]),
     ]

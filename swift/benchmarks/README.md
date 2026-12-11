@@ -175,9 +175,17 @@ load moves away from the fastest.
   codec's variants with generic functions that it calls with the codec's own
   type, which the compiler specializes for it, so that each loop is code of
   its own that calls the library directly, rather than through a protocol's
-  witness table. Swift has no JIT to share feedback between them. The A/A
-  pair is one specialization run twice, so it shows the harness's noise
-  rather than the effects of where code lies.
+  witness table. The suites' executables are built without Swift's LLVM pass
+  that merges functions, `-disable-llvm-merge-functions-pass`, which would
+  fold the loops that differ only in the function that they call, such as
+  those of every codec whose bytes are `[UInt8]`, into one that calls each
+  codec's function through a pointer. With the pass, tafla-gen's read of the
+  vector's last item took 6.3 rather than 6.0 ns, and tafla's, through the
+  same loop, 6.0; the other rows of the record, the fixed-size record and
+  the last items moved no more than their A/A pairs. Swift has no JIT to
+  share feedback between them. The A/A pair is one specialization run
+  twice, so it shows the harness's noise rather than the effects of where
+  code lies.
 - Every result is passed to `keep(_:)`, a function of another module that is
   neither inlined nor optimized, as package-benchmark's `blackHole(_:)`, so
   that the optimizer can't leave out the work that made it. The allocation
