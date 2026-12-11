@@ -13,7 +13,9 @@ let lifetimes: SwiftSetting = .enableExperimentalFeature("Lifetimes")
 // Keeps each variant's timing loop a function of its own: Swift's LLVM pass
 // that merges functions would fold loops that differ only in the function
 // that they call into one that calls each through a pointer, as README.md
-// describes
+// describes. It keeps the codecs' functions and closures their own too: the
+// pass folded the closures that write a tree's nodes in place into one,
+// which took 3 to 5% longer for the deep tree
 let separateLoops: SwiftSetting = .unsafeFlags(["-Xfrontend", "-disable-llvm-merge-functions-pass"])
 
 let package = Package(
@@ -73,7 +75,7 @@ let package = Package(
                 .product(name: "SwiftProtobuf", package: "swift-protobuf"),
                 .product(name: "SwiftMsgpack", package: "swift-msgpack"),
             ],
-            swiftSettings: [lifetimes]
+            swiftSettings: [lifetimes, separateLoops]
         ),
         // Times variants interleaved, and counts what they allocate
         .target(name: "Harness"),
