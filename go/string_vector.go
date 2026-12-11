@@ -42,7 +42,7 @@ func (v StringVector) Get(index int) (string, error) {
 		return "", err
 	}
 
-	if ascii := asciiPrefix(bytes); ascii < len(bytes) && !utf8.Valid(bytes[ascii:]) {
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) && !validRest(bytes, ascii) {
 		return "", &DecodeError{Kind: InvalidUTF8, Position: v.vector.positionOf(start)}
 	}
 
@@ -85,7 +85,7 @@ func (v StringVector) Strings() ([]string, error) {
 		start = end
 	}
 
-	if run := bytes[first:start]; !utf8.Valid(run[asciiPrefix(run):]) {
+	if run := bytes[first:start]; !validRest(run, asciiPrefix(run)) {
 		return v.eachString(strings)
 	}
 

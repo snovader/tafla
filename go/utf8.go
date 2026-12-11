@@ -6,8 +6,9 @@ import (
 )
 
 // shortString is the length of the longest string that asciiPrefix checks.
-// Past it, utf8.Valid checks ASCII about as fast, 32 bytes at a time, and a
-// string whose last character isn't ASCII would take the time of both checks.
+// Past it, validRest checks ASCII about as fast, utf8.Valid 32 bytes at a
+// time and arm64's NEON 64, and a string whose last character isn't ASCII
+// would take the time of both checks.
 const shortString = 256
 
 // highBits holds the bit that only bytes outside ASCII set, in each byte of a
@@ -15,7 +16,7 @@ const shortString = 256
 const highBits = 0x8080_8080_8080_8080
 
 // asciiPrefix returns the length of a run of ASCII that bytes start with,
-// after which utf8.Valid checks the rest: all of them if they're ASCII and no
+// after which validRest checks the rest: all of them if they're ASCII and no
 // longer than shortString, and otherwise a run that may be empty. Since the
 // run is ASCII, the rest starts at a character, and is valid UTF-8 exactly
 // when bytes are.

@@ -97,6 +97,11 @@ jobs:
       - name: Run vet
         run: go vet ./...
 
+      # The assembly that checks UTF-8 on arm64, whose arguments vet checks
+      # against its Go declaration, and the build without it
+      - name: Run vet for arm64
+        run: GOARCH=arm64 go vet . && GOARCH=arm64 go vet -tags purego .
+
       - name: Run staticcheck
         run: staticcheck ./...
 
@@ -216,11 +221,13 @@ jobs:
             (cd "$package" && go test -c -o "$RUNNER_TEMP/tafla.test" . && ${{ matrix.emulator }} "$RUNNER_TEMP/tafla.test")
           done
 
+  # On arm64, so that the readers' targets check strings with the assembly
+  # that checks UTF-8 there
   fuzz:
     name: Fuzz (${{ matrix.target }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     defaults:
       run:
