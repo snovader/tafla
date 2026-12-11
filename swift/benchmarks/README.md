@@ -182,7 +182,8 @@ load moves away from the fastest.
   codec's function through a pointer. With the pass, tafla-gen's read of the
   vector's last item took 6.3 rather than 6.0 ns, and tafla's, through the
   same loop, 6.0; the other rows of the record, the fixed-size record and
-  the last items moved no more than their A/A pairs. Swift has no JIT to
+  the last items moved by 2.7% or less, not the same way in two layouts of
+  the code. Swift has no JIT to
   share feedback between them. The A/A pair is one specialization run
   twice, so it shows the harness's noise rather than the effects of where
   code lies.
