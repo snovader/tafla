@@ -179,14 +179,9 @@ load moves away from the fastest.
   that merges functions, `-disable-llvm-merge-functions-pass`, which would
   fold the loops that differ only in the function that they call, such as
   those of every codec whose bytes are `[UInt8]`, into one that calls each
-  codec's function through a pointer. With the pass, tafla-gen's read of the
-  vector's last item took 6.3 rather than 6.0 ns, and tafla's, through the
-  same loop, 6.0; the other rows of the record, the fixed-size record and
-  the last items moved by 2.7% or less, not the same way in two layouts of
-  the code. Swift has no JIT to
-  share feedback between them. The A/A pair is one specialization run
-  twice, so it shows the harness's noise rather than the effects of where
-  code lies.
+  codec's function through a pointer. Swift has no JIT to share feedback
+  between them. The A/A pair is one specialization run twice, so it shows
+  the harness's noise rather than the effects of where code lies.
 - Every result is passed to `keep(_:)`, a function of another module that is
   neither inlined nor optimized, as package-benchmark's `blackHole(_:)`, so
   that the optimizer can't leave out the work that made it. The allocation
@@ -223,6 +218,11 @@ uptime
 swift run -c release Comparison
 swift run -c release Encoding
 ```
+
+SwiftPM doesn't rebuild a module when only its flags in `Package.swift`
+change. A `.build` from before the suites were built without the pass that
+merges functions keeps their merged loops, so run `swift package clean`
+once before timing with it.
 
 The full run takes about a minute and a half. `--run` takes a regular
 expression of the benchmarks to run, `--rounds`, `--warmup` and `--sample`,
