@@ -161,13 +161,7 @@ public class DecodeExceptionTest {
         );
 
         for (var utf8 : invalid) {
-            // The string's length, and then its bytes
-            var bytes = java.nio.ByteBuffer.allocate(Integer.BYTES + utf8.length)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(utf8.length)
-                .put(utf8)
-                .array();
-            var reader = new TableReader(bytes);
+            var reader = new TableReader(stringTable(utf8));
 
             var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
             assertInstanceOf(CharacterCodingException.class, exception.getCause());
@@ -175,8 +169,8 @@ public class DecodeExceptionTest {
     }
 
     /**
-     * Bytes that are mostly UTF-8, of 0 to about 140 bytes, either side of the length from which
-     * the reader decodes with the JDK, with the forms that a decoder must reject among them
+     * Bytes that are mostly UTF-8, of 0 to about 140 bytes, with the forms that a decoder must
+     * reject among them
      */
     @Property(tries = 2000)
     void any_string_reads_as_a_strict_decoder_decodes_it_or_throws_DecodeException(
@@ -199,7 +193,7 @@ public class DecodeExceptionTest {
     @Provide
     Arbitrary<byte[]> mostlyUtf8() {
         var pieces = Arbitraries.frequencyOf(
-            // ASCII runs, of up to two words, so that a non-ASCII byte lands at any offset
+            // ASCII runs, so that a non-ASCII byte lands at any offset
             Tuple.of(4, Arbitraries.bytes().between((byte) 0, (byte) 0x7f).array(byte[].class).ofMaxSize(17)),
             Tuple.of(4, validCodePoints().map(DecodeExceptionTest::utf8Of)),
             // A truncated sequence: a valid one without its last bytes
