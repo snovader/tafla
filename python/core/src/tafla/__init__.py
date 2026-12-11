@@ -149,7 +149,12 @@ and their messages included. They differ only in these ways:
 - A ``TableWriter`` is for one thread at a time. Free-threaded Python runs
   threads in parallel, and a native writer then raises ``RuntimeError`` for a
   call while another thread's call to it runs, where the pure-Python one
-  writes undefined bytes. A ``TableReader`` can be read by several threads at
+  writes undefined bytes. With the GIL, each writes an array from a list of
+  numbers as the list is at one moment, while another thread changes it. On
+  a free-threaded build, the native one locks the list while it reads it,
+  and the pure-Python one reads it item by item, as ``array()`` does there,
+  so that it may write items of several moments, or raise ``IndexError`` for
+  one that's gone. A ``TableReader`` can be read by several threads at
   once, except that CPython's free-threaded builds, 3.14 and 3.15 at least,
   release a ``memoryview`` that threads slice at once, which each
   implementation's array reads do, and the pure-Python one's string reads,

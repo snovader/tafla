@@ -71,6 +71,13 @@ class TableWriter:
     convert arrays, strings and structs the same way, with the same errors: a
     struct that isn't a C-contiguous buffer raises ``TypeError``.
 
+    An array from a list or tuple of ``int``, ``float`` and ``bool`` values
+    holds them as they are at one moment, whatever another thread does to the
+    list meanwhile, except from the pure-Python writer on a free-threaded
+    build, as ``tafla``'s documentation describes. Values of other types,
+    such as a subclass of ``float``, may run Python code as they're
+    converted, while another thread changes the list.
+
     ``set_fields()`` writes a table's leading fields whose offsets depend on no
     value, which a ``FixedFields`` describes, in one call: scalars, structs,
     tables nested with only those, and a string after them. ``write_table()``

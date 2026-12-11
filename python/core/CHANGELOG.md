@@ -79,6 +79,11 @@ repository's first commits, for code built from its source before the release.
   into a list, `TableReader.get_string_vector_item()` reads one from its ends,
   and `StringVector`, which the code that tafla-gen generates returns for a
   `[string]` field, views one: `len()`, a string by index, and `tolist()`.
+- `TableWriter` documents that an array from a list or tuple of `int`s,
+  `float`s and `bool`s holds them as they are at one moment, whatever
+  another thread does to the list meanwhile. On a free-threaded build, the
+  native writer locks the list while it reads it, and the pure-Python one
+  doesn't.
 
 ### Changed
 
