@@ -62,10 +62,19 @@ use core::str::Utf8Error;
 ))]
 #[inline(never)]
 pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
-    // Shorter than a block, `str::from_utf8()` checks them, where SIMD took
-    // up to 3.3 times as long
-    if bytes.len() >= 16 && is_valid(bytes) {
-        // SAFETY: they're valid UTF-8, as `is_valid()` checked
+    // Shorter than a block, each character on its own, where SIMD took up
+    // to 3.3 times as long. A jump from here to `str::from_utf8()` rather
+    // than a check of their own took 1.04 to 1.13 times as long as calling
+    // it directly did.
+    let valid = if bytes.len() >= 16 {
+        is_valid(bytes)
+    } else {
+        is_valid_short(bytes)
+    };
+
+    if valid {
+        // SAFETY: they're valid UTF-8, as `is_valid_short()` or `is_valid()`
+        // checked
         return Ok(unsafe { str::from_utf8_unchecked(bytes) });
     }
 
@@ -83,6 +92,93 @@ pub fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     target_arch = "x86_64"
 )))]
 pub use core::str::from_utf8;
+
+/// Whether `bytes`, shorter than a block, are valid UTF-8: each character in
+/// turn, by the ranges of RFC 3629 that `str::from_utf8()` checks
+#[cfg(any(
+    all(
+        target_arch = "aarch64",
+        target_feature = "neon",
+        target_endian = "little"
+    ),
+    target_arch = "x86_64"
+))]
+#[inline(always)]
+fn is_valid_short(bytes: &[u8]) -> bool {
+    let mut index = 0;
+    while let Some(&first) = bytes.get(index) {
+        if first < 0x80 {
+            index += 1;
+            continue;
+        }
+
+        // A continuation, 0x80 to 0xbf, wraps past the leads
+        let Some(&Lead { width, low, span }) = LEADS.get(usize::from(first.wrapping_sub(0xc0)))
+        else {
+            return false;
+        };
+        let second = bytes
+            .get(index + 1)
+            .is_some_and(|&byte| byte.wrapping_sub(low) <= span);
+        // The bytes after the second are continuations, of 0x80 to 0xbf
+        let continues = |offset: usize| {
+            bytes
+                .get(index + offset)
+                .is_some_and(|&byte| byte.cast_signed() < -64)
+        };
+
+        // Each width advances by its own constant, which the branch predicts,
+        // rather than by `width`, which waits for the table
+        match width {
+            2 if second => index += 2,
+            3 if second && continues(2) => index += 3,
+            4 if second && continues(2) && continues(3) => index += 4,
+            _ => return false,
+        }
+    }
+
+    true
+}
+
+/// A character's first byte that isn't ASCII: the character's width, and the
+/// range of its second byte, from `low` to `low + span`
+#[derive(Clone, Copy)]
+struct Lead {
+    width: u8,
+    low: u8,
+    span: u8,
+}
+
+/// The leads of 0xc0 to 0xff, by their byte less 0xc0. Those that can't
+/// start a character, 0xc0, 0xc1 and 0xf5 to 0xff, are 0 bytes wide.
+const LEADS: [Lead; 64] = {
+    let mut leads = [Lead {
+        width: 0,
+        low: 0,
+        span: 0,
+    }; 64];
+
+    let mut lead = 0xc2;
+    while lead <= 0xf4 {
+        let (width, low, high) = match lead {
+            0xc2..=0xdf => (2, 0x80, 0xbf),
+            0xe0 => (3, 0xa0, 0xbf),
+            0xed => (3, 0x80, 0x9f),
+            0xe1..=0xef => (3, 0x80, 0xbf),
+            0xf0 => (4, 0x90, 0xbf),
+            0xf4 => (4, 0x80, 0x8f),
+            _ => (4, 0x80, 0xbf),
+        };
+        leads[lead - 0xc0] = Lead {
+            width,
+            low,
+            span: high - low,
+        };
+        lead += 1;
+    }
+
+    leads
+};
 
 /// Whether `bytes`, 16 or more, are valid UTF-8
 #[cfg(all(
@@ -181,6 +277,15 @@ const COMPLETE: [u8; 16] = {
     complete
 };
 
+/// The indices that move a block's first `n` bytes to its end, from byte `n`
+/// of the table on: `16 - n` bytes of 0x80, which pick zeros, and then
+/// `0..n`
+#[rustfmt::skip]
+const SHIFTED: [u8; 32] = [
+    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+];
+
 /// The operations on 16 bytes that the check needs. Each is unsafe to call
 /// where the target or the CPU lacks its instructions.
 trait Block: Copy {
@@ -192,6 +297,9 @@ trait Block: Copy {
     unsafe fn shift_right_4(self) -> Self;
     /// The byte of `table` that each byte, less than 16, indexes
     unsafe fn lookup(self, table: &[u8; 16]) -> Self;
+    /// The byte of `self` that each byte of `indices` indexes, or 0 where
+    /// it's 0x80 or more
+    unsafe fn shuffle(self, indices: Self) -> Self;
     unsafe fn and(self, other: Self) -> Self;
     unsafe fn or(self, other: Self) -> Self;
     unsafe fn xor(self, other: Self) -> Self;
@@ -252,10 +360,13 @@ unsafe fn validate<V: Block>(bytes: &[u8]) -> bool {
             let before = if length >= 32 {
                 V::load(&*bytes.as_ptr().add(length - 32).cast())
             } else {
-                // 17 to 31 bytes, after zeros that start no character
-                let mut padded = [[0; 16]; 2];
-                padded.as_flattened_mut()[32 - length..].copy_from_slice(bytes);
-                V::load(&padded[0])
+                // 17 to 31 bytes: the first block, which is `previous`, moved
+                // to end where the last block starts, after zeros that start
+                // no character. Copied into zeros instead, they called
+                // `memcpy()`, for which every call saved registers, a short
+                // string's too.
+                let indices = &*SHIFTED.as_ptr().add(length - 16).cast();
+                previous.shuffle(V::load(indices))
             };
             error = error.or(check(last, before));
         }
@@ -332,6 +443,11 @@ mod neon {
         }
 
         #[inline(always)]
+        unsafe fn shuffle(self, indices: Self) -> Self {
+            unsafe { vqtbl1q_u8(self, indices) }
+        }
+
+        #[inline(always)]
         unsafe fn and(self, other: Self) -> Self {
             unsafe { vandq_u8(self, other) }
         }
@@ -402,6 +518,11 @@ mod ssse3 {
         }
 
         #[inline(always)]
+        unsafe fn shuffle(self, indices: Self) -> Self {
+            unsafe { _mm_shuffle_epi8(self, indices) }
+        }
+
+        #[inline(always)]
         unsafe fn and(self, other: Self) -> Self {
             unsafe { _mm_and_si128(self, other) }
         }
@@ -448,6 +569,8 @@ mod ssse3 {
     )
 ))]
 mod tests {
+    use std::ops::Range;
+
     use proptest::{
         char,
         collection::vec,
@@ -456,7 +579,7 @@ mod tests {
         test_runner::{Config, RngAlgorithm},
     };
 
-    use super::is_valid;
+    use super::{is_valid, is_valid_short};
 
     proptest! {
         #![proptest_config(config())]
@@ -465,21 +588,41 @@ mod tests {
         /// short, and any bytes
         #[test]
         fn test_bytes_are_valid_where_the_standard_library_finds_them_valid(
-            bytes in prop_oneof![overwritten(), cut(), vec(any::<u8>(), 16..96)],
+            bytes in prop_oneof![
+                overwritten(text(0..120)),
+                cut(text(0..120)),
+                vec(any::<u8>(), 16..96),
+            ],
         ) {
             prop_assume!(bytes.len() >= 16);
             prop_assert_eq!(is_valid(&bytes), str::from_utf8(&bytes).is_ok());
         }
+
+        /// Text shorter than a block, with bytes overwritten, cut short, and
+        /// any bytes
+        #[test]
+        fn test_short_bytes_are_valid_where_the_standard_library_finds_them_valid(
+            bytes in prop_oneof![
+                overwritten(text(0..8)),
+                cut(text(0..8)),
+                vec(any::<u8>(), 0..16),
+            ],
+        ) {
+            prop_assume!(bytes.len() < 16);
+            prop_assert_eq!(is_valid_short(&bytes), str::from_utf8(&bytes).is_ok());
+        }
     }
 
     /// Characters of 1 to 4 bytes, valid and not, and the leads of those of
-    /// 2 to 4 bytes alone, starting on either side of the boundaries of the
-    /// blocks of 16 bytes and the chunks of 64, after ASCII and after other
-    /// characters, and before 0, 1, 20 and 70 bytes of ASCII, are valid
-    /// where `str::from_utf8()` finds them valid. A string of 17 bytes or
-    /// more that isn't a multiple of 16 ends with a block that overlaps the
-    /// block before it, and 70 bytes of ASCII after an incomplete character
-    /// skip a chunk.
+    /// 2 to 4 bytes alone, at a string's start, near it, and on either side
+    /// of the boundaries of the blocks of 16 bytes and the chunks of 64,
+    /// after ASCII and after other characters, and before 0, 1, 13, 15, 20
+    /// and 70 bytes of ASCII, are valid where `str::from_utf8()` finds them
+    /// valid. A string shorter than a block is checked a character at a time,
+    /// and one of 17 bytes or more that isn't a multiple of 16 ends with a
+    /// block that overlaps the block before it, which starts within the
+    /// character before 13 or 15 bytes, and 70 bytes of ASCII after an
+    /// incomplete character skip a chunk.
     #[test]
     fn test_characters_across_blocks_are_valid_where_the_standard_library_finds_them_valid() {
         let valid = [
@@ -525,11 +668,11 @@ mod tests {
         // start on either side of each boundary, and the ends that the last
         // block and a skipped chunk check
         let (starts, afters): (&[usize], &[usize]) = if cfg!(miri) {
-            (&[14, 16, 30, 63, 64], &[0, 1, 70])
+            (&[0, 14, 16, 30, 63, 64], &[0, 1, 15, 70])
         } else {
             (
-                &[13, 14, 15, 16, 29, 30, 31, 61, 62, 63, 64],
-                &[0, 1, 20, 70],
+                &[0, 1, 13, 14, 15, 16, 29, 30, 31, 61, 62, 63, 64],
+                &[0, 1, 13, 15, 20, 70],
             )
         };
 
@@ -582,18 +725,20 @@ mod tests {
     }
 
     /// Checks that `bytes` are valid where `str::from_utf8()` finds them
-    /// valid, from 16 bytes, and read as it reads them
+    /// valid, and read as it reads them
     fn assert_valid_as_utf8_is(bytes: &[u8]) {
+        let valid = str::from_utf8(bytes).is_ok();
         if bytes.len() >= 16 {
-            let valid = str::from_utf8(bytes).is_ok();
             assert_eq!(is_valid(bytes), valid, "{bytes:x?}");
+        } else {
+            assert_eq!(is_valid_short(bytes), valid, "{bytes:x?}");
         }
         assert_eq!(super::from_utf8(bytes), str::from_utf8(bytes));
     }
 
-    /// Text of up to 480 bytes, of characters of 1 to 4 bytes in UTF-8, of
-    /// which most aren't ASCII
-    fn text() -> impl Strategy<Value = Vec<u8>> {
+    /// Text of `characters` characters of 1 to 4 bytes in UTF-8, of which
+    /// most aren't ASCII
+    fn text(characters: Range<usize>) -> impl Strategy<Value = Vec<u8>> {
         let character = prop_oneof![
             2 => char::range(' ', '~'),
             1 => char::range('\u{80}', '\u{7ff}'),
@@ -601,12 +746,12 @@ mod tests {
             1 => char::range('\u{1_0000}', '\u{10_ffff}'),
         ];
 
-        vec(character, 0..120).prop_map(|characters| String::from_iter(characters).into_bytes())
+        vec(character, characters).prop_map(|characters| String::from_iter(characters).into_bytes())
     }
 
     /// Text with up to 3 bytes overwritten
-    fn overwritten() -> impl Strategy<Value = Vec<u8>> {
-        (text(), vec((any::<Index>(), any::<u8>()), 0..=3)).prop_map(|(mut text, overwrites)| {
+    fn overwritten(text: impl Strategy<Value = Vec<u8>>) -> impl Strategy<Value = Vec<u8>> {
+        (text, vec((any::<Index>(), any::<u8>()), 0..=3)).prop_map(|(mut text, overwrites)| {
             if !text.is_empty() {
                 for (at, byte) in overwrites {
                     *at.get_mut(&mut text) = byte;
@@ -617,8 +762,8 @@ mod tests {
     }
 
     /// Text cut short anywhere, where a character can be incomplete
-    fn cut() -> impl Strategy<Value = Vec<u8>> {
-        (text(), any::<Index>()).prop_map(|(mut text, at)| {
+    fn cut(text: impl Strategy<Value = Vec<u8>>) -> impl Strategy<Value = Vec<u8>> {
+        (text, any::<Index>()).prop_map(|(mut text, at)| {
             text.truncate(at.index(text.len() + 1));
             text
         })

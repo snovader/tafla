@@ -123,19 +123,21 @@ first commits, for code built from its source before the release.
   other character: 1 KiB of it took 37 ns rather than 29 ns. Its values and
   errors are unchanged.
 - `TableReader::get_str()`, `StringVector::get()` and `to_vec()` check a
-  string that isn't ASCII, from 16 bytes, with a UTF-8 validator of their
-  own, with NEON on aarch64 and SSSE3 on x86-64 where the CPU has it,
-  rather than with `str::from_utf8()`, which checks every character on its
-  own: Keiser and Lemire's lookups, 16 bytes at a time, which skip chunks of
-  64 bytes of ASCII. Shorter strings, and every string on other targets,
-  are still checked with `str::from_utf8()`. On an M2 Pro, tables of 16
-  strings that aren't ASCII, of 18 to 1,026 bytes, were read in 0.16 to
-  0.73 of the time, a list of 10,000 strings of 8 characters of 3 bytes
-  with `to_vec()` in 0.22, and strings of 256 and 1,024 bytes of ASCII with
-  one character of 2 bytes in 0.64 to 0.82. ASCII and the benchmarks'
-  record took as long as before, and strings of 9 bytes 1.03 to 1.09 times
-  as long. Its values and errors are unchanged: a string that it rejects is
-  read again by `str::from_utf8()`, for its error.
+  string that isn't ASCII with a UTF-8 validator of their own on aarch64
+  and x86-64, rather than with `str::from_utf8()`: from 16 bytes, with
+  NEON on aarch64 and SSSE3 on x86-64 where the CPU has it, Keiser and
+  Lemire's lookups, 16 bytes at a time, which skip chunks of 64 bytes of
+  ASCII, and shorter strings a character at a time, with a table of the
+  bytes that start characters. Every string on other targets is still
+  checked with `str::from_utf8()`. On an M2 Pro, tables of 16 strings that
+  aren't ASCII, of 18 to 1,026 bytes, were read in 0.16 to 0.73 of the
+  time, of 6 to 15 bytes in 0.81 to 0.94, a list of 10,000 strings of 8
+  characters of 3 bytes with `to_vec()` in 0.22, and strings of 256 and
+  1,024 bytes of ASCII with one character of 2 bytes in 0.64 to 0.82.
+  ASCII and the benchmarks' record took as long as before, and strings of
+  3 bytes 1.03 to 1.06 times as long. Its values and errors are unchanged:
+  a string that it rejects is read again by `str::from_utf8()`, for its
+  error.
 - `TableReader::get_str()` is inlined into its callers. With several of
   them, as a schema's generated getters are, LLVM called it out of line,
   which `#[inline]` didn't change. tafla-gen's record was read in 4.9 ns
