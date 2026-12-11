@@ -175,6 +175,14 @@ first commits, for code built from its source before the release.
   that it takes no more calls than before: 8 characters with one of 2 bytes,
   and 33 with the last of 2 bytes, read in 1.02–1.03 of the time, and in
   1.01–1.02 on GitHub's Neoverse N2.
+- On amd64, the same reads check the rest with SSSE3, in assembly, where
+  CPUID finds it, as on every amd64 processor since 2011, and with
+  `utf8.Valid()` elsewhere. In Go 1.27 on GitHub's runners, AMD EPYC
+  processors of Zen 4 and Zen 5, the strings suite reads 16 strings of 256
+  characters of 3 bytes in 0.17–0.18 of the time, about 1.0 µs rather than
+  5.6, ahead of FlatBuffers' 1.4, its other shapes outside ASCII in
+  0.28–0.79, and 1,024 characters of ASCII in 0.71–0.76. A string whose rest
+  is shorter than 16 bytes reads in 0.99–1.00 of the time.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte
