@@ -57,7 +57,9 @@ public sealed partial class TableBuilder
     /// The most UTF-16 code units of a string that the bytes grow to have room for 3 bytes each,
     /// at most 765 bytes, so that it's encoded in one pass whatever its characters. The bytes grow
     /// for a longer string's ASCII, 1 byte a code unit, and again only for the rest of one that
-    /// isn't ASCII, so that a long string takes no more room than doubling gives.
+    /// isn't ASCII, by 3 bytes a code unit of that rest. So a long string of ASCII is given no
+    /// more room than its length beyond what doubling gives, and no string more than 3 bytes a
+    /// code unit.
     /// </summary>
     private const int MostCharsAtThreeBytes = 255;
 
@@ -311,13 +313,17 @@ public sealed partial class TableBuilder
         int vector = _length;
         int width = _layout.OffsetSize;
         long strings = vector + (values.Length + 1L) * width;
-        if (strings > _table.Limit)
+
+        // 1 byte each code unit is the fewest that the strings take, so a vector that passes the
+        // limit by that can't fit, and is counted without encoding any of it
+        long fewest = strings + chars;
+        if (fewest > _table.Limit)
         {
             throw TooLong(in _table, strings + Utf8Length(values));
         }
 
         // Room for 1 byte each code unit, all that ASCII takes, so that only other strings grow it
-        Reserve((int)Math.Min(strings + chars, _table.Limit));
+        Reserve((int)fewest);
         long end = strings;
         for (var index = 0; index < values.Length; index++)
         {
