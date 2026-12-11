@@ -111,5 +111,11 @@ commits, for code built from its source before the release.
   16 KiB whose last character isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
   errors are unchanged, and a read of invalid UTF-8 still allocates nothing
   but its error.
+- `TableBuilder.SetString()` and `SetStringVector()` encode each string's
+  UTF-8 once, without counting it first, into room for 3 bytes a UTF-16 code
+  unit, or into the room that the bytes have where it may fit, and a vector
+  reserves 1 byte a code unit beforehand. Tables of 16 strings were written in
+  0.57 to 0.97 of the time, and vectors of strings in 0.70 to 0.92. The bytes
+  written and the errors are unchanged.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/csharp

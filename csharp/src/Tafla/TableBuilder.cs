@@ -1,7 +1,9 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Unicode;
 
 namespace Tafla;
 
@@ -255,14 +257,24 @@ public sealed partial class TableBuilder
     public void SetString(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
+        if (_table.FieldsSet == _table.Fields)
+        {
+            throw BuildException.TooManyFields(_table.Fields);
+        }
 
+        int start = _length;
         int width = _layout.OffsetSize;
-        long byteCount = Utf8Length(value);
-        var field = AddField(0, width + byteCount, 1);
+        long end = EncodeUtf8(value, start + width);
+        if (end > _table.Limit)
+        {
+            throw TooLong(in _table, end);
+        }
 
-        // The field fits in the table, so its count does too
-        WriteSlot(field, (uint)byteCount);
-        Encoding.UTF8.GetBytes(value, field[width..]);
+        // The string fits in the table, so its count does too
+        WriteOffset(in _table, start);
+        WriteSlot(_bytes.AsSpan(start), (uint)(end - start - width));
+        _length = (int)end;
+        _table.FieldsSet++;
     }
 
     /// <summary>
@@ -276,18 +288,51 @@ public sealed partial class TableBuilder
     /// <exception cref="ArgumentNullException">A string is null.</exception>
     public void SetStringVector(params ReadOnlySpan<string> values)
     {
-        int width = _layout.OffsetSize;
-        long stringsStart = (values.Length + 1L) * width;
-        var vector = AddField(0, stringsStart + Utf8Length(values), 1);
+        long chars = 0;
+        foreach (var value in values)
+        {
+            ArgumentNullException.ThrowIfNull(value, nameof(values));
+            chars += value.Length;
+        }
 
-        // The field fits in the table, so its count and ends do too
-        WriteSlot(vector, (uint)values.Length);
-        int end = (int)stringsStart;
+        if (_table.FieldsSet == _table.Fields)
+        {
+            throw BuildException.TooManyFields(_table.Fields);
+        }
+
+        int vector = _length;
+        int width = _layout.OffsetSize;
+        long strings = vector + (values.Length + 1L) * width;
+        if (strings > _table.Limit)
+        {
+            throw TooLong(in _table, strings + Utf8Length(values));
+        }
+
+        // Room for 1 byte each code unit, all that ASCII takes, so that only other strings grow it
+        Reserve((int)Math.Min(strings + chars, _table.Limit));
+        long end = strings;
         for (var index = 0; index < values.Length; index++)
         {
-            end += Encoding.UTF8.GetBytes(values[index], vector[end..]);
-            WriteSlot(vector[((index + 1) * width)..], (uint)end);
+            var value = values[index];
+            chars -= value.Length;
+            long stringEnd = EncodeUtf8IntoRoom(value, (int)end, later: chars);
+            if (stringEnd > _table.Limit)
+            {
+                // The ends written so far, and the strings before this one
+                _bytes.AsSpan(vector, (int)end - vector).Clear();
+                throw TooLong(in _table, stringEnd + Utf8Length(values[(index + 1)..]));
+            }
+
+            end = stringEnd;
+
+            // The vector fits in the table so far, so its ends do too
+            WriteSlot(_bytes.AsSpan(vector + (index + 1) * width), (uint)(end - vector));
         }
+
+        WriteSlot(_bytes.AsSpan(vector), (uint)values.Length);
+        WriteOffset(in _table, vector);
+        _length = (int)end;
+        _table.FieldsSet++;
     }
 
     /// <summary>
@@ -903,6 +948,87 @@ public sealed partial class TableBuilder
                 BinaryPrimitives.WriteUInt32LittleEndian(destination, value);
                 break;
         }
+    }
+
+    /// <summary>
+    /// Encodes <paramref name="value"/>'s UTF-8, as <see cref="Encoding.UTF8"/> encodes it, at
+    /// <paramref name="at"/> in the bytes, which may be past their end, and returns where it ends,
+    /// once, without counting it first: into room for the most bytes that it can take, 3 for each
+    /// UTF-16 code unit, or, where the bytes have less, into the room that they have, if it may fit,
+    /// as ASCII does, or else room that they grow to have. When it would end past the limit of the
+    /// table being set, it leaves the bytes as they were and returns where it would end.
+    /// </summary>
+    private long EncodeUtf8(ReadOnlySpan<char> value, int at)
+    {
+        int room = Math.Min(_bytes.Length, _table.Limit) - at;
+        if (3L * value.Length > room)
+        {
+            return EncodeUtf8BeyondRoom(value, at, room);
+        }
+
+        Utf8.FromUtf16(value, _bytes.AsSpan(at), out _, out int byteCount);
+        return at + byteCount;
+    }
+
+    /// <summary>
+    /// Encodes <paramref name="value"/>'s UTF-8 at <paramref name="at"/>, as
+    /// <see cref="EncodeUtf8"/> does, where the bytes' <paramref name="room"/> is less than 3 bytes
+    /// a code unit: a string that may still fit, as ASCII does, is encoded into the room first, so
+    /// that short strings don't grow the bytes before they need to.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private long EncodeUtf8BeyondRoom(ReadOnlySpan<char> value, int at, int room) =>
+        value.Length <= room ? EncodeUtf8IntoRoom(value, at, later: 0) : GrowAndEncodeUtf8(value, at, later: 0);
+
+    /// <summary>
+    /// Encodes <paramref name="value"/>'s UTF-8 at <paramref name="at"/>, within the bytes, as
+    /// <see cref="EncodeUtf8"/> does, but first into the room that they have, however little, and
+    /// then grows them only for what doesn't fit, by 3 bytes a code unit of the rest and of the
+    /// <paramref name="later"/> code units of the strings that follow it in a vector, whose bytes
+    /// are reserved for 1 byte a code unit beforehand, all that ASCII takes.
+    /// </summary>
+    private long EncodeUtf8IntoRoom(ReadOnlySpan<char> value, int at, long later)
+    {
+        int room = Math.Min(_bytes.Length, _table.Limit) - at;
+        var status = Utf8.FromUtf16(value, _bytes.AsSpan(at, room), out int read, out int written);
+        if (status == OperationStatus.Done)
+        {
+            return at + written;
+        }
+
+        // A surrogate pair, or a lone surrogate's U+FFFD, that doesn't fit is left for the rest whole
+        long end = GrowAndEncodeUtf8(value[read..], at + written, later);
+        if (end > _table.Limit)
+        {
+            _bytes.AsSpan(at, written).Clear();
+        }
+
+        return end;
+    }
+
+    /// <summary>
+    /// Grows the bytes by 3 bytes for each of <paramref name="value"/>'s code units past
+    /// <paramref name="at"/>, and for each of the <paramref name="later"/> code units that follow
+    /// it, within the table's limit, or by its UTF-8's length, counted, where its own would pass
+    /// the limit, and encodes it there, as <see cref="EncodeUtf8"/> does. They grow as for any
+    /// field, so they're given no more room than that beyond what doubling gives.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private long GrowAndEncodeUtf8(ReadOnlySpan<char> value, int at, long later)
+    {
+        long end = at + 3L * value.Length;
+        if (end > _table.Limit)
+        {
+            end = at + Utf8Length(value);
+            if (end > _table.Limit)
+            {
+                return end;
+            }
+        }
+
+        Reserve((int)Math.Min(end + 3 * later, _table.Limit));
+        Utf8.FromUtf16(value, _bytes.AsSpan(at), out _, out int byteCount);
+        return at + byteCount;
     }
 
     /// <summary>
