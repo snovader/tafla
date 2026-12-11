@@ -759,7 +759,7 @@ the others'.
   protobuf, at 1.21–1.81 times, and than MessagePack on all but 2 shapes,
   8 and 128 characters of ASCII, where MessagePack takes 0.94–0.98 of
   their time. MemoryPack reads faster than tafla on 23 of the 29 shapes,
-  in 0.56–0.99 of its time, most where `GetString()` does the most work
+  in 0.56–1.00 of its time, most where `GetString()` does the most work
   beside the bytes:
   - 16 empty strings, 119 ns to MemoryPack's 66, 1.80×, the fixed cost of
     reading a string, with the same allocation, of the array alone.
@@ -779,7 +779,7 @@ the others'.
   - `TableBuilder` writes every shape in 0.56–0.87 of the time, with a
     median of 0.79: 15 characters with one of 4 bytes in 0.292 µs rather
     than 0.525 µs, and 16 empty strings in 0.108 µs rather than 0.151 µs.
-    It allocates within 1% of the bytes, but for 128 and 129 characters of
+    It allocates within 1.2% of the bytes, but for 128 and 129 characters of
     ASCII, at 0.89.
   - tafla and tafla-gen read 342 characters of 3 bytes in 0.73 of the
     time, 7.69 µs rather than 10.58 µs, and 1,025 characters of ASCII in
