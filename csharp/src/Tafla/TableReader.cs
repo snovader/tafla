@@ -448,18 +448,19 @@ public readonly ref struct TableReader
     /// <summary>
     /// Decodes a string of more bytes than a string holds chars in two passes: the strict decoder
     /// counts its chars, which checks that they're valid UTF-8 and that a string holds them, before
-    /// anything is allocated for it, and then decodes them.
+    /// anything is allocated for it, and then decodes them into a string of that length.
     /// </summary>
     private static string CountAndDecodeString(ReadOnlySpan<byte> bytes, int position)
     {
         try
         {
-            if (StrictUtf8.GetCharCount(bytes) > MaxStringLength)
+            var length = StrictUtf8.GetCharCount(bytes);
+            if (length > MaxStringLength)
             {
                 throw DecodeException.StringTooLong(position, bytes.Length);
             }
 
-            return StrictUtf8.GetString(bytes);
+            return string.Create(length, new Utf8String(bytes, position), DecodeInto);
         }
         catch (DecoderFallbackException exception)
         {
