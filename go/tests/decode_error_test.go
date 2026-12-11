@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"unicode/utf8"
 
 	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/internal/tables"
@@ -574,20 +575,26 @@ func TestRejectsInvalidUTF8(t *testing.T) {
 
 // Strings of up to 256 bytes are checked for ASCII 16 bytes at a time, the
 // last 16 overlapping the 16 before them, and shorter strings as their first
-// and last 8 or 4 bytes, or their first, middle and last byte, before
-// utf8.Valid checks the rest. Every length on either side of those parts and
-// of 256 reads an ASCII string and its characters of 2 and 4 bytes at every
+// and last 8 or 4 bytes, or their first, middle and last byte, before the
+// rest is checked. Every length on either side of those parts and of 256
+// reads an ASCII string and its characters of 2, 3 and 4 bytes at every
 // position, in the last part too, and fails at a continuation or a leading
-// byte alone at every position, at every alignment in memory, through
-// GetString and a vector of strings.
+// byte alone at every position, and at a character cut short at its end, at
+// every alignment in memory, through GetString and a vector of strings.
 func TestChecksEveryByteOfAStringOfAnyLength(t *testing.T) {
 	lengths := slices.Concat(intRange(0, 41), intRange(56, 73), intRange(248, 265))
 	for _, length := range lengths {
 		ascii := bytes.Repeat([]byte("abcdefgh"), 34)[:length]
 		expectString(t, ascii, true)
 
+		for _, cut := range [][]byte{{0xc2}, {0xe2, 0x82}, {0xf0, 0x9f, 0x8c}} {
+			if len(cut) <= length {
+				expectString(t, slices.Concat(ascii[:length-len(cut)], cut), false)
+			}
+		}
+
 		for at := range length {
-			for _, character := range []string{"é", "🌍"} {
+			for _, character := range []string{"é", "€", "🌍"} {
 				if at+len(character) <= length {
 					expectString(t, slices.Concat(ascii[:at], []byte(character), ascii[at+len(character):]), true)
 				}
@@ -641,6 +648,126 @@ func expectString(t *testing.T, value []byte, valid bool) {
 	expected := &tafla.DecodeError{Kind: tafla.InvalidUTF8, Position: 12}
 	if !valid && (!sameError(err, expected) || !sameError(stringsErr, expected)) {
 		t.Fatalf("read % x, %v and %q, %v from a vector rather than InvalidUTF8", read, err, strings, stringsErr)
+	}
+}
+
+// A string reads exactly when utf8.Valid accepts its bytes, through GetString
+// and a vector of strings: strings of runs of ASCII, characters of each
+// length and the sequences that aren't UTF-8, and then those with a byte
+// changed, removed or inserted, and arbitrary bytes. On amd64 and arm64 a
+// string's bytes after its ASCII are checked 16 at a time, and the runs of
+// ASCII are long enough to fill whole blocks of 64.
+func TestReadsAStringExactlyWhenItIsValidUTF8(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		var value []byte
+		if rapid.IntRange(0, 9).Draw(t, "arbitrary") == 0 {
+			value = rapid.SliceOfN(rapid.Byte(), 0, 300).Draw(t, "bytes")
+		} else {
+			value = drawText(t)
+		}
+
+		valid := utf8.Valid(value)
+		shift := rapid.IntRange(0, 7).Draw(t, "shift")
+		table := make([]byte, shift, shift+4+len(value))
+		table = binary.LittleEndian.AppendUint32(table, uint32(len(value)))
+		table = append(table, value...)
+
+		read, err := tafla.NewTableReader(table[shift:], tafla.TableLayout{}).GetString(0)
+		if valid && (err != nil || read != string(value)) {
+			t.Fatalf("read % x, %v rather than % x", read, err, value)
+		}
+		if !valid && !sameError(err, &tafla.DecodeError{Kind: tafla.InvalidUTF8, Position: 0}) {
+			t.Fatalf("read % x, %v rather than InvalidUTF8", read, err)
+		}
+
+		// The string between two of ASCII, which Strings checks as one run
+		values := []string{"abc", string(value), "def"}
+		view := must(viewOf(must(tableOf(values, tafla.TableLayout{})), tafla.TableLayout{}))
+		read, err = view.Get(1)
+		strings, stringsErr := view.Strings()
+		if valid && (err != nil || read != string(value) || stringsErr != nil || !slices.Equal(strings, values)) {
+			t.Fatalf("read % x, %v and %q, %v from a vector rather than % x", read, err, strings, stringsErr, value)
+		}
+		expected := &tafla.DecodeError{Kind: tafla.InvalidUTF8, Position: 23}
+		if !valid && (!sameError(err, expected) || !sameError(stringsErr, expected)) {
+			t.Fatalf("read % x, %v and %q, %v from a vector rather than InvalidUTF8", read, err, strings, stringsErr)
+		}
+	})
+}
+
+// textPieces are the sequences that drawText strings together: characters of
+// 2, 3 and 4 bytes at the ends of their ranges and of the surrogates', and
+// sequences that aren't UTF-8 for each of the ways that bytes fail to be
+var textPieces = [][]byte{
+	[]byte("é"), {0xc2, 0x80}, {0xdf, 0xbf},
+	[]byte("€"), {0xe0, 0xa0, 0x80}, {0xed, 0x9f, 0xbf}, {0xee, 0x80, 0x80}, {0xef, 0xbf, 0xbf},
+	[]byte("🌍"), {0xf0, 0x90, 0x80, 0x80}, {0xf4, 0x8f, 0xbf, 0xbf},
+	// A continuation alone, and a leading byte without its continuations
+	{0x80}, {0xbf}, {0xc2}, {0xe2, 0x82}, {0xf0, 0x9f, 0x8c},
+	// Overlong encodings, surrogates, and characters past U+10FFFF
+	{0xc0, 0xaf}, {0xc1, 0xbf}, {0xe0, 0x9f, 0xbf}, {0xf0, 0x8f, 0xbf, 0xbf},
+	{0xed, 0xa0, 0x80}, {0xed, 0xbf, 0xbf},
+	{0xf4, 0x90, 0x80, 0x80}, {0xf5, 0x80, 0x80, 0x80}, {0xff},
+}
+
+// drawText draws up to 8 runs of ASCII and pieces of textPieces, and then
+// may change, remove or insert a byte
+func drawText(t *rapid.T) []byte {
+	var text []byte
+	for range rapid.IntRange(1, 8).Draw(t, "parts") {
+		if rapid.Bool().Draw(t, "ascii") {
+			length := rapid.IntRange(0, 80).Draw(t, "ascii length")
+			text = append(text, bytes.Repeat([]byte("abcdefgh"), 10)[:length]...)
+		} else {
+			text = append(text, rapid.SampledFrom(textPieces).Draw(t, "piece")...)
+		}
+	}
+
+	if len(text) == 0 {
+		return text
+	}
+	at := rapid.IntRange(0, len(text)-1).Draw(t, "at")
+	switch rapid.IntRange(0, 3).Draw(t, "change") {
+	case 1:
+		text[at] = rapid.Byte().Draw(t, "changed byte")
+	case 2:
+		text = slices.Delete(text, at, at+1)
+	case 3:
+		text = slices.Insert(text, at, rapid.Byte().Draw(t, "inserted byte"))
+	}
+
+	return text
+}
+
+// Every pair of bytes, at each position about the ends of the blocks of 16
+// and 64 bytes that amd64 and arm64 check at a time, and in the last block,
+// which overlaps the one before, of strings otherwise of ASCII that are
+// checked from their first byte and from a run of ASCII, reads exactly when
+// it's valid UTF-8
+func TestChecksEveryPairOfBytesAtTheEndsOfEachBlock(t *testing.T) {
+	positions := map[int][]int{
+		20:  {0, 3, 4, 14, 15, 16, 18},
+		81:  {0, 14, 15, 16, 31, 47, 62, 63, 64, 78, 79},
+		300: {0, 15, 63, 64, 127, 255, 256, 270, 283, 287, 298},
+	}
+
+	for length, ats := range positions {
+		table := binary.LittleEndian.AppendUint32(nil, uint32(length))
+		table = append(table, bytes.Repeat([]byte("abcdefgh"), 38)[:length]...)
+		value := table[4:]
+		reader := tafla.NewTableReader(table, tafla.TableLayout{})
+
+		for _, at := range ats {
+			first, second := value[at], value[at+1]
+			for pair := range 1 << 16 {
+				value[at], value[at+1] = byte(pair>>8), byte(pair)
+				_, err := reader.GetString(0)
+				if valid := utf8.Valid(value); (err == nil) != valid {
+					t.Fatalf("read %v from % x, which utf8.Valid finds valid: %t", err, value, valid)
+				}
+			}
+			value[at], value[at+1] = first, second
+		}
 	}
 }
 

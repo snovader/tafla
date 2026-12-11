@@ -1,7 +1,7 @@
 /**
  * The output of the benchmark scripts' own lines, beside benk's tables
  */
-import { parseOptions } from 'benk';
+import { parseOptions } from '@snovader/benk';
 
 /**
  * Prints a line where benk prints its tables: to stdout, or to stderr when

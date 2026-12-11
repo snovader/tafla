@@ -153,7 +153,7 @@
           "Google.FlatBuffers": "[25.2.10, )",
           "Google.Protobuf": "[3.37.0, )",
           "MemoryPack": "[1.22.0, )",
-          "MessagePack": "[4.1.0, )",
+          "MessagePack": "[4.1.1, )",
           "Tafla": "[0.0.0, )"
         }
       },
@@ -181,9 +181,9 @@
       },
       "MessagePack": {
         "type": "CentralTransitive",
-        "requested": "[4.1.0, )",
-        "resolved": "4.1.0",
-        "contentHash": "yYTWbTomcH7CMXxaFE0afxJRtN3MF29cTjqHeKv/Lu7ieSesPheIwuEOyVfMKWSlckOgJFCsBnJOGFtT8ZOHcQ==",
+        "requested": "[4.1.1, )",
+        "resolved": "4.1.1",
+        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
         "dependencies": {
           "SerializerFoundation": "1.4.2"
         }
