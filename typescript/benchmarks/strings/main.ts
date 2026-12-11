@@ -4,7 +4,7 @@
  * spends its time on their UTF-8, and the 16 empty strings time what a call
  * takes without any. `benchmarks/README.md` describes the suite.
  */
-import { bench, type Group } from 'benk';
+import { bench, type Group } from '@snovader/benk';
 import { printer } from '../print.ts';
 import { tafla, taflaGen, CODECS, type Codec } from './codecs.ts';
 import { COUNT, SHAPES } from './shapes.ts';

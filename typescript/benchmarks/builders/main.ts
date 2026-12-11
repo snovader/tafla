@@ -5,7 +5,7 @@
  * shape, the vector of 100,000 tables of a uint32. `benchmarks/README.md`
  * describes the suite.
  */
-import { bench, parseOptions, type Group } from 'benk';
+import { bench, parseOptions, type Group } from '@snovader/benk';
 import { TableReader } from 'tafla';
 import { printer } from '../print.ts';
 import { SHAPES, type Shape } from './shapes.ts';

@@ -138,15 +138,16 @@ public class StringVectorTests
     }
 
     /// <summary>
-    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, and of
-    /// one byte more, read back however they're read: of characters of each width in UTF-8, with ASCII
-    /// before or after them where their width doesn't divide the length
+    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, of two
+    /// of the 1,024-byte chunks that it checks for ASCII, and of one byte more, read back however
+    /// they're read: of characters of each width in UTF-8, with ASCII before or after them where their
+    /// width doesn't divide the length
     /// </summary>
     [Fact]
     public void ReadsStringsAtTheLimitsOfEachDecode()
     {
         var strings = new List<string>();
-        foreach (var byteLength in (int[])[128, 129, 1024, 1025])
+        foreach (var byteLength in (int[])[128, 129, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {
@@ -272,7 +273,7 @@ public class StringVectorTests
     /// <summary>
     /// A string whose first or last byte isn't valid UTF-8 fails with its position, however it's read:
     /// of 3 or 40 bytes, or of exactly as many as the reader decodes in each of its ways, 128 and
-    /// 1,024, or of one byte more
+    /// 1,024, or of two of the 1,024-byte chunks that it checks for ASCII, or of one byte more
     /// </summary>
     [Theory]
     [InlineData(3)]
@@ -281,6 +282,8 @@ public class StringVectorTests
     [InlineData(129)]
     [InlineData(1024)]
     [InlineData(1025)]
+    [InlineData(2048)]
+    [InlineData(2049)]
     public void NamesThePositionOfAStringThatIsntValidUtf8(int length)
     {
         foreach (var invalid in (int[])[0, length - 1])

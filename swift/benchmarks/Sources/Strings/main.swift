@@ -39,10 +39,8 @@ try printSizes(of: [reference, TaflaGenCodec(), FlatBuffersCodec(), ProtobufCode
 /// Adds a codec's variants of every shape's benchmarks, or only of its reads,
 /// named `name` or the codec's name, after checking that it reads back every
 /// shape. It's generic, so that the compiler specializes it for each codec's
-/// type, and no loop calls its codec through the protocol's witness table.
-/// The optimizer then merges the loops of the codecs whose bytes are
-/// `[UInt8]`, every codec's but msgpack's, into one that calls each codec's
-/// function through a pointer, the same call for each of them.
+/// type, and each variant's loop, which Package.swift keeps from being merged
+/// with others, is code of its own that calls the codec directly.
 func addStrings<C: StringsCodec>(
     _ codec: C,
     name: String? = nil,
