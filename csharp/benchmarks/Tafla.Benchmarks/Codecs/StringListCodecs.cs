@@ -4,13 +4,8 @@ using Gen = global::Lists;
 namespace Tafla.Benchmarks.Codecs;
 
 /// <summary>Encodes a list of strings, as the lists suite writes and reads it.</summary>
-internal interface IStringListCodec : ICodec
+internal interface IStringListCodec : IStringsCodec
 {
-    byte[] SerializeStrings(string[] strings);
-
-    /// <summary>Reads every string, in order.</summary>
-    string[] DeserializeStrings(byte[] bytes);
-
     /// <summary>Reads the last string, without reading the others.</summary>
     string ReadLastString(byte[] bytes);
 }

@@ -1,4 +1,4 @@
-import { bench, type Group } from 'benk';
+import { bench, type Group } from '@snovader/benk';
 import { printer } from '../print.ts';
 import type { Codec, Workload } from './codecs/codec.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';

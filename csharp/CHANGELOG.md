@@ -101,5 +101,15 @@ commits, for code built from its source before the release.
   strings of 8 and 42 bytes, at 0.90 to 1.00, and the benchmarks'
   record, whose 16-byte name is ASCII, in 23.4 ns rather than 24.4 ns. Its
   values and errors are unchanged.
+- `TableReader.GetString()` widens ASCII of any length over 128 bytes into
+  the string, as it did up to 1,024 bytes, checking it 1,024 bytes at a
+  time, and decodes a string of more than 1,024 bytes that isn't ASCII in
+  two passes after the whole 1,024-byte chunks of ASCII that it starts
+  with, rather than over the whole string. Tables of 16 ASCII strings of
+  1,025 bytes were read in 0.78 of the time, and ASCII strings of 1,025
+  bytes to 16 KiB decoded in 0.79 to 0.86 of it, as were strings of 2 and
+  16 KiB whose last character isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
+  errors are unchanged, and a read of invalid UTF-8 still allocates nothing
+  but its error.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/csharp

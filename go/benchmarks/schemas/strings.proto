@@ -1,0 +1,10 @@
+// The strings suite's message, a repeated string, as the other languages'
+// strings suites write it, from which protoc-gen-go and
+// protoc-gen-go-vtproto generate ../generated/pb, as README.md describes.
+syntax = "proto3";
+
+package tafla.benchmarks;
+
+option go_package = "github.com/snovader/tafla/go/benchmarks/generated/pb";
+
+message Strings { repeated string items = 1; }

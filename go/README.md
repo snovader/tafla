@@ -315,6 +315,10 @@ below from this directory.
 ```sh
 gofmt -l .
 go vet ./...
+GOARCH=amd64 go vet .
+GOARCH=amd64 go vet -tags purego .
+GOARCH=arm64 go vet .
+GOARCH=arm64 go vet -tags purego .
 staticcheck ./...
 ./check-inlining.sh
 go test -race ./...
@@ -364,6 +368,28 @@ The tests in `tests/` are:
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
 package's `testdata/rapid`, which `.gitignore` leaves out.
+
+### UTF-8 on amd64 and arm64
+
+Readers check that a string is valid UTF-8 after its run of ASCII. On arm64
+and amd64, a rest of 16 bytes or more is checked 16 at a time, by the
+algorithm that the C++ and Rust runtimes use: with NEON in `utf8_arm64.s`,
+and with SSSE3 in `utf8_amd64.s` where CPUID finds it, as on every amd64
+processor since 2011. A shorter rest, and every rest on other architectures,
+is checked by `utf8.Valid()`. The build tag `purego` leaves the assembly
+out, as in Go's own packages, and `go test -tags purego ./...` tests that
+path. The tests compare the check with `utf8.Valid()` on generated and
+changed strings, and on every pair of bytes at the ends of its blocks; CI
+runs them on Linux on amd64 and on macOS on arm64, and the fuzz targets on
+Linux on both, and vets the assembly's arguments with `GOARCH=amd64 go vet .`
+and `GOARCH=arm64 go vet .`. With Docker, on a Mac with Apple silicon, the
+tests run on amd64 under Rosetta or QEMU, which both have SSSE3:
+
+```sh
+root="$(git rev-parse --show-toplevel)"
+GOOS=linux GOARCH=amd64 go test -c -o tafla-amd64.test .
+docker run --rm --platform linux/amd64 -v "$root:$root" -w "$PWD" alpine ./tafla-amd64.test
+```
 
 ### Byte orders and word sizes
 

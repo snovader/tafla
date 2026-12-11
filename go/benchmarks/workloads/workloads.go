@@ -75,16 +75,16 @@ var TheSample = Sample{Key: 2_743_826_400, A: 21.75, B: 3.25}
 
 // NewDocument returns the document of rows rows.
 func NewDocument(rows int) Document {
-	random := newXorshift(rows)
+	random := NewXorshift(rows)
 
 	// Keys below 2^24 take 4 bytes in protobuf's varints, like the floats
 	keys := make([]uint32, rows)
 	a := make([]float32, rows)
 	b := make([]float32, rows)
 	for row := range rows {
-		keys[row] = uint32(math.Floor(random.next() * (1 << 24)))
-		a[row] = float32((random.next() - 0.5) * 100)
-		b[row] = float32((random.next() - 0.5) * 100)
+		keys[row] = uint32(math.Floor(random.Next() * (1 << 24)))
+		a[row] = float32((random.Next() - 0.5) * 100)
+		b[row] = float32((random.Next() - 0.5) * 100)
 	}
 
 	return Document{
@@ -100,15 +100,15 @@ func NewDocument(rows int) Document {
 
 // NewList returns the list of items items.
 func NewList(items int) List {
-	random := newXorshift(items)
+	random := NewXorshift(items)
 
 	// Float32 values, so that every format reads them back exactly. Fields
 	// are evaluated in the order they're written, as in JavaScript.
 	list := List{Items: make([]Item, items)}
 	for index := range list.Items {
-		value := float32(random.next() * 30)
-		first := float32(random.next()*4 - 2)
-		second := float32(random.next() * 50)
+		value := float32(random.Next() * 30)
+		first := float32(random.Next()*4 - 2)
+		second := float32(random.Next() * 50)
 		list.Items[index] = Item{Value: value, First: first, Second: second}
 	}
 
@@ -127,25 +127,36 @@ func SumColumn(values []float32) float64 {
 	return sum
 }
 
-// xorshift is the TypeScript generator's xorshift, in [0, 1), so that every
-// run sees the same values. Its state is a uint32, whose bits JavaScript's
+// Xorshift is the TypeScript generator's xorshift, in [0, 1), so that every
+// run sees the same values, and every suite that ports a TypeScript suite's
+// values sees that suite's. Its state is a uint32, whose bits JavaScript's
 // 32-bit shifts keep the same.
-type xorshift struct {
+type Xorshift struct {
 	state uint32
 }
 
-// newXorshift seeds a generator, wrapping the seed to 32 bits, as
-// JavaScript's ^ wraps its operands
-func newXorshift(seed int) *xorshift {
-	return &xorshift{state: 0x2545_f491 ^ uint32(seed)}
+// NewXorshift seeds a generator, wrapping the seed to 32 bits, as
+// JavaScript's ^ wraps its operands.
+func NewXorshift(seed int) *Xorshift {
+	return &Xorshift{state: 0x2545_f491 ^ uint32(seed)}
 }
 
-func (x *xorshift) next() float64 {
+// Next returns the generator's next value, its next state over 2^32.
+func (x *Xorshift) Next() float64 {
 	x.state ^= x.state << 13
 	x.state ^= x.state >> 17
 	x.state ^= x.state << 5
 
 	return float64(x.state) / 4_294_967_296
+}
+
+// Below returns floor(Next() * n), an index below n, as the TypeScript
+// suites pick one. The product is exact in a float64 for any n below 2^21,
+// so it's computed in integers.
+func (x *Xorshift) Below(n int) int {
+	x.Next()
+
+	return int(uint64(x.state) * uint64(n) >> 32)
 }
 
 // Same reports whether two records are the same, with floats by their bits.

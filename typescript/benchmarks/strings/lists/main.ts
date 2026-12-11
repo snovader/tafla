@@ -4,7 +4,7 @@
  * string each, and the libraries' own lists. `benchmarks/README.md`
  * describes the suite.
  */
-import { bench, type Group } from 'benk';
+import { bench, type Group } from '@snovader/benk';
 import { printer } from '../../print.ts';
 import {
     taflaGenStrings,

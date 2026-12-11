@@ -398,8 +398,16 @@ func (r TableReader) GetString(position int) (string, error) {
 		return "", err
 	}
 
-	if ascii := asciiPrefix(bytes); ascii < len(bytes) && !utf8.Valid(bytes[ascii:]) {
-		return "", &DecodeError{Kind: InvalidUTF8, Position: position}
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) {
+		var valid bool
+		if longRest(bytes, ascii) {
+			valid = validBlocks(unsafe.SliceData(bytes), ascii, len(bytes))
+		} else {
+			valid = utf8.Valid(bytes[ascii:])
+		}
+		if !valid {
+			return "", &DecodeError{Kind: InvalidUTF8, Position: position}
+		}
 	}
 
 	return unsafe.String(unsafe.SliceData(bytes), len(bytes)), nil

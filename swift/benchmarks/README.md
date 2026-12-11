@@ -6,7 +6,9 @@ numeric columns. It runs the workloads of the TypeScript comparison in
 `typescript/benchmarks/`, with the same values, so that the languages'
 numbers compare, `swift run -c release Lists` how tafla-gen's code
 writes and reads lists of strings, as [Lists of strings](#lists-of-strings)
-describes, and `swift run -c release Builders` how `TableBuilder` writes
+describes, `swift run -c release Strings` how tafla and the other libraries
+write and read strings, as [Strings](#strings) describes, and
+`swift run -c release Builders` how `TableBuilder` writes
 builders nested in builders, as [Nested builders](#nested-builders)
 describes. It's a package of its own, which depends on the runtime's
 package at `..`, so that the runtime's package depends on none of the
@@ -173,9 +175,15 @@ load moves away from the fastest.
   codec's variants with generic functions that it calls with the codec's own
   type, which the compiler specializes for it, so that each loop is code of
   its own that calls the library directly, rather than through a protocol's
-  witness table. Swift has no JIT to share feedback between them. The A/A
-  pair is one specialization run twice, so it shows the harness's noise
-  rather than the effects of where code lies.
+  witness table. The suites' executables and the codecs' module are built
+  without Swift's LLVM pass that merges functions,
+  `-disable-llvm-merge-functions-pass`, which would fold the loops that
+  differ only in the function that they call, such as those of every codec
+  whose bytes are `[UInt8]`, into one that calls each codec's function
+  through a pointer, and the codecs' closures that are alike, such as those
+  that write a tree's nodes in place, into one. Swift has no JIT to share
+  feedback between them. The A/A pair is one specialization run twice, so
+  it shows the harness's noise rather than the effects of where code lies.
 - Every result is passed to `keep(_:)`, a function of another module that is
   neither inlined nor optimized, as package-benchmark's `blackHole(_:)`, so
   that the optimizer can't leave out the work that made it. The allocation
@@ -213,6 +221,11 @@ swift run -c release Comparison
 swift run -c release Encoding
 ```
 
+SwiftPM doesn't rebuild a module when only its flags in `Package.swift`
+change. A `.build` from before the suites were built without the pass that
+merges functions keeps their merged loops, so run `swift package clean`
+once before timing with it.
+
 The full run takes about a minute and a half. `--run` takes a regular
 expression of the benchmarks to run, `--rounds`, `--warmup` and `--sample`,
 in milliseconds, change the method, and `--quick` runs every benchmark
@@ -233,12 +246,12 @@ its checkout. Dependabot's updates of either library need the same, since
 each generator's code checks its library's version.
 
 ```sh
-flatc --swift -o Sources/GeneratedFlatBuffers schemas/workloads.fbs
+flatc --swift -o Sources/GeneratedFlatBuffers schemas/workloads.fbs schemas/strings.fbs
 swift build -c release --package-path .build/checkouts/swift-protobuf \
     --scratch-path .build/protoc-gen-swift --product protoc-gen-swift
 protoc --plugin=protoc-gen-swift=.build/protoc-gen-swift/release/protoc-gen-swift \
     --proto_path=schemas --swift_out=Sources/GeneratedProtobuf \
-    --swift_opt=Visibility=Public schemas/messages.proto
+    --swift_opt=Visibility=Public schemas/messages.proto schemas/strings.proto
 ```
 
 ## Code checks
@@ -250,8 +263,8 @@ would change:
 
 ```sh
 swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sources/Codecs \
-    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Builders Sources/Encoding \
-    Sources/GeneratedTafla Sources/GeneratedLists
+    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Strings Sources/Builders \
+    Sources/Encoding Sources/GeneratedTafla Sources/GeneratedLists Sources/GeneratedStrings
 ```
 
 ## Limitations
@@ -586,6 +599,206 @@ Fastest call in µs, and its ratio to the vector of strings':
   is one of three that alternated with three of that build: the vector of
   tables now reads every string in 0.52–0.62 of the time, and finds the last
   in 0.56–0.62, and every other row, and the A/A pair's, stayed within 3.2%.
+
+## Strings
+
+`swift run -c release Strings` compares how tafla and the comparison's
+other libraries write and read strings, as the TypeScript suite's
+`yarn bench:strings`, Rust's, Java's and C++'s strings suites do. The
+comparison's workloads hold one string, of 16 bytes of ASCII. Each table
+here holds 16 distinct strings of one shape and nothing else, so that a call
+spends most of its time on their UTF-8:
+
+- 8 characters of ASCII, 8 with one of 2 bytes, and 8 of 3 bytes
+- 16 characters with two of 2 bytes, and 15 with one of 4 bytes
+- 16 and 32 characters of ASCII, 31 with the last of 2 bytes, and 32 of 3
+  bytes
+- 33 characters of ASCII, and 33 with the last of 2 bytes
+- 64, 256 and 1,024 characters of ASCII, and 256 of 3 bytes
+- 16 empty strings, which time what a call takes without any: the table, its
+  offsets and lengths, and the library's own work
+
+They're the TypeScript suite's 16 shapes. The characters of 2 bytes are
+Latin-1 letters, those of 3 bytes CJK ideographs, and those of 4 bytes
+emoji. `Sources/Workloads/StringShapes.swift` ports the TypeScript suite's
+generator, with its seeds, its alphabets and its lengths in characters, so
+that every shape holds the same strings, which `swift test` checks against
+hashes of the bytes that the TypeScript generator made, the hashes that the
+Rust and C++ suites' tests check.
+
+Each library writes the 16 strings as it would an array of them, except
+tafla, whose string fields the suite times, rather than a vector of strings,
+which [Lists of strings](#lists-of-strings) times.
+`Sources/Codecs/StringCodecs.swift` holds the codecs:
+
+- **tafla** writes a table of 16 string fields with a `TableBuilder`'s
+  `setString(_:)`, which records the first four fields within the builder
+  and the others in an array, and reads each with `string(at:)`, which
+  validates the string as a `UTF8Span` and copies it with
+  `String(copying:)`.
+- **tafla-gen** is the code that tafla-gen generates from `strings.tafla`,
+  a copy of the other strings suites' schema, in `Sources/GeneratedStrings`.
+  It creates the generated fields from the input in each call, as the
+  protobuf codec creates its message, counts the table with a `TableSizer`
+  and writes it with a `TableWriter`, in one allocation, and reads each
+  string with its getter, which calls `string(at:)`. Both write the same
+  bytes, which the suite checks.
+- **flatbuffers** writes a vector of strings with `createVector(ofStrings:)`,
+  in the table that `flatc --swift` generates from `schemas/strings.fbs`,
+  `table Strings { items: [string]; }`, into a new `FlatBufferBuilder` of
+  the default 1 KiB, and reads it after `getCheckedRoot(byteBuffer:)`
+  verifies the message. Its vector's subscript reads each string with
+  Foundation's `String(bytes:encoding:)`, which validates and copies it.
+- **protobuf** writes a repeated string, from `schemas/strings.proto`,
+  `message Strings { repeated string items = 1; }`, whose message holds the
+  input's array, with `serializedBytes()`, and reads it with
+  `init(serializedBytes:)`, which validates each string as it parses it.
+- **msgpack** packs and unpacks an array of strings through `Codable`, with
+  the codec's `MsgPackEncoder` and `MsgPackDecoder`.
+- **tafla String(validating:)** reads tafla's table as the runtime reads a
+  string on systems without `UTF8Span`, before macOS 26 and iOS 26, from
+  macOS 15 and iOS 18 on: the string's bytes, which `uint8Array(at:)`
+  checks as `string(at:)` checks them, validated and copied in one pass by
+  the standard library's `String(validating:as:)`. It writes as tafla does,
+  so the suite times only its reads.
+- **tafla A/A** is tafla's codec again, an A/A pair that shows the harness's
+  noise.
+
+Each read returns the 16 strings in an array. Before timing, every codec
+must read back every string, by its UTF-8, which `swift test -c release`
+checks too. The variants are timed as [Method](#method) describes,
+interleaved, and the suite prints each library's encoded sizes after its
+report. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick` work as
+they do for the comparison.
+
+```sh
+uptime
+swift run -c release Strings
+swift run -c release Strings --run '256 chars'
+```
+
+### Limits of the comparison
+
+- A `String` owns its bytes, so every library copies each string it reads.
+  A string of up to 15 bytes of UTF-8 lies within the `String` itself, and
+  longer ones allocate: a read of 16 strings of 16 bytes or more allocates
+  17 times, the strings and their array, and a read of the shorter ones
+  once.
+- The libraries validate UTF-8 in different ways: tafla with the standard
+  library's `UTF8Span`, FlatBuffers with Foundation's
+  `String(bytes:encoding:)`, protobuf with its own check as it decodes, and
+  msgpack through `Codable`'s `String` decoding.
+- The runtime's fallback for systems before macOS 15 and iOS 18 validates
+  with its own `isValidUTF8(_:)` and copies with `String(decoding:as:)`.
+  Both are internal to the runtime, and the suite, built as an application
+  is, can't call them, so it doesn't time them.
+- FlatBuffers' builder starts at 1 KiB and doubles by copying, as in the
+  comparison, and tafla's builder records its last 12 fields in an array
+  that it allocates besides the table's bytes. tafla-gen's code counts the
+  table's length first, and allocates the bytes alone.
+
+### Results
+
+One full run on 2026-12-10, on the Apple M2 Pro with 32 GB in macOS 27.0.1,
+built by Apple Swift 6.4.2, with FlatBuffers 25.12.19, swift-protobuf 1.42.1
+and swift-msgpack 1.2.1, through the machine's benchmark lock. It took 2
+minutes 34 seconds, after the quick pass, while other processes kept the
+1-minute load average at 2.91 when it started and 4.40 when it ended, on the
+10 cores. The median call was within 3% of the fastest for 205 of the 208
+variants' runs, with a median of 1.7% and a largest of 4.6%, FlatBuffers'
+write of 1,024 characters of ASCII. The A/A pair agreed within 0.9%.
+
+Fastest call in µs, and its ratio to tafla's:
+
+| Benchmark | tafla | tafla-gen | flatbuffers | protobuf | msgpack | tafla A/A | tafla String(validating:) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 × empty: serialize | 0.374 | 0.163 (0.436×) | 0.543 (1.452×) | 0.170 (0.456×) | 10.02 (26.80×) | 0.373 (0.997×) |  |
+| 16 × empty: deserialize | 0.212 | 0.188 (0.886×) | 3.126 (14.72×) | 0.440 (2.071×) | 8.681 (40.89×) | 0.213 (1.003×) | 0.961 (4.525×) |
+| 16 × 8 chars of ASCII: serialize | 0.379 | 0.165 (0.434×) | 0.546 (1.439×) | 0.184 (0.486×) | 11.67 (30.77×) | 0.380 (1.002×) |  |
+| 16 × 8 chars of ASCII: deserialize | 0.229 | 0.206 (0.899×) | 3.130 (13.65×) | 0.636 (2.775×) | 8.651 (37.72×) | 0.229 (0.998×) | 0.978 (4.265×) |
+| 16 × 8 chars, one of 2 bytes: serialize | 0.373 | 0.187 (0.502×) | 0.561 (1.505×) | 0.179 (0.480×) | 11.64 (31.21×) | 0.372 (0.997×) |  |
+| 16 × 8 chars, one of 2 bytes: deserialize | 0.304 | 0.274 (0.900×) | 3.199 (10.53×) | 0.827 (2.721×) | 8.695 (28.61×) | 0.305 (1.002×) | 1.044 (3.434×) |
+| 16 × 8 chars of 3 bytes: serialize | 0.463 | 0.193 (0.417×) | 0.580 (1.252×) | 0.206 (0.444×) | 12.15 (26.25×) | 0.462 (0.998×) |  |
+| 16 × 8 chars of 3 bytes: deserialize | 1.000 | 0.976 (0.977×) | 3.914 (3.915×) | 1.771 (1.772×) | 10.51 (10.51×) | 1.005 (1.005×) | 1.795 (1.795×) |
+| 16 × 16 chars, two of 2 bytes: serialize | 0.463 | 0.192 (0.414×) | 0.592 (1.279×) | 0.200 (0.433×) | 12.12 (26.19×) | 0.465 (1.005×) |  |
+| 16 × 16 chars, two of 2 bytes: deserialize | 0.881 | 0.862 (0.978×) | 3.793 (4.305×) | 1.596 (1.811×) | 10.37 (11.77×) | 0.884 (1.004×) | 1.676 (1.903×) |
+| 16 × 15 chars, one of 4 bytes: serialize | 0.465 | 0.191 (0.411×) | 0.593 (1.276×) | 0.201 (0.432×) | 12.09 (26.01×) | 0.465 (1.000×) |  |
+| 16 × 15 chars, one of 4 bytes: deserialize | 0.883 | 0.861 (0.975×) | 3.782 (4.283×) | 1.377 (1.559×) | 10.26 (11.62×) | 0.882 (0.999×) | 1.664 (1.884×) |
+| 16 × 16 chars of ASCII: serialize | 0.462 | 0.190 (0.411×) | 0.571 (1.235×) | 0.197 (0.426×) | 11.98 (25.92×) | 0.465 (1.005×) |  |
+| 16 × 16 chars of ASCII: deserialize | 0.751 | 0.726 (0.965×) | 3.631 (4.831×) | 1.209 (1.609×) | 10.10 (13.45×) | 0.748 (0.996×) | 1.542 (2.052×) |
+| 16 × 31 chars, last of 2 bytes: serialize | 0.464 | 0.193 (0.416×) | 0.577 (1.244×) | 0.209 (0.451×) | 12.04 (25.94×) | 0.466 (1.003×) |  |
+| 16 × 31 chars, last of 2 bytes: deserialize | 0.938 | 0.910 (0.970×) | 3.813 (4.065×) | 1.551 (1.654×) | 10.38 (11.06×) | 0.940 (1.002×) | 1.724 (1.838×) |
+| 16 × 32 chars of ASCII: serialize | 0.464 | 0.193 (0.417×) | 0.582 (1.255×) | 0.208 (0.449×) | 12.05 (25.98×) | 0.464 (0.999×) |  |
+| 16 × 32 chars of ASCII: deserialize | 0.769 | 0.745 (0.969×) | 3.621 (4.709×) | 1.372 (1.785×) | 10.16 (13.21×) | 0.771 (1.002×) | 1.549 (2.015×) |
+| 16 × 32 chars of 3 bytes: serialize | 0.500 | 0.209 (0.419×) | 0.602 (1.205×) | 0.221 (0.442×) | 12.06 (24.11×) | 0.498 (0.997×) |  |
+| 16 × 32 chars of 3 bytes: deserialize | 1.868 | 1.834 (0.982×) | 4.690 (2.511×) | 4.021 (2.153×) | 11.21 (6.005×) | 1.857 (0.994×) | 2.628 (1.407×) |
+| 16 × 33 chars of ASCII: serialize | 0.461 | 0.195 (0.422×) | 0.574 (1.244×) | 0.214 (0.464×) | 12.07 (26.16×) | 0.458 (0.994×) |  |
+| 16 × 33 chars of ASCII: deserialize | 0.773 | 0.747 (0.966×) | 3.640 (4.707×) | 1.386 (1.792×) | 10.15 (13.12×) | 0.775 (1.002×) | 1.549 (2.003×) |
+| 16 × 33 chars, last of 2 bytes: serialize | 0.456 | 0.195 (0.428×) | 0.601 (1.317×) | 0.209 (0.457×) | 12.08 (26.48×) | 0.460 (1.007×) |  |
+| 16 × 33 chars, last of 2 bytes: deserialize | 0.949 | 0.935 (0.986×) | 3.800 (4.007×) | 1.575 (1.660×) | 10.35 (10.91×) | 0.945 (0.996×) | 1.725 (1.819×) |
+| 16 × 64 chars of ASCII: serialize | 0.459 | 0.189 (0.412×) | 0.597 (1.301×) | 0.201 (0.439×) | 12.06 (26.30×) | 0.458 (0.999×) |  |
+| 16 × 64 chars of ASCII: deserialize | 0.805 | 0.781 (0.970×) | 3.661 (4.549×) | 1.710 (2.124×) | 10.15 (12.61×) | 0.801 (0.996×) | 1.587 (1.971×) |
+| 16 × 256 chars of ASCII: serialize | 0.553 | 0.247 (0.446×) | 0.953 (1.724×) | 0.294 (0.532×) | 13.30 (24.07×) | 0.548 (0.992×) |  |
+| 16 × 256 chars of ASCII: deserialize | 1.007 | 0.982 (0.976×) | 3.898 (3.872×) | 3.794 (3.768×) | 10.50 (10.43×) | 1.007 (1.000×) | 1.770 (1.758×) |
+| 16 × 256 chars of 3 bytes: serialize | 0.615 | 0.342 (0.556×) | 1.392 (2.262×) | 0.481 (0.782×) | 13.76 (22.36×) | 0.621 (1.009×) |  |
+| 16 × 256 chars of 3 bytes: deserialize | 8.191 | 8.156 (0.996×) | 11.04 (1.348×) | 24.64 (3.008×) | 18.01 (2.199×) | 8.192 (1.000×) | 8.974 (1.096×) |
+| 16 × 1,024 chars of ASCII: serialize | 0.658 | 0.375 (0.570×) | 1.921 (2.918×) | 0.551 (0.837×) | 14.25 (21.64×) | 0.655 (0.996×) |  |
+| 16 × 1,024 chars of ASCII: deserialize | 1.277 | 1.249 (0.978×) | 4.167 (3.262×) | 11.14 (8.724×) | 11.46 (8.969×) | 1.287 (1.007×) | 2.076 (1.625×) |
+
+- tafla-gen writes every shape in 0.41 to 0.57 of the time of tafla's
+  `TableBuilder`, in one allocation, the table's. The builder also
+  allocates the array in which it records the fields that don't fit within
+  it, 544 of the 704 bytes that it allocates for the empty strings, and so
+  it trails protobuf, which writes the 16 empty strings in 0.170 µs to its 0.374, and
+  1,024 characters of ASCII in 0.551 µs to its 0.658: 0.43 to 0.84 of
+  tafla's time. tafla-gen writes them in 0.163 and 0.375 µs, as fast as
+  protobuf or faster. FlatBuffers takes 1.2 to 2.9 times as long as tafla,
+  and msgpack 22 to 31 times.
+- tafla reads the 16 empty strings in 0.21 µs, in one allocation, the
+  array, and strings of up to 15 bytes, which lie within each `String`, in
+  0.23 to 0.30 µs. From 16 bytes, each string allocates, and 16 strings of
+  ASCII take 0.75 µs at 16 bytes, 0.81 µs at 64, 1.01 µs at 256 and 1.28 µs
+  at 1,024. tafla-gen's getters read the same strings in 0.89 to 1.00 of
+  tafla's time. No other library reads any shape faster: FlatBuffers takes
+  1.3 to 14.7 times tafla's time, 3.1 µs even for the empty strings,
+  protobuf 1.6 to 8.7 times and msgpack 2.2 to 41 times.
+- Characters of 3 bytes are what validating costs most: 256 of them, 768
+  bytes, take tafla 0.50 µs a string beyond the empty table's time, about
+  1.5 GB/s, against 0.067 µs for each of 1,024 bytes of ASCII, which
+  includes its allocation and copy. Every library here is slower on them
+  than tafla. tafla's Rust and C++ runtimes read the shape in 6.6 µs in
+  their suites, with scalar checks of UTF-8, and Rust's rkyv, which checks
+  it with simdutf8's NEON, in 1.1 µs.
+- `String(validating:as:)`, with which the runtime reads strings on systems
+  without `UTF8Span`, takes 1.10 to 4.53 times the time of `UTF8Span`: 46 to
+  50 ns more for each string of every shape, the empty ones too, a fixed
+  cost that the long strings' validation hides.
+
+`swift run -c release Strings` printed the encoded sizes after the report:
+
+```
+Encoded size (bytes)
+                                     tafla   tafla-gen flatbuffers    protobuf     msgpack
+  empty                                128         128         216          32          19
+  8 chars of ASCII                     256         256         344         160         147
+  8 chars, one of 2 bytes              272         272         344         176         163
+  8 chars of 3 bytes                   512         512         600         416         403
+  16 chars, two of 2 bytes             416         416         472         320         307
+  15 chars, one of 4 bytes             416         416         472         320         307
+  16 chars of ASCII                    384         384         472         288         275
+  31 chars, last of 2 bytes            640         640         728         544         547
+  32 chars of ASCII                    640         640         728         544         547
+  32 chars of 3 bytes                1,664       1,664       1,752       1,568       1,571
+  33 chars of ASCII                    656         656         728         560         563
+  33 chars, last of 2 bytes            672         672         728         576         579
+  64 chars of ASCII                  1,152       1,152       1,240       1,056       1,059
+  256 chars of ASCII                 4,224       4,224       4,312       4,144       4,147
+  256 chars of 3 bytes              12,416      12,416      12,504      12,336      12,339
+  1,024 chars of ASCII              16,512      16,512      16,600      16,432      16,435
+```
+
+tafla-gen writes the same bytes as tafla's `TableBuilder`, which the suite
+checks.
 
 ## Nested builders
 
