@@ -17,9 +17,10 @@ struct Overloaded : Functions... {
 /// Whether two values are the same, with floats compared by their bits
 template <class T>
 bool same(const T& left, const T& right) {
-    if constexpr (std::is_floating_point_v<T>) {
+    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, Float16>) {
         return std::bit_cast<detail::BitsOf<T>>(left) == std::bit_cast<detail::BitsOf<T>>(right);
-    } else if constexpr (std::is_same_v<T, std::vector<float>> || std::is_same_v<T, std::vector<double>>) {
+    } else if constexpr (std::is_same_v<T, std::vector<Float16>> || std::is_same_v<T, std::vector<float>> ||
+                         std::is_same_v<T, std::vector<double>>) {
         return std::ranges::equal(left, right, [](auto a, auto b) { return same(a, b); });
     } else if constexpr (std::is_same_v<T, Bool>) {
         return left.value == right.value;
@@ -31,6 +32,10 @@ bool same(const T& left, const T& right) {
         return left.nested == right.nested && left.alignment == right.alignment;
     } else if constexpr (std::is_same_v<T, VectorField>) {
         return left.items == right.items;
+    } else if constexpr (std::is_same_v<T, StringVectorField>) {
+        return left.strings == right.strings;
+    } else if constexpr (std::is_same_v<T, Absent>) {
+        return true;
     } else {
         return left == right;
     }
@@ -54,6 +59,8 @@ const char* name_of(ScalarType type) {
             return "int64";
         case ScalarType::uint64:
             return "uint64";
+        case ScalarType::float16:
+            return "float16";
         case ScalarType::float32:
             return "float32";
         case ScalarType::float64:
@@ -64,8 +71,9 @@ const char* name_of(ScalarType type) {
 
 template <class T>
 void print_number(std::ostream& stream, T value) {
-    if constexpr (std::is_floating_point_v<T>) {
-        stream << value << "(0x" << std::hex << std::bit_cast<detail::BitsOf<T>>(value) << std::dec << ")";
+    if constexpr (std::is_floating_point_v<T> || std::is_same_v<T, Float16>) {
+        stream << static_cast<double>(value) << "(0x" << std::hex << std::bit_cast<detail::BitsOf<T>>(value) << std::dec
+               << ")";
     } else if constexpr (sizeof(T) == 1) {
         stream << static_cast<int>(value);
     } else {
@@ -90,6 +98,7 @@ std::size_t size_of(ScalarType type) {
             return 1;
         case ScalarType::int16:
         case ScalarType::uint16:
+        case ScalarType::float16:
             return 2;
         case ScalarType::int32:
         case ScalarType::uint32:
@@ -134,6 +143,7 @@ std::optional<ScalarType> Field::scalar_type() const {
                           [](std::uint32_t) -> std::optional<ScalarType> { return ScalarType::uint32; },
                           [](std::int64_t) -> std::optional<ScalarType> { return ScalarType::int64; },
                           [](std::uint64_t) -> std::optional<ScalarType> { return ScalarType::uint64; },
+                          [](Float16) -> std::optional<ScalarType> { return ScalarType::float16; },
                           [](float) -> std::optional<ScalarType> { return ScalarType::float32; },
                           [](double) -> std::optional<ScalarType> { return ScalarType::float64; },
                           [](const auto&) -> std::optional<ScalarType> { return std::nullopt; },
@@ -145,7 +155,7 @@ std::vector<std::uint8_t> Field::scalar_bytes() const {
     return std::visit(
         [](const auto& scalar) -> std::vector<std::uint8_t> {
             using T = std::decay_t<decltype(scalar)>;
-            if constexpr (std::is_arithmetic_v<T>) {
+            if constexpr (kScalar<T>) {
                 std::vector<std::uint8_t> bytes(sizeof(T));
                 detail::store(bytes.data(), scalar);
                 return bytes;
@@ -168,7 +178,8 @@ Alignment Field::alignment() const {
                 }
                 return field.nested.from == Source::builder ? field.nested.table.alignment() : Alignment::four;
             } else if constexpr (std::is_same_v<T, std::vector<std::uint8_t>> ||
-                                 std::is_same_v<T, std::vector<std::int8_t>> || std::is_same_v<T, std::string>) {
+                                 std::is_same_v<T, std::vector<std::int8_t>> || std::is_same_v<T, Bools> ||
+                                 std::is_same_v<T, std::string>) {
                 return Alignment::one;
             } else if constexpr (requires { typename T::value_type; }) {
                 return static_cast<Alignment>(sizeof(typename T::value_type));
@@ -193,7 +204,8 @@ bool operator==(const Field& left, const Field& right) {
 }
 
 bool operator==(const Table& left, const Table& right) {
-    return left.layout == right.layout && left.version == right.version && left.fields == right.fields;
+    return left.layout == right.layout && left.version == right.version && left.fields == right.fields &&
+           left.missing == right.missing;
 }
 
 bool operator==(const Nested& left, const Nested& right) {
@@ -203,6 +215,13 @@ bool operator==(const Nested& left, const Nested& right) {
 std::ostream& operator<<(std::ostream& stream, const Field& field) {
     std::visit(Overloaded{
                    [&stream](const Bool& value) { stream << (value.value ? "true" : "false"); },
+                   [&stream](const Bools& value) {
+                       stream << "bool[";
+                       for (std::size_t index = 0; index < value.size(); ++index) {
+                           stream << (index == 0 ? "" : ", ") << (value[index] ? "true" : "false");
+                       }
+                       stream << "]";
+                   },
                    [&stream](const std::string& value) { stream << '"' << value << '"'; },
                    [&stream](const Struct& value) {
                        stream << "struct";
@@ -231,9 +250,17 @@ std::ostream& operator<<(std::ostream& stream, const Field& field) {
                        }
                        stream << "]";
                    },
+                   [&stream](const StringVectorField& value) {
+                       stream << "string[";
+                       for (std::size_t index = 0; index < value.strings.size(); ++index) {
+                           stream << (index == 0 ? "\"" : ", \"") << value.strings[index] << '"';
+                       }
+                       stream << "]";
+                   },
+                   [&stream](const Absent&) { stream << "absent"; },
                    [&stream](const auto& value) {
                        using T = std::decay_t<decltype(value)>;
-                       if constexpr (std::is_arithmetic_v<T>) {
+                       if constexpr (kScalar<T>) {
                            print_number(stream, value);
                        } else {
                            stream << "[";
@@ -257,6 +284,9 @@ std::ostream& operator<<(std::ostream& stream, const Table& table) {
     }
     stream << " ";
     print_fields(stream, table.fields);
+    if (table.missing) {
+        stream << " missing " << *table.missing;
+    }
     return stream << "}";
 }
 

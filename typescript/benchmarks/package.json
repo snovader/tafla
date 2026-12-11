@@ -3,13 +3,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@snovader/benk": "^0.1.0",
     "flatbuffers": "25.9.23",
     "msgpackr": "2.1.4",
     "protobufjs": "8.8.1",
     "tafla": "workspace:^"
-  },
-  "devDependencies": {
-    "vite": "^8.3.7",
-    "vitest": "^5.1.0"
   }
 }

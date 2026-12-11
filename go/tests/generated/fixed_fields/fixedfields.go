@@ -237,22 +237,22 @@ type Range struct {
 
 // Start fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Range) Start() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // End fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Range) End() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // Fields reads every field of a [Range] at once, into the [RangeFields] that
@@ -261,25 +261,64 @@ func (t Range) End() (uint32, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Range) Fields() (RangeFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	if t.position < 0 || t.position > len(t.bytes)-8 {
+		return t.checkedFields()
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value2 := binary.LittleEndian.Uint32(table[position:])
+
+	return RangeFields{
+		Start: value1,
+		End:   value2,
+	}, nil
+}
+
+// checkedFields reads every field of a [Range] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Range) checkedFields() (RangeFields, error) {
 	var fields RangeFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return RangeFields{}, err
-	}
-	if fields.Start, err = buffer.GetUint32(position); err != nil {
-		return RangeFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return RangeFields{}, err
-	}
-	if fields.End, err = buffer.GetUint32(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return RangeFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Range] into fields, as Fields reads them,
+// which a table that holds it reads into its own.
+func (t Range) readFields(fields *RangeFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.Start, err = reader.GetUint32(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	if fields.End, err = reader.GetUint32(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // RangeFields are the fields of a [Range], to write.
@@ -339,12 +378,12 @@ type Frame struct {
 
 // Origin fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Frame) Origin() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -362,12 +401,12 @@ func (t Frame) Range() (Range, error) {
 
 // Flags fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Frame) Flags() (uint16, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint16(position)
+	return reader.GetUint16(position)
 }
 
 // Fields reads every field of a [Frame] at once, into the [FrameFields] that
@@ -376,34 +415,95 @@ func (t Frame) Flags() (uint16, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Frame) Fields() (FrameFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, tafla.TableLayout{})
+	if t.position < 0 || t.position > len(t.bytes)-12 {
+		return t.checkedFields()
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	value1 := readVec2(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	table1 := table[position:]
+
+	position = int(binary.LittleEndian.Uint32(table1))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value2 := binary.LittleEndian.Uint32(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table1[4:]))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value3 := binary.LittleEndian.Uint32(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-2 {
+		return t.checkedFields()
+	}
+	value4 := binary.LittleEndian.Uint16(table[position:])
+
+	return FrameFields{
+		Origin: value1,
+		Range: RangeFields{
+			Start: value2,
+			End:   value3,
+		},
+		Flags: value4,
+	}, nil
+}
+
+// checkedFields reads every field of a [Frame] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Frame) checkedFields() (FrameFields, error) {
 	var fields FrameFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return FrameFields{}, err
-	}
-	struct0, err := buffer.GetStruct(position, 8)
-	if err != nil {
-		return FrameFields{}, err
-	}
-	fields.Origin = readVec2(struct0)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return FrameFields{}, err
-	}
-	if fields.Range, err = (Range{bytes: t.bytes, position: position}).Fields(); err != nil {
-		return FrameFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
-		return FrameFields{}, err
-	}
-	if fields.Flags, err = buffer.GetUint16(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return FrameFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Frame] into fields, as Fields reads them,
+// which a table that holds it reads into its own.
+func (t Frame) readFields(fields *FrameFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	struct0, err := reader.GetStruct(position, 8)
+	if err != nil {
+		return err
+	}
+	fields.Origin = readVec2(struct0)
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	if err = (Range{bytes: t.bytes, position: position}).readFields(&fields.Range); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
+		return err
+	}
+	if fields.Flags, err = reader.GetUint16(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // FrameFields are the fields of a [Frame], to write.
@@ -444,22 +544,22 @@ func (Tiny) layout() tafla.TableLayout {
 
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Tiny) Id() (uint16, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint16(position)
+	return reader.GetUint16(position)
 }
 
 // Kind fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Tiny) Kind() (uint8, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint8(position)
+	return reader.GetUint8(position)
 }
 
 // Fields reads every field of a [Tiny] at once, into the [TinyFields] that it's
@@ -468,21 +568,21 @@ func (t Tiny) Kind() (uint8, error) {
 // arrays of structs as their Slice() returns them, share the bytes. It fails
 // with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Tiny) Fields() (TinyFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields TinyFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return TinyFields{}, err
 	}
-	if fields.Id, err = buffer.GetUint16(position); err != nil {
+	if fields.Id, err = reader.GetUint16(position); err != nil {
 		return TinyFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return TinyFields{}, err
 	}
-	if fields.Kind, err = buffer.GetUint8(position); err != nil {
+	if fields.Kind, err = reader.GetUint8(position); err != nil {
 		return TinyFields{}, err
 	}
 
@@ -548,33 +648,33 @@ func NewTagged(bytes []byte) (Tagged, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func TaggedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewByteBuffer(bytes, Tagged{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Tagged{}.layout()).Version()
 }
 
 // layout returns the layout of a [Tagged], which its getters read it in
 func (Tagged) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().Versioned().WithOffsetType(tafla.Uint8)
+	return tafla.TableLayout{}.Sized().WithVersion(TaggedFormatVersion).WithOffsetType(tafla.Uint8)
 }
 
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Tagged) Id() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // Position fails with a [*tafla.DecodeError] if the field lies outside the
 // bytes.
 func (t Tagged) Position() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -583,12 +683,12 @@ func (t Tagged) Position() (Vec2, error) {
 
 // Label fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Tagged) Label() (string, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(2)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(2)
 	if err != nil {
 		return "", err
 	}
-	return buffer.GetString(position)
+	return reader.GetString(position)
 }
 
 // Fields reads every field of a [Tagged] at once, into the [TaggedFields] that
@@ -597,30 +697,30 @@ func (t Tagged) Label() (string, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Tagged) Fields() (TaggedFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields TaggedFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return TaggedFields{}, err
 	}
-	if fields.Id, err = buffer.GetUint32(position); err != nil {
+	if fields.Id, err = reader.GetUint32(position); err != nil {
 		return TaggedFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return TaggedFields{}, err
 	}
-	struct1, err := buffer.GetStruct(position, 8)
+	struct1, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return TaggedFields{}, err
 	}
 	fields.Position = readVec2(struct1)
 
-	if position, err = buffer.RootOffset(2); err != nil {
+	if position, err = reader.RootOffset(2); err != nil {
 		return TaggedFields{}, err
 	}
-	if fields.Label, err = buffer.GetString(position); err != nil {
+	if fields.Label, err = reader.GetString(position); err != nil {
 		return TaggedFields{}, err
 	}
 
@@ -644,7 +744,7 @@ func (f TaggedFields) MarshalBinary() ([]byte, error) {
 // [TaggedFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f TaggedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	bytes, table, err := tafla.AppendVersionedTable(bytes, 3, Tagged{}.layout(), TaggedFormatVersion, 18+uint64(len(f.Label)))
+	bytes, table, err := tafla.AppendTable(bytes, 3, Tagged{}.layout(), 18+uint64(len(f.Label)))
 	if err != nil {
 		return nil, err
 	}
@@ -679,32 +779,32 @@ func (Header) layout() tafla.TableLayout {
 
 // Kind fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Header) Kind() (uint8, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint8(position)
+	return reader.GetUint8(position)
 }
 
 // Length fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Header) Length() (uint16, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint16(position)
+	return reader.GetUint16(position)
 }
 
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Header) Values() ([]byte, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(2)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(2)
 	if err != nil {
 		return nil, err
 	}
-	return buffer.GetUint8Array(position)
+	return reader.GetUint8Array(position)
 }
 
 // Fields reads every field of a [Header] at once, into the [HeaderFields] that
@@ -713,28 +813,28 @@ func (t Header) Values() ([]byte, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Header) Fields() (HeaderFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields HeaderFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return HeaderFields{}, err
 	}
-	if fields.Kind, err = buffer.GetUint8(position); err != nil {
+	if fields.Kind, err = reader.GetUint8(position); err != nil {
 		return HeaderFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return HeaderFields{}, err
 	}
-	if fields.Length, err = buffer.GetUint16(position); err != nil {
+	if fields.Length, err = reader.GetUint16(position); err != nil {
 		return HeaderFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(2); err != nil {
+	if position, err = reader.RootOffset(2); err != nil {
 		return HeaderFields{}, err
 	}
-	if fields.Values, err = buffer.GetUint8Array(position); err != nil {
+	if fields.Values, err = reader.GetUint8Array(position); err != nil {
 		return HeaderFields{}, err
 	}
 
@@ -808,23 +908,23 @@ func NewPixel(bytes []byte) (Pixel, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func PixelVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewByteBuffer(bytes, Pixel{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Pixel{}.layout()).Version()
 }
 
 // layout returns the layout of a [Pixel], which its getters read it in
 func (Pixel) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().Versioned().WithOffsetType(tafla.Uint16)
+	return tafla.TableLayout{}.Sized().WithVersion(PixelFormatVersion).WithOffsetType(tafla.Uint16)
 }
 
 // Position fails with a [*tafla.DecodeError] if the field lies outside the
 // bytes.
 func (t Pixel) Position() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -833,12 +933,12 @@ func (t Pixel) Position() (Vec2, error) {
 
 // Color fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Pixel) Color() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // Fields reads every field of a [Pixel] at once, into the [PixelFields] that
@@ -847,23 +947,23 @@ func (t Pixel) Color() (uint32, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Pixel) Fields() (PixelFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields PixelFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return PixelFields{}, err
 	}
-	struct0, err := buffer.GetStruct(position, 8)
+	struct0, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return PixelFields{}, err
 	}
 	fields.Position = readVec2(struct0)
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return PixelFields{}, err
 	}
-	if fields.Color, err = buffer.GetUint32(position); err != nil {
+	if fields.Color, err = reader.GetUint32(position); err != nil {
 		return PixelFields{}, err
 	}
 
@@ -886,7 +986,7 @@ func (f PixelFields) MarshalBinary() ([]byte, error) {
 // [PixelFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f PixelFields) AppendBinary(bytes []byte) ([]byte, error) {
-	bytes, table, err := tafla.AppendVersionedTable(bytes, 2, Pixel{}.layout(), PixelFormatVersion, 20)
+	bytes, table, err := tafla.AppendTable(bytes, 2, Pixel{}.layout(), 20)
 	if err != nil {
 		return nil, err
 	}
@@ -917,22 +1017,22 @@ func (Strip) layout() tafla.TableLayout {
 
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Strip) Id() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // Origin fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Strip) Origin() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -941,12 +1041,12 @@ func (t Strip) Origin() (Vec2, error) {
 
 // Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Strip) Values() (tafla.ArrayView[uint16], error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(2)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(2)
 	if err != nil {
 		return tafla.ArrayView[uint16]{}, err
 	}
-	return buffer.GetUint16Array(position)
+	return reader.GetUint16Array(position)
 }
 
 // Fields reads every field of a [Strip] at once, into the [StripFields] that
@@ -955,30 +1055,30 @@ func (t Strip) Values() (tafla.ArrayView[uint16], error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Strip) Fields() (StripFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields StripFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return StripFields{}, err
 	}
-	if fields.Id, err = buffer.GetUint32(position); err != nil {
+	if fields.Id, err = reader.GetUint32(position); err != nil {
 		return StripFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return StripFields{}, err
 	}
-	struct1, err := buffer.GetStruct(position, 8)
+	struct1, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return StripFields{}, err
 	}
 	fields.Origin = readVec2(struct1)
 
-	if position, err = buffer.RootOffset(2); err != nil {
+	if position, err = reader.RootOffset(2); err != nil {
 		return StripFields{}, err
 	}
-	array2, err := buffer.GetUint16Array(position)
+	array2, err := reader.GetUint16Array(position)
 	if err != nil {
 		return StripFields{}, err
 	}
@@ -1053,22 +1153,22 @@ func NewBox(bytes []byte) (Box, error) {
 // checking it, so that an application can choose the reader of that version. It
 // fails with a [*tafla.DecodeError] if the header doesn't fit in bytes.
 func BoxVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewByteBuffer(bytes, Box{}.layout()).Version()
+	return tafla.NewTableReader(bytes, Box{}.layout()).Version()
 }
 
 // layout returns the layout of a [Box], which its getters read it in
 func (Box) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Versioned()
+	return tafla.TableLayout{}.WithVersion(BoxFormatVersion)
 }
 
 // Min fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Box) Min() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -1077,12 +1177,12 @@ func (t Box) Min() (Vec2, error) {
 
 // Max fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Box) Max() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -1104,36 +1204,96 @@ func (t Box) Range() (Range, error) {
 // arrays of structs as their Slice() returns them, share the bytes. It fails
 // with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Box) Fields() (BoxFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	value1 := readVec2(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	value2 := readVec2(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	table1 := table[position:]
+
+	position = int(binary.LittleEndian.Uint32(table1))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value3 := binary.LittleEndian.Uint32(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table1[4:]))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value4 := binary.LittleEndian.Uint32(table1[position:])
+
+	return BoxFields{
+		Min: value1,
+		Max: value2,
+		Range: RangeFields{
+			Start: value3,
+			End:   value4,
+		},
+	}, nil
+}
+
+// checkedFields reads every field of a [Box] as its getters read them, for the
+// error of the first field that fails, where Fields' own reads fail. It isn't
+// inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Box) checkedFields() (BoxFields, error) {
 	var fields BoxFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return BoxFields{}, err
-	}
-	struct0, err := buffer.GetStruct(position, 8)
-	if err != nil {
-		return BoxFields{}, err
-	}
-	fields.Min = readVec2(struct0)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return BoxFields{}, err
-	}
-	struct1, err := buffer.GetStruct(position, 8)
-	if err != nil {
-		return BoxFields{}, err
-	}
-	fields.Max = readVec2(struct1)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return BoxFields{}, err
-	}
-	if fields.Range, err = (Range{bytes: t.bytes, position: position}).Fields(); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return BoxFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Box] into fields, as Fields reads them.
+func (t Box) readFields(fields *BoxFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if err != nil {
+		return err
+	}
+	struct0, err := reader.GetStruct(position, 8)
+	if err != nil {
+		return err
+	}
+	fields.Min = readVec2(struct0)
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return err
+	}
+	struct1, err := reader.GetStruct(position, 8)
+	if err != nil {
+		return err
+	}
+	fields.Max = readVec2(struct1)
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return err
+	}
+	if err = (Range{bytes: t.bytes, position: position}).readFields(&fields.Range); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // BoxFields are the fields of a [Box], to write.
@@ -1153,7 +1313,7 @@ func (f BoxFields) MarshalBinary() ([]byte, error) {
 // [BoxFields.MarshalBinary] writes it, and returns the extended bytes, into
 // their capacity when they have room. It fails as MarshalBinary does.
 func (f BoxFields) AppendBinary(bytes []byte) ([]byte, error) {
-	bytes, table, err := tafla.AppendVersionedTable(bytes, 3, Box{}.layout(), BoxFormatVersion, 48)
+	bytes, table, err := tafla.AppendTable(bytes, 3, Box{}.layout(), 48)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,22 +1347,22 @@ func (Track) layout() tafla.TableLayout {
 
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Track) Id() (uint32, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint32(position)
+	return reader.GetUint32(position)
 }
 
 // Origin fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Track) Origin() (Vec2, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return Vec2{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 8)
+	bytes, err := reader.GetStruct(position, 8)
 	if err != nil {
 		return Vec2{}, err
 	}
@@ -1220,22 +1380,22 @@ func (t Track) Frame() (Frame, error) {
 
 // Points fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Track) Points() (tafla.ArrayView[float32], error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
 	if err != nil {
 		return tafla.ArrayView[float32]{}, err
 	}
-	return buffer.GetFloat32Array(position)
+	return reader.GetFloat32Array(position)
 }
 
 // Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Track) Name() (string, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 16)
 	if err != nil {
 		return "", err
 	}
-	return buffer.GetString(position)
+	return reader.GetString(position)
 }
 
 // Fields reads every field of a [Track] at once, into the [TrackFields] that
@@ -1244,50 +1404,156 @@ func (t Track) Name() (string, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Track) Fields() (TrackFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 20 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	value2 := readVec2(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-12 {
+		return t.checkedFields()
+	}
+	table1 := table[position:]
+
+	position = int(binary.LittleEndian.Uint32(table1))
+	if position < 0 || position > len(table1)-8 {
+		return t.checkedFields()
+	}
+	value3 := readVec2(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table1[4:]))
+	if position < 0 || position > len(table1)-8 {
+		return t.checkedFields()
+	}
+	table2 := table1[position:]
+
+	position = int(binary.LittleEndian.Uint32(table2))
+	if position < 0 || position > len(table2)-4 {
+		return t.checkedFields()
+	}
+	value4 := binary.LittleEndian.Uint32(table2[position:])
+
+	position = int(binary.LittleEndian.Uint32(table2[4:]))
+	if position < 0 || position > len(table2)-4 {
+		return t.checkedFields()
+	}
+	value5 := binary.LittleEndian.Uint32(table2[position:])
+
+	position = int(binary.LittleEndian.Uint32(table1[8:]))
+	if position < 0 || position > len(table1)-2 {
+		return t.checkedFields()
+	}
+	value6 := binary.LittleEndian.Uint16(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value7 []float32
+	array1, err := reader.GetFloat32Array(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	value7 = array1.Slice()
+
+	position = int(binary.LittleEndian.Uint32(table[16:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value8 string
+	if value8, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	return TrackFields{
+		Id:     value1,
+		Origin: value2,
+		Frame: FrameFields{
+			Origin: value3,
+			Range: RangeFields{
+				Start: value4,
+				End:   value5,
+			},
+			Flags: value6,
+		},
+		Points: value7,
+		Name:   value8,
+	}, nil
+}
+
+// checkedFields reads every field of a [Track] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Track) checkedFields() (TrackFields, error) {
 	var fields TrackFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return TrackFields{}, err
-	}
-	if fields.Id, err = buffer.GetUint32(position); err != nil {
-		return TrackFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return TrackFields{}, err
-	}
-	struct1, err := buffer.GetStruct(position, 8)
-	if err != nil {
-		return TrackFields{}, err
-	}
-	fields.Origin = readVec2(struct1)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return TrackFields{}, err
-	}
-	if fields.Frame, err = (Frame{bytes: t.bytes, position: position}).Fields(); err != nil {
-		return TrackFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return TrackFields{}, err
-	}
-	array3, err := buffer.GetFloat32Array(position)
-	if err != nil {
-		return TrackFields{}, err
-	}
-	fields.Points = array3.Slice()
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return TrackFields{}, err
-	}
-	if fields.Name, err = buffer.GetString(position); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return TrackFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Track] into fields, as Fields reads them.
+func (t Track) readFields(fields *TrackFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return err
+	}
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
+		return err
+	}
+	struct1, err := reader.GetStruct(position, 8)
+	if err != nil {
+		return err
+	}
+	fields.Origin = readVec2(struct1)
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return err
+	}
+	if err = (Frame{bytes: t.bytes, position: position}).readFields(&fields.Frame); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return err
+	}
+	array3, err := reader.GetFloat32Array(position)
+	if err != nil {
+		return err
+	}
+	fields.Points = array3.Slice()
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
+		return err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // TrackFields are the fields of a [Track], to write.
@@ -1352,12 +1618,12 @@ func (Label) layout() tafla.TableLayout {
 
 // Text fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Label) Text() (string, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return "", err
 	}
-	return buffer.GetString(position)
+	return reader.GetString(position)
 }
 
 // Fields reads every field of a [Label] at once, into the [LabelFields] that
@@ -1366,14 +1632,42 @@ func (t Label) Text() (string, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Label) Fields() (LabelFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 string
+	var err error
+	if value1, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	return LabelFields{
+		Text: value1,
+	}, nil
+}
+
+// checkedFields reads every field of a [Label] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Label) checkedFields() (LabelFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields LabelFields
 
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return LabelFields{}, err
 	}
-	if fields.Text, err = buffer.GetString(position); err != nil {
+	if fields.Text, err = reader.GetString(position); err != nil {
 		return LabelFields{}, err
 	}
 
@@ -1425,12 +1719,12 @@ func (Span) layout() tafla.TableLayout {
 
 // Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Span) Name() (string, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return "", err
 	}
-	return buffer.GetString(position)
+	return reader.GetString(position)
 }
 
 // Range fails with a [*tafla.DecodeError] if the field lies outside the bytes.
@@ -1456,12 +1750,12 @@ func (t Span) Frame() (Frame, error) {
 // ends of its items, lie outside the bytes. An item fails with one when it's
 // read if its own bytes are corrupt.
 func (t Span) Ranges() (RangeVector, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
 	if err != nil {
 		return RangeVector{}, err
 	}
-	vector, err := buffer.GetVector(position)
+	vector, err := reader.GetVector(position)
 	return RangeVector{vector: vector}, err
 }
 
@@ -1471,51 +1765,192 @@ func (t Span) Ranges() (RangeVector, error) {
 // arrays of structs as their Slice() returns them, share the bytes. It fails
 // with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Span) Fields() (SpanFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 string
+	var err error
+	if value1, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-8 {
+		return t.checkedFields()
+	}
+	table1 := table[position:]
+
+	position = int(binary.LittleEndian.Uint32(table1))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value2 := binary.LittleEndian.Uint32(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table1[4:]))
+	if position < 0 || position > len(table1)-4 {
+		return t.checkedFields()
+	}
+	value3 := binary.LittleEndian.Uint32(table1[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-12 {
+		return t.checkedFields()
+	}
+	table2 := table[position:]
+
+	position = int(binary.LittleEndian.Uint32(table2))
+	if position < 0 || position > len(table2)-8 {
+		return t.checkedFields()
+	}
+	value4 := readVec2(table2[position:])
+
+	position = int(binary.LittleEndian.Uint32(table2[4:]))
+	if position < 0 || position > len(table2)-8 {
+		return t.checkedFields()
+	}
+	table3 := table2[position:]
+
+	position = int(binary.LittleEndian.Uint32(table3))
+	if position < 0 || position > len(table3)-4 {
+		return t.checkedFields()
+	}
+	value5 := binary.LittleEndian.Uint32(table3[position:])
+
+	position = int(binary.LittleEndian.Uint32(table3[4:]))
+	if position < 0 || position > len(table3)-4 {
+		return t.checkedFields()
+	}
+	value6 := binary.LittleEndian.Uint32(table3[position:])
+
+	position = int(binary.LittleEndian.Uint32(table2[8:]))
+	if position < 0 || position > len(table2)-2 {
+		return t.checkedFields()
+	}
+	value7 := binary.LittleEndian.Uint16(table2[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value8 []RangeFields
+	vector2, err := reader.GetVector(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	items2 := table[position:]
+	value8 = make([]RangeFields, vector2.Len())
+	start2 := 4 * (len(value8) + 1)
+	for index2 := range value8 {
+		end := int(binary.LittleEndian.Uint32(items2[4*index2+4:]))
+		if end < start2 || end > len(items2) {
+			return t.checkedFields()
+		}
+		table4 := items2[start2:]
+		start2 = end
+		item2 := &value8[index2]
+		if len(table4) < 8 {
+			return t.checkedFields()
+		}
+
+		position = int(binary.LittleEndian.Uint32(table4))
+		if position < 0 || position > len(table4)-4 {
+			return t.checkedFields()
+		}
+		item2.Start = binary.LittleEndian.Uint32(table4[position:])
+
+		position = int(binary.LittleEndian.Uint32(table4[4:]))
+		if position < 0 || position > len(table4)-4 {
+			return t.checkedFields()
+		}
+		item2.End = binary.LittleEndian.Uint32(table4[position:])
+	}
+
+	return SpanFields{
+		Name: value1,
+		Range: RangeFields{
+			Start: value2,
+			End:   value3,
+		},
+		Frame: FrameFields{
+			Origin: value4,
+			Range: RangeFields{
+				Start: value5,
+				End:   value6,
+			},
+			Flags: value7,
+		},
+		Ranges: value8,
+	}, nil
+}
+
+// checkedFields reads every field of a [Span] as its getters read them, for the
+// error of the first field that fails, where Fields' own reads fail. It isn't
+// inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Span) checkedFields() (SpanFields, error) {
 	var fields SpanFields
+	if err := t.readFields(&fields); err != nil {
+		return SpanFields{}, err
+	}
+
+	return fields, nil
+}
+
+// readFields reads every field of a [Span] into fields, as Fields reads them.
+func (t Span) readFields(fields *SpanFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
-		return SpanFields{}, err
+		return err
 	}
-	if fields.Name, err = buffer.GetString(position); err != nil {
-		return SpanFields{}, err
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return err
 	}
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return SpanFields{}, err
+		return err
 	}
-	if fields.Range, err = (Range{bytes: t.bytes, position: position}).Fields(); err != nil {
-		return SpanFields{}, err
+	if err = (Range{bytes: t.bytes, position: position}).readFields(&fields.Range); err != nil {
+		return err
 	}
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return SpanFields{}, err
+		return err
 	}
-	if fields.Frame, err = (Frame{bytes: t.bytes, position: position}).Fields(); err != nil {
-		return SpanFields{}, err
+	if err = (Frame{bytes: t.bytes, position: position}).readFields(&fields.Frame); err != nil {
+		return err
 	}
 
 	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return SpanFields{}, err
+		return err
 	}
-	vector3, err := buffer.GetVector(position)
+	vector3, err := reader.GetVector(position)
 	if err != nil {
-		return SpanFields{}, err
+		return err
 	}
 	fields.Ranges = make([]RangeFields, 0, vector3.Len())
 	for bytes, err := range vector3.ItemsInPlace() {
 		if err != nil {
-			return SpanFields{}, err
+			return err
 		}
 		item, err := (Range{bytes: bytes}).Fields()
 		if err != nil {
-			return SpanFields{}, err
+			return err
 		}
 		fields.Ranges = append(fields.Ranges, item)
 	}
 
-	return fields, nil
+	return nil
 }
 
 // SpanFields are the fields of a [Span], to write.
@@ -1585,22 +2020,22 @@ func (Overflow) layout() tafla.TableLayout {
 
 // Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Overflow) Id() (uint8, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(0)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return 0, err
 	}
-	return buffer.GetUint8(position)
+	return reader.GetUint8(position)
 }
 
 // Block fails with a [*tafla.DecodeError] if the field lies outside the bytes.
 func (t Overflow) Block() (Block, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
-	position, err := buffer.RootOffset(1)
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+	position, err := reader.RootOffset(1)
 	if err != nil {
 		return Block{}, err
 	}
-	bytes, err := buffer.GetStruct(position, 256)
+	bytes, err := reader.GetStruct(position, 256)
 	if err != nil {
 		return Block{}, err
 	}
@@ -1613,21 +2048,21 @@ func (t Overflow) Block() (Block, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Overflow) Fields() (OverflowFields, error) {
-	buffer := tafla.NewByteBuffer(t.bytes, t.layout())
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields OverflowFields
 
-	position, err := buffer.RootOffset(0)
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return OverflowFields{}, err
 	}
-	if fields.Id, err = buffer.GetUint8(position); err != nil {
+	if fields.Id, err = reader.GetUint8(position); err != nil {
 		return OverflowFields{}, err
 	}
 
-	if position, err = buffer.RootOffset(1); err != nil {
+	if position, err = reader.RootOffset(1); err != nil {
 		return OverflowFields{}, err
 	}
-	struct1, err := buffer.GetStruct(position, 256)
+	struct1, err := reader.GetStruct(position, 256)
 	if err != nil {
 		return OverflowFields{}, err
 	}

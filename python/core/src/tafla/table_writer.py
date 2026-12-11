@@ -1,13 +1,22 @@
 import builtins
 from collections.abc import Buffer, Iterable, Iterator, Sequence
-from struct import error as StructError
-from typing import Any, Literal, Self, cast, overload
+from itertools import accumulate
+from struct import error as StructError, pack
+from typing import Any, Self, cast
 
 from . import structs
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .elements import as_elements, little_endian_bytes, struct_count
+from .elements import (
+    as_elements,
+    as_float16_elements,
+    bool_bytes,
+    little_endian_bytes,
+    str_vector_error,
+    struct_count,
+)
 from .errors import describe_int
 from .fixed_fields import FixedFields
+from .float16 import float16_bytes
 from .layout import (
     ALIGNMENTS,
     MAX_LENGTHS,
@@ -16,10 +25,10 @@ from .layout import (
     alignment_error,
     header_length,
 )
-from .structs import OFFSET_STRUCTS
+from .structs import OFFSET_CODES, OFFSET_STRUCTS
 from .types import ElementSize, OffsetSize, TypeCode
 
-# The scalars' Structs, assigned rather than imported, as in byte_buffer.py,
+# The scalars' Structs, assigned rather than imported, as in table_reader.py,
 # so that their methods' calls specialize
 int8, uint8 = structs.int8, structs.uint8
 int16, uint16 = structs.int16, structs.uint16
@@ -36,7 +45,9 @@ _ZEROS = tuple(bytes(length) for length in range(16 * SIZEOF_32 + 1))
 # What struct raises for a value or slot that it can't write: struct.error for
 # an integer out of range or a slot past the bytes, OverflowError for a float
 # too large for a float32, and for a slot beyond a C ssize_t, which
-# pack_into() raises as IndexError in Python 3.14
+# pack_into() raises as IndexError in Python 3.14. A value's own __index__()
+# may raise one of them too, which the setters can't tell from struct's, so
+# they raise ValueError for it as well, and the native ones do the same.
 _PACK_ERRORS = (StructError, OverflowError, IndexError)
 
 # What set_fields() and write_table() fall back to the setters for: what
@@ -106,33 +117,16 @@ class TableWriter:
 
     __size: OffsetSize
 
-    @overload
-    def __init__(
-        self, fields: int, layout: TableLayout[Literal[False]] = TableLayout.DEFAULT
-    ) -> None: ...
-
-    @overload
-    def __init__(
-        self, fields: int, layout: TableLayout[Literal[True]], version: int
-    ) -> None: ...
-
-    def __init__(
-        self,
-        fields: int,
-        layout: TableLayout = TableLayout.DEFAULT,
-        version: int | None = None,
-    ) -> None:
+    def __init__(self, fields: int, layout: TableLayout = TableLayout.DEFAULT) -> None:
         """``fields`` is the number of fields of the table, and ``layout`` its
-        header and offset type, which its readers must use too. ``version`` is
-        written to the header, and required when the layout is versioned.
+        header and offset type, which its readers must use too, with the
+        version to write to the header when it has one.
 
-        Raises ``TypeError`` if ``version`` is given for a layout without a
-        version slot, or missing for one with it. Raises ``ValueError`` if
-        ``version`` doesn't fit in the layout's offset type, or the header alone
-        is longer than the layout addresses.
+        Raises ``ValueError`` if the header alone is longer than the layout
+        addresses.
         """
         size = layout.offset_size()
-        data = bytearray(header_length(fields, layout, version))
+        data = bytearray(header_length(fields, layout))
 
         # The offset size, the width of offsets, lengths and header slots
         self.__size = size
@@ -146,11 +140,12 @@ class TableWriter:
         self.__table = 0
         self.__slots = self.__header_size
 
+        version = layout.version()
         if version is not None:
             self.__length.pack_into(data, size if self.__sized else 0, version)
 
     @classmethod
-    def _checked(cls, fields: int, layout: TableLayout, version: int | None) -> Self:
+    def _checked(cls, fields: int, layout: TableLayout) -> Self:
         """Returns a writer as the constructor does, for arguments that
         ``TableBuilder``'s constructor checked already, without checking them
         again."""
@@ -173,24 +168,32 @@ class TableWriter:
         writer.__table = 0
         writer.__slots = header_size
 
+        version = layout.version()
         if version is not None:
             writer.__length.pack_into(data, size if sized else 0, version)
 
         return writer
+
+    # The conversions of arrays that TableBuilder makes when it records them,
+    # as the array setters convert them. The native writer's convert an exact
+    # list or tuple of ints, floats and bools natively, as its setters do,
+    # and anything else through these.
+    _as_elements = staticmethod(as_elements)
+    _as_float16_elements = staticmethod(as_float16_elements)
+    _bool_bytes = staticmethod(bool_bytes)
 
     @staticmethod
     def write_fields(
         fields: FixedFields,
         values: tuple[Any, ...],
         string: str = "",
-        version: int | None = None,
     ) -> builtins.bytes:
         """Writes a table of only the fields that ``fields`` describes, a
         message's, in the layout that it was created with, from their
         ``values`` as ``set_fields()`` takes them, and ``string`` when they
         end with one, and returns its bytes, in one call. They're the bytes
-        that ``TableWriter(fields, layout, version)``, ``set_fields()`` and
-        ``bytes()`` write, and it raises as they do.
+        that ``TableWriter(fields, layout)``, ``set_fields()`` and ``bytes()``
+        write, and it raises as they do.
 
         Raises ``TypeError`` if ``fields`` has no layout, as a nested table's
         doesn't.
@@ -200,36 +203,30 @@ class TableWriter:
         if header is None:
             raise TypeError("A nested table's fields have no layout to write")
 
-        size, slots, sized, versioned = header
+        size, slots, sized, version = header
         # Packed in one call, then the string's bytes, after the header,
-        # unless a value doesn't fit or the version isn't as the layout needs,
-        # which the writer's calls raise for
-        if versioned == (version is not None):
-            try:
-                if fields._string:
-                    encoded = string.encode()
-                    packed = fields._packers[size](*values, len(encoded))
-                else:
-                    encoded = b""
-                    packed = fields._packers[size](*values)
+        # unless a value doesn't fit, which the writer's calls raise for
+        try:
+            if fields._string:
+                encoded = string.encode()
+                packed = fields._packers[size](*values, len(encoded))
+            else:
+                encoded = b""
+                packed = fields._packers[size](*values)
 
-                length = slots.size + len(packed) + len(encoded)
-                if length <= MAX_LENGTHS[size]:
-                    if sized and versioned:
-                        packed = slots.pack(length, version) + packed
-                    elif sized:
-                        packed = slots.pack(length) + packed
-                    elif versioned:
-                        packed = slots.pack(version) + packed
-                    return packed + encoded if encoded else packed
-            except _FIELD_ERRORS:
-                pass
+            length = slots.size + len(packed) + len(encoded)
+            if length <= MAX_LENGTHS[size]:
+                if sized and version is not None:
+                    packed = slots.pack(length, version) + packed
+                elif sized:
+                    packed = slots.pack(length) + packed
+                elif version is not None:
+                    packed = slots.pack(version) + packed
+                return packed + encoded if encoded else packed
+        except _FIELD_ERRORS:
+            pass
 
-        layout = cast(Any, fields._layout)
-        if version is None:
-            writer = TableWriter(fields._fields, layout)
-        else:
-            writer = TableWriter(fields._fields, layout, version)
+        writer = TableWriter(fields._fields, cast(Any, fields._layout))
         writer.set_fields(fields, values, string)
         return builtins.bytes(writer.bytes())
 
@@ -482,6 +479,21 @@ class TableWriter:
 
         data += packed
 
+    def set_float16(self, index: int, value: float) -> None:
+        """Writes ``value`` rounded to the nearest float16, ties to even, as
+        ``SPEC.md`` describes: a magnitude of 65,520 or more as the infinity of
+        its sign, and a NaN as the quiet NaN of its sign. The float is rounded
+        once, straight to a float16."""
+        data = self.__data
+        offset = len(data) - self.__table
+        try:
+            packed = float16_bytes(value)
+            self.__length.pack_into(data, self.__slots + index * self.__size, offset)
+        except _PACK_ERRORS as error:
+            raise self.__scalar_error(value, offset, error) from error
+
+        data += packed
+
     def set_float32(self, index: int, value: float) -> None:
         data = self.__data
         offset = len(data) - self.__table
@@ -534,11 +546,29 @@ class TableWriter:
     def set_uint64_array(self, index: int, values: Buffer | Iterable[int]) -> None:
         self.__set_array(index, "Q", SIZEOF_64, values)
 
+    def set_float16_array(self, index: int, values: Buffer | Iterable[float]) -> None:
+        """Writes an array of float16s. A contiguous buffer of float16s in the
+        host's byte order, such as a numpy float16 array, is copied as its
+        bytes; anything else is converted as ``array("d", values)`` converts
+        it, and each float rounded as ``set_float16()`` rounds it."""
+        elements = as_float16_elements(values)
+        self.__set_array(index, "e", SIZEOF_16, elements)
+
     def set_float32_array(self, index: int, values: Buffer | Iterable[float]) -> None:
         self.__set_array(index, "f", SIZEOF_32, values)
 
     def set_float64_array(self, index: int, values: Buffer | Iterable[float]) -> None:
         self.__set_array(index, "d", SIZEOF_64, values)
+
+    def set_bool_array(self, index: int, values: Iterable[bool]) -> None:
+        """Writes an array of bools as a ``uint8`` array: 1 for each value
+        that's true, as ``bool()`` takes it, and 0 for each that's false. A
+        value whose truth can't be taken raises its error, before anything
+        is written."""
+        elements = bool_bytes(values)
+
+        self.__start_array(index, len(elements), len(elements), SIZEOF_8)
+        self.__data += elements
 
     def set_string(self, index: int, string: str) -> None:
         """Writes ``string`` as UTF-8. Raises ``UnicodeEncodeError``, a
@@ -559,6 +589,108 @@ class TableWriter:
         self.__set_offset(index)
         self.__set_count(len(encoded), len(encoded))
         self.__data += encoded
+
+    def set_string_vector(self, index: int, strings: Sequence[str]) -> None:
+        """Writes a vector of strings: its count, the end of each string from
+        the vector's position, and then each string as UTF-8, one after
+        another, which lets readers find any string without reading the
+        others.
+
+        Raises ``UnicodeEncodeError``, a ``ValueError``, if a string has a
+        lone surrogate, which UTF-8 can't encode, ``TypeError`` for a
+        ``str``, which is a sequence of its characters, and ``ValueError`` if
+        iterating ``strings`` gives more or fewer than their ``len()``, each
+        having written nothing.
+        """
+        if isinstance(strings, str):
+            raise str_vector_error()
+
+        # The joined strings are ASCII only when each string is, whose UTF-8
+        # is then as long as it is, and they're encoded at once. Any other
+        # strings are encoded one by one, for their lengths, and so are those
+        # whose first string isn't ASCII, without joining them first. Encoding
+        # the strings of ASCII at once made writing the benchmarks' lists of
+        # 10 to 10,000 of them take 0.58 to 0.88 times as long, in CPython
+        # 3.14, and joining those of 3-byte characters first 1.07 to 1.17
+        # times, which checking the first string spares them.
+        #
+        # Encoding one by one raises the error of the first item that can't
+        # be encoded, as the native writer does, so an item that isn't a str
+        # leaves the strings to it. The first string is found by iterating,
+        # as the native writer iterates, rather than by index, which a
+        # sequence whose len() isn't its number of items may not have.
+        for first in strings:
+            break
+        else:
+            first = ""
+        if str.isascii(first):
+            try:
+                joined = "".join(strings)
+            except TypeError:
+                joined = None
+            if joined is not None and joined.isascii():
+                lengths = map(len, strings)
+                self.__set_strings(index, len(strings), lengths, joined.encode())
+                return
+
+        each = list(map(str.encode, strings))
+        self.__set_strings(index, len(strings), map(len, each), b"".join(each))
+
+    def _set_encoded_string_vector(
+        self, index: int, strings: list[builtins.bytes]
+    ) -> None:
+        """Writes a vector of strings that are encoded as UTF-8 already, as
+        ``set_string_vector()`` writes it. ``TableBuilder`` encodes strings
+        outside ASCII when they're set, to count their bytes, and writes them
+        with it, as ``_set_encoded_string()`` writes a string. Generated code
+        writes vectors of strings with ``set_string_vector()``, so it isn't
+        public."""
+        self.__set_strings(index, len(strings), map(len, strings), b"".join(strings))
+
+    def __set_strings(
+        self,
+        index: int,
+        count: int,
+        lengths: Iterable[int],
+        encoded: builtins.bytes,
+    ) -> None:
+        """Writes a vector of ``count`` strings of these UTF-8 ``lengths``,
+        whose bytes ``encoded`` holds one after another: its offset, its count
+        and ends, packed in one call, and the strings. A count or an end that
+        doesn't fit raises before anything is written."""
+        size = self.__size
+        # The ends, after the count in place of the first string's start,
+        # which they count from
+        head = list(accumulate(lengths, initial=(count + 1) * size))
+        if len(head) != count + 1:
+            raise _items_error(count, len(head) - 1)
+        head[0] = count
+        try:
+            packed = pack(f"<{count + 1}{OFFSET_CODES[size]}", *head)
+        except StructError as error:
+            length = len(self.__data) + (count + 1) * size + len(encoded)
+            raise self.__too_long(length) from error
+
+        self.__set_offset(index)
+        data = self.__data
+        data += packed
+        data += encoded
+
+    def set_absent(self, index: int) -> None:
+        """Writes field ``index`` as absent: an offset of 0 and no value, which
+        a reader finds by comparing the field's offset, from
+        ``TableReader.root_offset()``, with 0, or one from ``field_offset()``
+        with the nested table's position, before it reads the field. Only a
+        format whose readers make that check for the field, such as code that
+        tafla-gen generates from a schema that declares it optional, can leave
+        it out."""
+        # The slots are zeros until they're written, but 0 is written as any
+        # offset is, so that an index outside the table raises as it does for
+        # the other setters
+        try:
+            self.__length.pack_into(self.__data, self.__slots + index * self.__size, 0)
+        except _PACK_ERRORS as error:
+            raise self.__slot_error(0, error) from error
 
     def set_struct(self, index: int, data: Buffer) -> None:
         """Writes a struct field from its bytes: its scalars, little-endian, one
@@ -647,7 +779,7 @@ class TableWriter:
         ``write_table()`` for each item and ``set_item_end()`` write it. Each
         item is a table's values as ``write_table()`` takes them, followed by
         its string when ``fields`` ends with one: the tuple that
-        ``ByteBuffer.get_fields()`` returns.
+        ``TableReader.get_fields()`` returns.
 
         Raises ``ValueError`` if iterating ``items`` gives more or fewer than
         their ``len()``, after which the table is undefined.
@@ -780,6 +912,7 @@ _SETTERS = {
     "I": TableWriter.set_uint32,
     "q": TableWriter.set_int64,
     "Q": TableWriter.set_uint64,
+    "e": TableWriter.set_float16,
     "f": TableWriter.set_float32,
     "d": TableWriter.set_float64,
 }

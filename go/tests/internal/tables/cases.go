@@ -21,9 +21,10 @@ func Conformance() string {
 
 // Suite is the conformance suite's cases.json, with the bytes of each case.
 type Suite struct {
-	Valid      []ValidCase
-	Equivalent []ChangedCase
-	Invalid    []ChangedCase
+	Valid       []ValidCase
+	Equivalent  []ChangedCase
+	Invalid     []ChangedCase
+	Conversions []Conversion
 }
 
 // ValidCase is a valid table, with its description.
@@ -43,9 +44,31 @@ type ChangedCase struct {
 	Field int
 }
 
+// Conversion is a value that a writer converts to a float16, a Type that
+// doesn't hold it, and the two bytes, little-endian, that it writes. The
+// value is exact as a float32, which the runtime's float16 setters take.
+type Conversion struct {
+	Name  string
+	Value float32
+	Bytes []byte
+}
+
 // LoadSuite reads cases.json and the bytes of its cases.
 func LoadSuite() (*Suite, error) {
-	directory := Conformance()
+	return loadSuite(Conformance())
+}
+
+// LoadPresenceSuite reads the cases of presence, in presence/cases.json, and
+// the bytes of its cases: tables with absent fields, and tables that a
+// reader of a later revision reads, whose descriptions give how many fields
+// that reader finds missing.
+func LoadPresenceSuite() (*Suite, error) {
+	return loadSuite(filepath.Join(Conformance(), "presence"))
+}
+
+// loadSuite reads the cases.json in directory, and the bytes of its cases,
+// whose files lie under it
+func loadSuite(directory string) (*Suite, error) {
 	contents, err := os.ReadFile(filepath.Join(directory, "cases.json"))
 	if err != nil {
 		return nil, err
@@ -57,8 +80,9 @@ func LoadSuite() (*Suite, error) {
 			File  string    `json:"file"`
 			Table jsonTable `json:"table"`
 		} `json:"valid"`
-		Equivalent []jsonChangedCase `json:"equivalent"`
-		Invalid    []jsonChangedCase `json:"invalid"`
+		Equivalent  []jsonChangedCase `json:"equivalent"`
+		Invalid     []jsonChangedCase `json:"invalid"`
+		Conversions []jsonConversion  `json:"conversions"`
 	}
 	if err := json.Unmarshal(contents, &suite); err != nil {
 		return nil, err
@@ -84,6 +108,9 @@ func LoadSuite() (*Suite, error) {
 	if loaded.Invalid, err = changedCases(directory, suite.Invalid); err != nil {
 		return nil, err
 	}
+	if loaded.Conversions, err = conversions(suite.Conversions); err != nil {
+		return nil, err
+	}
 
 	return &loaded, nil
 }
@@ -105,6 +132,32 @@ type jsonChangedCase struct {
 	File  string `json:"file"`
 	Case  string `json:"case"`
 	Field int    `json:"field"`
+}
+
+type jsonConversion struct {
+	Name  string          `json:"name"`
+	Type  string          `json:"type"`
+	Value json.RawMessage `json:"value"`
+	// An array of numbers, which encoding/json decodes into bytes as it
+	// decodes base64
+	Bytes []byte `json:"bytes"`
+}
+
+func conversions(described []jsonConversion) ([]Conversion, error) {
+	loaded := make([]Conversion, 0, len(described))
+	for _, conversion := range described {
+		if conversion.Type != "float16" {
+			return nil, fmt.Errorf("%s: a conversion to %s", conversion.Name, conversion.Type)
+		}
+		value, err := float32Of(conversion.Value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", conversion.Name, err)
+		}
+
+		loaded = append(loaded, Conversion{Name: conversion.Name, Value: value, Bytes: conversion.Bytes})
+	}
+
+	return loaded, nil
 }
 
 func changedCases(directory string, cases []jsonChangedCase) ([]ChangedCase, error) {
@@ -134,6 +187,7 @@ type jsonTable struct {
 	} `json:"layout"`
 	Version *uint32     `json:"version"`
 	Fields  []jsonField `json:"fields"`
+	Missing int         `json:"missing"`
 }
 
 type jsonField struct {
@@ -162,11 +216,14 @@ func (t *jsonTable) table() (Table, error) {
 		return Table{}, fmt.Errorf("%q isn't an offset type", t.Layout.OffsetType)
 	}
 
-	table := Table{Layout: Layout{
-		Sized:      t.Layout.Sized,
-		Versioned:  t.Layout.Versioned,
-		OffsetType: offsetType,
-	}}
+	table := Table{
+		Layout: Layout{
+			Sized:      t.Layout.Sized,
+			Versioned:  t.Layout.Versioned,
+			OffsetType: offsetType,
+		},
+		Missing: t.Missing,
+	}
 	if t.Version != nil {
 		table.Version = *t.Version
 	}
@@ -190,10 +247,16 @@ func (f *jsonField) field() (Field, error) {
 	}
 
 	switch f.Type {
+	case "absent":
+		return Absent{}, nil
 	case "bool":
 		var value bool
 		err := json.Unmarshal(f.Value, &value)
 		return Bool(value), err
+	case "bool[]":
+		var values []bool
+		err := json.Unmarshal(f.Value, &values)
+		return BoolArray(values), err
 	case "int8[]":
 		values, err := elements(f.Value, integer[int8])
 		return Int8Array(values), err
@@ -218,6 +281,9 @@ func (f *jsonField) field() (Field, error) {
 	case "uint64[]":
 		values, err := elements(f.Value, parseUint64)
 		return Uint64Array(values), err
+	case "float16[]":
+		values, err := elements(f.Value, float16BitsOf)
+		return Float16Array(values), err
 	case "float32[]":
 		values, err := elements(f.Value, float32Of)
 		return Float32Array(values), err
@@ -228,6 +294,10 @@ func (f *jsonField) field() (Field, error) {
 		var value string
 		err := json.Unmarshal(f.Value, &value)
 		return String(value), err
+	case "string[]":
+		var values []string
+		err := json.Unmarshal(f.Value, &values)
+		return StringVector(values), err
 	case "struct":
 		var fields []jsonField
 		if err := json.Unmarshal(f.Fields, &fields); err != nil {
@@ -327,7 +397,7 @@ func scalarTypeNamed(name string) (ScalarType, bool) {
 	names := map[string]ScalarType{
 		"int8": Int8Type, "uint8": Uint8Type, "int16": Int16Type, "uint16": Uint16Type,
 		"int32": Int32Type, "uint32": Uint32Type, "int64": Int64Type, "uint64": Uint64Type,
-		"float32": Float32Type, "float64": Float64Type,
+		"float16": Float16Type, "float32": Float32Type, "float64": Float64Type,
 	}
 	scalar, ok := names[name]
 	return scalar, ok
@@ -359,6 +429,9 @@ func scalarOf(scalar ScalarType, value json.RawMessage) (Field, error) {
 	case Uint64Type:
 		parsed, err := parseUint64(value)
 		return Uint64(parsed), err
+	case Float16Type:
+		parsed, err := float16Of(value)
+		return Float16(parsed), err
 	case Float32Type:
 		parsed, err := float32Of(value)
 		return Float32(parsed), err
@@ -425,6 +498,12 @@ func ParseFloat32(value json.RawMessage) (float32, error) {
 	return float32Of(value)
 }
 
+// ParseFloat16 parses a float16 as the cases hold it: the float64 that
+// equals it, or a name, as the float32 that equals it.
+func ParseFloat16(value json.RawMessage) (float32, error) {
+	return float16Of(value)
+}
+
 // ParseInt64 and ParseUint64 parse 64-bit integers, which the cases hold as
 // decimal strings.
 func ParseInt64(value json.RawMessage) (int64, error) {
@@ -486,4 +565,25 @@ func float32Of(value json.RawMessage) (float32, error) {
 	}
 
 	return narrowed, nil
+}
+
+// float16Of parses a float16, which JSON holds as the float64 that equals it,
+// or by name, as the float32 that equals it
+func float16Of(value json.RawMessage) (float32, error) {
+	float, err := float32Of(value)
+	if err != nil {
+		return 0, err
+	}
+
+	if !math.IsNaN(float64(float)) && tafla.Float16FromFloat32(float).Float32() != float {
+		return 0, fmt.Errorf("%v isn't a float16", float)
+	}
+
+	return float, nil
+}
+
+// float16BitsOf parses a float16 as float16Of does, as its bits
+func float16BitsOf(value json.RawMessage) (tafla.Float16, error) {
+	float, err := float16Of(value)
+	return tafla.Float16FromFloat32(float), err
 }

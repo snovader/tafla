@@ -127,7 +127,8 @@ public:
     static constexpr std::uint32_t FORMAT_VERSION = 255;
 
     /** The layout of the table, which its writer writes and its reader reads */
-    static constexpr auto LAYOUT = ::tafla::TableLayout().versioned().with_offset_type(::tafla::OffsetType::uint8);
+    static constexpr auto LAYOUT =
+        ::tafla::TableLayout().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint8);
 
     /**
      * Reads a `Uint8OffsetsVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in
@@ -182,7 +183,7 @@ public:
 
     /** The layout of the table, which its writer writes and its reader reads */
     static constexpr auto LAYOUT =
-        ::tafla::TableLayout().sized().versioned().with_offset_type(::tafla::OffsetType::uint8);
+        ::tafla::TableLayout().sized().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint8);
 
     /**
      * Reads a `Uint8OffsetsSizedVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in
@@ -320,7 +321,8 @@ public:
     static constexpr std::uint32_t FORMAT_VERSION = 65535;
 
     /** The layout of the table, which its writer writes and its reader reads */
-    static constexpr auto LAYOUT = ::tafla::TableLayout().versioned().with_offset_type(::tafla::OffsetType::uint16);
+    static constexpr auto LAYOUT =
+        ::tafla::TableLayout().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint16);
 
     /**
      * Reads a `Uint16OffsetsVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in
@@ -375,7 +377,7 @@ public:
 
     /** The layout of the table, which its writer writes and its reader reads */
     static constexpr auto LAYOUT =
-        ::tafla::TableLayout().sized().versioned().with_offset_type(::tafla::OffsetType::uint16);
+        ::tafla::TableLayout().sized().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint16);
 
     /**
      * Reads a `Uint16OffsetsSizedVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're
@@ -513,7 +515,7 @@ public:
     static constexpr std::uint32_t FORMAT_VERSION = 4294967295;
 
     /** The layout of the table, which its writer writes and its reader reads */
-    static constexpr auto LAYOUT = ::tafla::TableLayout().versioned();
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
 
     /**
      * Reads a `Uint32OffsetsVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in
@@ -567,7 +569,7 @@ public:
     static constexpr std::uint32_t FORMAT_VERSION = 2;
 
     /** The layout of the table, which its writer writes and its reader reads */
-    static constexpr auto LAYOUT = ::tafla::TableLayout().sized().versioned();
+    static constexpr auto LAYOUT = ::tafla::TableLayout().sized().with_version(FORMAT_VERSION);
 
     /**
      * Reads a `Uint32OffsetsSizedVersioned` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're
@@ -615,21 +617,21 @@ struct Uint32OffsetsSizedVersionedFields {
 };
 
 inline std::uint32_t Uint8Offsets::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint8Offsets::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint8Offsets::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint8OffsetsFields::serialize() const {
@@ -638,7 +640,7 @@ inline ::tafla::Bytes Uint8OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -652,7 +654,7 @@ inline std::size_t Uint8OffsetsFields::serialize_into(std::span<std::uint8_t> by
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -661,21 +663,21 @@ inline std::size_t Uint8OffsetsFields::serialize_into(std::span<std::uint8_t> by
 }
 
 inline std::uint32_t Uint8OffsetsSized::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint8OffsetsSized::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint8OffsetsSized::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint8OffsetsSizedFields::serialize() const {
@@ -684,7 +686,7 @@ inline ::tafla::Bytes Uint8OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -698,7 +700,7 @@ inline std::size_t Uint8OffsetsSizedFields::serialize_into(std::span<std::uint8_
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -709,39 +711,39 @@ inline std::size_t Uint8OffsetsSizedFields::serialize_into(std::span<std::uint8_
 inline Uint8OffsetsVersioned::Uint8OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint8OffsetsVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint8OffsetsVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint8OffsetsVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint8OffsetsVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint8OffsetsVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint8OffsetsVersioned::LAYOUT, Uint8OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint8OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -750,12 +752,12 @@ inline ::tafla::Bytes Uint8OffsetsVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint8OffsetsVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint8OffsetsVersioned::LAYOUT, Uint8OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint8OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -766,39 +768,39 @@ inline std::size_t Uint8OffsetsVersionedFields::serialize_into(std::span<std::ui
 inline Uint8OffsetsSizedVersioned::Uint8OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint8OffsetsSizedVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint8OffsetsSizedVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint8OffsetsSizedVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint8OffsetsSizedVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint8OffsetsSizedVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint8OffsetsSizedVersioned::LAYOUT, Uint8OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint8OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -807,12 +809,12 @@ inline ::tafla::Bytes Uint8OffsetsSizedVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint8OffsetsSizedVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint8OffsetsSizedVersioned::LAYOUT, Uint8OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint8OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -821,21 +823,21 @@ inline std::size_t Uint8OffsetsSizedVersionedFields::serialize_into(std::span<st
 }
 
 inline std::uint32_t Uint16Offsets::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint16Offsets::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint16Offsets::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint16OffsetsFields::serialize() const {
@@ -844,7 +846,7 @@ inline ::tafla::Bytes Uint16OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -858,7 +860,7 @@ inline std::size_t Uint16OffsetsFields::serialize_into(std::span<std::uint8_t> b
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -867,21 +869,21 @@ inline std::size_t Uint16OffsetsFields::serialize_into(std::span<std::uint8_t> b
 }
 
 inline std::uint32_t Uint16OffsetsSized::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint16OffsetsSized::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint16OffsetsSized::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint16OffsetsSizedFields::serialize() const {
@@ -890,7 +892,7 @@ inline ::tafla::Bytes Uint16OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -904,7 +906,7 @@ inline std::size_t Uint16OffsetsSizedFields::serialize_into(std::span<std::uint8
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -915,39 +917,39 @@ inline std::size_t Uint16OffsetsSizedFields::serialize_into(std::span<std::uint8
 inline Uint16OffsetsVersioned::Uint16OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint16OffsetsVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint16OffsetsVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint16OffsetsVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint16OffsetsVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint16OffsetsVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint16OffsetsVersioned::LAYOUT, Uint16OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint16OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -956,12 +958,12 @@ inline ::tafla::Bytes Uint16OffsetsVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint16OffsetsVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint16OffsetsVersioned::LAYOUT, Uint16OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint16OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -972,39 +974,39 @@ inline std::size_t Uint16OffsetsVersionedFields::serialize_into(std::span<std::u
 inline Uint16OffsetsSizedVersioned::Uint16OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint16OffsetsSizedVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint16OffsetsSizedVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint16OffsetsSizedVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint16OffsetsSizedVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint16OffsetsSizedVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint16OffsetsSizedVersioned::LAYOUT, Uint16OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint16OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1013,12 +1015,12 @@ inline ::tafla::Bytes Uint16OffsetsSizedVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint16OffsetsSizedVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint16OffsetsSizedVersioned::LAYOUT, Uint16OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint16OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1027,21 +1029,21 @@ inline std::size_t Uint16OffsetsSizedVersionedFields::serialize_into(std::span<s
 }
 
 inline std::uint32_t Uint32Offsets::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint32Offsets::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint32Offsets::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint32OffsetsFields::serialize() const {
@@ -1050,7 +1052,7 @@ inline ::tafla::Bytes Uint32OffsetsFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1064,7 +1066,7 @@ inline std::size_t Uint32OffsetsFields::serialize_into(std::span<std::uint8_t> b
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1073,21 +1075,21 @@ inline std::size_t Uint32OffsetsFields::serialize_into(std::span<std::uint8_t> b
 }
 
 inline std::uint32_t Uint32OffsetsSized::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint32OffsetsSized::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint32OffsetsSized::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint32OffsetsSizedFields::serialize() const {
@@ -1096,7 +1098,7 @@ inline ::tafla::Bytes Uint32OffsetsSizedFields::serialize() const {
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1110,7 +1112,7 @@ inline std::size_t Uint32OffsetsSizedFields::serialize_into(std::span<std::uint8
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1121,39 +1123,39 @@ inline std::size_t Uint32OffsetsSizedFields::serialize_into(std::span<std::uint8
 inline Uint32OffsetsVersioned::Uint32OffsetsVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint32OffsetsVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint32OffsetsVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint32OffsetsVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint32OffsetsVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint32OffsetsVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint32OffsetsVersioned::LAYOUT, Uint32OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint32OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1162,12 +1164,12 @@ inline ::tafla::Bytes Uint32OffsetsVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint32OffsetsVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint32OffsetsVersioned::LAYOUT, Uint32OffsetsVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint32OffsetsVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1178,39 +1180,39 @@ inline std::size_t Uint32OffsetsVersionedFields::serialize_into(std::span<std::u
 inline Uint32OffsetsSizedVersioned::Uint32OffsetsSizedVersioned(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Uint32OffsetsSizedVersioned::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Uint32OffsetsSizedVersioned::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline std::string_view Uint32OffsetsSizedVersioned::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_string(position);
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Uint32OffsetsSizedVersioned::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes Uint32OffsetsSizedVersionedFields::serialize() const {
-    ::tafla::TableSizer sizer_(3, Uint32OffsetsSizedVersioned::LAYOUT, Uint32OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint32OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);
@@ -1219,12 +1221,12 @@ inline ::tafla::Bytes Uint32OffsetsSizedVersionedFields::serialize() const {
 }
 
 inline std::size_t Uint32OffsetsSizedVersionedFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(3, Uint32OffsetsSizedVersioned::LAYOUT, Uint32OffsetsSizedVersioned::FORMAT_VERSION);
+    ::tafla::TableSizer sizer_(3, Uint32OffsetsSizedVersioned::LAYOUT);
     sizer_.add_uint32();
     sizer_.add_string(name);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_string(1, name);
     writer_.set_uint16_array(2, values);

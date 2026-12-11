@@ -4,7 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -51,7 +51,7 @@ struct Vec2 {
     /** Reads a `Vec2` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Vec2 read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -102,7 +102,7 @@ struct Quad {
     /** Reads a `Quad` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Quad read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -161,7 +161,7 @@ struct Block {
     /** Reads a `Block` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
     [[nodiscard]] static Block read(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < SIZE) {
-            throw ::tafla::DecodeError::out_of_range(0, SIZE, bytes.size());
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
         }
         return from_bytes(bytes.data());
     }
@@ -236,8 +236,13 @@ struct RangeFields {
     /** Adds a `Range` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Range` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Range` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Range` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 16;
@@ -293,8 +298,13 @@ struct FrameFields {
     /** Adds a `Frame` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Frame` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Frame` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 
     /** The byte length of a `Frame` written whole: its offsets and its fields */
     static constexpr std::size_t SIZE = 38;
@@ -337,14 +347,14 @@ struct TinyFields {
      * Writes a `Tiny` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint8`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Tiny` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
      * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
      * if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /**
@@ -358,7 +368,7 @@ public:
 
     /** The layout of the table, which its writer writes and its reader reads */
     static constexpr auto LAYOUT =
-        ::tafla::TableLayout().sized().versioned().with_offset_type(::tafla::OffsetType::uint8);
+        ::tafla::TableLayout().sized().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint8);
 
     /**
      * Reads a `Tagged` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format
@@ -395,14 +405,14 @@ struct TaggedFields {
      * Writes a `Tagged` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint8`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Tagged` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** `uint8` offsets: two fixed fields together, and then an array */
@@ -458,7 +468,7 @@ public:
 
     /** The layout of the table, which its writer writes and its reader reads */
     static constexpr auto LAYOUT =
-        ::tafla::TableLayout().sized().versioned().with_offset_type(::tafla::OffsetType::uint16);
+        ::tafla::TableLayout().sized().with_version(FORMAT_VERSION).with_offset_type(::tafla::OffsetType::uint16);
 
     /**
      * Reads a `Pixel` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format
@@ -491,14 +501,14 @@ struct PixelFields {
      * Writes a `Pixel` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint16`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Pixel` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
@@ -550,7 +560,7 @@ public:
     static constexpr std::uint32_t FORMAT_VERSION = 1;
 
     /** The layout of the table, which its writer writes and its reader reads */
-    static constexpr auto LAYOUT = ::tafla::TableLayout().versioned();
+    static constexpr auto LAYOUT = ::tafla::TableLayout().with_version(FORMAT_VERSION);
 
     /**
      * Reads a `Box` from `bytes`, which it views, or throws a `tafla::DecodeError` if they're in another format version
@@ -586,14 +596,14 @@ struct BoxFields {
      * Writes a `Box` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Box` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
      * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
      * if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /**
@@ -673,14 +683,14 @@ struct LabelFields {
      * Writes a `Label` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
      * addresses
      */
-    [[nodiscard]] ::tafla::Bytes serialize() const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE ::tafla::Bytes serialize() const;
 
     /**
      * Writes a `Label` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
      * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
      * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
      */
-    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
 /** Fixed tables after other fields, alone and in a vector */
@@ -733,6 +743,38 @@ struct SpanFields {
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
 
+namespace generic {
+/**
+ * The fields of a `Span`, to write, as `SpanFields` holds them, but whose `ranges` can be a view of any items that
+ * convert into its items rather than a span of them
+ */
+template <class T = std::span<const RangeFields>>
+struct SpanFields {
+    std::string_view name{};
+    RangeFields range;
+    FrameFields frame;
+    /**
+     * A view of `RangeFields`, or of any items that convert into them, such as `std::views::transform()` of the
+     * caller's own: a `std::span` of `RangeFields` unless `T` is another
+     */
+    T ranges{};
+
+    /**
+     * Writes a `Span` with every field, or throws a `tafla::BuildError` if it's longer than its offset type, `uint32`,
+     * addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Span` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns its
+     * length, the number of bytes that hold it, leaving the bytes after it as they were. Throws `std::invalid_argument`
+     * if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
+
 /**
  * `uint8` offsets whose fixed fields alone take more than 255 bytes, which
  * generated code writes field by field, and fails to write as too long
@@ -775,15 +817,15 @@ struct OverflowFields {
 };
 
 inline std::uint32_t Range::start() const {
-    const ::tafla::ByteBuffer buffer(bytes_, ::tafla::TableLayout());
-    const auto position = buffer.field_offset(0, 0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_uint32(position);
 }
 
 inline std::uint32_t Range::end() const {
-    const ::tafla::ByteBuffer buffer(bytes_, ::tafla::TableLayout());
-    const auto position = buffer.field_offset(0, 1);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 1);
+    return reader.get_uint32(position);
 }
 
 inline void RangeFields::size(::tafla::TableSizer& sizer_) const {
@@ -793,7 +835,8 @@ inline void RangeFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void RangeFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void RangeFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(2);
     writer_.set_uint32(0, start);
     writer_.set_uint32(1, end);
@@ -808,21 +851,21 @@ inline void RangeFields::to_bytes(std::uint8_t* bytes_) const noexcept {
 }
 
 inline Vec2 Frame::origin() const {
-    const ::tafla::ByteBuffer buffer(bytes_, ::tafla::TableLayout());
-    const auto position = buffer.field_offset(0, 0);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline Range Frame::range() const {
-    const ::tafla::ByteBuffer buffer(bytes_, ::tafla::TableLayout());
-    const auto position = buffer.field_offset(0, 1);
-    return Range(buffer.get_table(position), 0);
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 1);
+    return Range(reader.get_table(position), 0);
 }
 
 inline std::uint16_t Frame::flags() const {
-    const ::tafla::ByteBuffer buffer(bytes_, ::tafla::TableLayout());
-    const auto position = buffer.field_offset(0, 2);
-    return buffer.get_uint16(position);
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 2);
+    return reader.get_uint16(position);
 }
 
 inline void FrameFields::size(::tafla::TableSizer& sizer_) const {
@@ -834,7 +877,8 @@ inline void FrameFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void FrameFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void FrameFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(3);
     writer_.set_struct(0, origin);
     writer_.set_table(1, RangeFields::ALIGNMENT);
@@ -853,15 +897,15 @@ inline void FrameFields::to_bytes(std::uint8_t* bytes_) const noexcept {
 }
 
 inline std::uint16_t Tiny::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint16(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint16(position);
 }
 
 inline std::uint8_t Tiny::kind() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_uint8(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_uint8(position);
 }
 
 inline ::tafla::Bytes TinyFields::serialize() const {
@@ -892,36 +936,36 @@ inline std::size_t TinyFields::serialize_into(std::span<std::uint8_t> given_) co
 inline Tagged::Tagged(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Tagged::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline std::uint32_t Tagged::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline Vec2 Tagged::position() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline std::string_view Tagged::label() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_string(position);
 }
 
 inline ::tafla::Bytes TaggedFields::serialize() const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
-    if (length_ > 255U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
+    if (label.size() > 237U) [[unlikely]] {
+        ::tafla::throw_too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
     std::uint8_t* const bytes_ = table_.data();
@@ -934,17 +978,15 @@ inline ::tafla::Bytes TaggedFields::serialize() const {
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return table_;
 }
 
 inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 18U + std::uint64_t{label.size()};
-    if (length_ > 255U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(2, length_, ::tafla::OffsetType::uint8);
+    if (label.size() > 237U) [[unlikely]] {
+        ::tafla::throw_too_long(2, length_, ::tafla::OffsetType::uint8);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
@@ -956,29 +998,27 @@ inline std::size_t TaggedFields::serialize_into(std::span<std::uint8_t> given_) 
     ::tafla::store_le(bytes_ + 5, id);
     position.to_bytes(bytes_ + 9);
     bytes_[17] = static_cast<std::uint8_t>(label.size());
-    if (!label.empty()) {
-        std::memcpy(bytes_ + 18, label.data(), label.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 18, label.data(), label.size());
 
     return static_cast<std::size_t>(length_);
 }
 
 inline std::uint8_t Header::kind() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint8(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint8(position);
 }
 
 inline std::uint16_t Header::length() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_uint16(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_uint16(position);
 }
 
 inline std::span<const std::uint8_t> Header::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint8_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint8_array(position);
 }
 
 inline ::tafla::Bytes HeaderFields::serialize() const {
@@ -987,7 +1027,7 @@ inline ::tafla::Bytes HeaderFields::serialize() const {
     sizer_.add_uint16();
     sizer_.add_uint8_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, kind);
     writer_.set_uint16(1, length);
     writer_.set_uint8_array(2, values);
@@ -1001,7 +1041,7 @@ inline std::size_t HeaderFields::serialize_into(std::span<std::uint8_t> bytes_) 
     sizer_.add_uint16();
     sizer_.add_uint8_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, kind);
     writer_.set_uint16(1, length);
     writer_.set_uint8_array(2, values);
@@ -1012,24 +1052,24 @@ inline std::size_t HeaderFields::serialize_into(std::span<std::uint8_t> bytes_) 
 inline Pixel::Pixel(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Pixel::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline Vec2 Pixel::position() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline std::uint32_t Pixel::color() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return reader.get_uint32(position);
 }
 
 inline ::tafla::Bytes PixelFields::serialize() const {
@@ -1060,21 +1100,21 @@ inline std::size_t PixelFields::serialize_into(std::span<std::uint8_t> given_) c
 }
 
 inline std::uint32_t Strip::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline Vec2 Strip::origin() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline ::tafla::ArrayView<std::uint16_t> Strip::values() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return buffer.get_uint16_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return reader.get_uint16_array(position);
 }
 
 inline ::tafla::Bytes StripFields::serialize() const {
@@ -1083,7 +1123,7 @@ inline ::tafla::Bytes StripFields::serialize() const {
     sizer_.add_struct(Vec2::SIZE);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_uint16_array(2, values);
@@ -1097,7 +1137,7 @@ inline std::size_t StripFields::serialize_into(std::span<std::uint8_t> bytes_) c
     sizer_.add_struct(Vec2::SIZE);
     sizer_.add_uint16_array(values.size());
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_uint16_array(2, values);
@@ -1108,30 +1148,30 @@ inline std::size_t StripFields::serialize_into(std::span<std::uint8_t> bytes_) c
 inline Box::Box(std::span<const std::uint8_t> bytes) : bytes_(bytes) {
     const auto version = version_of(bytes);
     if (version != FORMAT_VERSION) {
-        throw ::tafla::DecodeError::unsupported_version(version, FORMAT_VERSION);
+        ::tafla::throw_unsupported_version(version, FORMAT_VERSION);
     }
 }
 
 inline std::uint32_t Box::version_of(std::span<const std::uint8_t> bytes) {
-    return ::tafla::ByteBuffer(bytes, LAYOUT).version();
+    return ::tafla::TableReader(bytes, LAYOUT).version();
 }
 
 inline Vec2 Box::min_() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline Vec2 Box::max_() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline Range Box::range() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return Range(buffer.get_table(position), 0);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return Range(reader.get_table(position), 0);
 }
 
 inline ::tafla::Bytes BoxFields::serialize() const {
@@ -1164,33 +1204,33 @@ inline std::size_t BoxFields::serialize_into(std::span<std::uint8_t> given_) con
 }
 
 inline std::uint32_t Track::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint32(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint32(position);
 }
 
 inline Vec2 Track::origin() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Vec2::from_bytes(buffer.get_struct(position, Vec2::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Vec2::from_bytes(reader.get_struct(position, Vec2::SIZE).data());
 }
 
 inline Frame Track::frame() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return Frame(buffer.get_table(position), 0);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return Frame(reader.get_table(position), 0);
 }
 
 inline ::tafla::ArrayView<float> Track::points() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(3);
-    return buffer.get_float32_array(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(3);
+    return reader.get_float32_array(position);
 }
 
 inline std::string_view Track::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(4);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(4);
+    return reader.get_string(position);
 }
 
 inline ::tafla::Bytes TrackFields::serialize() const {
@@ -1202,7 +1242,7 @@ inline ::tafla::Bytes TrackFields::serialize() const {
     sizer_.add_float32_array(points.size());
     sizer_.add_string(name);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_table(2, FrameFields::ALIGNMENT);
@@ -1222,7 +1262,7 @@ inline std::size_t TrackFields::serialize_into(std::span<std::uint8_t> bytes_) c
     sizer_.add_float32_array(points.size());
     sizer_.add_string(name);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint32(0, id);
     writer_.set_struct(1, origin);
     writer_.set_table(2, FrameFields::ALIGNMENT);
@@ -1234,66 +1274,62 @@ inline std::size_t TrackFields::serialize_into(std::span<std::uint8_t> bytes_) c
 }
 
 inline std::string_view Label::text() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_string(position);
 }
 
 inline ::tafla::Bytes LabelFields::serialize() const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
+    if (text.size() > 4294967287U) [[unlikely]] {
+        ::tafla::throw_too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     auto table_ = ::tafla::Bytes::for_overwrite(static_cast<std::size_t>(length_));
     std::uint8_t* const bytes_ = table_.data();
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return table_;
 }
 
 inline std::size_t LabelFields::serialize_into(std::span<std::uint8_t> given_) const {
     const std::uint64_t length_ = 8U + std::uint64_t{text.size()};
-    if (length_ > 4294967295U) [[unlikely]] {
-        throw ::tafla::BuildError::too_long(0, length_, ::tafla::OffsetType::uint32);
+    if (text.size() > 4294967287U) [[unlikely]] {
+        ::tafla::throw_too_long(0, length_, ::tafla::OffsetType::uint32);
     }
     std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, static_cast<std::size_t>(length_));
 
     ::tafla::store_le(bytes_, std::uint32_t{4});
     ::tafla::store_le(bytes_ + 4, static_cast<std::uint32_t>(text.size()));
-    if (!text.empty()) {
-        std::memcpy(bytes_ + 8, text.data(), text.size());
-    }
+    ::tafla::copy_bytes(bytes_ + 8, text.data(), text.size());
 
     return static_cast<std::size_t>(length_);
 }
 
 inline std::string_view Span::name() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_string(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_string(position);
 }
 
 inline Range Span::range() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Range(buffer.get_table(position), 0);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Range(reader.get_table(position), 0);
 }
 
 inline Frame Span::frame() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(2);
-    return Frame(buffer.get_table(position), 0);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(2);
+    return Frame(reader.get_table(position), 0);
 }
 
 inline RangeVector Span::ranges() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(3);
-    return RangeVector(buffer.get_vector(position));
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(3);
+    return RangeVector(reader.get_vector(position));
 }
 
 inline ::tafla::Bytes SpanFields::serialize() const {
@@ -1303,22 +1339,15 @@ inline ::tafla::Bytes SpanFields::serialize() const {
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(ranges.size());
-    for (const auto& item_ : ranges) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_string(0, name);
     writer_.set_table(1, RangeFields::ALIGNMENT);
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, ranges.size());
-    for (std::size_t index_ = 0; index_ < ranges.size(); ++index_) {
-        ranges[index_].write(writer_);
-        writer_.set_item_end(vector3_, index_);
-    }
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish();
 }
@@ -1330,10 +1359,53 @@ inline std::size_t SpanFields::serialize_into(std::span<std::uint8_t> bytes_) co
     range.size(sizer_);
     sizer_.add_table(FrameFields::ALIGNMENT);
     frame.size(sizer_);
-    sizer_.add_vector(ranges.size());
-    for (const auto& item_ : ranges) {
-        item_.size(sizer_);
-    }
+    sizer_.add_fixed_vector(ranges.size(), RangeFields::SIZE);
+
+    auto writer_ = sizer_.unchecked_writer(bytes_);
+    writer_.set_string(0, name);
+    writer_.set_table(1, RangeFields::ALIGNMENT);
+    range.write(writer_);
+    writer_.set_table(2, FrameFields::ALIGNMENT);
+    frame.write(writer_);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::SpanFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, RangeFields>);
+
+    ::tafla::TableSizer sizer_(4, Span::LAYOUT);
+    sizer_.add_string(name);
+    sizer_.add_table(RangeFields::ALIGNMENT);
+    range.size(sizer_);
+    sizer_.add_table(FrameFields::ALIGNMENT);
+    frame.size(sizer_);
+    sizer_.add_fixed_vector(std::ranges::size(ranges), RangeFields::SIZE);
+
+    auto writer_ = sizer_.writer();
+    writer_.set_string(0, name);
+    writer_.set_table(1, RangeFields::ALIGNMENT);
+    range.write(writer_);
+    writer_.set_table(2, FrameFields::ALIGNMENT);
+    frame.write(writer_);
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::SpanFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, RangeFields>);
+
+    ::tafla::TableSizer sizer_(4, Span::LAYOUT);
+    sizer_.add_string(name);
+    sizer_.add_table(RangeFields::ALIGNMENT);
+    range.size(sizer_);
+    sizer_.add_table(FrameFields::ALIGNMENT);
+    frame.size(sizer_);
+    sizer_.add_fixed_vector(std::ranges::size(ranges), RangeFields::SIZE);
 
     auto writer_ = sizer_.writer(bytes_);
     writer_.set_string(0, name);
@@ -1341,25 +1413,21 @@ inline std::size_t SpanFields::serialize_into(std::span<std::uint8_t> bytes_) co
     range.write(writer_);
     writer_.set_table(2, FrameFields::ALIGNMENT);
     frame.write(writer_);
-    const auto vector3_ = writer_.set_vector(3, ranges.size());
-    for (std::size_t index_ = 0; index_ < ranges.size(); ++index_) {
-        ranges[index_].write(writer_);
-        writer_.set_item_end(vector3_, index_);
-    }
+    writer_.template set_fixed_vector<RangeFields>(3, ranges);
 
     return writer_.finish_into();
 }
 
 inline std::uint8_t Overflow::id() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(0);
-    return buffer.get_uint8(position);
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(0);
+    return reader.get_uint8(position);
 }
 
 inline Block Overflow::block() const {
-    const ::tafla::ByteBuffer buffer(bytes_, LAYOUT);
-    const auto position = buffer.root_offset(1);
-    return Block::from_bytes(buffer.get_struct(position, Block::SIZE).data());
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return Block::from_bytes(reader.get_struct(position, Block::SIZE).data());
 }
 
 inline ::tafla::Bytes OverflowFields::serialize() const {
@@ -1367,7 +1435,7 @@ inline ::tafla::Bytes OverflowFields::serialize() const {
     sizer_.add_uint8();
     sizer_.add_struct(Block::SIZE);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, id);
     writer_.set_struct(1, block);
 
@@ -1379,7 +1447,7 @@ inline std::size_t OverflowFields::serialize_into(std::span<std::uint8_t> bytes_
     sizer_.add_uint8();
     sizer_.add_struct(Block::SIZE);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, id);
     writer_.set_struct(1, block);
 

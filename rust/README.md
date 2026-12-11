@@ -39,11 +39,18 @@ node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
 
 `cargo test` runs the benchmarks' check that every codec reads back what it
 wrote. The benchmarks themselves run with
-`cargo bench -p tafla-benchmarks`, and take several minutes.
+`cargo bench -p tafla-benchmarks`, and take about 3 minutes for the
+comparison and 9 for the strings comparison, as `benchmarks/README.md`
+describes, and the suite of lists of strings alone with
+`cargo bench -p tafla-benchmarks --bench lists`.
 
 Miri runs the runtime's tests to check its `unsafe` code for undefined
 behavior, on the host and on a big-endian target, which reads every array
-through its byte-swapping path. Each takes several minutes:
+through its byte-swapping path. Each takes several minutes. On x86-64,
+Miri detects no SSSE3 at run time, so the UTF-8 validator checks strings
+with `str::from_utf8()` there, unless
+`RUSTFLAGS='-C target-feature=+ssse3'` enables it at build time, as CI does,
+with `RUSTDOCFLAGS` set the same for the documentation's examples:
 
 ```sh
 rustup +nightly component add miri rust-src
@@ -78,13 +85,14 @@ them with `--target i686-unknown-linux-gnu`.
 [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) builds with libFuzzer
 on nightly Rust. A panic, a hang or a run out of memory is a finding:
 
-- `byte_buffer` reads arbitrary bytes with every getter of `ByteBuffer`, at
+- `table_reader` reads arbitrary bytes with every getter of `TableReader`, at
   every position and past the end, in every offset type and header, and
-  reads every array, struct array and vector there. Each read must return
+  reads every array, struct array, vector and vector of strings there. Each read must return
   the bytes that lie where the format puts them, exactly when they lie
   within the input, and the decode error otherwise.
 - `conformance` mutates the conformance suite's tables and reads them as
-  every valid case's description, as the conformance test reads them.
+  every valid case's description, its cases of presence too, as the
+  conformance test reads them.
 - `gen` parses and checks arbitrary text as a schema, and generates every
   target's code from each schema that it accepts.
 
@@ -94,11 +102,12 @@ seeds after the corpus that libFuzzer grows, and stop it with Ctrl-C or
 
 ```sh
 cargo install cargo-fuzz
-cargo +nightly fuzz run byte_buffer fuzz/corpus/byte_buffer \
+cargo +nightly fuzz run table_reader fuzz/corpus/table_reader \
     ../conformance/valid ../conformance/equivalent ../conformance/invalid \
     -- -max_total_time=300
 cargo +nightly fuzz run conformance fuzz/corpus/conformance \
     ../conformance/valid ../conformance/equivalent ../conformance/invalid \
+    ../conformance/presence/valid ../conformance/presence/invalid \
     -- -max_total_time=300
 cargo +nightly fuzz run gen fuzz/corpus/gen ../schemas gen/tests/diagnostics \
     -- -dict=fuzz/gen.dict -max_total_time=300

@@ -1,5 +1,5 @@
 import {
-    ByteBuffer,
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -10,19 +10,23 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    StringVector,
     StructWriter,
     TableBuilder,
-    type TableItem,
     TableLayout,
+    TableReader,
     TableSizer,
-    TableWriter
+    TableWriter,
+    type TableItem
 } from 'tafla';
 import {
-    type Alignment,
     elementTypeOf,
-    type FieldDescription,
     fromJsonNumber,
     isArrayField,
+    toJsonNumber,
+    type AbsentField,
+    type Alignment,
+    type FieldDescription,
     type JsonNumber,
     type LayoutDescription,
     type NestedTable,
@@ -30,9 +34,9 @@ import {
     type ScalarType,
     type StructArrayField,
     type TableDescription,
-    type TableField,
-    toJsonNumber
+    type TableField
 } from './description.ts';
+import { headerSizeOf, OFFSET_SIZES } from './format.ts';
 
 /** The byte size of each scalar type, which its arrays are aligned to */
 export const ELEMENT_SIZES: Readonly<Record<ScalarType, Alignment>> = {
@@ -44,16 +48,43 @@ export const ELEMENT_SIZES: Readonly<Record<ScalarType, Alignment>> = {
     uint32: 4,
     int64: 8,
     uint64: 8,
+    float16: 2,
     float32: 4,
     float64: 8
 };
 
-export function layoutOf({
-    sized,
-    versioned,
-    offsetType
-}: LayoutDescription): TableLayout {
-    return TableLayout.create({ sized, versioned, offsetType });
+/**
+ * The layout that a description sets out, with `version` when it's
+ * versioned. A reader reads tables of any version, so it needs none.
+ * Writers take {@link writtenLayoutOf}, which requires the version.
+ */
+export function layoutOf(
+    { sized, versioned, offsetType }: LayoutDescription,
+    version = 0
+): TableLayout {
+    return TableLayout.create({
+        sized,
+        version: versioned ? version : undefined,
+        offsetType
+    });
+}
+
+/**
+ * The layout that a table's writers take, with the version that its
+ * description gives
+ *
+ * @throws {TypeError} If the layout is versioned and the description has
+ * no version, which would otherwise be written as 0.
+ */
+export function writtenLayoutOf({
+    layout,
+    version
+}: Pick<TableDescription, 'layout' | 'version'>): TableLayout {
+    if (layout.versioned && version == null) {
+        throw new TypeError('A versioned table needs a version');
+    }
+
+    return layoutOf(layout, version);
 }
 
 /** Builds a table as its description sets it out */
@@ -93,7 +124,7 @@ function setFieldInPlace(
 ): void {
     if (
         field.type === 'table' &&
-        field.alignment === undefined &&
+        field.alignment == null &&
         recordsInPlace(field, offsetType)
     ) {
         const { fields } = field.table;
@@ -144,25 +175,8 @@ function itemsInPlace(items: NestedTable[], offsetType: OffsetType): boolean {
 }
 
 /** Creates the builder of a table, with none of its fields set */
-export function createBuilder({
-    layout,
-    version,
-    fields
-}: TableDescription): TableBuilder {
-    const { sized, offsetType } = layout;
-
-    if (layout.versioned) {
-        return new TableBuilder(
-            fields.length,
-            TableLayout.create({ sized, versioned: true, offsetType }),
-            version as number
-        );
-    }
-
-    return new TableBuilder(
-        fields.length,
-        TableLayout.create({ sized, offsetType })
-    );
+export function createBuilder(table: TableDescription): TableBuilder {
+    return new TableBuilder(table.fields.length, writtenLayoutOf(table));
 }
 
 /**
@@ -171,6 +185,10 @@ export function createBuilder({
  */
 export function setField(builder: TableItem, field: FieldDescription): void {
     switch (field.type) {
+        case 'absent':
+            builder.setAbsent();
+            break;
+
         case 'int8':
             builder.setInt8(fromJsonNumber(field.value));
             break;
@@ -203,6 +221,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             builder.setUint64(BigInt(field.value));
             break;
 
+        case 'float16':
+            builder.setFloat16(fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             builder.setFloat32(fromJsonNumber(field.value));
             break;
@@ -213,6 +235,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'bool':
             builder.setUint8(field.value ? 1 : 0);
+            break;
+
+        case 'bool[]':
+            builder.setBoolArray(field.value);
             break;
 
         case 'int8[]':
@@ -247,6 +273,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             builder.setUint64Array(field.value.map(toBigInt));
             break;
 
+        case 'float16[]':
+            builder.setFloat16Array(field.value.map(fromJsonNumber));
+            break;
+
         case 'float32[]':
             builder.setFloat32Array(field.value.map(fromJsonNumber));
             break;
@@ -257,6 +287,10 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'string':
             builder.setString(field.value);
+            break;
+
+        case 'string[]':
+            builder.setStringVector(field.value);
             break;
 
         case 'struct':
@@ -328,16 +362,126 @@ export function writeTableThrough(
 }
 
 /**
+ * Writes a table with a `TableSizer` and a `TableWriter`, as
+ * {@link writeTable} does, but with the fields that the code that tafla-gen
+ * generates writes into the room that the writer reserves for them, as their
+ * bytes: its nested tables, the items of its vectors of tables of one length,
+ * and its arrays of structs. Its nested tables must be in place, as
+ * {@link nestedInPlace} makes them.
+ */
+export function writeTableReserving(table: TableDescription): Uint8Array {
+    const sizer = createSizer(table);
+    for (const field of table.fields) {
+        addReserved(sizer, field);
+    }
+
+    const writer = sizer.writer();
+    for (const [index, field] of table.fields.entries()) {
+        writeReserved(writer, index, field);
+    }
+
+    return writer.bytes();
+}
+
+/** Adds a field as {@link writeTableReserving} writes it */
+function addReserved(sizer: TableSizer, field: FieldDescription): void {
+    switch (field.type) {
+        case 'table':
+            sizer.addTable(alignmentOf(field));
+            sizer.addTableBytes(1, writeTable(field.table).length);
+            break;
+
+        case 'vector': {
+            const length = itemLength(field.items);
+            if (length == null) {
+                addField(sizer, field);
+                break;
+            }
+
+            sizer.addVector(field.items.length);
+            sizer.addTableBytes(field.items.length, length);
+            break;
+        }
+
+        default:
+            addField(sizer, field);
+    }
+}
+
+/** Writes field `index` into the room that the writer reserves for it */
+function writeReserved(
+    writer: TableWriter,
+    index: number,
+    field: FieldDescription
+): void {
+    switch (field.type) {
+        case 'struct[]': {
+            const structs = packStructs(field.fields, field.items);
+            const position = writer.reserveStructArray(
+                index,
+                field.items.length,
+                structSize(field.fields),
+                structAlignment(field.fields)
+            );
+            writer.target().set(structs, position);
+            break;
+        }
+
+        case 'table': {
+            const nested = writeTable(field.table);
+            writer.setTable(index, alignmentOf(field));
+            writer
+                .target()
+                .set(nested, writer.reserveTableBytes(nested.length));
+            break;
+        }
+
+        case 'vector': {
+            const length = itemLength(field.items);
+            if (length == null) {
+                writeField(writer, index, field);
+                break;
+            }
+
+            let position = writer.reserveTableVector(
+                index,
+                field.items.length,
+                length
+            );
+            for (const { table } of field.items) {
+                writer.target().set(writeTable(table), position);
+                position += length;
+            }
+            break;
+        }
+
+        default:
+            writeField(writer, index, field);
+    }
+}
+
+/** The byte length of each of a vector's items, when they're of one length */
+function itemLength(items: NestedTable[]): number | undefined {
+    const lengths = new Set(items.map(({ table }) => writeTable(table).length));
+
+    return lengths.size > 1 ? undefined : ([...lengths][0] ?? 0);
+}
+
+/**
  * Returns the description with every table nested in it made one that a
  * `TableWriter` writes in place: from its builder, without a header, and
  * with the root's offset type
  */
 export function nestedInPlace(table: TableDescription): TableDescription {
     const { offsetType } = table.layout;
-    const inPlace = (nested: TableDescription): TableDescription => ({
-        layout: { sized: false, versioned: false, offsetType },
-        fields: nested.fields.map(field)
-    });
+    const inPlace = (nested: TableDescription): TableDescription => {
+        const layout = { sized: false, versioned: false, offsetType };
+        const fields = nested.fields.map(field);
+
+        return nested.missing == null
+            ? { layout, fields }
+            : { layout, fields, missing: nested.missing };
+    };
     const field = (description: FieldDescription): FieldDescription => {
         switch (description.type) {
             case 'table':
@@ -350,12 +494,10 @@ export function nestedInPlace(table: TableDescription): TableDescription {
             case 'vector':
                 return {
                     ...description,
-                    items: description.items.map(
-                        (item): NestedTable => ({
-                            from: 'builder',
-                            table: inPlace(item.table)
-                        })
-                    )
+                    items: description.items.map((item): NestedTable => ({
+                        from: 'builder',
+                        table: inPlace(item.table)
+                    }))
                 };
 
             default:
@@ -366,47 +508,12 @@ export function nestedInPlace(table: TableDescription): TableDescription {
     return { ...table, fields: table.fields.map(field) };
 }
 
-function createSizer({
-    layout,
-    version,
-    fields
-}: TableDescription): TableSizer {
-    const { sized, offsetType } = layout;
-
-    if (layout.versioned) {
-        return new TableSizer(
-            fields.length,
-            TableLayout.create({ sized, versioned: true, offsetType }),
-            version as number
-        );
-    }
-
-    return new TableSizer(
-        fields.length,
-        TableLayout.create({ sized, offsetType })
-    );
+function createSizer(table: TableDescription): TableSizer {
+    return new TableSizer(table.fields.length, writtenLayoutOf(table));
 }
 
-function createWriter(
-    { layout, version, fields }: TableDescription,
-    bytes: Uint8Array
-): TableWriter {
-    const { sized, offsetType } = layout;
-
-    if (layout.versioned) {
-        return new TableWriter(
-            bytes,
-            fields.length,
-            TableLayout.create({ sized, versioned: true, offsetType }),
-            version as number
-        );
-    }
-
-    return new TableWriter(
-        bytes,
-        fields.length,
-        TableLayout.create({ sized, offsetType })
-    );
+function createWriter(table: TableDescription, bytes: Uint8Array): TableWriter {
+    return new TableWriter(bytes, table.fields.length, writtenLayoutOf(table));
 }
 
 /** Writes the table's fields, and returns its bytes */
@@ -421,6 +528,10 @@ function writeFields(writer: TableWriter, table: TableDescription): Uint8Array {
 /** Adds a field to the sizer as its description sets it out */
 function addField(sizer: TableSizer, field: FieldDescription): void {
     switch (field.type) {
+        // An absent field takes no bytes but its offset
+        case 'absent':
+            break;
+
         case 'int8':
             sizer.addInt8();
             break;
@@ -453,6 +564,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
             sizer.addUint64();
             break;
 
+        case 'float16':
+            sizer.addFloat16();
+            break;
+
         case 'float32':
             sizer.addFloat32();
             break;
@@ -463,6 +578,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'bool':
             sizer.addUint8();
+            break;
+
+        case 'bool[]':
+            sizer.addBoolArray(field.value.length);
             break;
 
         case 'int8[]':
@@ -497,6 +616,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
             sizer.addUint64Array(field.value.length);
             break;
 
+        case 'float16[]':
+            sizer.addFloat16Array(field.value.length);
+            break;
+
         case 'float32[]':
             sizer.addFloat32Array(field.value.length);
             break;
@@ -507,6 +630,10 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'string':
             sizer.addString(field.value);
+            break;
+
+        case 'string[]':
+            sizer.addStringVector(field.value);
             break;
 
         case 'struct':
@@ -550,6 +677,10 @@ function writeField(
     field: FieldDescription
 ): void {
     switch (field.type) {
+        case 'absent':
+            writer.setAbsent(index);
+            break;
+
         case 'int8':
             writer.setInt8(index, fromJsonNumber(field.value));
             break;
@@ -582,6 +713,10 @@ function writeField(
             writer.setUint64(index, BigInt(field.value));
             break;
 
+        case 'float16':
+            writer.setFloat16(index, fromJsonNumber(field.value));
+            break;
+
         case 'float32':
             writer.setFloat32(index, fromJsonNumber(field.value));
             break;
@@ -592,6 +727,10 @@ function writeField(
 
         case 'bool':
             writer.setUint8(index, field.value ? 1 : 0);
+            break;
+
+        case 'bool[]':
+            writer.setBoolArray(index, field.value);
             break;
 
         case 'int8[]':
@@ -626,6 +765,10 @@ function writeField(
             writer.setUint64Array(index, field.value.map(toBigInt));
             break;
 
+        case 'float16[]':
+            writer.setFloat16Array(index, field.value.map(fromJsonNumber));
+            break;
+
         case 'float32[]':
             writer.setFloat32Array(index, field.value.map(fromJsonNumber));
             break;
@@ -636,6 +779,10 @@ function writeField(
 
         case 'string':
             writer.setString(index, field.value);
+            break;
+
+        case 'string[]':
+            writer.setStringVector(index, field.value);
             break;
 
         case 'struct':
@@ -682,12 +829,12 @@ function writeNested(writer: TableWriter, table: TableDescription): void {
 }
 
 /** The byte length of a struct of scalars of these types */
-export function structSize(types: readonly ScalarType[]): number {
+export function structSize(types: ScalarType[]): number {
     return types.reduce((size, type) => size + ELEMENT_SIZES[type], 0);
 }
 
 /** The alignment of an array of structs: their largest scalar's size */
-export function structAlignment(types: readonly ScalarType[]): Alignment {
+export function structAlignment(types: ScalarType[]): Alignment {
     let largest: Alignment = 1;
     for (const type of types) {
         if (ELEMENT_SIZES[type] > largest) {
@@ -699,10 +846,7 @@ export function structAlignment(types: readonly ScalarType[]): Alignment {
 }
 
 /** The bytes of structs of scalars of these types, one after another */
-function packStructs(
-    types: readonly ScalarType[],
-    items: readonly JsonNumber[][]
-): Uint8Array {
+function packStructs(types: ScalarType[], items: JsonNumber[][]): Uint8Array {
     const writer = new StructWriter(
         new Uint8Array(items.length * structSize(types))
     );
@@ -754,6 +898,10 @@ function setScalar(
             writer.setUint64(BigInt(value));
             break;
 
+        case 'float16':
+            writer.setFloat16(fromJsonNumber(value));
+            break;
+
         case 'float32':
             writer.setFloat32(fromJsonNumber(value));
             break;
@@ -770,7 +918,7 @@ function setScalar(
  */
 function readStruct(
     bytes: Uint8Array,
-    types: readonly ScalarType[],
+    types: ScalarType[],
     offset: number
 ): JsonNumber[] {
     let position = offset;
@@ -812,6 +960,9 @@ function readScalar(
         case 'uint64':
             return String(readUint64(bytes, offset));
 
+        case 'float16':
+            return toJsonNumber(readFloat16(bytes, offset));
+
         case 'float32':
             return toJsonNumber(readFloat32(bytes, offset));
 
@@ -835,7 +986,7 @@ function toBigInt(value: JsonNumber): bigint {
  * tables, or 1 if it has neither, and for bytes 4.
  */
 export function alignmentOf({ from, alignment, table }: TableField): Alignment {
-    if (alignment !== undefined) {
+    if (alignment != null) {
         return alignment;
     }
 
@@ -864,15 +1015,15 @@ function alignmentWithin(field: FieldDescription): Alignment {
         return structAlignment(field.fields);
     }
 
-    // Scalars, strings, structs and vectors aren't padded
+    // Scalars, arrays of bools, strings, structs and vectors aren't padded
     return field.type === 'table' ? alignmentOf(field) : 1;
 }
 
 /**
- * Thrown by {@link TableReader} when bytes read as values that don't match
- * the shape of a description: a size slot that doesn't hold the table's
- * length, or a vector of another number of items. Unlike a `DecodeError`, the
- * bytes were read.
+ * Thrown by {@link DescriptionReader} when bytes read as values that don't
+ * match the shape of a description: a size slot that doesn't hold the
+ * table's length, or a vector of another number of items. Unlike a
+ * `DecodeError`, the bytes were read.
  */
 export class DescriptionMismatch extends Error {
     constructor(message: string) {
@@ -891,12 +1042,12 @@ export class DescriptionMismatch extends Error {
  * its own: a vector item from its bytes, and a field from its position to the
  * end of its parent.
  */
-export class TableReader {
-    readonly #buffer: ByteBuffer;
+export class DescriptionReader {
+    readonly #reader: TableReader;
     readonly #layout: LayoutDescription;
 
     constructor(bytes: Uint8Array, layout: LayoutDescription) {
-        this.#buffer = new ByteBuffer(bytes, layoutOf(layout));
+        this.#reader = new TableReader(bytes, layoutOf(layout));
         this.#layout = layout;
     }
 
@@ -908,125 +1059,200 @@ export class TableReader {
      * length.
      */
     readTable(table: TableDescription): TableDescription {
-        const buffer = this.#buffer;
+        const reader = this.#reader;
         const { layout } = table;
 
-        if (layout.sized && buffer.getSize() !== buffer.bytes().length) {
+        if (layout.sized && reader.getSize() !== reader.bytes().length) {
             throw new DescriptionMismatch(
-                `The size slot holds ${buffer.getSize()}, but the table has ${buffer.bytes().length} bytes`
+                `The size slot holds ${reader.getSize()}, but the table has ${reader.bytes().length} bytes`
             );
         }
 
-        const version = layout.versioned ? buffer.getVersion() : undefined;
+        const version = layout.versioned ? reader.getVersion() : undefined;
         const fields = table.fields.map((field, index) =>
             this.readRootField(index, field)
         );
+        const read: TableDescription =
+            version == null ? { layout, fields } : { layout, version, fields };
 
-        return version === undefined
-            ? { layout, fields }
-            : { layout, version, fields };
+        if (table.missing != null) {
+            read.missing = this.#countMissing(0, table);
+        }
+
+        return read;
     }
 
+    /**
+     * @throws {DescriptionMismatch} If the field is described as absent and
+     * its offset isn't 0.
+     */
     readRootField(index: number, field: FieldDescription): FieldDescription {
-        return this.#readField(this.#buffer.rootOffset(index), field);
+        const position = this.#reader.rootOffset(index);
+
+        return field.type === 'absent'
+            ? readAbsent(position, field)
+            : this.#readField(position, field);
     }
 
-    #readField(position: number, field: FieldDescription): FieldDescription {
-        const buffer = this.#buffer;
+    /**
+     * Counts the fields after the table's own that it doesn't hold, of the
+     * `missing` fields that a reader of a later revision knows there: a
+     * field whose offset would end after the table's first value starts, or
+     * whose offset is 0, as padding before the first value reads. A table
+     * that holds one of them counts fewer than `missing`.
+     */
+    #countMissing(position: number, table: TableDescription): number {
+        const reader = this.#reader;
+        const { fields, missing = 0 } = table;
+
+        // The root's offsets follow its header, and a nested table's count
+        // from its own start, where it has no header
+        const headerSize = position === 0 ? headerSizeOf(this.#layout) : 0;
+        const offsetSize = OFFSET_SIZES[this.#layout.offsetType];
+        const firstValue =
+            position === 0
+                ? reader.rootOffset(0)
+                : reader.fieldOffset(position, 0) - position;
+
+        let count = 0;
+        for (
+            let index = fields.length;
+            index < fields.length + missing;
+            index++
+        ) {
+            const holdsOffset =
+                headerSize + (index + 1) * offsetSize <= firstValue;
+            const offset = holdsOffset
+                ? position === 0
+                    ? reader.rootOffset(index)
+                    : reader.fieldOffset(position, index) - position
+                : 0;
+
+            if (offset === 0) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    #readField(
+        position: number,
+        field: Exclude<FieldDescription, AbsentField>
+    ): FieldDescription {
+        const reader = this.#reader;
 
         switch (field.type) {
             case 'int8':
-                return { ...field, value: buffer.getInt8(position) };
+                return { ...field, value: reader.getInt8(position) };
 
             case 'uint8':
-                return { ...field, value: buffer.getUint8(position) };
+                return { ...field, value: reader.getUint8(position) };
 
             case 'int16':
-                return { ...field, value: buffer.getInt16(position) };
+                return { ...field, value: reader.getInt16(position) };
 
             case 'uint16':
-                return { ...field, value: buffer.getUint16(position) };
+                return { ...field, value: reader.getUint16(position) };
 
             case 'int32':
-                return { ...field, value: buffer.getInt32(position) };
+                return { ...field, value: reader.getInt32(position) };
 
             case 'uint32':
-                return { ...field, value: buffer.getUint32(position) };
+                return { ...field, value: reader.getUint32(position) };
 
             case 'int64':
-                return { ...field, value: String(buffer.getInt64(position)) };
+                return { ...field, value: String(reader.getInt64(position)) };
 
             case 'uint64':
-                return { ...field, value: String(buffer.getUint64(position)) };
+                return { ...field, value: String(reader.getUint64(position)) };
+
+            case 'float16':
+                return {
+                    ...field,
+                    value: toJsonNumber(reader.getFloat16(position))
+                };
 
             case 'float32':
                 return {
                     ...field,
-                    value: toJsonNumber(buffer.getFloat32(position))
+                    value: toJsonNumber(reader.getFloat32(position))
                 };
 
             case 'float64':
                 return {
                     ...field,
-                    value: toJsonNumber(buffer.getFloat64(position))
+                    value: toJsonNumber(reader.getFloat64(position))
                 };
 
             case 'bool':
-                return { ...field, value: buffer.getUint8(position) !== 0 };
+                return { ...field, value: reader.getUint8(position) !== 0 };
+
+            case 'bool[]':
+                return { ...field, value: reader.getBoolArray(position) };
 
             case 'int8[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getInt8Array(position))
+                    value: Array.from(reader.getInt8Array(position))
                 };
 
             case 'uint8[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getUint8Array(position))
+                    value: Array.from(reader.getUint8Array(position))
                 };
 
             case 'int16[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getInt16Array(position))
+                    value: Array.from(reader.getInt16Array(position))
                 };
 
             case 'uint16[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getUint16Array(position))
+                    value: Array.from(reader.getUint16Array(position))
                 };
 
             case 'int32[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getInt32Array(position))
+                    value: Array.from(reader.getInt32Array(position))
                 };
 
             case 'uint32[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getUint32Array(position))
+                    value: Array.from(reader.getUint32Array(position))
                 };
 
             case 'int64[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getInt64Array(position), String)
+                    value: Array.from(reader.getInt64Array(position), String)
                 };
 
             case 'uint64[]':
                 return {
                     ...field,
-                    value: Array.from(buffer.getUint64Array(position), String)
+                    value: Array.from(reader.getUint64Array(position), String)
+                };
+
+            case 'float16[]':
+                return {
+                    ...field,
+                    value: Array.from(
+                        reader.getFloat16Array(position),
+                        toJsonNumber
+                    )
                 };
 
             case 'float32[]':
                 return {
                     ...field,
                     value: Array.from(
-                        buffer.getFloat32Array(position),
+                        reader.getFloat32Array(position),
                         toJsonNumber
                     )
                 };
@@ -1035,18 +1261,21 @@ export class TableReader {
                 return {
                     ...field,
                     value: Array.from(
-                        buffer.getFloat64Array(position),
+                        reader.getFloat64Array(position),
                         toJsonNumber
                     )
                 };
 
             case 'string':
-                return { ...field, value: buffer.getString(position) };
+                return { ...field, value: reader.getString(position) };
+
+            case 'string[]':
+                return { ...field, value: this.#readStringVector(position) };
 
             case 'struct': {
                 const types = field.fields.map(({ type }) => type);
                 const values = readStruct(
-                    buffer.getStruct(position, structSize(types)),
+                    reader.getStruct(position, structSize(types)),
                     types,
                     0
                 );
@@ -1085,7 +1314,7 @@ export class TableReader {
      * items.
      */
     #readVector(position: number, items: NestedTable[]): NestedTable[] {
-        const offsets = this.#buffer.getVectorOffsets(position);
+        const offsets = this.#reader.getVectorOffsets(position);
         if (offsets.length !== items.length) {
             throw new DescriptionMismatch(
                 `The vector holds ${offsets.length} items rather than ${items.length}`
@@ -1094,7 +1323,7 @@ export class TableReader {
 
         // Finding each item from its ends alone finds the same item
         for (const [index, offset] of offsets.entries()) {
-            const found = this.#buffer.getVectorOffset(position, index);
+            const found = this.#reader.getVectorOffset(position, index);
             if (found !== offset) {
                 throw new DescriptionMismatch(
                     `Item ${index} of the vector is at ${found} from its ends, but at ${offset} among every item`
@@ -1102,7 +1331,7 @@ export class TableReader {
             }
         }
 
-        const vector = this.#buffer.getVector(position);
+        const vector = this.#reader.getVector(position);
 
         return items.map((item, index) => ({
             ...item,
@@ -1112,12 +1341,43 @@ export class TableReader {
         }));
     }
 
+    /**
+     * Reads every string of a vector of strings, and each from its ends
+     * alone.
+     *
+     * @throws {DescriptionMismatch} If a string read from its ends alone
+     * isn't the one read among every string, or a view of the vector reads
+     * another.
+     */
+    #readStringVector(position: number): string[] {
+        const reader = this.#reader;
+        const strings = reader.getStringVector(position);
+        const count = reader.getVectorLength(position);
+        const view = new StringVector(reader, position);
+        if (count !== strings.length || view.length() !== strings.length) {
+            throw new DescriptionMismatch(
+                `The vector holds ${count} strings, a view of it ${view.length()}, and reading them all ${strings.length}`
+            );
+        }
+
+        for (const [index, string] of strings.entries()) {
+            const found = reader.getStringVectorItem(position, count, index);
+            if (found !== string || view.get(index) !== string) {
+                throw new DescriptionMismatch(
+                    `String ${index} of the vector isn't the same from its ends as among every string`
+                );
+            }
+        }
+
+        return strings;
+    }
+
     #readStructArray(
         position: number,
         { fields }: StructArrayField
     ): JsonNumber[][] {
         const size = structSize(fields);
-        const bytes = this.#buffer.getStructArray(position, size);
+        const bytes = this.#reader.getStructArray(position, size);
 
         return Array.from({ length: bytes.length / size }, (_, index) =>
             readStruct(bytes, fields, index * size)
@@ -1131,7 +1391,7 @@ export class TableReader {
         }
 
         // Its length isn't written, so it's read up to the end of its parent
-        return readTable(this.#buffer.bytes().subarray(position), table);
+        return readTable(this.#reader.bytes().subarray(position), table);
     }
 
     #readsInPlace({ layout }: TableDescription): boolean {
@@ -1143,21 +1403,47 @@ export class TableReader {
     }
 
     #readInPlace(position: number, table: TableDescription): TableDescription {
-        const buffer = this.#buffer;
+        const reader = this.#reader;
 
-        return {
+        const read: TableDescription = {
             layout: table.layout,
-            fields: table.fields.map((field, index) =>
-                this.#readField(buffer.fieldOffset(position, index), field)
-            )
+            fields: table.fields.map((field, index) => {
+                const offset = reader.fieldOffset(position, index);
+
+                // A nested table's offsets count from its own start
+                return field.type === 'absent'
+                    ? readAbsent(offset - position, field)
+                    : this.#readField(offset, field);
+            })
         };
+
+        if (table.missing != null) {
+            read.missing = this.#countMissing(position, table);
+        }
+
+        return read;
     }
 }
 
-/** Reads a table from its own bytes, as {@link TableReader.readTable} does */
+/**
+ * Reads a field described as absent, whose offset must be 0.
+ *
+ * @throws {DescriptionMismatch} If the table holds the field.
+ */
+function readAbsent(offset: number, field: AbsentField): AbsentField {
+    if (offset !== 0) {
+        throw new DescriptionMismatch(
+            `A field described as absent has the offset ${offset}`
+        );
+    }
+
+    return field;
+}
+
+/** Reads a table from its own bytes, as {@link DescriptionReader.readTable} does */
 export function readTable(
     bytes: Uint8Array,
     table: TableDescription
 ): TableDescription {
-    return new TableReader(bytes, table.layout).readTable(table);
+    return new DescriptionReader(bytes, table.layout).readTable(table);
 }

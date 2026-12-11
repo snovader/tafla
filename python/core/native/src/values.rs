@@ -7,6 +7,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+use crate::float16;
 use crate::python::objects;
 
 /// The type of a scalar or struct field, which a `FixedFields` describes by
@@ -21,6 +22,8 @@ pub enum Kind {
     U32,
     I64,
     U64,
+    /// A float16, which a float is rounded to as `SPEC.md` describes
+    F16,
     F32,
     F64,
     /// A bool, written as 1 when its value is truthy and 0 otherwise
@@ -42,6 +45,7 @@ impl Kind {
             "I" => Self::U32,
             "q" => Self::I64,
             "Q" => Self::U64,
+            "e" => Self::F16,
             "f" => Self::F32,
             "d" => Self::F64,
             "?" => Self::Bool,
@@ -63,7 +67,7 @@ impl Kind {
     pub const fn size(self) -> usize {
         match self {
             Self::I8 | Self::U8 | Self::Bool => 1,
-            Self::I16 | Self::U16 => 2,
+            Self::I16 | Self::U16 | Self::F16 => 2,
             Self::I32 | Self::U32 | Self::F32 => 4,
             Self::I64 | Self::U64 | Self::F64 => 8,
             Self::Struct(size) => size,
@@ -87,8 +91,8 @@ impl Kind {
 /// Writes `value` as `kind` into `destination`, which is `kind.size()` bytes,
 /// as `struct` packs it with the kind's little-endian format. Returns
 /// `false`, having written nothing, for a value that `struct` rejects with
-/// `struct.error` or `OverflowError`, and raises what `struct` raises
-/// otherwise, such as an exception from a value's `__index__()`.
+/// `struct.error`, `OverflowError` or `IndexError`, and raises what `struct`
+/// raises otherwise, such as another exception from a value's `__index__()`.
 #[inline]
 pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> PyResult<bool> {
     let py = value.py();
@@ -97,6 +101,13 @@ pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> Py
     match kind {
         Kind::F64 => Ok(float(object).is_some_and(|float| {
             destination.copy_from_slice(&float.to_le_bytes());
+            true
+        })),
+        // Rounded as the pure-Python runtime's tafla.float16 rounds it, to
+        // infinity where struct raises OverflowError, and a NaN to the quiet
+        // NaN of its sign, where struct keeps its payload's top bits
+        Kind::F16 => Ok(float(object).is_some_and(|float| {
+            destination.copy_from_slice(&float16::bits_of(float).to_le_bytes());
             true
         })),
         Kind::F32 => match float(object) {
@@ -156,13 +167,19 @@ pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> Py
 }
 
 /// Converts an integer as `struct` does: an `int` as it is, another object
-/// through its `__index__()`, whose errors propagate, and anything else is
-/// rejected. `convert` returns `None` for an `int` out of the kind's range.
+/// through its `__index__()`, and anything else is rejected. `convert`
+/// returns `None` for an `int` out of the kind's range.
+///
+/// An error of `__index__()` propagates, unless it's one that `struct`
+/// raises for a value that it can't pack. The pure-Python runtime can't
+/// tell that one from `struct`'s own, so the value is rejected, as a float's
+/// is whatever its `__float__()` raises.
 #[inline]
 fn integer(
     value: &Bound<'_, PyAny>,
     convert: impl FnOnce(*mut ffi::PyObject) -> PyResult<Option<()>>,
 ) -> PyResult<bool> {
+    let py = value.py();
     let object = value.as_ptr();
     if unsafe { ffi::PyLong_Check(object) } != 0 {
         return Ok(convert(object)?.is_some());
@@ -171,8 +188,11 @@ fn integer(
         return Ok(false);
     }
 
-    let index = unsafe { Bound::from_owned_ptr_or_err(value.py(), ffi::PyNumber_Index(object))? };
-    Ok(convert(index.as_ptr())?.is_some())
+    match unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(object)) } {
+        Ok(index) => Ok(convert(index.as_ptr())?.is_some()),
+        Err(error) if objects(py)?.is_pack_error(py, &error) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// A float as `struct` converts it, or `None` for an object that
@@ -234,8 +254,8 @@ fn write_by_struct(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8])
 
 /// Reads the value of `kind` that `source` holds, as a new reference, as
 /// `struct` unpacks it. Creates no object that the garbage collector tracks,
-/// so no Python code runs while `source` is borrowed, except for a float32
-/// NaN, which `struct` reads.
+/// so no Python code runs while `source` is borrowed, except for a float16
+/// or float32 NaN, which `struct` reads.
 ///
 /// # Panics
 ///
@@ -247,6 +267,10 @@ pub fn read<'py>(py: Python<'py>, kind: Kind, source: &[u8]) -> PyResult<Bound<'
     let object = unsafe {
         match kind {
             Kind::F64 => ffi::PyFloat_FromDouble(f64::from_le_bytes(chunk(source))),
+            Kind::F16 => match float16::widen(u16::from_le_bytes(chunk(source))) {
+                Some(float) => ffi::PyFloat_FromDouble(float),
+                None => return read_by_struct(py, kind, source),
+            },
             Kind::F32 => {
                 let single = f32::from_le_bytes(chunk(source));
                 if single.is_nan() {
@@ -291,6 +315,15 @@ pub fn read_f32(py: Python<'_>, bytes: [u8; 4]) -> PyResult<f64> {
     Ok(f64::from(single))
 }
 
+/// The float of a float16's bits, widened exactly, as `struct` unpacks them
+#[inline]
+pub fn read_f16(py: Python<'_>, bytes: [u8; 2]) -> PyResult<f64> {
+    match float16::widen(u16::from_le_bytes(bytes)) {
+        Some(float) => Ok(float),
+        None => read_by_struct(py, Kind::F16, &bytes)?.extract(),
+    }
+}
+
 /// Reads a value with `struct` itself, for bits whose conversion its version
 /// decides
 #[cold]
@@ -324,6 +357,8 @@ mod tests {
             Kind::parse("99999999999999999999999999s"),
             Some(Kind::Struct(usize::MAX))
         );
-        assert_eq!(Kind::parse("e"), None);
+        assert_eq!(Kind::parse("e"), Some(Kind::F16));
+        assert_eq!(Kind::F16.size(), 2);
+        assert_eq!(Kind::parse("x"), None);
     }
 }

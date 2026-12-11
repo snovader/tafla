@@ -1,17 +1,21 @@
 //! TypeScript, and JavaScript with `JSDoc` types, for `tafla`. Messages
 //! and tables are classes that read fields lazily from their bytes, and are
-//! written from interfaces of their fields. Structs are read eagerly.
+//! written from interfaces of their fields. Structs are read eagerly. The
+//! fields whose sizes the schema fixes are written at positions that the
+//! generator works out: nested tables of them whole, and messages of them,
+//! and a string after them, without a sizer and a writer.
 
+use super::fixed::FixedSizes;
 use super::prose::article;
 use super::writer::{
     CodeWriter, Expr, Style, call, comment_text, doc_comment, escape_outside_code_spans, text,
 };
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Definition, Field, FieldType, Kind, Layout, OffsetType, Scalar, Schema,
-    strongly_connected_components,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
+    Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
 };
-use crate::naming::camel_case;
+use crate::naming::{camel_case, pascal_case};
 
 /// The runtime's module, unless [`Options::runtime`] names another
 const RUNTIME: &str = "tafla";
@@ -40,6 +44,20 @@ const MEMBERS: [&str; 9] = [
     "toString",
     "valueOf",
 ];
+
+/// The longest nested table that the generated code writes whole, the
+/// longest that `uint32` offsets address
+const MAX_WHOLE_TABLE: usize = 0xffff_ffff;
+
+/// The shortest run of structs, or of nested tables of fixed size, in bytes,
+/// that the generated code writes through a `DataView` rather than with the
+/// runtime's write functions. A `DataView` writes each scalar about 2 ns
+/// faster, but takes about 56 ns to create over bytes outside V8's heap, and
+/// 120 ns over bytes of up to 64 that V8 keeps on its heap until something
+/// asks for their `ArrayBuffer`, which a table holding a run this long never
+/// is. In Node 27, the two broke even at 8 structs of three float32s, 96
+/// bytes, and between 4 and 8 tables of three float32s, 112 and 224 bytes.
+const MIN_VIEW_RUN: usize = 128;
 
 /// The read of a field's value, which `suffix` follows
 struct Read<'d> {
@@ -82,10 +100,13 @@ pub fn generate(
     options: &Options,
     typed: bool,
 ) -> Vec<GeneratedFile> {
+    let fixed = FixedSizes::new(schema, MAX_WHOLE_TABLE);
     let generator = Generator {
         schema,
         typed,
         reads: Reads::of(schema),
+        runs: Runs::of(schema, &fixed),
+        fixed,
     };
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
 
@@ -93,6 +114,11 @@ pub fn generate(
     writer.line(format!("// {header}"));
     writer.blank();
     generator.imports(&mut writer, runtime);
+
+    for enumeration in &schema.enums {
+        writer.blank();
+        generator.enumeration(&mut writer, enumeration);
+    }
 
     for class in class_order(schema) {
         writer.blank();
@@ -102,7 +128,7 @@ pub fn generate(
                 match definition.kind {
                     Kind::Message(layout) => generator.message(&mut writer, index, layout),
                     Kind::Table => generator.table(&mut writer, index),
-                    Kind::Struct(_) => generator.structure(&mut writer, definition),
+                    Kind::Struct(_) => generator.structure(&mut writer, index),
                 }
                 writer.blank();
                 generator.fields_type(&mut writer, definition);
@@ -120,9 +146,16 @@ pub fn generate(
 
     let extension = if typed { "ts" } else { "js" };
     vec![GeneratedFile {
-        path: format!("{}.{extension}", camel_case(stem)),
+        path: format!("{}.{extension}", module_name(stem)),
         contents: writer.finish(),
     }]
+}
+
+/// The name of a schema's module, its file name in kebab-case, as TypeScript
+/// and JavaScript name modules: with a `-` for each `_`, and its other
+/// characters as they are, such as `point-cloud` of `point_cloud.v1.tafla`
+fn module_name(stem: &str) -> String {
+    stem.replace('_', "-")
 }
 
 /// A class of the generated module
@@ -258,6 +291,70 @@ struct Generator<'a> {
     /// TypeScript, rather than JavaScript with `JSDoc`
     typed: bool,
     reads: Reads,
+    /// The byte length of each nested table whose fields' sizes the schema
+    /// fixes, which the generated code writes whole
+    fixed: FixedSizes,
+    runs: Runs,
+}
+
+/// Which structs and nested tables the generated code writes in runs, one
+/// after another: those that arrays of structs and vectors of tables of
+/// fixed size hold, and the structs and tables in them
+struct Runs {
+    /// Items of arrays and vectors, which get `writeItemsAt()`
+    items: Vec<bool>,
+    /// Items and what they hold, which get `writeView()`
+    viewed: Vec<bool>,
+}
+
+impl Runs {
+    fn of(schema: &Schema, fixed: &FixedSizes) -> Self {
+        let mut items = vec![false; schema.definitions.len()];
+        for field in schema
+            .definitions
+            .iter()
+            .flat_map(|definition| &definition.fields)
+        {
+            match field.field_type {
+                FieldType::StructArray(index) => items[index] = true,
+                FieldType::Vector(index) if fixed.table(index).is_some() => items[index] = true,
+                _ => {}
+            }
+        }
+
+        // Structs and tables of fixed size hold neither themselves nor
+        // anything but structs and such tables, and each is visited once
+        let mut viewed = items.clone();
+        let mut pending: Vec<usize> = (0..items.len()).filter(|&index| items[index]).collect();
+        while let Some(index) = pending.pop() {
+            for field in &schema.definition(index).fields {
+                if let FieldType::Struct(nested) | FieldType::Table(nested) = field.field_type
+                    && !viewed[nested]
+                {
+                    viewed[nested] = true;
+                    pending.push(nested);
+                }
+            }
+        }
+
+        Self { items, viewed }
+    }
+}
+
+/// How the generated code writes a message whole, at constant positions,
+/// without a sizer and a writer: one of fields whose sizes the schema fixes,
+/// and a string after them, which fits in its offset type
+struct WholeMessage {
+    /// The width of its header slots, offsets and string length
+    width: usize,
+    /// The position of its first offset, after its header
+    header: usize,
+    /// The position of each field, a string's length's included
+    positions: Vec<usize>,
+    /// Whether its last field is a string, whose bytes end the table
+    string: bool,
+    /// Its byte length, but for the string's bytes
+    length: usize,
 }
 
 /// Which tables `fields()` reads whole in one call, which allocates in
@@ -300,7 +397,13 @@ impl Reads {
             return known;
         }
 
-        let mut result = true;
+        // A field that may be missing is read after a check, by its getter
+        let mut result = !schema.definition(index).has_missing_fields();
+        if !result {
+            fixed[index] = Some(false);
+            return false;
+        }
+
         for field in &schema.definition(index).fields {
             result = match field.field_type {
                 FieldType::Scalar(_) | FieldType::Struct(_) => true,
@@ -326,7 +429,12 @@ impl Reads {
             return known;
         }
 
-        let mut result = true;
+        let mut result = !schema.definition(index).has_missing_fields();
+        if !result {
+            whole[index] = Some(false);
+            return false;
+        }
+
         for field in &schema.definition(index).fields {
             result = match field.field_type {
                 FieldType::Table(table) => Self::whole(schema, table, fixed, whole),
@@ -365,41 +473,71 @@ impl Generator<'_> {
             )
         });
 
-        let readers = self.struct_scalar_functions("read");
-        let writers = self.struct_scalar_functions("write");
+        // Messages written field by field make sizers, messages written
+        // whole make bytes with TableWriter's static functions, and tables
+        // take sizers and writers
+        let wholes = self.whole_messages();
+        let has_whole = wholes.iter().any(Option::is_some);
+        let has_sized = self
+            .schema
+            .definitions
+            .iter()
+            .zip(&wholes)
+            .any(|(definition, whole)| {
+                matches!(definition.kind, Kind::Message(_)) && whole.is_none()
+            });
+        let has_whole_string = wholes.iter().flatten().any(|whole| whole.string);
+        let has_runs = self.runs.items.iter().any(|&item| item);
 
-        // (name, whether it's only a type here)
-        let mut names = Vec::new();
-        if has_table {
-            names.push(("ByteBuffer", !has_message));
+        let readers = self.read_functions();
+        let writers = self.write_functions(&wholes);
+
+        // The names are listed in the order that the TypeScript project's
+        // oxlint configuration checks: functions, then classes, then types,
+        // each in natural order, such as `writeUint8` before `writeUint16`
+        let mut values: Vec<String> = readers;
+        if has_whole_string {
+            values.push("utf8Length".to_owned());
         }
+        if has_runs {
+            values.push("viewOf".to_owned());
+        }
+        values.extend(writers);
+        if has_whole_string {
+            values.push("writeUtf8".to_owned());
+        }
+
+        // (class, whether it's only a type here)
+        let mut classes = Vec::new();
         if versioned {
-            names.push(("DecodeError", false));
+            classes.push(("DecodeError", false));
         }
-        names.extend(readers.iter().map(|reader| (reader.as_str(), false)));
+        if self.has_string_vectors() {
+            classes.push(("StringVector", false));
+        }
         if has_struct {
-            names.push(("StructWriter", false));
+            classes.push(("StructWriter", false));
         }
         if has_message {
-            names.push(("TableLayout", false));
+            classes.push(("TableLayout", false));
         }
-        // Messages make sizers, and tables take them and their writers
         if has_table {
-            names.push(("TableSizer", !has_message));
+            classes.push(("TableReader", !has_message));
         }
-        if has_nested {
-            names.push(("TableWriter", true));
+        if has_sized || has_nested {
+            classes.push(("TableSizer", !has_sized));
         }
-        names.extend(writers.iter().map(|writer| (writer.as_str(), false)));
+        if has_whole || has_nested {
+            classes.push(("TableWriter", !has_whole));
+        }
 
-        let mut values = Vec::new();
-        let mut types = Vec::new();
-        for (name, type_only) in names {
-            match (type_only, self.typed) {
-                (false, _) => values.push(name.to_owned()),
-                (true, true) => values.push(format!("type {name}")),
-                (true, false) => types.push(name),
-            }
+        let (types, classes): (Vec<_>, Vec<_>) =
+            classes.into_iter().partition(|&(_, type_only)| type_only);
+        values.extend(classes.into_iter().map(|(name, _)| name.to_owned()));
+        let mut types: Vec<&str> = types.into_iter().map(|(name, _)| name).collect();
+        // TypeScript imports types with the values, and JavaScript in JSDoc
+        if self.typed {
+            values.extend(types.drain(..).map(|name| format!("type {name}")));
         }
 
         if !types.is_empty() {
@@ -429,38 +567,58 @@ impl Generator<'_> {
         }
     }
 
-    /// The functions that read or write the scalars of structs, such as
-    /// `readUint32` or `writeUint32`, in the order that the runtime exports
-    /// them
-    fn struct_scalar_functions(&self, verb: &str) -> Vec<String> {
+    /// Whether a table of the schema holds a vector of strings, whose
+    /// getter returns the runtime's `StringVector`
+    fn has_string_vectors(&self) -> bool {
+        self.schema
+            .definitions
+            .iter()
+            .flat_map(|definition| &definition.fields)
+            .any(|field| field.field_type == FieldType::StringVector)
+    }
+
+    /// The functions that read the scalars of structs, such as
+    /// `readUint32`, in the order that the runtime exports them
+    fn read_functions(&self) -> Vec<String> {
         // A bool is read and written as the uint8 that stores it
-        let mut scalars: Vec<Scalar> = Scalar::ALL
-            .into_iter()
-            .filter(|&scalar| {
-                self.schema
-                    .definitions
-                    .iter()
-                    .filter(|definition| definition.is_struct())
-                    .flat_map(|definition| &definition.fields)
-                    .any(|field| match field.field_type {
-                        FieldType::Scalar(field_scalar) => field_scalar.stored() == scalar,
-                        _ => false,
-                    })
+        let stored: Vec<Scalar> = self
+            .schema
+            .definitions
+            .iter()
+            .filter(|definition| definition.is_struct())
+            .flat_map(|definition| &definition.fields)
+            .filter_map(|field| match field.field_type {
+                FieldType::Scalar(scalar) => Some(scalar.stored()),
+                _ => None,
             })
             .collect();
-        // `float32` before `float64`, `int8` before `int16`, and so on
-        scalars.sort_by_key(|scalar| {
-            let name = scalar.name();
-            let digits = name
-                .find(|c: char| c.is_ascii_digit())
-                .unwrap_or(name.len());
-            (&name[..digits], scalar.size())
-        });
 
-        scalars
-            .into_iter()
-            .map(|scalar| format!("{verb}{}", scalar_method(scalar)))
-            .collect()
+        scalar_functions("read", &stored)
+    }
+
+    /// The write functions of the scalars that structs, nested tables of
+    /// fixed size and messages written whole hold, such as `writeUint32`, in
+    /// the order that the runtime exports them. Their offsets are written as
+    /// bytes.
+    fn write_functions(&self, wholes: &[Option<WholeMessage>]) -> Vec<String> {
+        let stored: Vec<Scalar> = self
+            .schema
+            .definitions
+            .iter()
+            .enumerate()
+            .filter(|&(index, definition)| match definition.kind {
+                Kind::Struct(_) => true,
+                Kind::Table => self.fixed.table(index).is_some(),
+                Kind::Message(_) => wholes[index].is_some(),
+            })
+            .flat_map(|(_, definition)| &definition.fields)
+            .filter_map(|field| match field.field_type {
+                FieldType::Scalar(scalar) => Some(scalar.stored()),
+                _ => None,
+            })
+            .collect();
+
+        scalar_functions("write", &stored)
     }
 
     fn message(&self, writer: &mut CodeWriter, index: usize, layout: Layout) {
@@ -481,51 +639,33 @@ impl Generator<'_> {
             ));
             writer.blank();
         }
+        if let Some(since) = layout.since {
+            writer.lines(&doc_comment(&[
+                "The first version of the format that the constructor reads, which".to_owned(),
+                "returns `undefined` for the fields that later versions added".to_owned(),
+            ]));
+            writer.line(format!(
+                "{}FIRST_VERSION = {since};",
+                self.static_readonly()
+            ));
+            writer.blank();
+        }
 
         writer.statement(
             &STYLE,
             &format!("{}#LAYOUT = ", self.static_readonly()),
-            &layout_expression(layout),
+            &layout_expression(layout, name),
             ";",
         );
         writer.blank();
-        self.private_field(writer, "buffer", "ByteBuffer");
+        self.private_field(writer, "reader", "TableReader");
+        let holds_version = definition.holds_version();
+        if holds_version {
+            self.private_field(writer, "version", "number");
+        }
         writer.blank();
 
-        let mut tags = vec!["@param {Uint8Array} bytes".to_owned()];
-        if layout.version.is_some() {
-            tags.push("@throws {DecodeError} If `bytes` are in another format version.".to_owned());
-        }
-        self.doc(writer, &[], &tags);
-        writer.open(format!(
-            "constructor(bytes{}) {{",
-            self.annotation("Uint8Array")
-        ));
-        writer.statement(
-            &STYLE,
-            "this.#buffer = ",
-            &call(
-                "new ByteBuffer",
-                vec![text("bytes"), text(format!("{name}.#LAYOUT"))],
-            ),
-            ";",
-        );
-        if layout.version.is_some() {
-            writer.blank();
-            writer.line("const version = this.#buffer.getVersion();");
-            writer.open(format!("if (version !== {name}.FORMAT_VERSION) {{"));
-            let message = format!(
-                "`Expected format version ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
-            );
-            writer.statement(
-                &STYLE,
-                "throw ",
-                &call("new DecodeError", vec![text(message)]),
-                ";",
-            );
-            writer.close("}");
-        }
-        writer.close("}");
+        self.constructor(writer, name, layout, holds_version);
         writer.blank();
 
         if layout.version.is_some() {
@@ -541,6 +681,87 @@ impl Generator<'_> {
         if self.reads.whole[index] {
             writer.blank();
             self.fields_reader(writer, definition);
+        }
+        writer.close("}");
+    }
+
+    /// A message's constructor, which checks a versioned message's version:
+    /// that it's the message's own, or within the versions that it reads
+    /// when it has a first version, which it then holds when the getters of
+    /// the fields that later versions added need it
+    fn constructor(
+        &self,
+        writer: &mut CodeWriter,
+        name: &str,
+        layout: Layout,
+        holds_version: bool,
+    ) {
+        let mut tags = vec!["@param {Uint8Array} bytes".to_owned()];
+        if layout.since.is_some() {
+            tags.push("@throws {DecodeError} If `bytes` are in a format version before".to_owned());
+            tags.push("`FIRST_VERSION` or after `FORMAT_VERSION`.".to_owned());
+        } else if layout.version.is_some() {
+            tags.push("@throws {DecodeError} If `bytes` are in another format version.".to_owned());
+        }
+        self.doc(writer, &[], &tags);
+        writer.open(format!(
+            "constructor(bytes{}) {{",
+            self.annotation("Uint8Array")
+        ));
+        writer.statement(
+            &STYLE,
+            "this._reader = ",
+            &call(
+                "new TableReader",
+                vec![text("bytes"), text(format!("{name}.#LAYOUT"))],
+            ),
+            ";",
+        );
+        if layout.since.is_some() {
+            writer.blank();
+            writer.line("const version = this._reader.getVersion();");
+            let first = format!("version < {name}.FIRST_VERSION");
+            let last = format!("version > {name}.FORMAT_VERSION");
+            let condition = format!("if ({first} || {last}) {{");
+            // In a constructor, indented twice, or as oxfmt breaks a
+            // condition wider than that, an operand to a line
+            if 2 * STYLE.indent.len() + condition.len() <= STYLE.width {
+                writer.open(condition);
+            } else {
+                writer.line("if (");
+                writer.indent();
+                writer.line(format!("{first} ||"));
+                writer.line(last);
+                writer.dedent();
+                writer.open(") {");
+            }
+            let message = format!(
+                "`Expected format versions ${{{name}.FIRST_VERSION}} to ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
+            );
+            writer.statement(
+                &STYLE,
+                "throw ",
+                &call("new DecodeError", vec![text(message)]),
+                ";",
+            );
+            writer.close("}");
+            if holds_version {
+                writer.line("this._version = version;");
+            }
+        } else if layout.version.is_some() {
+            writer.blank();
+            writer.line("const version = this._reader.getVersion();");
+            writer.open(format!("if (version !== {name}.FORMAT_VERSION) {{"));
+            let message = format!(
+                "`Expected format version ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
+            );
+            writer.statement(
+                &STYLE,
+                "throw ",
+                &call("new DecodeError", vec![text(message)]),
+                ";",
+            );
+            writer.close("}");
         }
         writer.close("}");
     }
@@ -606,13 +827,16 @@ impl Generator<'_> {
             }
         }
 
-        let mut arguments = vec![
+        if let Some(whole) = self.whole_message(definition, layout) {
+            self.whole_message_writes(writer, definition, &whole, output);
+            writer.close("}");
+            return;
+        }
+
+        let arguments = vec![
             text(definition.fields.len().to_string()),
             text(format!("{name}.#LAYOUT")),
         ];
-        if layout.version.is_some() {
-            arguments.push(text(format!("{name}.FORMAT_VERSION")));
-        }
         writer.statement(
             &STYLE,
             "const sizer = ",
@@ -629,6 +853,191 @@ impl Generator<'_> {
         writer.blank();
         writer.line("return writer.bytes();");
         writer.close("}");
+    }
+
+    /// How the generated code writes each message whole, by each
+    /// definition's index, and `None` for every other definition
+    fn whole_messages(&self) -> Vec<Option<WholeMessage>> {
+        self.schema
+            .definitions
+            .iter()
+            .map(|definition| match definition.kind {
+                Kind::Message(layout) => self.whole_message(definition, layout),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How the generated code writes a message whole, when its fields'
+    /// sizes are all fixed, but for a string after them, and they fit in
+    /// its offset type
+    fn whole_message(&self, definition: &Definition, layout: Layout) -> Option<WholeMessage> {
+        // A field that may be left out has no position of its own
+        if definition.fields.iter().any(|field| field.optional) {
+            return None;
+        }
+
+        let width = layout.offset_type.size();
+        let header = layout.header_size();
+        let (string, fixed_fields) = match definition.fields.split_last() {
+            Some((last, fixed_fields)) if last.field_type == FieldType::String => {
+                (true, fixed_fields)
+            }
+            _ => (false, definition.fields.as_slice()),
+        };
+
+        let mut positions = Vec::with_capacity(definition.fields.len());
+        let mut position = header + definition.fields.len() * width;
+        for field in fixed_fields {
+            positions.push(position);
+            position += self.fixed.field(self.schema, field.field_type)?;
+        }
+        if string {
+            positions.push(position);
+            position += width;
+        }
+
+        let max = usize::try_from(layout.offset_type.max_value()).unwrap_or(usize::MAX);
+        (position <= max).then_some(WholeMessage {
+            width,
+            header,
+            positions,
+            string,
+            length: position,
+        })
+    }
+
+    /// The body of a message's serializer that writes it whole: into the
+    /// bytes that the runtime's `TableWriter.tableBytes()` returns with the
+    /// header, its offsets and fields at constant positions, and then the
+    /// string after them. The string is read once, as its length must be
+    /// the length of what's written.
+    fn whole_message_writes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        whole: &WholeMessage,
+        output: Output,
+    ) {
+        let name = &definition.name;
+        // Named after the field's index, since its name may be a reserved
+        // word
+        let string = whole.string.then(|| {
+            let index = definition.fields.len() - 1;
+            let field = &definition.fields[index];
+            let local = format!("string{index}");
+            writer.line(format!(
+                "const {local} = fields.{};",
+                identifier(&field.name)
+            ));
+            local
+        });
+
+        let mut length = whole.length.to_string();
+        if let Some(string) = &string {
+            length = format!("{length} + utf8Length({string})");
+        }
+        let mut arguments = vec![
+            text(definition.fields.len().to_string()),
+            text(format!("{name}.#LAYOUT")),
+        ];
+        arguments.push(text(length));
+        if let Output::Into = output {
+            arguments.push(text("bytes"));
+        }
+        writer.statement(
+            &STYLE,
+            "const table = ",
+            &call("TableWriter.tableBytes", arguments),
+            ";",
+        );
+        writer.blank();
+
+        for (index, &position) in whole.positions.iter().enumerate() {
+            let slot = whole.header + index * whole.width;
+            slot_stores(
+                writer,
+                "table",
+                None,
+                slot,
+                whole.width,
+                &Slot::Constant(position),
+                output,
+            );
+        }
+        writer.blank();
+        for (index, (field, &position)) in
+            definition.fields.iter().zip(&whole.positions).enumerate()
+        {
+            match &string {
+                Some(string) if field.field_type == FieldType::String => {
+                    // The string's length is what's written of it
+                    let length = format!("length{index}");
+                    let bytes = text((position + whole.width).to_string());
+                    writer.statement(
+                        &STYLE,
+                        &format!("const {length} = "),
+                        &call("writeUtf8", vec![text("table"), bytes, text(string)]),
+                        ";",
+                    );
+                    slot_stores(
+                        writer,
+                        "table",
+                        None,
+                        position,
+                        whole.width,
+                        &Slot::Local(&length),
+                        output,
+                    );
+                }
+                _ => {
+                    let write = self.fixed_write(field, "table", text(position.to_string()));
+                    writer.statement(&STYLE, "", &write, ";");
+                }
+            }
+        }
+
+        writer.blank();
+        writer.line("return table;");
+    }
+
+    /// The write of a field whose size the schema fixes at `position` in
+    /// `bytes`: a scalar's with the runtime's write function, and a struct's
+    /// or a nested table's with its `writeAt()`
+    fn fixed_write(&self, field: &Field, bytes: &str, position: Expr) -> Expr {
+        let value = format!("fields.{}", identifier(&field.name));
+        match field.field_type {
+            FieldType::Scalar(scalar) => call(
+                format!("write{}", scalar_method(scalar)),
+                vec![text(bytes), position, stored_value(scalar, &value)],
+            ),
+            FieldType::Struct(index) | FieldType::Table(index) => call(
+                format!("{}.writeAt", self.schema.definition(index).name),
+                vec![text(bytes), position, text(value)],
+            ),
+            _ => unreachable!("fields of fixed size are scalars, structs and such tables"),
+        }
+    }
+
+    /// The write of a field whose size the schema fixes at `position` in a
+    /// `DataView`, `view`, as [`Generator::fixed_write`] writes it into bytes
+    fn fixed_view_write(&self, field: &Field, position: Expr) -> Expr {
+        let value = format!("fields.{}", identifier(&field.name));
+        match field.field_type {
+            FieldType::Scalar(scalar) => {
+                let mut arguments = vec![position, stored_value(scalar, &value)];
+                // A byte has no byte order
+                if scalar.size() > 1 {
+                    arguments.push(text("true"));
+                }
+                call(format!("view.set{}", data_view_method(scalar)), arguments)
+            }
+            FieldType::Struct(index) | FieldType::Table(index) => call(
+                format!("{}.writeView", self.schema.definition(index).name),
+                vec![text("view"), position, text(value)],
+            ),
+            _ => unreachable!("fields of fixed size are scalars, structs and such tables"),
+        }
     }
 
     fn table(&self, writer: &mut CodeWriter, index: usize) {
@@ -656,7 +1065,22 @@ impl Generator<'_> {
             self.static_readonly()
         ));
         writer.blank();
-        self.private_field(writer, "buffer", "ByteBuffer");
+        if let Some(size) = self.fixed.table(index) {
+            self.doc(
+                writer,
+                &[
+                    format!(
+                        "The byte length of {}: its offsets and its fields, whose sizes",
+                        article(name)
+                    ),
+                    "the schema fixes, so that its parent writes it whole".to_owned(),
+                ],
+                &[],
+            );
+            writer.line(format!("{}SIZE = {size};", self.static_readonly()));
+            writer.blank();
+        }
+        self.private_field(writer, "reader", "TableReader");
         self.private_field(writer, "position", "number");
         writer.blank();
 
@@ -664,17 +1088,17 @@ impl Generator<'_> {
             writer,
             &["Reads the table at `position`, as its parent's getter finds it".to_owned()],
             &[
-                "@param {ByteBuffer} buffer".to_owned(),
+                "@param {TableReader} reader".to_owned(),
                 "@param {number} position".to_owned(),
             ],
         );
         writer.open(format!(
-            "constructor(buffer{}, position{}) {{",
-            self.annotation("ByteBuffer"),
+            "constructor(reader{}, position{}) {{",
+            self.annotation("TableReader"),
             self.annotation("number")
         ));
-        writer.line("this.#buffer = buffer;");
-        writer.line("this.#position = position;");
+        writer.line("this._reader = reader;");
+        writer.line("this._position = position;");
         writer.close("}");
         writer.blank();
 
@@ -683,7 +1107,11 @@ impl Generator<'_> {
             self.static_read(writer, definition);
             writer.blank();
         }
-        self.nested_size_and_write(writer, definition);
+        if self.fixed.table(index).is_some() {
+            self.whole_table(writer, index);
+        } else {
+            self.nested_size_and_write(writer, definition);
+        }
         self.getters(writer, definition, false);
         if whole {
             writer.blank();
@@ -712,13 +1140,14 @@ impl Generator<'_> {
         if matches!(definition.kind, Kind::Message(_)) {
             return_object(writer, &self.table_reads(definition, TableAt::Root));
         } else {
-            writer.line(format!("return {name}.read(this.#buffer, this.#position);"));
+            writer.line(format!("return {name}.read(this._reader, this._position);"));
         }
         writer.close("}");
     }
 
     /// A nested table's static `read()`, which reads every field at once
-    /// without creating its reader, for its parent's `fields()` and a view's
+    /// without creating an instance of it, for its parent's `fields()` and a
+    /// view's
     fn static_read(&self, writer: &mut CodeWriter, definition: &Definition) {
         let name = &definition.name;
 
@@ -726,10 +1155,10 @@ impl Generator<'_> {
             writer,
             &[
                 "Reads every field of the table at `position`, as `fields()` does,".to_owned(),
-                "without creating its reader".to_owned(),
+                format!("without creating {}", article(name)),
             ],
             &[
-                "@param {ByteBuffer} buffer".to_owned(),
+                "@param {TableReader} reader".to_owned(),
                 "@param {number} position".to_owned(),
                 format!("@returns {{{name}Fields}}"),
             ],
@@ -738,7 +1167,7 @@ impl Generator<'_> {
             writer,
             "static read",
             &[
-                ("buffer", "ByteBuffer".to_owned()),
+                ("reader", "TableReader".to_owned()),
                 ("position", "number".to_owned()),
             ],
             &format!("{name}Fields"),
@@ -750,9 +1179,9 @@ impl Generator<'_> {
     /// The reads of every field of a table, in order, each of which reads a
     /// nested table, vector or array of structs whole
     fn table_reads<'d>(&self, definition: &'d Definition, at: TableAt) -> Vec<Read<'d>> {
-        let buffer = match at {
-            TableAt::Root => "this.#buffer",
-            TableAt::Position => "buffer",
+        let reader = match at {
+            TableAt::Root => "this._reader",
+            TableAt::Position => "reader",
         };
 
         definition
@@ -762,38 +1191,45 @@ impl Generator<'_> {
             .map(|(index, field)| {
                 let offset = match at {
                     TableAt::Root => call(
-                        format!("{buffer}.rootOffset"),
+                        format!("{reader}.rootOffset"),
                         vec![text(index.to_string())],
                     ),
                     TableAt::Position => call(
-                        format!("{buffer}.fieldOffset"),
+                        format!("{reader}.fieldOffset"),
                         vec![text("position"), text(index.to_string())],
                     ),
                 };
                 let mut suffix = "";
                 let read = match field.field_type {
                     FieldType::Scalar(scalar) => call(
-                        format!("{buffer}.get{}", scalar_method(scalar)),
+                        format!("{reader}.get{}", scalar_method(scalar)),
                         vec![offset],
                     ),
+                    // A bool for each byte, true where it isn't 0
+                    FieldType::Array(Scalar::Bool) => {
+                        call(format!("{reader}.getBoolArray"), vec![offset])
+                    }
+                    FieldType::StringVector => {
+                        call(format!("{reader}.getStringVector"), vec![offset])
+                    }
                     FieldType::Array(scalar) => call(
-                        format!("{buffer}.get{}Array", scalar_method(scalar)),
+                        format!("{reader}.get{}Array", scalar_method(scalar)),
                         vec![offset],
                     ),
-                    FieldType::String => call(format!("{buffer}.getString"), vec![offset]),
+                    FieldType::String => call(format!("{reader}.getString"), vec![offset]),
                     FieldType::Struct(index) => call(
                         format!("{}.read", self.schema.definition(index).name),
-                        vec![text(format!("{buffer}.bytes()")), offset],
+                        vec![text(format!("{reader}.bytes()")), offset],
                     ),
                     FieldType::Table(index) => call(
                         format!("{}.read", self.schema.definition(index).name),
-                        vec![text(buffer), offset],
+                        vec![text(reader), offset],
                     ),
                     // The view's fields(), which reads every item
                     FieldType::StructArray(_) | FieldType::Vector(_) => {
                         suffix = ".fields()";
-                        let view = value_type(field.field_type, self.schema);
-                        call(format!("new {view}"), vec![text(buffer), offset])
+                        let view = value_type(field, self.schema);
+                        call(format!("new {view}"), vec![text(reader), offset])
                     }
                 };
                 Read {
@@ -813,10 +1249,11 @@ impl Generator<'_> {
         // The length of a table of scalars and structs doesn't depend on
         // their values
         let sized_by_values = definition.fields.iter().any(|field| {
-            !matches!(
-                field.field_type,
-                FieldType::Scalar(_) | FieldType::Struct(_)
-            )
+            field.optional
+                || !matches!(
+                    field.field_type,
+                    FieldType::Scalar(_) | FieldType::Struct(_)
+                )
         });
         let values = if sized_by_values { "fields" } else { "_fields" };
         self.doc(
@@ -873,8 +1310,305 @@ impl Generator<'_> {
         writer.close("}");
     }
 
+    /// The static functions with which a parent sizes and writes a nested
+    /// table whose fields' sizes the schema fixes, as the `SIZE` bytes of its
+    /// offsets and its fields, which `writeAt()` writes whole
+    fn whole_table(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
+        let name = &definition.name;
+
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "Adds {} to its parent's sizer, after the field or",
+                    article(name)
+                ),
+                "vector that holds it".to_owned(),
+            ],
+            &[
+                "@param {TableSizer} sizer".to_owned(),
+                format!("@param {{{name}Fields}} _fields"),
+                "@returns {void}".to_owned(),
+            ],
+        );
+        writer.open(format!(
+            "static size(sizer{}, _fields{}){} {{",
+            self.annotation("TableSizer"),
+            self.annotation(&format!("{name}Fields")),
+            self.annotation("void")
+        ));
+        writer.line(format!("sizer.addTableBytes(1, {name}.SIZE);"));
+        writer.close("}");
+        writer.blank();
+
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "Writes {} where its parent's writer is, after the",
+                    article(name)
+                ),
+                "field that holds it".to_owned(),
+            ],
+            &[
+                "@param {TableWriter} writer".to_owned(),
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {void}".to_owned(),
+            ],
+        );
+        writer.open(format!(
+            "static write(writer{}, fields{}){} {{",
+            self.annotation("TableWriter"),
+            self.annotation(&format!("{name}Fields")),
+            self.annotation("void")
+        ));
+        let reserve = call(
+            "writer.reserveTableBytes",
+            vec![text(format!("{name}.SIZE"))],
+        );
+        writer.statement(
+            &STYLE,
+            "",
+            &call(
+                format!("{name}.writeAt"),
+                vec![text("writer.target()"), reserve, text("fields")],
+            ),
+            ";",
+        );
+        writer.close("}");
+        writer.blank();
+
+        self.whole_table_write_at(writer, definition);
+        if self.runs.viewed[index] {
+            writer.blank();
+            self.write_view(writer, definition);
+        }
+        if self.runs.items[index] {
+            writer.blank();
+            self.write_items_at(writer, definition);
+        }
+    }
+
+    /// A nested table's `writeAt()`, which writes its offsets, and then its
+    /// fields at them, one after another, as a writer would
+    fn whole_table_write_at(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "Writes {} at `offset` in `bytes`, as its parent holds it: its",
+                    article(name)
+                ),
+                "offsets, and then its fields at them".to_owned(),
+            ],
+            &[
+                "@param {Uint8Array} bytes".to_owned(),
+                "@param {number} offset".to_owned(),
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {void}".to_owned(),
+                format!("@throws {{RangeError}} If `bytes` end before the `{name}` does."),
+            ],
+        );
+        self.signature(
+            writer,
+            "static writeAt",
+            &[
+                ("bytes", "Uint8Array".to_owned()),
+                ("offset", "number".to_owned()),
+                ("fields", format!("{name}Fields")),
+            ],
+            "void",
+        );
+        for (slot, position) in self.whole_table_offsets(definition) {
+            slot_stores(
+                writer,
+                "bytes",
+                Some("offset"),
+                slot,
+                NESTED_OFFSET_SIZE,
+                &Slot::Constant(position),
+                Output::Into,
+            );
+        }
+        writer.blank();
+        for (field, (_, position)) in definition
+            .fields
+            .iter()
+            .zip(self.whole_table_offsets(definition))
+        {
+            let write = self.fixed_write(field, "bytes", struct_position("offset", position));
+            writer.statement(&STYLE, "", &write, ";");
+        }
+        writer.close("}");
+    }
+
+    /// The position of each offset of a nested table of fixed size, and the
+    /// offset that it holds, from the table's start
+    fn whole_table_offsets(&self, definition: &Definition) -> Vec<(usize, usize)> {
+        let mut position = definition.fields.len() * NESTED_OFFSET_SIZE;
+        let mut offsets = Vec::with_capacity(definition.fields.len());
+        for (index, field) in definition.fields.iter().enumerate() {
+            offsets.push((index * NESTED_OFFSET_SIZE, position));
+            position += self
+                .fixed
+                .field(self.schema, field.field_type)
+                .expect("a whole table's fields have fixed sizes");
+        }
+
+        offsets
+    }
+
+    /// The `writeView()` of a struct or a nested table of fixed size, which
+    /// writes it through a `DataView` as `writeAt()` writes it into bytes, so
+    /// that `writeItemsAt()` can write a long run of them through one
+    fn write_view(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "Writes {} at `offset` in `view`, as `writeAt()` writes it",
+                    article(name)
+                ),
+                "into bytes".to_owned(),
+            ],
+            &[
+                "@param {DataView} view".to_owned(),
+                "@param {number} offset".to_owned(),
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {void}".to_owned(),
+                format!("@throws {{RangeError}} If `view` ends before the `{name}` does."),
+            ],
+        );
+        self.signature(
+            writer,
+            "static writeView",
+            &[
+                ("view", "DataView".to_owned()),
+                ("offset", "number".to_owned()),
+                ("fields", format!("{name}Fields")),
+            ],
+            "void",
+        );
+        let mut statements = Vec::new();
+        if definition.is_struct() {
+            let mut offset = 0;
+            for field in &definition.fields {
+                statements.push(self.fixed_view_write(field, struct_position("offset", offset)));
+                offset += self
+                    .fixed
+                    .field(self.schema, field.field_type)
+                    .expect("structs hold scalars and structs only");
+            }
+        } else {
+            let offsets = self.whole_table_offsets(definition);
+            for &(slot, position) in &offsets {
+                statements.push(call(
+                    "view.setUint32",
+                    vec![
+                        struct_position("offset", slot),
+                        text(position.to_string()),
+                        text("true"),
+                    ],
+                ));
+            }
+            for (field, (_, position)) in definition.fields.iter().zip(offsets) {
+                statements.push(self.fixed_view_write(field, struct_position("offset", position)));
+            }
+        }
+        for statement in statements {
+            writer.statement(&STYLE, "", &statement, ";");
+        }
+        writer.close("}");
+    }
+
+    /// The `writeItemsAt()` of a struct or a nested table of fixed size that
+    /// an array or a vector holds, which writes the items one after another:
+    /// a short run with `writeAt()`, and a long one through a `DataView` with
+    /// `writeView()`
+    fn write_items_at(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        let holder = if definition.is_struct() {
+            "an array"
+        } else {
+            "a vector"
+        };
+
+        self.doc(
+            writer,
+            &[
+                format!("Writes `{name}`s one after another at `offset` in `bytes`, as {holder}"),
+                format!("of them holds them. A run shorter than {MIN_VIEW_RUN} bytes is written with the"),
+                "runtime's write functions, and a longer one through a `DataView`, which"
+                    .to_owned(),
+                "writes each scalar faster but takes longer to create.".to_owned(),
+            ],
+            &[
+                "@param {Uint8Array} bytes".to_owned(),
+                "@param {number} offset".to_owned(),
+                format!("@param {{readonly {name}Fields[]}} items"),
+                "@returns {void}".to_owned(),
+                format!("@throws {{RangeError}} If `bytes` end before the last `{name}` does."),
+            ],
+        );
+        self.signature(
+            writer,
+            "static writeItemsAt",
+            &[
+                ("bytes", "Uint8Array".to_owned()),
+                ("offset", "number".to_owned()),
+                ("items", format!("readonly {name}Fields[]")),
+            ],
+            "void",
+        );
+        writer.line("const count = items.length;");
+        writer.line(format!("const length = count * {name}.SIZE;"));
+        writer.open(format!("if (length < {MIN_VIEW_RUN}) {{"));
+        writer.open("for (let i = 0; i < count; i++) {");
+        writer.statement(
+            &STYLE,
+            "",
+            &call(
+                format!("{name}.writeAt"),
+                vec![
+                    text("bytes"),
+                    text(format!("offset + i * {name}.SIZE")),
+                    text("items[i]"),
+                ],
+            ),
+            ";",
+        );
+        writer.close("}");
+        writer.blank();
+        writer.line("return;");
+        writer.close("}");
+        writer.blank();
+        writer.line("const view = viewOf(bytes, offset, length);");
+        writer.open("for (let i = 0; i < count; i++) {");
+        writer.statement(
+            &STYLE,
+            "",
+            &call(
+                format!("{name}.writeView"),
+                vec![
+                    text("view"),
+                    text(format!("i * {name}.SIZE")),
+                    text("items[i]"),
+                ],
+            ),
+            ";",
+        );
+        writer.close("}");
+        writer.close("}");
+    }
+
     #[allow(clippy::too_many_lines)]
-    fn structure(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn structure(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
 
         writer.lines(&doc_comment(&schema_docs(&definition.docs)));
@@ -908,7 +1642,7 @@ impl Generator<'_> {
             self.private_field(
                 writer,
                 &identifier(&field.name),
-                &value_type(field.field_type, self.schema),
+                &value_type(field, self.schema),
             );
         }
         writer.blank();
@@ -933,14 +1667,14 @@ impl Generator<'_> {
             self.annotation("Uint8Array")
         ));
         // The runtime's read functions, which check each read, skip making a
-        // ByteBuffer and its DataView, which took five times as long
+        // TableReader and its DataView, which took five times as long
         for Read {
             field,
             expression: read,
             ..
         } in self.struct_reads(definition, StructRead::Reader, "bytes", "offset")
         {
-            let target = format!("this.#{} = ", identifier(&field.name));
+            let target = format!("this._{} = ", identifier(&field.name));
             match field.field_type {
                 FieldType::Scalar(Scalar::Bool) => assign_bool(writer, &target, &read, ";"),
                 _ => writer.statement(&STYLE, &target, &read, ";"),
@@ -1099,32 +1833,23 @@ impl Generator<'_> {
         );
         let mut offset = 0;
         for field in &definition.fields {
-            let position = struct_position("offset", offset);
-            let value = format!("fields.{}", identifier(&field.name));
-            let (write, size) = match field.field_type {
-                FieldType::Scalar(scalar) => (
-                    call(
-                        format!("write{}", scalar_method(scalar)),
-                        vec![text("bytes"), position, stored_value(scalar, &value)],
-                    ),
-                    usize::from(scalar.size()),
-                ),
-                FieldType::Struct(index) => {
-                    let inner = self.schema.definition(index);
-                    (
-                        call(
-                            format!("{}.writeAt", inner.name),
-                            vec![text("bytes"), position, text(value)],
-                        ),
-                        inner.struct_layout().size,
-                    )
-                }
-                _ => unreachable!("structs hold scalars and structs only"),
-            };
+            let write = self.fixed_write(field, "bytes", struct_position("offset", offset));
             writer.statement(&STYLE, "", &write, ";");
-            offset += size;
+            offset += self
+                .fixed
+                .field(self.schema, field.field_type)
+                .expect("structs hold scalars and structs only");
         }
         writer.close("}");
+
+        if self.runs.viewed[index] {
+            writer.blank();
+            self.write_view(writer, definition);
+        }
+        if self.runs.items[index] {
+            writer.blank();
+            self.write_items_at(writer, definition);
+        }
 
         for field in &definition.fields {
             let field_name = identifier(&field.name);
@@ -1132,13 +1857,13 @@ impl Generator<'_> {
             self.getter_doc(
                 writer,
                 &schema_docs(&field.docs),
-                &value_type(field.field_type, self.schema),
+                &value_type(field, self.schema),
             );
             writer.open(format!(
                 "{field_name}(){} {{",
-                self.annotation(&value_type(field.field_type, self.schema))
+                self.annotation(&value_type(field, self.schema))
             ));
-            writer.line(format!("return this.#{field_name};"));
+            writer.line(format!("return this._{field_name};"));
             writer.close("}");
         }
         writer.close("}");
@@ -1199,7 +1924,7 @@ impl Generator<'_> {
             "A vector of `{table}`s, which reads each item when it's asked for"
         )]));
         writer.open(format!("export class {table}Vector {{"));
-        self.private_field(writer, "buffer", "ByteBuffer");
+        self.private_field(writer, "reader", "TableReader");
         self.private_field(writer, "position", "number");
         self.private_field(writer, "length", "number");
         writer.blank();
@@ -1208,7 +1933,7 @@ impl Generator<'_> {
             writer,
             &["Views the vector at `position`, as its parent's getter finds it".to_owned()],
             &[
-                "@param {ByteBuffer} buffer".to_owned(),
+                "@param {TableReader} reader".to_owned(),
                 "@param {number} position".to_owned(),
                 "@throws {DecodeError} If the vector's count or the ends of its items lie"
                     .to_owned(),
@@ -1216,13 +1941,13 @@ impl Generator<'_> {
             ],
         );
         writer.open(format!(
-            "constructor(buffer{}, position{}) {{",
-            self.annotation("ByteBuffer"),
+            "constructor(reader{}, position{}) {{",
+            self.annotation("TableReader"),
             self.annotation("number")
         ));
-        writer.line("this.#buffer = buffer;");
-        writer.line("this.#position = position;");
-        writer.line("this.#length = buffer.getVectorLength(position);");
+        writer.line("this._reader = reader;");
+        writer.line("this._position = position;");
+        writer.line("this._length = reader.getVectorLength(position);");
         writer.close("}");
         writer.blank();
 
@@ -1247,13 +1972,13 @@ impl Generator<'_> {
         // The count that the constructor checked, rather than reading and
         // checking it for each item, as getVectorOffset() would
         let offset = call(
-            "this.#buffer.getVectorItemOffset",
-            vec![text("this.#position"), text("this.#length"), text("index")],
+            "this._reader.getVectorItemOffset",
+            vec![text("this._position"), text("this._length"), text("index")],
         );
         writer.statement(
             &STYLE,
             "return ",
-            &call(format!("new {table}"), vec![text("this.#buffer"), offset]),
+            &call(format!("new {table}"), vec![text("this._reader"), offset]),
             ";",
         );
         writer.close("}");
@@ -1275,15 +2000,17 @@ impl Generator<'_> {
             &STYLE,
             "const offsets = ",
             &call(
-                "this.#buffer.getVectorOffsets",
-                vec![text("this.#position")],
+                "this._reader.getVectorOffsets",
+                vec![text("this._position")],
             ),
             ";",
         );
-        writer.line(format!(
-            "const items = {};",
-            self.new_array(table, "offsets.length")
-        ));
+        writer.statement(
+            &STYLE,
+            "const items = ",
+            &self.new_array(table, "offsets.length"),
+            ";",
+        );
         writer.blank();
         writer.open("for (let i = 0; i < offsets.length; i++) {");
         writer.statement(
@@ -1291,7 +2018,7 @@ impl Generator<'_> {
             "items[i] = ",
             &call(
                 format!("{table}.read"),
-                vec![text("this.#buffer"), text("offsets[i]")],
+                vec![text("this._reader"), text("offsets[i]")],
             ),
             ";",
         );
@@ -1319,11 +2046,17 @@ impl Generator<'_> {
     }
 
     /// A new array of `length` items of a type, whose type TypeScript gives
-    fn new_array(&self, item: &str, length: &str) -> String {
+    fn new_array(&self, item: &str, length: &str) -> Expr {
         if self.typed {
-            format!("new Array<{item}Fields>({length})")
+            text(format!("new Array<{item}Fields>({length})"))
         } else {
-            format!("new Array({length})")
+            // A JSDoc cast types the array, which would otherwise be `any[]`.
+            // Its expression takes the parentheses that the cast needs, and
+            // breaks within them as a call's lone argument does.
+            call(
+                format!("/** @type {{{item}Fields[]}} */ "),
+                vec![text(format!("new Array({length})"))],
+            )
         }
     }
 
@@ -1351,27 +2084,27 @@ impl Generator<'_> {
             writer,
             &["Views the array at `position`, as its parent's getter finds it".to_owned()],
             &[
-                "@param {ByteBuffer} buffer".to_owned(),
+                "@param {TableReader} reader".to_owned(),
                 "@param {number} position".to_owned(),
                 "@throws {DecodeError} If the array lies outside the bytes.".to_owned(),
             ],
         );
         writer.open(format!(
-            "constructor(buffer{}, position{}) {{",
-            self.annotation("ByteBuffer"),
+            "constructor(reader{}, position{}) {{",
+            self.annotation("TableReader"),
             self.annotation("number")
         ));
         writer.statement(
             &STYLE,
-            "this.#bytes = ",
+            "this._bytes = ",
             &call(
-                "buffer.getStructArray",
+                "reader.getStructArray",
                 vec![text("position"), text(format!("{structure}.SIZE"))],
             ),
             ";",
         );
         writer.line(format!(
-            "this.#length = this.#bytes.length / {structure}.SIZE;"
+            "this._length = this._bytes.length / {structure}.SIZE;"
         ));
         writer.close("}");
         writer.blank();
@@ -1398,20 +2131,20 @@ impl Generator<'_> {
             "return ",
             &call(
                 format!("new {structure}"),
-                vec![text("this.#bytes"), text(&offset)],
+                vec![text("this._bytes"), text(&offset)],
             ),
             ";",
         );
         writer.close("}");
 
-        let reads = self.struct_reads(definition, StructRead::Reader, "this.#bytes", &offset);
+        let reads = self.struct_reads(definition, StructRead::Reader, "this._bytes", &offset);
         for Read {
             field,
             expression: read,
             ..
         } in reads
         {
-            let return_type = value_type(field.field_type, self.schema);
+            let return_type = value_type(field, self.schema);
             writer.blank();
             self.struct_getter_doc(writer, field, &return_type);
             writer.open(format!(
@@ -1439,12 +2172,14 @@ impl Generator<'_> {
 
         self.view_fields(writer, structure, &[]);
         // The struct's reads in the loop, from the bytes in a local, rather
-        // than its read() of this.#bytes, which took a quarter longer
-        writer.line("const bytes = this.#bytes;");
-        writer.line(format!(
-            "const items = {};",
-            self.new_array(structure, "this.#length")
-        ));
+        // than its read() of this._bytes, which took a quarter longer
+        writer.line("const bytes = this._bytes;");
+        writer.statement(
+            &STYLE,
+            "const items = ",
+            &self.new_array(structure, "this._length"),
+            ";",
+        );
         writer.blank();
         writer.open("for (let i = 0; i < items.length; i++) {");
         writer.line(format!(
@@ -1463,7 +2198,7 @@ impl Generator<'_> {
     fn view_length(&self, writer: &mut CodeWriter, summary: &str) {
         self.getter_doc(writer, &[summary.to_owned()], "number");
         writer.open(format!("length(){} {{", self.annotation("number")));
-        writer.line("return this.#length;");
+        writer.line("return this._length;");
         writer.close("}");
     }
 
@@ -1477,11 +2212,14 @@ impl Generator<'_> {
             writer.open(format!("export interface {name} {{"));
             for field in &definition.fields {
                 writer.lines(&doc_comment(&schema_docs(&field.docs)));
-                writer.line(format!(
-                    "{}: {};",
-                    identifier(&field.name),
-                    input_type(field.field_type, self.schema)
-                ));
+                // `undefined` too, so that a getter's result passes through
+                // where `exactOptionalPropertyTypes` holds
+                let input = input_type(field, self.schema);
+                writer.line(if field.optional {
+                    format!("{}?: {input} | undefined;", identifier(&field.name))
+                } else {
+                    format!("{}: {input};", identifier(&field.name))
+                });
             }
             writer.close("}");
         } else {
@@ -1492,10 +2230,15 @@ impl Generator<'_> {
             ];
             for field in &definition.fields {
                 let description = schema_docs(&field.docs).join(" ");
+                let name = identifier(&field.name);
                 let property = format!(
                     "@property {{{}}} {} {description}",
-                    input_type(field.field_type, self.schema),
-                    identifier(&field.name)
+                    input_type(field, self.schema),
+                    if field.optional {
+                        format!("[{name}]")
+                    } else {
+                        name
+                    }
                 );
                 lines.push(property.trim_end().to_owned());
             }
@@ -1503,17 +2246,79 @@ impl Generator<'_> {
         }
     }
 
+    /// An enum: an object of its values by their names in `PascalCase`, and
+    /// a type of the same name, an alias of its integer type, since a field
+    /// of the enum holds any integer of that type. The object is frozen, so
+    /// that its values are constants, of literal types.
+    fn enumeration(&self, writer: &mut CodeWriter, enumeration: &Enum) {
+        let name = &enumeration.name;
+        let underlying = enumeration.underlying;
+        let is_big = scalar_type(underlying) == "bigint";
+
+        writer.lines(&doc_comment(&schema_docs(&enumeration.docs)));
+        writer.open(format!("export const {name} = globalThis.Object.freeze({{"));
+        for (index, value) in enumeration.values.iter().enumerate() {
+            let last = index + 1 == enumeration.values.len();
+            writer.lines(&doc_comment(&schema_docs(&value.docs)));
+            writer.line(format!(
+                "{}: {}{}{}",
+                pascal_case(&value.name),
+                value.value,
+                if is_big { "n" } else { "" },
+                if last { "" } else { "," }
+            ));
+        }
+        writer.close("});");
+
+        let summary = format!(
+            "A value of {{@link {name}}}: one that it names, or any other `{}`",
+            underlying.name()
+        );
+        writer.blank();
+        if self.typed {
+            writer.lines(&doc_comment(&[summary]));
+            writer.line(format!("export type {name} = {};", scalar_type(underlying)));
+        } else {
+            let typedef = format!("@typedef {{{}}} {name}", scalar_type(underlying));
+            writer.lines(&doc_comment(&[summary, String::new(), typedef]));
+        }
+    }
+
     /// The calls that add a table's fields to its sizer, in order
     fn sizes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for field in &definition.fields {
+            if !field.optional {
+                self.size(writer, field);
+                continue;
+            }
+
+            // An absent field adds nothing: its offset is counted with the
+            // table's others
+            writer.open(format!(
+                "if (fields.{} != null) {{",
+                identifier(&field.name)
+            ));
+            self.size(writer, field);
+            writer.close("}");
+        }
+    }
+
+    /// The calls that add a field to its table's sizer
+    fn size(&self, writer: &mut CodeWriter, field: &Field) {
+        {
             let value = format!("fields.{}", identifier(&field.name));
             let (method, arguments) = match field.field_type {
                 FieldType::Scalar(scalar) => (format!("add{}", scalar_method(scalar)), vec![]),
+                FieldType::Array(Scalar::Bool) => (
+                    "addBoolArray".to_owned(),
+                    vec![text(format!("{value}.length"))],
+                ),
                 FieldType::Array(scalar) => (
                     format!("add{}Array", scalar_method(scalar)),
                     vec![text(format!("{value}.length"))],
                 ),
                 FieldType::String => ("addString".to_owned(), vec![text(value)]),
+                FieldType::StringVector => ("addStringVector".to_owned(), vec![text(value)]),
                 FieldType::Struct(index) => {
                     let structure = &self.schema.definition(index).name;
                     (
@@ -1541,15 +2346,24 @@ impl Generator<'_> {
                         &call(format!("{table}.size"), vec![text("sizer"), text(value)]),
                         ";",
                     );
-                    continue;
+                    return;
                 }
                 FieldType::Vector(index) => {
                     let table = &self.schema.definition(index).name;
                     writer.line(format!("sizer.addVector({value}.length);"));
+                    // Items of the same length are added at once
+                    if self.fixed.table(index).is_some() {
+                        let arguments = vec![
+                            text(format!("{value}.length")),
+                            text(format!("{table}.SIZE")),
+                        ];
+                        writer.statement(&STYLE, "", &call("sizer.addTableBytes", arguments), ";");
+                        return;
+                    }
                     writer.open(format!("for (const item of {value}) {{"));
                     writer.line(format!("{table}.size(sizer, item);"));
                     writer.close("}");
-                    continue;
+                    return;
                 }
             };
             writer.statement(&STYLE, "", &call(format!("sizer.{method}"), arguments), ";");
@@ -1559,6 +2373,26 @@ impl Generator<'_> {
     /// The calls that write a table's fields, in order
     fn writes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for (index, field) in definition.fields.iter().enumerate() {
+            if !field.optional {
+                self.write(writer, index, field);
+                continue;
+            }
+
+            writer.open(format!(
+                "if (fields.{} == null) {{",
+                identifier(&field.name)
+            ));
+            writer.line(format!("writer.setAbsent({index});"));
+            writer.close("} else {");
+            writer.indent();
+            self.write(writer, index, field);
+            writer.close("}");
+        }
+    }
+
+    /// The calls that write field `index` of a table
+    fn write(&self, writer: &mut CodeWriter, index: usize, field: &Field) {
+        {
             let value = format!("fields.{}", identifier(&field.name));
             let position = text(index.to_string());
             let (method, arguments) = match field.field_type {
@@ -1566,11 +2400,17 @@ impl Generator<'_> {
                     format!("set{}", scalar_method(scalar)),
                     vec![position, stored_value(scalar, &value)],
                 ),
+                FieldType::Array(Scalar::Bool) => {
+                    ("setBoolArray".to_owned(), vec![position, text(value)])
+                }
                 FieldType::Array(scalar) => (
                     format!("set{}Array", scalar_method(scalar)),
                     vec![position, text(value)],
                 ),
                 FieldType::String => ("setString".to_owned(), vec![position, text(value)]),
+                FieldType::StringVector => {
+                    ("setStringVector".to_owned(), vec![position, text(value)])
+                }
                 FieldType::Struct(struct_index) => {
                     let structure = &self.schema.definition(struct_index).name;
                     (
@@ -1582,16 +2422,20 @@ impl Generator<'_> {
                     )
                 }
                 FieldType::StructArray(struct_index) => {
+                    // Written into the table's bytes where the writer
+                    // reserves them, rather than into bytes of their own
                     let structure = &self.schema.definition(struct_index).name;
-                    (
-                        "setStructArray".to_owned(),
+                    let reserve = call(
+                        "writer.reserveStructArray",
                         vec![
                             position,
-                            call(format!("{structure}.serializeArray"), vec![text(value)]),
+                            text(format!("{value}.length")),
                             text(format!("{structure}.SIZE")),
                             text(format!("{structure}.ALIGNMENT")),
                         ],
-                    )
+                    );
+                    items_writes(writer, index, structure, &reserve, &value);
+                    return;
                 }
                 FieldType::Table(table_index) => {
                     let table = &self.schema.definition(table_index).name;
@@ -1602,7 +2446,20 @@ impl Generator<'_> {
                         &call(format!("{table}.write"), vec![text("writer"), text(value)]),
                         ";",
                     );
-                    continue;
+                    return;
+                }
+                FieldType::Vector(table_index) if self.fixed.table(table_index).is_some() => {
+                    let table = &self.schema.definition(table_index).name;
+                    let reserve = call(
+                        "writer.reserveTableVector",
+                        vec![
+                            position,
+                            text(format!("{value}.length")),
+                            text(format!("{table}.SIZE")),
+                        ],
+                    );
+                    items_writes(writer, index, table, &reserve, &value);
+                    return;
                 }
                 FieldType::Vector(table_index) => {
                     // The vector's local is named after the field's index,
@@ -1622,7 +2479,7 @@ impl Generator<'_> {
                     writer.line(format!("{table}.write(writer, {value}[i]);"));
                     writer.line(format!("writer.setItemEnd({vector}, i);"));
                     writer.close("}");
-                    continue;
+                    return;
                 }
             };
             writer.statement(
@@ -1637,27 +2494,49 @@ impl Generator<'_> {
     fn getters(&self, writer: &mut CodeWriter, definition: &Definition, root: bool) {
         for (index, field) in definition.fields.iter().enumerate() {
             let offset = if root {
-                call("this.#buffer.rootOffset", vec![text(index.to_string())])
+                call("this._reader.rootOffset", vec![text(index.to_string())])
             } else {
                 call(
-                    "this.#buffer.fieldOffset",
-                    vec![text("this.#position"), text(index.to_string())],
+                    "this._reader.fieldOffset",
+                    vec![text("this._position"), text(index.to_string())],
                 )
             };
-            let return_type = value_type(field.field_type, self.schema);
+            let return_type = value_type(field, self.schema);
+            // A scalar that may be missing returns its default rather than
+            // undefined, since V8 boxes a number that it merges with
+            // another type, which took 1.5 times as long to read
+            let default = match field.field_type {
+                FieldType::Scalar(scalar) => field.default.map(|value| ts_literal(value, scalar)),
+                _ => None,
+            };
+            let returned = if field.may_be_missing() && default.is_none() {
+                format!("{return_type} | undefined")
+            } else {
+                return_type.clone()
+            };
 
             writer.blank();
-            self.getter_doc(writer, &schema_docs(&field.docs), &return_type);
+            self.getter_doc(writer, &getter_docs(field, default.as_deref()), &returned);
             writer.open(format!(
                 "{}(){} {{",
                 identifier(&field.name),
-                self.annotation(&return_type)
+                self.annotation(&returned)
             ));
+
+            // A field that may be missing is read from its offset once the
+            // checks find it in the table; every other field as before
+            let missing = default.as_deref().unwrap_or("undefined");
+            let read_offset = offset.clone();
+            let offset = if field.may_be_missing() {
+                missing_checks(writer, definition.presence(index), root, offset, missing)
+            } else {
+                offset
+            };
 
             match field.field_type {
                 FieldType::Scalar(scalar) => {
                     let get = call(
-                        format!("this.#buffer.get{}", scalar_method(scalar)),
+                        format!("this._reader.get{}", scalar_method(scalar)),
                         vec![offset],
                     );
                     if scalar == Scalar::Bool {
@@ -1668,7 +2547,7 @@ impl Generator<'_> {
                 }
                 FieldType::Array(scalar) => {
                     let get = call(
-                        format!("this.#buffer.get{}Array", scalar_method(scalar)),
+                        format!("this._reader.get{}Array", scalar_method(scalar)),
                         vec![offset],
                     );
                     writer.statement(&STYLE, "return ", &get, ";");
@@ -1677,35 +2556,89 @@ impl Generator<'_> {
                     writer.statement(
                         &STYLE,
                         "return ",
-                        &call("this.#buffer.getString", vec![offset]),
+                        &call("this._reader.getString", vec![offset]),
                         ";",
                     );
+                }
+                // A view, which reads each string when it's asked for
+                FieldType::StringVector => {
+                    let read = call("new StringVector", vec![text("this._reader"), offset]);
+                    writer.statement(&STYLE, "return ", &read, ";");
                 }
                 FieldType::Struct(index) => {
                     let structure = &self.schema.definition(index).name;
                     let read = call(
                         format!("new {structure}"),
-                        vec![text("this.#buffer.bytes()"), offset],
+                        vec![text("this._reader.bytes()"), offset],
                     );
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
                 FieldType::Table(table) => {
                     let table = &self.schema.definition(table).name;
-                    let read = call(format!("new {table}"), vec![text("this.#buffer"), offset]);
+                    let read = call(format!("new {table}"), vec![text("this._reader"), offset]);
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
                 FieldType::StructArray(_) | FieldType::Vector(_) => {
                     // A view, which reads each item when it's asked for
                     let read = call(
                         format!("new {return_type}"),
-                        vec![text("this.#buffer"), offset],
+                        vec![text("this._reader"), offset],
                     );
                     writer.statement(&STYLE, "return ", &read, ";");
                 }
             }
 
             writer.close("}");
+
+            if default.is_some() {
+                self.presence_method(writer, definition, index, field, root, &read_offset);
+            }
         }
+    }
+
+    /// The method that tells whether the table holds a scalar that may be
+    /// missing, `has<Field>()`, whose getter returns the default otherwise
+    fn presence_method(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        index: usize,
+        field: &Field,
+        root: bool,
+        offset: &Expr,
+    ) {
+        writer.blank();
+        self.doc(
+            writer,
+            &[format!(
+                "Whether the table holds `{}`",
+                camel_case(&field.name)
+            )],
+            &["@returns {boolean}".to_owned()],
+        );
+        writer.open(format!(
+            "{}(){} {{",
+            identifier(&format!("has_{}", field.name)),
+            self.annotation("boolean")
+        ));
+
+        let presence = definition.presence(index);
+        let since = presence.added.map(|added| since_condition(added, root));
+        match (since, presence.checks_offset) {
+            (Some(since), false) => writer.line(format!("return {};", since.present)),
+            (since, true) => {
+                if let Some(since) = since {
+                    writer.open(format!("if ({}) {{", since.missing));
+                    writer.line("return false;");
+                    writer.close("}");
+                    writer.blank();
+                }
+                let absent = if root { "0" } else { "this._position" };
+                writer.statement(&STYLE, "return ", offset, &format!(" !== {absent};"));
+            }
+            (None, false) => unreachable!("a field that may be missing has a check"),
+        }
+        writer.close("}");
     }
 
     /// The documentation of a view's getter of a field of struct `index`,
@@ -1773,7 +2706,7 @@ impl Generator<'_> {
             &STYLE,
             "return ",
             &call(
-                "new ByteBuffer",
+                "new TableReader",
                 vec![text("bytes"), text(format!("{name}.#LAYOUT"))],
             ),
             ".getVersion();",
@@ -1801,12 +2734,16 @@ impl Generator<'_> {
         writer.lines(&doc_comment(&lines));
     }
 
+    /// Declares a field that the constructor assigns, without defining it.
+    /// A `#name` field, or any field that the class defines, is first
+    /// `undefined` and then assigned, so V8 holds it as mutable and of any
+    /// type, and reads through it took up to 17% longer. TypeScript's
+    /// `private declare` emits nothing, and JavaScript declares nothing: its
+    /// types, which its doc comments give, follow from the constructor's
+    /// assignment.
     fn private_field(&self, writer: &mut CodeWriter, name: &str, field_type: &str) {
         if self.typed {
-            writer.line(format!("readonly #{name}: {field_type};"));
-        } else {
-            writer.line(format!("/** @type {{{field_type}}} */"));
-            writer.line(format!("#{name};"));
+            writer.line(format!("declare private readonly _{name}: {field_type};"));
         }
     }
 
@@ -1819,7 +2756,7 @@ impl Generator<'_> {
     }
 
     /// Opens a method of `parameters`, each a name and its type, broken over
-    /// lines when it's too long, as Biome breaks it
+    /// lines when it's too long, as oxfmt breaks it
     fn signature(
         &self,
         writer: &mut CodeWriter,
@@ -1851,9 +2788,116 @@ impl Generator<'_> {
     }
 }
 
+/// The checks before the read of a field that may be missing, which
+/// return `missing` when the table doesn't hold it, as `presence`
+/// describes them. A nested table's reader finds an absent field's
+/// offset at the table's own position.
+///
+/// Returns the expression of the field's offset after them: `offset`,
+/// once a check reads it, or the read itself.
+fn missing_checks(
+    writer: &mut CodeWriter,
+    presence: Presence,
+    root: bool,
+    offset: Expr,
+    missing: &str,
+) -> Expr {
+    if let Some(added) = presence.added {
+        writer.open(format!("if ({}) {{", since_condition(added, root).missing));
+        writer.line(format!("return {missing};"));
+        writer.close("}");
+        writer.blank();
+    }
+
+    if !presence.checks_offset {
+        return offset;
+    }
+
+    writer.statement(&STYLE, "const offset = ", &offset, ";");
+    let absent = if root { "0" } else { "this._position" };
+    writer.open(format!("if (offset === {absent}) {{"));
+    writer.line(format!("return {missing};"));
+    writer.close("}");
+    writer.blank();
+
+    text("offset")
+}
+
+/// The conditions on which a field that a later version or revision added
+/// is missing from a table, and present
+struct SinceCondition {
+    missing: String,
+    present: String,
+}
+
+/// The conditions of a field that `added`, in the reader of a message, at
+/// the `root`, or of a nested table, whose offsets count from its position
+fn since_condition(added: Added, root: bool) -> SinceCondition {
+    let (first, end) = match added {
+        Added::Version(since) => {
+            return SinceCondition {
+                missing: format!("this._version < {since}"),
+                present: format!("this._version >= {since}"),
+            };
+        }
+        Added::Revision { end } if root => ("this._reader.rootOffset(0)", end),
+        Added::Revision { end } => (
+            "this._reader.fieldOffset(this._position, 0) - this._position",
+            end,
+        ),
+    };
+
+    SinceCondition {
+        missing: format!("{first} < {end}"),
+        present: format!("{first} >= {end}"),
+    }
+}
+
+/// A scalar's default as a literal of TypeScript and JavaScript: a 64-bit
+/// integer's as a `bigint`, and a float's without a fraction of zeros or an
+/// exponent where it has none
+fn ts_literal(value: ScalarValue, scalar: Scalar) -> String {
+    match value {
+        ScalarValue::Bool(value) => value.to_string(),
+        ScalarValue::Integer(value) if matches!(scalar, Scalar::Int64 | Scalar::Uint64) => {
+            format!("{value}n")
+        }
+        ScalarValue::Integer(value) => value.to_string(),
+        ScalarValue::Float(value) => number_literal(value),
+    }
+}
+
+fn number_literal(value: f64) -> String {
+    if value == 0.0 && value.is_sign_negative() {
+        "-0".to_owned()
+    } else if value.fract() == 0.0 && value.abs() < 1e16 {
+        format!("{value}")
+    } else {
+        format!("{value:?}")
+    }
+}
+
 fn writer_fits(_writer: &CodeWriter, line: &str) -> bool {
     // Getters are indented once, in a class
     STYLE.indent.len() + line.len() <= STYLE.width
+}
+
+/// The writes of field `index`, an array of structs or a vector of tables of
+/// fixed size, `item`s, in `value`: the writer's `reserve` of them, whose
+/// position the local takes, named after the field's index, since its name
+/// may be a reserved word, and then the items' writes
+fn items_writes(writer: &mut CodeWriter, index: usize, item: &str, reserve: &Expr, value: &str) {
+    let items = format!("items{index}");
+    writer.statement(&STYLE, &format!("const {items} = "), reserve, ";");
+    writer.statement(
+        &STYLE,
+        "",
+        &call(
+            format!("{item}.writeItemsAt"),
+            vec![text("writer.target()"), text(items), text(value)],
+        ),
+        ";",
+    );
 }
 
 /// A schema's documentation for `JSDoc`, with `@` outside code spans as an
@@ -1889,13 +2933,15 @@ fn identifier(name: &str) -> String {
     }
 }
 
-fn layout_expression(layout: Layout) -> Expr {
+/// The layout of message `name`, whose version is the class's
+/// `FORMAT_VERSION`
+fn layout_expression(layout: Layout, name: &str) -> Expr {
     let mut entries = Vec::new();
     if layout.sized {
         entries.push(("sized".to_owned(), "true".to_owned()));
     }
     if layout.version.is_some() {
-        entries.push(("versioned".to_owned(), "true".to_owned()));
+        entries.push(("version".to_owned(), format!("{name}.FORMAT_VERSION")));
     }
     if layout.offset_type != OffsetType::Uint32 {
         entries.push((
@@ -1920,6 +2966,86 @@ fn struct_position(base: &str, offset: usize) -> Expr {
     }
 }
 
+/// The functions of `verb` for each of the `stored` scalars once, such as
+/// `readUint32`, in the order that the runtime exports them
+fn scalar_functions(verb: &str, stored: &[Scalar]) -> Vec<String> {
+    let mut scalars: Vec<Scalar> = Scalar::ALL
+        .into_iter()
+        .filter(|scalar| stored.contains(scalar))
+        .collect();
+    // `float32` before `float64`, `int8` before `int16`, and so on
+    scalars.sort_by_key(|scalar| {
+        let name = scalar.name();
+        let digits = name
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(name.len());
+        (&name[..digits], scalar.size())
+    });
+
+    scalars
+        .into_iter()
+        .map(|scalar| format!("{verb}{}", scalar_method(scalar)))
+        .collect()
+}
+
+/// The value of an offset or a length that generated code writes as bytes
+enum Slot<'a> {
+    /// An offset that the generator works out
+    Constant(usize),
+    /// A local that holds a length
+    Local(&'a str),
+}
+
+/// Writes `value`, an offset or a length of `width` bytes, little-endian at
+/// `slot` from `base`, or from the start, in `bytes`, a byte at a time. The
+/// runtime's write functions convert a value through a `DataView` and check
+/// its range, which made writing a record of 60 bytes take 0.120 µs rather
+/// than 0.100 µs in Node 27. The slots lie within the bytes, which the table's
+/// writes of its fields check.
+///
+/// New bytes, `Output::New`, are zero, so a constant's zero bytes are left
+/// out of them: a record's offsets of 4 bytes were 12 of its 20 stores, and
+/// 96 of the 317 bytes of bytecode of its `serialize()`, which V8 counts
+/// against the bytecode that it inlines into the function that calls it.
+fn slot_stores(
+    writer: &mut CodeWriter,
+    bytes: &str,
+    base: Option<&str>,
+    slot: usize,
+    width: usize,
+    value: &Slot,
+    output: Output,
+) {
+    for byte in 0..width {
+        let position = match base {
+            Some(base) => struct_position(base, slot + byte).flat(),
+            None => (slot + byte).to_string(),
+        };
+        let stored = match value {
+            Slot::Constant(constant) => {
+                let stored = (constant >> (8 * byte)) & 0xff;
+                if stored == 0 && matches!(output, Output::New) {
+                    continue;
+                }
+                stored.to_string()
+            }
+            Slot::Local(local) if byte == 0 => (*local).to_owned(),
+            Slot::Local(local) => format!("{local} >>> {}", 8 * byte),
+        };
+        writer.line(format!("{bytes}[{position}] = {stored};"));
+    }
+}
+
+/// `Float32` in `setFloat32()` of a `DataView`, `BigInt64` for an `int64`,
+/// and `Uint8` for a bool
+fn data_view_method(scalar: Scalar) -> String {
+    match scalar.stored() {
+        Scalar::Int64 => "BigInt64".to_owned(),
+        Scalar::Uint64 => "BigUint64".to_owned(),
+        stored => scalar_method(stored),
+    }
+}
+
 /// `Float32` in `getFloat32()`, and `Uint8` for a bool, which a uint8 stores
 fn scalar_method(scalar: Scalar) -> String {
     let name = scalar.stored().name();
@@ -1935,7 +3061,7 @@ fn stored_value(scalar: Scalar, value: &str) -> Expr {
 }
 
 /// Returns the bool that `read` reads from its byte, true when it isn't 0, in
-/// parentheses when it doesn't fit on a line, as Biome breaks a comparison
+/// parentheses when it doesn't fit on a line, as oxfmt breaks a comparison
 fn return_bool(writer: &mut CodeWriter, read: &Expr) {
     let line = format!("return {} !== 0;", read.flat());
     if writer.fits(&STYLE, &line) {
@@ -1948,7 +3074,7 @@ fn return_bool(writer: &mut CodeWriter, read: &Expr) {
 }
 
 /// Returns an object of each field's value that `reads` reads, a bool's
-/// compared with 0, broken over a line for each, as Biome keeps an object
+/// compared with 0, broken over a line for each, as oxfmt keeps an object
 /// that's broken after its brace
 fn return_object(writer: &mut CodeWriter, reads: &[Read]) {
     write_object(writer, "return ", reads);
@@ -1972,7 +3098,7 @@ fn write_object(writer: &mut CodeWriter, target: &str, reads: &[Read]) {
 }
 
 /// Assigns the bool that `read` reads from its byte to `target`, broken after
-/// the `=` or `:` when it doesn't fit on a line, as Biome breaks a comparison,
+/// the `=` or `:` when it doesn't fit on a line, as oxfmt breaks a comparison,
 /// and ends it with `suffix`
 fn assign_bool(writer: &mut CodeWriter, target: &str, read: &Expr, suffix: &str) {
     let line = format!("{target}{} !== 0{suffix}", read.flat());
@@ -1986,12 +3112,36 @@ fn assign_bool(writer: &mut CodeWriter, target: &str, read: &Expr, suffix: &str)
     }
 }
 
-/// The type that a getter returns
-fn value_type(field_type: FieldType, schema: &Schema) -> String {
-    match field_type {
-        FieldType::Scalar(scalar) => scalar_type(scalar).to_owned(),
+/// The documentation of a field's getter: the schema's, what an array of
+/// bools' bytes hold, and the `default` that a scalar that may be missing
+/// returns when the table doesn't hold it
+fn getter_docs(field: &Field, default: Option<&str>) -> Vec<String> {
+    let mut docs = schema_docs(&field.docs);
+    if field.field_type == FieldType::Array(Scalar::Bool) {
+        if !docs.is_empty() {
+            docs.push(String::new());
+        }
+        docs.push("A byte for each bool, which is true where it isn't 0".to_owned());
+    }
+    if let Some(default) = default {
+        let presence = identifier(&format!("has_{}", field.name));
+        docs.push(format!(
+            "`{default}` when the table doesn't hold it, as `{presence}()` tells"
+        ));
+    }
+    docs
+}
+
+/// The type that a getter returns. An array of enums is the typed array of
+/// their integer type, which has no type of its elements to name the enum.
+fn value_type(field: &Field, schema: &Schema) -> String {
+    match field.field_type {
+        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
+        // The bytes of an array of bools, read in place
         FieldType::Array(scalar) => typed_array(scalar).to_owned(),
         FieldType::String => "string".to_owned(),
+        // A view of the strings, which reads each one when it's asked for
+        FieldType::StringVector => "StringVector".to_owned(),
         FieldType::Struct(index) | FieldType::Table(index) => schema.definition(index).name.clone(),
         // A view of the items, which reads each one when it's asked for
         FieldType::Vector(index) => format!("{}Vector", schema.definition(index).name),
@@ -2000,13 +3150,17 @@ fn value_type(field_type: FieldType, schema: &Schema) -> String {
 }
 
 /// The type that a field's setter takes
-fn input_type(field_type: FieldType, schema: &Schema) -> String {
-    match field_type {
-        FieldType::Scalar(scalar) => scalar_type(scalar).to_owned(),
+fn input_type(field: &Field, schema: &Schema) -> String {
+    match field.field_type {
+        FieldType::Scalar(scalar) => element_type(field, scalar, schema).to_owned(),
+        // Bools, which the writer writes as bytes of 1 and 0
+        FieldType::Array(Scalar::Bool) => "readonly boolean[]".to_owned(),
+        // An array rather than any array-like, which a string is too
+        FieldType::StringVector => "readonly string[]".to_owned(),
         FieldType::Array(scalar) => {
             format!(
                 "ArrayLike<{}> | {}",
-                scalar_type(scalar),
+                element_type(field, scalar, schema),
                 typed_array(scalar)
             )
         }
@@ -2020,6 +3174,15 @@ fn input_type(field_type: FieldType, schema: &Schema) -> String {
     }
 }
 
+/// The type of a scalar field or of an array's elements: the field's enum,
+/// which is an alias of its integer type, or the scalar's type
+fn element_type<'a>(field: &Field, scalar: Scalar, schema: &'a Schema) -> &'a str {
+    match field.enumeration {
+        Some(index) => &schema.enumeration(index).name,
+        None => scalar_type(scalar),
+    }
+}
+
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "boolean",
@@ -2030,15 +3193,16 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
 
 const fn typed_array(scalar: Scalar) -> &'static str {
     match scalar {
-        Scalar::Bool => panic!("the checker rejects arrays of bools"),
         Scalar::Int8 => "Int8Array",
-        Scalar::Uint8 => "Uint8Array",
+        // A byte for each bool
+        Scalar::Bool | Scalar::Uint8 => "Uint8Array",
         Scalar::Int16 => "Int16Array",
         Scalar::Uint16 => "Uint16Array",
         Scalar::Int32 => "Int32Array",
         Scalar::Uint32 => "Uint32Array",
         Scalar::Int64 => "BigInt64Array",
         Scalar::Uint64 => "BigUint64Array",
+        Scalar::Float16 => "Float16Array",
         Scalar::Float32 => "Float32Array",
         Scalar::Float64 => "Float64Array",
     }

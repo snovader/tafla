@@ -57,14 +57,7 @@ func (t Table) appendLaidOut(dst []byte, first int) ([]byte, error) {
 		length += uint64(width + len(value))
 	}
 
-	layout := t.Layout.TableLayout()
-	var whole, table []byte
-	var err error
-	if t.Layout.Versioned {
-		whole, table, err = tafla.AppendVersionedTable(dst, len(t.Fields), layout, t.Version, length)
-	} else {
-		whole, table, err = tafla.AppendTable(dst, len(t.Fields), layout, length)
-	}
+	whole, table, err := tafla.AppendTable(dst, len(t.Fields), t.TableLayout(), length)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +166,7 @@ func fixedSize(field Field, width int) (int, bool) {
 			return 0, false
 		}
 		return len(table.Fields)*width + fixedLength(table.Fields, width), true
-	case Int8, Uint8, Int16, Uint16, Int32, Uint32, Int64, Uint64, Float32, Float64:
+	case Int8, Uint8, Int16, Uint16, Int32, Uint32, Int64, Uint64, Float16, Float32, Float64:
 		return ScalarTypeOf(value).Size(), true
 	default:
 		return 0, false

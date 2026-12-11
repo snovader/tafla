@@ -97,8 +97,22 @@ jobs:
       - name: Run vet
         run: go vet ./...
 
+      # The assembly that checks UTF-8 on amd64 and arm64, whose arguments
+      # vet checks against its Go declarations, and the builds without it
+      - name: Run vet for each architecture's assembly
+        run: |
+          for goarch in amd64 arm64; do
+            GOARCH=$goarch go vet . && GOARCH=$goarch go vet -tags purego .
+          done
+
       - name: Run staticcheck
         run: staticcheck ./...
+
+      # Fails when a function whose inlining the runtime's speed relies on no
+      # longer inlines, which no test notices, as when a Go release costs its
+      # nodes differently
+      - name: Check inlining
+        run: ./check-inlining.sh
 
       # The tests are a module of their own, so that the runtime's module
       # needs none of their libraries nor the repository's files
@@ -162,6 +176,12 @@ jobs:
         working-directory: go/tests
         run: go test -tags tafla_portable ./...
 
+      # Checks UTF-8 with utf8.Valid() alone, as without SSSE3 on amd64 and
+      # on every other architecture, rather than with the assembly
+      - name: Run tests without the assembly
+        working-directory: go/tests
+        run: go test -tags purego ./...
+
   # A big-endian host, which reads and writes every array through its
   # byte-swapping path, and a 32-bit one, where an int doesn't hold every
   # uint32 offset
@@ -210,11 +230,13 @@ jobs:
             (cd "$package" && go test -c -o "$RUNNER_TEMP/tafla.test" . && ${{ matrix.emulator }} "$RUNNER_TEMP/tafla.test")
           done
 
+  # On amd64 and arm64, so that the readers' targets check strings with each
+  # architecture's assembly that checks UTF-8
   fuzz:
-    name: Fuzz (${{ matrix.target }})
+    name: Fuzz (${{ matrix.target }}, ${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
       run:
@@ -222,7 +244,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzByteBuffer, FuzzConformance]
+        target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -236,9 +259,10 @@ jobs:
           go-version: stable
           cache: false
 
-      # Briefly, from the conformance suite's tables, so that a change that
-      # breaks a target, or that it finds quickly, fails here. Go writes a
-      # failing input to testdata/fuzz, which the step uploads.
+      # Briefly, the readers' targets from the conformance suite's tables and
+      # the builder's from no seeds, so that a change that breaks a target,
+      # or that it finds quickly, fails here. Go writes a failing input to
+      # testdata/fuzz, which the step uploads.
       - name: Run the fuzz target
         run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s .
 
@@ -246,7 +270,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-${{ matrix.target }}
+          name: fuzz-${{ matrix.target }}-${{ matrix.os }}
           path: go/tests/testdata/fuzz
 
   benchmark:
@@ -277,5 +301,29 @@ jobs:
       - name: Run benchmarks briefly
         run: go run ./cmd/comparison -quick
 
+      - name: Run the lists of strings briefly
+        run: go run ./cmd/lists -quick
+
+      - name: Run the tables of strings briefly
+        run: go run ./cmd/strings -quick
+
+      - name: Run the nested tables briefly
+        run: go run ./cmd/nesting -quick
+
       - name: Print the encoded sizes
         run: go run ./cmd/encoding
+
+  # The check for the main branch's ruleset to require. It passes when every
+  # job passed, or was skipped because the change doesn't touch Go.
+  checks:
+    name: Go checks
+    needs: [changes, formatting, lint, test, architectures, fuzz, benchmark]
+    # Runs after a failure too, since GitHub counts a skipped required check as
+    # passed
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

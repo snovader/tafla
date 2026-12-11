@@ -62,7 +62,6 @@ public final class TableWriter {
         int length,
         int fields,
         TableLayout layout,
-        long version,
         List<TableSizer.EncodedString> encodedStrings
     ) {
         this.bytes = bytes;
@@ -80,7 +79,7 @@ public final class TableWriter {
         }
 
         if (layout.versioned()) {
-            setLength(slot, version);
+            setLength(slot, layout.headerVersion());
         }
     }
 
@@ -184,6 +183,15 @@ public final class TableWriter {
         setInt64(index, value);
     }
 
+    /**
+     * Writes {@code value} rounded to the nearest float16, as {@link #float16Bits} rounds it: ties
+     * to even, magnitudes from 65,520 to infinity, and a NaN as the quiet NaN {@code 0x7e00}, with
+     * its sign
+     */
+    public void setFloat16(int index, float value) {
+        setInt16(index, Elements.float16Bits(value));
+    }
+
     public void setFloat32(int index, float value) {
         setOffset(index);
         Elements.FLOAT32.set(bytes, position, value);
@@ -246,6 +254,13 @@ public final class TableWriter {
         setInt64Array(index, values);
     }
 
+    /** Writes an array of float16s, each value rounded as {@link #setFloat16} rounds it */
+    public void setFloat16Array(int index, float[] values) {
+        startArray(index, values.length, Short.BYTES);
+        Elements.setFloat16(bytes, position, values);
+        position += values.length * Short.BYTES;
+    }
+
     public void setFloat32Array(int index, float[] values) {
         startArray(index, values.length, Float.BYTES);
         Elements.setFloat32(bytes, position, values);
@@ -256,6 +271,16 @@ public final class TableWriter {
         startArray(index, values.length, Double.BYTES);
         Elements.setFloat64(bytes, position, values);
         position += values.length * Double.BYTES;
+    }
+
+    /**
+     * Writes an array of bools as a {@code uint8} array, 1 for each true value and 0 for each false
+     * one
+     */
+    public void setBoolArray(int index, boolean[] values) {
+        startArray(index, values.length, Byte.BYTES);
+        Elements.setBool(bytes, position, values);
+        position += values.length * Byte.BYTES;
     }
 
     /**
@@ -277,6 +302,17 @@ public final class TableWriter {
     }
 
     /**
+     * Writes an empty string, its count of 0 alone, as {@link #setString} writes one.
+     * {@link TableBuilder} records it without capturing the string.
+     */
+    void setEmptyString(int index) {
+        setOffset(index);
+
+        setLength(position, 0);
+        position += offsetSize;
+    }
+
+    /**
      * Writes a string from its UTF-8 bytes, as {@link #setString} writes a long string from the
      * bytes that the sizer encoded. {@link TableBuilder} writes the long strings that it encoded
      * to count them with it.
@@ -287,6 +323,72 @@ public final class TableWriter {
         System.arraycopy(utf8, 0, bytes, position + offsetSize, utf8.length);
         setLength(position, utf8.length);
         position += offsetSize + utf8.length;
+    }
+
+    /**
+     * Writes a vector of strings: its count, the end of each string, counted from the vector's
+     * position, and then each string as UTF-8, with lone surrogates replaced by U+FFFD, one after
+     * another, as {@link #setVector} writes a vector whose items are the strings' bytes. A long
+     * string is copied from the bytes that the sizer encoded, as {@link #setString} copies one, if
+     * it's the string that the sizer added.
+     */
+    public void setStringVector(int index, List<String> strings) {
+        var vector = setVector(index, strings.size());
+
+        var item = 0;
+        for (var string : strings) {
+            if (string.length() < Utf8.SHORT_LENGTH) {
+                position += Utf8.encodeInto(string, bytes, position);
+            } else {
+                writeUtf8(encodingOf(string));
+            }
+            setItemEnd(vector, item++);
+        }
+    }
+
+    /**
+     * Writes a vector of strings as {@link #setStringVector(int, List)} does, with its long strings
+     * from {@code longStrings}, the UTF-8 of each in order, which {@link TableBuilder} encoded to
+     * count them, as it encodes a long string field
+     */
+    void setStringVector(int index, String[] strings, List<byte[]> longStrings) {
+        var vector = setVector(index, strings.length);
+
+        var next = 0;
+        for (int i = 0; i < strings.length; i++) {
+            var string = strings[i];
+            if (string.length() < Utf8.SHORT_LENGTH) {
+                position += Utf8.encodeInto(string, bytes, position);
+            } else {
+                writeUtf8(longStrings.get(next++));
+            }
+            setItemEnd(vector, i);
+        }
+    }
+
+    /** Copies a string's UTF-8 bytes to the position, without a count, as a string of a vector */
+    private void writeUtf8(byte[] utf8) {
+        System.arraycopy(utf8, 0, bytes, position, utf8.length);
+        position += utf8.length;
+    }
+
+    /**
+     * Returns the bits of the float16 nearest {@code value}, which {@link #setFloat16} writes, for
+     * code that writes a float16 itself, such as a generated struct's {@code write()}:
+     *
+     * {@snippet :
+     * INT16.set(bytes, offset, TableWriter.float16Bits(value));
+     * }
+     *
+     * <p>It rounds to the nearest float16, ties to even, as {@link Float#floatToFloat16} does:
+     * magnitudes from 65,520, halfway from the largest float16 to 2^16, to the infinity of their
+     * sign, and those below the smallest normal float16, 2^-14, to its subnormals, and from 2^-25
+     * down to the zero of their sign. A NaN is the quiet NaN {@code 0x7e00}, or {@code 0xfe00}
+     * when its sign bit is set, without its payload, which {@code Float.floatToFloat16()} would
+     * keep the top bits of. {@link Float#float16ToFloat} widens the bits back exactly.</p>
+     */
+    public static short float16Bits(float value) {
+        return Elements.float16Bits(value);
     }
 
     /**
@@ -324,7 +426,7 @@ public final class TableWriter {
      *     number of structs
      */
     static int structCount(int byteLength, int size) {
-        ByteBuffer.assertStructSize(size);
+        TableReader.assertStructSize(size);
         if (byteLength % size != 0) {
             throw new IllegalArgumentException(
                 String.format("%d bytes aren't a whole number of %d-byte structs", byteLength, size)
@@ -410,6 +512,17 @@ public final class TableWriter {
     public interface StructFill {
         /** Writes struct {@code index}'s scalars at {@code offset} in {@code bytes}, little-endian */
         void write(int index, byte[] bytes, int offset);
+    }
+
+    /**
+     * Writes field {@code index} as absent: an offset of 0 and no value, which a reader finds by
+     * comparing the field's offset, from {@link TableReader#rootOffset}, with 0, or one from
+     * {@link TableReader#fieldOffset} with the nested table's position, before it reads the field.
+     * The sizer adds nothing for it. Only a format whose readers make that check for the field,
+     * such as code generated from a schema that declares it optional, can leave it out.
+     */
+    public void setAbsent(int index) {
+        setLength(slots + index * offsetSize, 0);
     }
 
     /**

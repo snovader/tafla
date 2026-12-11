@@ -1,16 +1,23 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { describe, expect, it } from 'vitest';
-import { DecodeError } from 'tafla';
+import { describe, expect, it } from 'hypotes';
+import {
+    writeFloat16,
+    DecodeError,
+    StructWriter,
+    TableBuilder,
+    TableReader,
+    TableSizer
+} from 'tafla';
 import { SUITE } from './cases.ts';
-import type { Suite, ValidCase } from './description.ts';
-import { SUITE_DIRECTORY, writeSuite } from './files.ts';
-import { buildTable, readTable, TableReader } from './tables.ts';
+import { fromJsonNumber, type Suite, type ValidCase } from './description.ts';
+import { writeSuite, SUITE_DIRECTORY } from './files.ts';
+import { buildTable, readTable, DescriptionReader } from './tables.ts';
 
 const directory = SUITE_DIRECTORY;
 
 // The checked-in suite, which the other implementations of tafla load too
 const json = await readFile(new URL('cases.json', directory), 'utf8');
-const suite: Suite = JSON.parse(json);
+const suite = JSON.parse(json) as Suite;
 const tables = await readTables();
 
 async function readTables(): Promise<Map<string, Uint8Array>> {
@@ -29,7 +36,7 @@ async function readTables(): Promise<Map<string, Uint8Array>> {
 
 function validCaseNamed(name: string): ValidCase {
     const validCase = suite.valid.find(validCase => validCase.name === name);
-    if (validCase === undefined) {
+    if (validCase == null) {
         throw new Error(`There's no valid case ${name}`);
     }
 
@@ -38,7 +45,7 @@ function validCaseNamed(name: string): ValidCase {
 
 function bytesOf(file: string): Uint8Array {
     const bytes = tables.get(file);
-    if (bytes === undefined) {
+    if (bytes == null) {
         throw new Error(`Missing ${file}`);
     }
 
@@ -83,7 +90,7 @@ describe('invalid cases', () => {
         'should read $name up to field $field and then throw DecodeError',
         ({ file, case: name, field }) => {
             const { table } = validCaseNamed(name);
-            const reader = new TableReader(bytesOf(file), table.layout);
+            const reader = new DescriptionReader(bytesOf(file), table.layout);
 
             for (let index = 0; index < field; index++) {
                 const read = reader.readRootField(index, table.fields[index]);
@@ -94,3 +101,71 @@ describe('invalid cases', () => {
         }
     );
 });
+
+describe('conversions to float16', () => {
+    it.each(suite.conversions)('should write $name as its bytes', ({ value, bytes }) => {
+        const number = fromJsonNumber(value);
+        const field = new Uint8Array([4, 0, 0, 0, ...bytes]);
+
+        const sizer = new TableSizer(1);
+        sizer.addFloat16();
+        const writer = sizer.writer();
+        writer.setFloat16(0, number);
+        expect(writer.bytes()).toStrictEqual(field);
+
+        const builder = new TableBuilder(1);
+        builder.setFloat16(number);
+        expect(builder.bytes()).toStrictEqual(field);
+
+        const array = new TableBuilder(1);
+        array.setFloat16Array([number]);
+        expect(array.bytes()).toStrictEqual(new Uint8Array([4, 0, 0, 0, 1, 0, 0, 0, ...bytes]));
+
+        const struct = new StructWriter(new Uint8Array(2));
+        struct.setFloat16(number);
+        expect(struct.bytes()).toStrictEqual(new Uint8Array(bytes));
+
+        const written = new Uint8Array(2);
+        writeFloat16(written, 0, number);
+        expect(written).toStrictEqual(new Uint8Array(bytes));
+    });
+
+    it.each(suite.conversions)(
+        'should read the bytes of $name as the float16 that it rounds to',
+        ({ value, bytes }) => {
+            const reader = new TableReader(new Uint8Array([4, 0, 0, 0, ...bytes]));
+
+            // toBe() compares with Object.is, so NaN equals NaN and -0 isn't 0
+            expect(reader.getFloat16(reader.rootOffset(0))).toBe(
+                Math.f16round(fromJsonNumber(value))
+            );
+        }
+    );
+});
+
+describe('the vector of strings', () => {
+    it('should hold the bytes of a vector of items that are each string’s UTF-8', () => {
+        // What a vector of strings adds to the format is how its items are
+        // read, so the builders that write vectors from bytes write it too
+        const { table } = validCaseNamed('string-vectors');
+        const [strings] = table.fields;
+        if (strings.type !== 'string[]') {
+            throw new Error('The first field of string-vectors is its strings');
+        }
+
+        const encoder = new TextEncoder();
+        const built = buildTable({ ...table, fields: [strings] }).bytes();
+        const reader = new DescriptionReader(built, table.layout);
+        const items = strings.value.map(string => encoder.encode(string));
+
+        expect(itemsOf(built)).toStrictEqual(items);
+        expect(reader.readRootField(0, strings)).toStrictEqual(strings);
+    });
+});
+
+/** The items of the vector that is the first field of a table of `bytes` */
+function itemsOf(bytes: Uint8Array): Uint8Array[] {
+    const reader = new TableReader(bytes);
+
+    return reader.getVector(reader.rootOffset(0)).map(item => item.slice());
+}

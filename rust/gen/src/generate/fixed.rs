@@ -1,23 +1,12 @@
 //! The fields whose sizes the schema fixes: scalars, structs, and nested
-//! tables of only such fields, which have no padding. Generated code that
+//! tables of only such fields, which have no padding. An optional field has
+//! no fixed size, since a writer may leave it out, so a table with one isn't
+//! of fixed size, and neither is a field that holds it. Generated code that
 //! lays them out itself, at positions that the generator works out, writes
-//! them without the runtime's sizer and writer, as Go's, Rust's and C++'s
-//! do.
+//! them without the runtime's sizer and writer, as Go's, Rust's, C++'s and
+//! TypeScript's do.
 
-use crate::model::{FieldType, Kind, OffsetType, Schema};
-
-/// The offset size of nested tables, which have `uint32` offsets, since the
-/// checker rejects tables nested in messages of a narrower offset type
-pub const NESTED_OFFSET_SIZE: usize = 4;
-
-/// The width of an offset type's header slots, offsets and counts
-pub const fn offset_size(offset_type: OffsetType) -> usize {
-    match offset_type {
-        OffsetType::Uint8 => 1,
-        OffsetType::Uint16 => 2,
-        OffsetType::Uint32 => 4,
-    }
-}
+use crate::model::{FieldType, Kind, NESTED_OFFSET_SIZE, Schema};
 
 /// The byte length of each nested table whose fields' sizes the schema
 /// fixes, which generated code may write whole: its offsets and its fields
@@ -69,7 +58,8 @@ fn fixed_table_size(
 
     let definition = schema.definition(index);
     let mut size = Some(definition.fields.len().saturating_mul(NESTED_OFFSET_SIZE));
-    if definition.kind != Kind::Table {
+    // A table that may leave a field out has no length of its own
+    if definition.kind != Kind::Table || definition.fields.iter().any(|field| field.optional) {
         size = None;
     }
     for field in &definition.fields {
@@ -102,6 +92,7 @@ fn fixed_field_size(
         FieldType::Table(index) => table(index),
         FieldType::Array(_)
         | FieldType::String
+        | FieldType::StringVector
         | FieldType::StructArray(_)
         | FieldType::Vector(_) => None,
     }

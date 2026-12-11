@@ -2,7 +2,9 @@
 //! and tables read fields lazily from their bytes and are written from
 //! records of their fields, which a `TableSizer` counts and a `TableWriter`
 //! then writes, nested tables in place. Structs are records, read and
-//! written in place with `VarHandle`s.
+//! written in place with `VarHandle`s. Enums are classes of constants, of
+//! the primitive type that their fields read as. What may be missing is
+//! annotated with `JSpecify`'s `@Nullable`, as the runtime's API is.
 
 use std::fmt::Write;
 
@@ -11,7 +13,10 @@ use super::prose::article;
 use super::writer::{CodeWriter, Style, call, doc_comment, escape_outside_code_spans, text};
 use super::{GeneratedFile, JavaPackage, Options};
 use crate::check::{MAX_JAVA_PARAMETER_SLOTS, java_parameter_slots};
-use crate::model::{Definition, Field, FieldType, Kind, Layout, OffsetType, Scalar, Schema};
+use crate::model::{
+    Added, Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, OffsetType, Presence,
+    Scalar, ScalarValue, Schema,
+};
 use crate::naming::camel_case;
 
 /// The runtime's package, unless [`Options::runtime`] names another
@@ -60,18 +65,28 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
         .as_ref()
         .map_or(PACKAGE, JavaPackage::as_str);
 
+    // A file's writer, after its header and package
+    let start = || {
+        let mut writer = CodeWriter::new(STYLE.indent);
+        writer.line(&header);
+        writer.line(format!("package {package};"));
+        writer.blank();
+        writer
+    };
     let file = |name: &str, contents: String| GeneratedFile {
         path: format!("{}/{name}.java", package.replace('.', "/")),
         contents,
     };
 
     let mut files = Vec::new();
-    for (index, definition) in schema.definitions.iter().enumerate() {
-        let mut writer = CodeWriter::new(STYLE.indent);
-        writer.line(&header);
-        writer.line(format!("package {package};"));
-        writer.blank();
+    for enumeration in &schema.enums {
+        let mut writer = start();
+        enum_class(&mut writer, enumeration);
+        files.push(file(&enumeration.name, writer.finish()));
+    }
 
+    for (index, definition) in schema.definitions.iter().enumerate() {
+        let mut writer = start();
         match definition.kind {
             Kind::Message(layout) => {
                 imports(&mut writer, runtime, schema, definition, Some(layout));
@@ -83,6 +98,10 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
             }
             Kind::Struct(_) => {
                 writer.line(format!("import {runtime}.DecodeException;"));
+                // Whose `float16Bits()` rounds the struct's float16s
+                if has_float16(definition) {
+                    writer.line(format!("import {runtime}.TableWriter;"));
+                }
                 writer.blank();
                 writer.line("import java.lang.invoke.MethodHandles;");
                 writer.line("import java.lang.invoke.VarHandle;");
@@ -95,11 +114,7 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
         files.push(file(&definition.name, writer.finish()));
 
         if schema.is_item(index) {
-            let mut writer = CodeWriter::new(STYLE.indent);
-            writer.line(&header);
-            writer.line(format!("package {package};"));
-            writer.blank();
-
+            let mut writer = start();
             let view = if definition.is_struct() {
                 struct_array_view(&mut writer, runtime, definition)
             } else {
@@ -112,6 +127,75 @@ pub fn generate(schema: &Schema, header: &str, options: &Options) -> Vec<Generat
     files
 }
 
+/// Whether a struct holds a float16 of its own, which its `write()` rounds
+/// with the runtime's `TableWriter.float16Bits()`
+fn has_float16(definition: &Definition) -> bool {
+    definition
+        .fields
+        .iter()
+        .any(|field| field.field_type == FieldType::Scalar(Scalar::Float16))
+}
+
+/// An enum: a class of a constant of each value, by its name in
+/// `UPPER_SNAKE_CASE`, which no keyword is, of the primitive type that the
+/// getters of its fields return and its writers take. A field holds any value
+/// of its integer type, which it reads without a lookup, and compares with
+/// the constants as they are, which a `switch` takes as its labels.
+fn enum_class(writer: &mut CodeWriter, enumeration: &Enum) {
+    let name = &enumeration.name;
+    let underlying = enumeration.underlying;
+    let constant_type = scalar_type(underlying);
+
+    let mut docs = schema_docs(&enumeration.docs);
+    if !docs.is_empty() {
+        docs.push(String::new());
+    }
+    docs.extend([
+        format!(
+            "Constants of the values that `{name}` names. A field of it is {}, which",
+            article(constant_type)
+        ),
+        format!("holds any `{}`, named or not.", underlying.name()),
+    ]);
+
+    writer.lines(&javadoc(&docs));
+    writer.open(format!("public final class {name} {{"));
+    for value in &enumeration.values {
+        let (literal, docs) = enum_value(value);
+        writer.lines(&javadoc(&docs));
+        writer.line(format!(
+            "public static final {constant_type} {} = {literal};",
+            value.name.to_ascii_uppercase()
+        ));
+    }
+    writer.blank();
+    writer.line(format!("private {name}() {{}}"));
+    writer.close("}");
+}
+
+/// A value of an enum as a Java literal, with an `L` where it doesn't fit an
+/// `int`, as `FORMAT_VERSION` has, and its documentation. A `uint64` beyond a
+/// `long`'s greatest is the `long` with its bits, as the getters return it,
+/// which the documentation says.
+fn enum_value(value: &EnumValue) -> (String, Vec<String>) {
+    let bits = i64::try_from(value.value).unwrap_or_else(|_| {
+        u64::try_from(value.value)
+            .expect("the checker keeps a value within int64 and uint64")
+            .cast_signed()
+    });
+    let suffix = if i32::try_from(bits).is_ok() { "" } else { "L" };
+
+    let mut docs = schema_docs(&value.docs);
+    if i128::from(bits) != value.value {
+        if !docs.is_empty() {
+            docs.push(String::new());
+        }
+        docs.push(format!("`{}`, as a `long` with the same bits", value.value));
+    }
+
+    (format!("{bits}{suffix}"), docs)
+}
+
 /// The view of a vector of a table, a lazy `List` whose `get()` reads an
 /// item from its end and the end of the item before it, checked against the
 /// count that the view read once, and returns the view's class name
@@ -119,8 +203,8 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
     let table = &definition.name;
     let name = format!("{table}Vector");
 
-    writer.line(format!("import {runtime}.ByteBuffer;"));
     writer.line(format!("import {runtime}.DecodeException;"));
+    writer.line(format!("import {runtime}.TableReader;"));
     writer.blank();
     writer.line("import java.util.AbstractList;");
     writer.line("import java.util.RandomAccess;");
@@ -132,7 +216,7 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
     writer.open(format!(
         "public final class {name} extends AbstractList<{table}> implements RandomAccess {{"
     ));
-    writer.line("private final ByteBuffer buffer;");
+    writer.line("private final TableReader reader;");
     writer.line("private final int position;");
     writer.line("private final int size;");
     writer.blank();
@@ -143,10 +227,10 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
             .to_owned(),
         "    bytes".to_owned(),
     ]));
-    writer.open(format!("{name}(ByteBuffer buffer, int position) {{"));
-    writer.line("this.buffer = buffer;");
+    writer.open(format!("{name}(TableReader reader, int position) {{"));
+    writer.line("this.reader = reader;");
     writer.line("this.position = position;");
-    writer.line("this.size = buffer.getVectorLength(position);");
+    writer.line("this.size = reader.getVectorLength(position);");
     writer.close("}");
     writer.blank();
 
@@ -161,7 +245,7 @@ fn vector_view(writer: &mut CodeWriter, runtime: &str, definition: &Definition) 
     writer.line("@Override");
     writer.open(format!("public {table} get(int index) {{"));
     writer.line(format!(
-        "return new {table}(buffer, buffer.getVectorItemOffset(position, size, index));"
+        "return new {table}(reader, reader.getVectorItemOffset(position, size, index));"
     ));
     writer.close("}");
     writer.blank();
@@ -193,11 +277,11 @@ fn vector_iterator(writer: &mut CodeWriter, table: &str) {
     writer.line("private int index = 0;");
     // Item 0 starts where the items do, so that every item takes the same
     // path. Reading it with `getVectorItemOffset()` instead, a call once in
-    // 100 items, which C2 left out of line, kept the buffer from escape
+    // 100 items, which C2 left out of line, kept the reader from escape
     // analysis: reading a vector of 100 tables took 17% longer than with
     // `get()`, and allocated 88 bytes.
     writer.line("// Where item index starts, which is where the item before it ends");
-    writer.line("private int start = buffer.getVectorItemsStart(position, size);");
+    writer.line("private int start = reader.getVectorItemsStart(position, size);");
     writer.blank();
     writer.line("@Override");
     writer.open("public boolean hasNext() {");
@@ -211,9 +295,9 @@ fn vector_iterator(writer: &mut CodeWriter, table: &str) {
     writer.close("}");
     writer.blank();
     writer.line("var item = start;");
-    writer.line("start = buffer.getVectorItemEnd(position, index++, item);");
+    writer.line("start = reader.getVectorItemEnd(position, index++, item);");
     writer.blank();
-    writer.line(format!("return new {table}(buffer, item);"));
+    writer.line(format!("return new {table}(reader, item);"));
     writer.close("}");
     writer.close("};");
     writer.close("}");
@@ -225,8 +309,8 @@ fn struct_array_view(writer: &mut CodeWriter, runtime: &str, definition: &Defini
     let structure = &definition.name;
     let name = format!("{structure}Array");
 
-    writer.line(format!("import {runtime}.ByteBuffer;"));
     writer.line(format!("import {runtime}.DecodeException;"));
+    writer.line(format!("import {runtime}.TableReader;"));
     writer.blank();
     writer.line("import java.util.AbstractList;");
     writer.line("import java.util.Objects;");
@@ -248,9 +332,9 @@ fn struct_array_view(writer: &mut CodeWriter, runtime: &str, definition: &Defini
         "@throws DecodeException if the array's count or its structs aren't within the bytes"
             .to_owned(),
     ]));
-    writer.open(format!("{name}(ByteBuffer buffer, int position) {{"));
+    writer.open(format!("{name}(TableReader reader, int position) {{"));
     writer.line(format!(
-        "this.view = buffer.getStructArray(position, {structure}.SIZE);"
+        "this.view = reader.getStructArray(position, {structure}.SIZE);"
     ));
     writer.line(format!("this.size = view.remaining() / {structure}.SIZE;"));
     writer.close("}");
@@ -298,11 +382,18 @@ fn imports(
             .iter()
             .any(|field| predicate(field.field_type))
     };
-    let has_vector = has(|field_type| matches!(field_type, FieldType::Vector(_)));
-    let has_view =
-        has(|field_type| matches!(field_type, FieldType::Vector(_) | FieldType::StructArray(_)));
+    // A vector of tables or of strings, which a `Fields` record holds in a `List`
+    let has_list =
+        has(|field_type| matches!(field_type, FieldType::Vector(_) | FieldType::StringVector));
+    let has_string_vector = has(|field_type| field_type == FieldType::StringVector);
+    let has_view = has(|field_type| {
+        matches!(
+            field_type,
+            FieldType::Vector(_) | FieldType::StructArray(_) | FieldType::StringVector
+        )
+    });
 
-    let mut names = vec!["ByteBuffer"];
+    let mut names = Vec::new();
     // A versioned message's constructor throws it, and the getters of views
     // document it
     if has_view || layout.is_some_and(|layout| layout.version.is_some()) {
@@ -311,10 +402,15 @@ fn imports(
     if layout.is_some_and(|layout| layout.offset_type != OffsetType::Uint32) {
         names.push("OffsetType");
     }
+    // The getter of a vector of strings returns the runtime's view
+    if has_string_vector {
+        names.push("StringVector");
+    }
     // Messages make a sizer, and tables take a sizer and a writer
     if layout.is_some() {
         names.push("TableLayout");
     }
+    names.push("TableReader");
     names.push("TableSizer");
     // Tables take a writer, and a message of an array of structs alone takes
     // its fill
@@ -325,11 +421,24 @@ fn imports(
         writer.line(format!("import {runtime}.{name};"));
     }
 
-    if has_vector {
+    if definition.fields.iter().any(is_nullable) {
+        writer.blank();
+        writer.line("import org.jspecify.annotations.Nullable;");
+    }
+
+    if has_list {
         writer.blank();
         writer.line("import java.util.List;");
     }
     writer.blank();
+}
+
+/// Whether a field's getter or its component of the `Fields` record may be
+/// `null`: an optional field's component, boxed for a scalar, and the getter
+/// of a field that may be missing, but for a scalar's, which returns its
+/// default
+fn is_nullable(field: &Field) -> bool {
+    field.optional || (field.may_be_missing() && !matches!(field.field_type, FieldType::Scalar(_)))
 }
 
 /// A versioned message's `versionOf()`, which reads the version in a header
@@ -344,7 +453,7 @@ fn version_of(writer: &mut CodeWriter) {
         "@throws DecodeException if the header doesn't fit in {@code bytes}".to_owned(),
     ]));
     writer.open("public static long versionOf(byte[] bytes) {");
-    writer.line("return new ByteBuffer(bytes, LAYOUT).getVersion();");
+    writer.line("return new TableReader(bytes, LAYOUT).getVersion();");
     writer.close("}");
 }
 
@@ -358,46 +467,38 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
             "The version of the format, which the header carries and the constructor checks"
                 .to_owned(),
         ]));
-        // A long, as the runtime reads and writes versions, since a version
-        // of the offset type `uint32` may not fit in an int
-        let suffix = if i32::try_from(version).is_ok() {
-            ""
-        } else {
-            "L"
-        };
         writer.line(format!(
-            "public static final long FORMAT_VERSION = {version}{suffix};"
+            "public static final long FORMAT_VERSION = {};",
+            version_literal(version)
+        ));
+        writer.blank();
+    }
+    if let Some(since) = layout.since {
+        writer.lines(&javadoc(&[
+            "The first version of the format that the constructor reads, from whose tables the"
+                .to_owned(),
+            "fields that later versions added are missing".to_owned(),
+        ]));
+        writer.line(format!(
+            "public static final long FIRST_VERSION = {};",
+            version_literal(since)
         ));
         writer.blank();
     }
     layout_constant(writer, layout);
     writer.blank();
-    writer.line("private final ByteBuffer buffer;");
+    writer.line("private final TableReader reader;");
+    // Held for the getters of the fields that later versions added
+    let holds_version = definition.holds_version();
+    if holds_version {
+        writer.lines(&javadoc(&[
+            "The version of the bytes, from `FIRST_VERSION` to `FORMAT_VERSION`".to_owned(),
+        ]));
+        writer.line("private final long version;");
+    }
     writer.blank();
 
-    if layout.version.is_some() {
-        writer.lines(&doc_comment(&[
-            "@throws DecodeException if {@code bytes} are in another format version".to_owned(),
-        ]));
-    }
-    writer.open(format!("public {name}(byte[] bytes) {{"));
-    writer.line("this.buffer = new ByteBuffer(bytes, LAYOUT);");
-    if layout.version.is_some() {
-        writer.blank();
-        writer.line("long version = buffer.getVersion();");
-        writer.open("if (version != FORMAT_VERSION) {");
-        let message = format!(
-            "\"Expected format version \" + FORMAT_VERSION + \" of {name}, got \" + version"
-        );
-        writer.statement(
-            &STYLE,
-            "throw ",
-            &call("new DecodeException", vec![text(message)]),
-            ";",
-        );
-        writer.close("}");
-    }
-    writer.close("}");
+    constructor(writer, name, layout, holds_version);
     writer.blank();
 
     if layout.version.is_some() {
@@ -410,7 +511,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
         article(name)
     )]));
     writer.open("public static byte[] serialize(Fields fields) {");
-    serialize_body(writer, schema, definition, layout, Output::NewBytes);
+    serialize_body(writer, schema, definition, Output::NewBytes);
     writer.close("}");
     writer.blank();
 
@@ -432,17 +533,88 @@ fn message(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, la
         "    them is written".to_owned(),
     ]));
     writer.open("public static int serializeInto(Fields fields, byte[] bytes) {");
-    serialize_body(writer, schema, definition, layout, Output::GivenBytes);
+    serialize_body(writer, schema, definition, Output::GivenBytes);
     writer.close("}");
 
     if let Some(structure) = struct_fill(schema, definition) {
         writer.blank();
-        serialize_structs(writer, name, &structure.name, layout);
+        serialize_structs(writer, name, &structure.name);
     }
 
     getters(writer, schema, definition, true);
     writer.blank();
     fields_record(writer, schema, definition);
+    writer.close("}");
+}
+
+/// A version as a `long`, as the runtime reads and writes versions, since a
+/// version of the offset type `uint32` may not fit in an `int`
+fn version_literal(version: u32) -> String {
+    if i32::try_from(version).is_ok() {
+        version.to_string()
+    } else {
+        format!("{version}L")
+    }
+}
+
+/// A message's constructor, which checks a versioned message's version: that
+/// it's the message's own, or within the versions that it reads when it has
+/// a first version, which it holds for the getters of the fields that later
+/// versions added
+fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
+    if layout.since.is_some() {
+        writer.lines(&doc_comment(&[
+            "@throws DecodeException if {@code bytes} are in a format version before".to_owned(),
+            "    {@code FIRST_VERSION} or after {@code FORMAT_VERSION}".to_owned(),
+        ]));
+    } else if layout.version.is_some() {
+        writer.lines(&doc_comment(&[
+            "@throws DecodeException if {@code bytes} are in another format version".to_owned(),
+        ]));
+    }
+    writer.open(format!("public {name}(byte[] bytes) {{"));
+    writer.line("this.reader = new TableReader(bytes, LAYOUT);");
+
+    if layout.since.is_some() {
+        writer.blank();
+        writer.line("long version = reader.getVersion();");
+        writer.open("if (version < FIRST_VERSION || version > FORMAT_VERSION) {");
+        let message = call(
+            "String.format",
+            vec![
+                text(format!(
+                    "\"Expected format versions %d to %d of {name}, got %d\""
+                )),
+                text("FIRST_VERSION"),
+                text("FORMAT_VERSION"),
+                text("version"),
+            ],
+        );
+        writer.statement(
+            &STYLE,
+            "throw ",
+            &call("new DecodeException", vec![message]),
+            ";",
+        );
+        writer.close("}");
+        if holds_version {
+            writer.line("this.version = version;");
+        }
+    } else if layout.version.is_some() {
+        writer.blank();
+        writer.line("long version = reader.getVersion();");
+        writer.open("if (version != FORMAT_VERSION) {");
+        let message = format!(
+            "\"Expected format version \" + FORMAT_VERSION + \" of {name}, got \" + version"
+        );
+        writer.statement(
+            &STYLE,
+            "throw ",
+            &call("new DecodeException", vec![text(message)]),
+            ";",
+        );
+        writer.close("}");
+    }
     writer.close("}");
 }
 
@@ -466,7 +638,7 @@ fn struct_fill<'a>(schema: &'a Schema, definition: &Definition) -> Option<&'a De
 /// writes each struct straight into the table with the struct's static
 /// `write()`, from whatever the caller holds, rather than from records of the
 /// structs in an array
-fn serialize_structs(writer: &mut CodeWriter, name: &str, structure: &str, layout: Layout) {
+fn serialize_structs(writer: &mut CodeWriter, name: &str, structure: &str) {
     writer.lines(&javadoc(&[
         format!(
             "Writes {} of `count` structs, each of which `fill` writes straight into",
@@ -486,10 +658,7 @@ fn serialize_structs(writer: &mut CodeWriter, name: &str, structure: &str, layou
         "@throws IllegalArgumentException if `count` is negative".to_owned(),
     ]));
     writer.open("public static byte[] serialize(int count, TableWriter.StructFill fill) {");
-    let mut arguments = vec![text("1"), text("LAYOUT")];
-    if layout.version.is_some() {
-        arguments.push(text("FORMAT_VERSION"));
-    }
+    let arguments = vec![text("1"), text("LAYOUT")];
     writer.statement(
         &STYLE,
         "var sizer = ",
@@ -525,13 +694,9 @@ fn serialize_body(
     writer: &mut CodeWriter,
     schema: &Schema,
     definition: &Definition,
-    layout: Layout,
     output: Output,
 ) {
-    let mut arguments = vec![text(definition.fields.len().to_string()), text("LAYOUT")];
-    if layout.version.is_some() {
-        arguments.push(text("FORMAT_VERSION"));
-    }
+    let arguments = vec![text(definition.fields.len().to_string()), text("LAYOUT")];
     writer.statement(
         &STYLE,
         "var sizer = ",
@@ -559,7 +724,7 @@ fn layout_constant(writer: &mut CodeWriter, layout: Layout) {
         options.push(".sized(true)".to_owned());
     }
     if layout.version.is_some() {
-        options.push(".versioned(true)".to_owned());
+        options.push(".version(FORMAT_VERSION)".to_owned());
     }
     if layout.offset_type != OffsetType::Uint32 {
         options.push(format!(
@@ -599,11 +764,11 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
         schema.table_alignment(index)
     ));
     writer.blank();
-    writer.line("private final ByteBuffer buffer;");
+    writer.line("private final TableReader reader;");
     writer.line("private final int position;");
     writer.blank();
-    writer.open(format!("{name}(ByteBuffer buffer, int position) {{"));
-    writer.line("this.buffer = buffer;");
+    writer.open(format!("{name}(TableReader reader, int position) {{"));
+    writer.line("this.reader = reader;");
     writer.line("this.position = position;");
     writer.close("}");
     writer.blank();
@@ -903,15 +1068,18 @@ fn fields_record(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
         "The fields of {}, to write",
         article(&definition.name)
     )]));
+    // An optional field is null where the table leaves it out, so an
+    // optional scalar is boxed
     let components = definition
         .fields
         .iter()
         .map(|field| {
-            text(format!(
-                "{} {}",
-                input_type(field.field_type, schema),
-                identifier(&field.name)
-            ))
+            let input = match field.field_type {
+                FieldType::Scalar(scalar) if field.optional => nullable(boxed_type(scalar)),
+                field_type if field.optional => nullable(&input_type(field_type, schema)),
+                field_type => input_type(field_type, schema),
+            };
+            text(format!("{input} {}", identifier(&field.name)))
         })
         .collect();
 
@@ -932,219 +1100,322 @@ fn fields_record(writer: &mut CodeWriter, schema: &Schema, definition: &Definiti
 /// The calls that add a table's fields to its sizer, in order
 fn sizes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
     for field in &definition.fields {
-        let value = format!("fields.{}()", identifier(&field.name));
-        let (method, arguments) = match field.field_type {
-            FieldType::Scalar(scalar) => (format!("add{}", method_name(scalar)), vec![]),
-            FieldType::Array(scalar) => (
-                format!("add{}Array", method_name(scalar)),
-                vec![text(format!("{value}.length"))],
-            ),
-            FieldType::String => ("addString".to_owned(), vec![text(value)]),
-            FieldType::Struct(index) => {
-                let structure = &schema.definition(index).name;
-                (
-                    "addStruct".to_owned(),
-                    vec![text(format!("{structure}.SIZE"))],
-                )
-            }
-            FieldType::StructArray(index) => {
-                let structure = &schema.definition(index).name;
-                (
-                    "addStructArray".to_owned(),
-                    vec![
-                        text(format!("{value}.length")),
-                        text(format!("{structure}.SIZE")),
-                        text(format!("{structure}.ALIGNMENT")),
-                    ],
-                )
-            }
-            FieldType::Table(index) => {
-                let table = &schema.definition(index).name;
-                writer.line(format!("sizer.addTable({table}.ALIGNMENT);"));
-                writer.statement(
-                    &STYLE,
-                    "",
-                    &call(format!("{table}.size"), vec![text("sizer"), text(value)]),
-                    ";",
-                );
-                continue;
-            }
-            FieldType::Vector(index) => {
-                let table = &schema.definition(index).name;
-                writer.line(format!("sizer.addVector({value}.size());"));
-                writer.open(format!("for (var item : {value}) {{"));
-                writer.line(format!("{table}.size(sizer, item);"));
-                writer.close("}");
-                continue;
-            }
-        };
-        writer.statement(&STYLE, "", &call(format!("sizer.{method}"), arguments), ";");
+        if !field.optional {
+            size(writer, schema, field);
+            continue;
+        }
+
+        // An absent field adds nothing: its offset is counted with the
+        // table's others
+        writer.open(format!(
+            "if (fields.{}() != null) {{",
+            identifier(&field.name)
+        ));
+        size(writer, schema, field);
+        writer.close("}");
     }
+}
+
+/// The calls that add a field to its table's sizer
+fn size(writer: &mut CodeWriter, schema: &Schema, field: &Field) {
+    let value = format!("fields.{}()", identifier(&field.name));
+    let (method, arguments) = match field.field_type {
+        FieldType::StringVector => ("addStringVector".to_owned(), vec![text(value)]),
+        FieldType::Scalar(scalar) => (format!("add{}", method_name(scalar)), vec![]),
+        FieldType::Array(Scalar::Bool) => (
+            "addBoolArray".to_owned(),
+            vec![text(format!("{value}.length"))],
+        ),
+        FieldType::Array(scalar) => (
+            format!("add{}Array", method_name(scalar)),
+            vec![text(format!("{value}.length"))],
+        ),
+        FieldType::String => ("addString".to_owned(), vec![text(value)]),
+        FieldType::Struct(index) => {
+            let structure = &schema.definition(index).name;
+            (
+                "addStruct".to_owned(),
+                vec![text(format!("{structure}.SIZE"))],
+            )
+        }
+        FieldType::StructArray(index) => {
+            let structure = &schema.definition(index).name;
+            (
+                "addStructArray".to_owned(),
+                vec![
+                    text(format!("{value}.length")),
+                    text(format!("{structure}.SIZE")),
+                    text(format!("{structure}.ALIGNMENT")),
+                ],
+            )
+        }
+        FieldType::Table(index) => {
+            let table = &schema.definition(index).name;
+            writer.line(format!("sizer.addTable({table}.ALIGNMENT);"));
+            writer.statement(
+                &STYLE,
+                "",
+                &call(format!("{table}.size"), vec![text("sizer"), text(value)]),
+                ";",
+            );
+            return;
+        }
+        FieldType::Vector(index) => {
+            let table = &schema.definition(index).name;
+            writer.line(format!("sizer.addVector({value}.size());"));
+            writer.open(format!("for (var item : {value}) {{"));
+            writer.line(format!("{table}.size(sizer, item);"));
+            writer.close("}");
+            return;
+        }
+    };
+    writer.statement(&STYLE, "", &call(format!("sizer.{method}"), arguments), ";");
 }
 
 /// The calls that write a table's fields, in order, each with its index
 fn writes(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
     for (index, field) in definition.fields.iter().enumerate() {
-        let value = format!("fields.{}()", identifier(&field.name));
-        let position = text(index.to_string());
-        let (method, arguments) = match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => (
-                "setUint8".to_owned(),
-                vec![position, text(format!("(short) ({value} ? 1 : 0)"))],
-            ),
-            FieldType::Scalar(scalar) => (
-                format!("set{}", method_name(scalar)),
-                vec![position, text(value)],
-            ),
-            FieldType::Array(scalar) => (
-                format!("set{}Array", method_name(scalar)),
-                vec![position, text(value)],
-            ),
-            FieldType::String => ("setString".to_owned(), vec![position, text(value)]),
-            FieldType::Struct(_) => (
-                "setStruct".to_owned(),
-                vec![position, text(format!("{value}.serialize()"))],
-            ),
-            // Each struct is written straight into the table, rather than
-            // into an array of their bytes that's then copied, which took
-            // 1.5 times as long to write 100 structs
-            FieldType::StructArray(struct_index) => {
-                let structure = &schema.definition(struct_index).name;
-                (
-                    "setStructs".to_owned(),
-                    vec![
-                        position,
-                        text(value),
-                        text(format!("{structure}.SIZE")),
-                        text(format!("{structure}.ALIGNMENT")),
-                        text(format!("{structure}::write")),
-                    ],
-                )
-            }
-            FieldType::Table(table_index) => {
-                let table = &schema.definition(table_index).name;
-                writer.line(format!("writer.setTable({index}, {table}.ALIGNMENT);"));
-                writer.statement(
-                    &STYLE,
-                    "",
-                    &call(format!("{table}.write"), vec![text("writer"), text(value)]),
-                    ";",
-                );
-                continue;
-            }
-            FieldType::Vector(table_index) => {
-                // The vector's locals are named after the field's index, since
-                // its name may be a keyword or another local's
-                let table = &schema.definition(table_index).name;
-                let vector = format!("vector{index}");
-                let written = format!("written{index}");
-                writer.statement(
-                    &STYLE,
-                    &format!("var {vector} = "),
-                    &call(
-                        "writer.setVector",
-                        vec![position, text(format!("{value}.size()"))],
-                    ),
-                    ";",
-                );
-                // Iterated rather than indexed, since get() of a List without
-                // random access, such as a LinkedList, walks the list
-                writer.line(format!("var {written} = 0;"));
-                writer.open(format!("for (var item : {value}) {{"));
-                writer.line(format!("{table}.write(writer, item);"));
-                writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
-                writer.close("}");
-                continue;
-            }
-        };
-        writer.statement(
-            &STYLE,
-            "",
-            &call(format!("writer.{method}"), arguments),
-            ";",
-        );
+        if !field.optional {
+            write(writer, schema, index, field);
+            continue;
+        }
+
+        writer.open(format!(
+            "if (fields.{}() == null) {{",
+            identifier(&field.name)
+        ));
+        writer.line(format!("writer.setAbsent({index});"));
+        writer.close("} else {");
+        writer.indent();
+        write(writer, schema, index, field);
+        writer.close("}");
     }
+}
+
+/// The calls that write field `index` of a table
+fn write(writer: &mut CodeWriter, schema: &Schema, index: usize, field: &Field) {
+    let value = format!("fields.{}()", identifier(&field.name));
+    let position = text(index.to_string());
+    let (method, arguments) = match field.field_type {
+        FieldType::StringVector => ("setStringVector".to_owned(), vec![position, text(value)]),
+        FieldType::Scalar(Scalar::Bool) => (
+            "setUint8".to_owned(),
+            vec![position, text(format!("(short) ({value} ? 1 : 0)"))],
+        ),
+        FieldType::Scalar(scalar) => (
+            format!("set{}", method_name(scalar)),
+            vec![position, text(value)],
+        ),
+        // Bools, which the writer writes as bytes of 1 and 0
+        FieldType::Array(Scalar::Bool) => ("setBoolArray".to_owned(), vec![position, text(value)]),
+        FieldType::Array(scalar) => (
+            format!("set{}Array", method_name(scalar)),
+            vec![position, text(value)],
+        ),
+        FieldType::String => ("setString".to_owned(), vec![position, text(value)]),
+        FieldType::Struct(_) => (
+            "setStruct".to_owned(),
+            vec![position, text(format!("{value}.serialize()"))],
+        ),
+        // Each struct is written straight into the table, rather than
+        // into an array of their bytes that's then copied, which took
+        // 1.5 times as long to write 100 structs
+        FieldType::StructArray(struct_index) => {
+            let structure = &schema.definition(struct_index).name;
+            (
+                "setStructs".to_owned(),
+                vec![
+                    position,
+                    text(value),
+                    text(format!("{structure}.SIZE")),
+                    text(format!("{structure}.ALIGNMENT")),
+                    text(format!("{structure}::write")),
+                ],
+            )
+        }
+        FieldType::Table(table_index) => {
+            let table = &schema.definition(table_index).name;
+            writer.line(format!("writer.setTable({index}, {table}.ALIGNMENT);"));
+            writer.statement(
+                &STYLE,
+                "",
+                &call(format!("{table}.write"), vec![text("writer"), text(value)]),
+                ";",
+            );
+            return;
+        }
+        FieldType::Vector(table_index) => {
+            // The vector's locals are named after the field's index, since
+            // its name may be a keyword or another local's
+            let table = &schema.definition(table_index).name;
+            let vector = format!("vector{index}");
+            let written = format!("written{index}");
+            writer.statement(
+                &STYLE,
+                &format!("var {vector} = "),
+                &call(
+                    "writer.setVector",
+                    vec![position, text(format!("{value}.size()"))],
+                ),
+                ";",
+            );
+            // Iterated rather than indexed, since get() of a List without
+            // random access, such as a LinkedList, walks the list
+            writer.line(format!("var {written} = 0;"));
+            writer.open(format!("for (var item : {value}) {{"));
+            writer.line(format!("{table}.write(writer, item);"));
+            writer.line(format!("writer.setItemEnd({vector}, {written}++);"));
+            writer.close("}");
+            return;
+        }
+    };
+    writer.statement(
+        &STYLE,
+        "",
+        &call(format!("writer.{method}"), arguments),
+        ";",
+    );
 }
 
 fn getters(writer: &mut CodeWriter, schema: &Schema, definition: &Definition, is_root: bool) {
     for (index, field) in definition.fields.iter().enumerate() {
         let offset = if is_root {
-            format!("buffer.rootOffset({index})")
+            format!("reader.rootOffset({index})")
         } else {
-            format!("buffer.fieldOffset(position, {index})")
+            format!("reader.fieldOffset(position, {index})")
         };
 
+        // A scalar that may be missing returns its default, as a primitive,
+        // and every other field that may be missing returns null
+        let default = match field.field_type {
+            FieldType::Scalar(scalar) => field.default.map(|value| java_literal(value, scalar)),
+            _ => None,
+        };
+        let value_type = value_type(field.field_type, schema);
+        let returned = if field.may_be_missing() && default.is_none() {
+            nullable(&value_type)
+        } else {
+            value_type
+        };
+
+        let mut docs = getter_docs(field, schema);
+        if let Some(default) = &default {
+            if !docs.is_empty() {
+                docs.push(String::new());
+            }
+            docs.push(format!(
+                "`{default}` when the table doesn't hold it, as `{}()` tells",
+                presence_method_name(field)
+            ));
+        }
+
         writer.blank();
-        writer.lines(&javadoc(&getter_docs(field)));
+        writer.lines(&javadoc(&docs));
         writer.open(format!(
-            "public {} {}() {{",
-            value_type(field.field_type, schema),
+            "public {returned} {}() {{",
             identifier(&field.name)
         ));
-        match field.field_type {
-            FieldType::Scalar(Scalar::Bool) => {
-                writer.line(format!("return buffer.getUint8({offset}) != 0;"));
-            }
-            FieldType::Scalar(scalar) => {
-                writer.line(format!(
-                    "return buffer.get{}({offset});",
-                    method_name(scalar)
-                ));
-            }
-            FieldType::Array(scalar) => {
-                writer.line(format!(
-                    "return buffer.get{}Array({offset});",
-                    method_name(scalar)
-                ));
-            }
-            FieldType::String => writer.line(format!("return buffer.getString({offset});")),
-            FieldType::Struct(index) => {
-                let structure = &schema.definition(index).name;
-                writer.line(format!(
-                    "return {structure}.read(buffer.bytes(), {offset});"
-                ));
-            }
-            // The view, which reads each item when it's asked for, so that a
-            // reader of some items doesn't read the others, and C2's escape
-            // analysis removes the readers and records of those it reads in
-            // a loop, which a list or array of every item would hold
-            FieldType::StructArray(_) | FieldType::Vector(_) => {
-                writer.line(format!(
-                    "return new {}(buffer, {offset});",
-                    value_type(field.field_type, schema)
-                ));
-            }
-            FieldType::Table(table) => {
-                let table = &schema.definition(table).name;
-                writer.line(format!("return new {table}(buffer, {offset});"));
-            }
-        }
+        let missing = default.as_deref().unwrap_or("null");
+        let read_offset = missing_checks(
+            writer,
+            definition.presence(index),
+            is_root,
+            &offset,
+            missing,
+        );
+        read(writer, schema, field, &read_offset);
         writer.close("}");
 
         if let FieldType::Array(scalar) = field.field_type {
-            array_view_getter(writer, field, scalar, &offset);
+            array_view_getter(writer, definition, index, field, scalar, is_root, &offset);
+        }
+        if default.is_some() {
+            presence_method(writer, definition, index, field, is_root, &offset);
         }
     }
 }
 
-/// A getter's Javadoc: the field's documentation, and for a vector or an
-/// array of structs, that the getter returns a view whose items are read, and
-/// fail, when they're asked for
-fn getter_docs(field: &Field) -> Vec<String> {
+/// The statement that returns a field's value from its position, `offset`
+fn read(writer: &mut CodeWriter, schema: &Schema, field: &Field, offset: &str) {
+    match field.field_type {
+        // The runtime's view, which reads each string when it's asked for, as
+        // the views of vectors of tables read their items
+        FieldType::StringVector => {
+            writer.line(format!("return new StringVector(reader, {offset});"));
+        }
+        FieldType::Scalar(Scalar::Bool) => {
+            writer.line(format!("return reader.getUint8({offset}) != 0;"));
+        }
+        FieldType::Scalar(scalar) => {
+            writer.line(format!(
+                "return reader.get{}({offset});",
+                method_name(scalar)
+            ));
+        }
+        // A bool for each byte, true where it isn't 0, whose bytes the view
+        // reads in place
+        FieldType::Array(Scalar::Bool) => {
+            writer.line(format!("return reader.getBoolArray({offset});"));
+        }
+        FieldType::Array(scalar) => {
+            writer.line(format!(
+                "return reader.get{}Array({offset});",
+                method_name(scalar)
+            ));
+        }
+        FieldType::String => writer.line(format!("return reader.getString({offset});")),
+        FieldType::Struct(index) => {
+            let structure = &schema.definition(index).name;
+            writer.line(format!(
+                "return {structure}.read(reader.bytes(), {offset});"
+            ));
+        }
+        // The view, which reads each item when it's asked for, so that a
+        // reader of some items doesn't read the others, and C2's escape
+        // analysis removes the readers and records of those it reads in a
+        // loop, which a list or array of every item would hold
+        FieldType::StructArray(_) | FieldType::Vector(_) => {
+            writer.line(format!(
+                "return new {}(reader, {offset});",
+                value_type(field.field_type, schema)
+            ));
+        }
+        FieldType::Table(table) => {
+            let table = &schema.definition(table).name;
+            writer.line(format!("return new {table}(reader, {offset});"));
+        }
+    }
+}
+
+/// A getter's Javadoc: the field's documentation, and for a field of an enum
+/// or an array of them, the enum, which the type that it returns doesn't
+/// name, and for a vector or an array of structs, that the getter returns a
+/// view whose items are read, and fail, when they're asked for
+fn getter_docs(field: &Field, schema: &Schema) -> Vec<String> {
     let mut docs = schema_docs(&field.docs);
-    let items = match field.field_type {
-        FieldType::Vector(_) => "the items' ends",
-        FieldType::StructArray(_) => "the structs",
+    if let Some(index) = field.enumeration {
+        let name = &schema.enumeration(index).name;
+        if !docs.is_empty() {
+            docs.push(String::new());
+        }
+        docs.push(match field.field_type {
+            FieldType::Array(_) => format!("Values of {{@link {name}}}, named or not"),
+            _ => format!("A value of {{@link {name}}}, named or not"),
+        });
+    }
+
+    let (view, items) = match field.field_type {
+        FieldType::Vector(_) => (ITEMS_VIEW, "the items' ends"),
+        FieldType::StructArray(_) => (ITEMS_VIEW, "the structs"),
+        FieldType::StringVector => (STRINGS_VIEW, "the strings' ends"),
         _ => return docs,
     };
 
     if !docs.is_empty() {
         docs.push(String::new());
     }
+    docs.extend(view.iter().map(|&line| line.to_owned()));
     docs.extend([
-        "Views the items, reading each one when it's asked for, so that an item whose bytes are"
-            .to_owned(),
-        "corrupt throws a `DecodeException` when it's read, rather than here".to_owned(),
         String::new(),
         format!("@throws DecodeException if the count or {items} aren't within the bytes"),
     ]);
@@ -1152,9 +1423,34 @@ fn getter_docs(field: &Field) -> Vec<String> {
     docs
 }
 
+/// What the getter of a vector or an array of structs says of its view
+const ITEMS_VIEW: [&str; 2] = [
+    "Views the items, reading each one when it's asked for, so that an item whose bytes are",
+    "corrupt throws a `DecodeException` when it's read, rather than here",
+];
+
+/// What the getter of a vector of strings says of its view
+const STRINGS_VIEW: [&str; 2] = [
+    "Views the strings, reading each one when it's asked for, so that a string whose bytes are",
+    "corrupt throws a `DecodeException` when it's read, rather than here",
+];
+
 /// Writes the getter of the view of an array of scalars, `<field>View()`,
-/// beside its getter, which copies them
-fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, offset: &str) {
+/// beside its getter, which copies them. An array of bools is viewed as the
+/// bytes of a `uint8` array, which its getter reads into bools, and an array
+/// of float16s as their bits, which its getter widens to floats, since the
+/// JDK has no buffer of float16s. The view of an array that may be missing
+/// is `null` where the table doesn't hold it, as the array is, so that a
+/// caller tells it from an empty one alike.
+fn array_view_getter(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    index: usize,
+    field: &Field,
+    scalar: Scalar,
+    is_root: bool,
+    offset: &str,
+) {
     let getter = identifier(&field.name);
     let elements = format!("Views the elements of `{getter}()` in place, read-only, without");
 
@@ -1169,10 +1465,27 @@ fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, off
         ]),
         None => docs.push(format!("{elements} copying them")),
     }
+    match scalar {
+        Scalar::Bool => docs.extend([
+            String::new(),
+            "A byte for each bool, which is true where it isn't 0".to_owned(),
+        ]),
+        Scalar::Float16 => docs.extend([
+            String::new(),
+            format!("`Float.float16ToFloat()` widens each to the `float` that `{getter}()` reads"),
+        ]),
+        _ => {}
+    }
 
-    // Qualified, so that a schema can declare its own `FloatBuffer`, and
-    // since `ByteBuffer` is tafla's
-    let view = format!("java.nio.{}", nio_buffer(scalar));
+    // Qualified, so that a schema can declare its own `FloatBuffer`
+    let mut view = format!("java.nio.{}", nio_buffer(scalar));
+    if field.may_be_missing() {
+        view = nullable(&view);
+        docs.push(String::new());
+        docs.push(format!(
+            "Returns `null` when the table doesn't hold them, as `{getter}()` does"
+        ));
+    }
 
     writer.blank();
     writer.lines(&javadoc(&docs));
@@ -1180,11 +1493,159 @@ fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, off
         "public {view} {}View() {{",
         camel_case(&field.name)
     ));
+    let offset = missing_checks(writer, definition.presence(index), is_root, offset, "null");
     writer.line(format!(
-        "return buffer.get{}ArrayView({offset});",
+        "return reader.get{}ArrayView({offset});",
         method_name(scalar)
     ));
     writer.close("}");
+}
+
+/// Writes the method that tells whether the table holds a scalar that may be
+/// missing, `has<Field>()`, whose getter returns its default otherwise
+fn presence_method(
+    writer: &mut CodeWriter,
+    definition: &Definition,
+    index: usize,
+    field: &Field,
+    is_root: bool,
+    offset: &str,
+) {
+    writer.blank();
+    writer.lines(&javadoc(&[format!(
+        "Whether the table holds `{}()`, which returns its default otherwise",
+        identifier(&field.name)
+    )]));
+    writer.open(format!(
+        "public boolean {}() {{",
+        presence_method_name(field)
+    ));
+
+    let presence = definition.presence(index);
+    let since = presence.added.map(|added| since_condition(added, is_root));
+    match (since, presence.checks_offset) {
+        (Some(since), false) => writer.line(format!("return {};", since.present)),
+        (since, true) => {
+            if let Some(since) = since {
+                writer.open(format!("if ({}) {{", since.missing));
+                writer.line("return false;");
+                writer.close("}");
+                writer.blank();
+            }
+            writer.line(format!("return {offset} != {};", absent_offset(is_root)));
+        }
+        (None, false) => unreachable!("a field that may be missing has a check"),
+    }
+    writer.close("}");
+}
+
+/// The name of `has<Field>()`, which the checker keeps from the fields' own
+fn presence_method_name(field: &Field) -> String {
+    identifier(&format!("has_{}", field.name))
+}
+
+/// The checks before the read of a field that may be missing, which return
+/// `missing` when the table doesn't hold it, as `presence` describes them,
+/// and return the expression of its offset after them: `offset`, or a local
+/// that a check read it into. A required field has none, and is read from
+/// `offset` as before.
+fn missing_checks(
+    writer: &mut CodeWriter,
+    presence: Presence,
+    is_root: bool,
+    offset: &str,
+    missing: &str,
+) -> String {
+    if let Some(added) = presence.added {
+        let since = since_condition(added, is_root);
+        writer.open(format!("if ({}) {{", since.missing));
+        writer.line(format!("return {missing};"));
+        writer.close("}");
+        writer.blank();
+    }
+
+    if !presence.checks_offset {
+        return offset.to_owned();
+    }
+
+    writer.line(format!("var offset = {offset};"));
+    writer.open(format!("if (offset == {}) {{", absent_offset(is_root)));
+    writer.line(format!("return {missing};"));
+    writer.close("}");
+    writer.blank();
+
+    "offset".to_owned()
+}
+
+/// What `rootOffset()` returns for an absent field, 0, and what
+/// `fieldOffset()` returns for one of a nested table: the table's position
+const fn absent_offset(is_root: bool) -> &'static str {
+    if is_root { "0" } else { "position" }
+}
+
+/// The conditions on which a field that a later version or revision added
+/// is missing from a table, and present
+struct SinceCondition {
+    missing: String,
+    present: String,
+}
+
+/// The conditions of a field that `added`, in the reader of a message, at
+/// the root, or of a nested table, whose offsets count from its position
+fn since_condition(added: Added, is_root: bool) -> SinceCondition {
+    let (first, end) = match added {
+        Added::Version(since) => {
+            let since = version_literal(since);
+            return SinceCondition {
+                missing: format!("version < {since}"),
+                present: format!("version >= {since}"),
+            };
+        }
+        Added::Revision { end } if is_root => ("reader.rootOffset(0)", end),
+        Added::Revision { end } => ("reader.fieldOffset(position, 0) - position", end),
+    };
+
+    SinceCondition {
+        missing: format!("{first} < {end}"),
+        present: format!("{first} >= {end}"),
+    }
+}
+
+/// A scalar's default as a Java literal of its getter's type: a `long`'s
+/// with `L`, and a `uint64` above `Long.MAX_VALUE` in hexadecimal, as the
+/// `long` of its bits, which the getter returns, and a `float`'s with `f`,
+/// whose shortest digits Java reads as the same `float`
+fn java_literal(value: ScalarValue, scalar: Scalar) -> String {
+    match value {
+        ScalarValue::Bool(value) => value.to_string(),
+        ScalarValue::Integer(value) => match scalar {
+            Scalar::Uint32 | Scalar::Int64 | Scalar::Uint64 => match i64::try_from(value) {
+                Ok(value) => format!("{value}L"),
+                Err(_) => format!("0x{value:x}L"),
+            },
+            _ => value.to_string(),
+        },
+        // A float32's default is the float32 nearest to the schema's, exactly,
+        // and a float16's the float16, which a float holds exactly too
+        #[allow(clippy::cast_possible_truncation)]
+        ScalarValue::Float(value) if scalar != Scalar::Float64 => format!("{:?}f", value as f32),
+        ScalarValue::Float(value) => format!("{value:?}"),
+    }
+}
+
+/// A type that may be `null`, with `JSpecify`'s `@Nullable` where Java takes
+/// a type's annotation: before an array's brackets, and before the simple
+/// name of a qualified type, such as a nested `Fields` record
+fn nullable(java_type: &str) -> String {
+    if let Some(element) = java_type.strip_suffix("[]") {
+        return format!("{element} @Nullable []");
+    }
+
+    let name_end = java_type.find('<').unwrap_or(java_type.len());
+    match java_type[..name_end].rfind('.') {
+        Some(dot) => format!("{}.@Nullable {}", &java_type[..dot], &java_type[dot + 1..]),
+        None => format!("@Nullable {java_type}"),
+    }
 }
 
 /// The JDK's buffer that views an array of scalars, of the signed type of
@@ -1192,7 +1653,7 @@ fn array_view_getter(writer: &mut CodeWriter, field: &Field, scalar: Scalar, off
 const fn nio_buffer(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => "ByteBuffer",
-        Scalar::Int16 | Scalar::Uint16 => "ShortBuffer",
+        Scalar::Int16 | Scalar::Uint16 | Scalar::Float16 => "ShortBuffer",
         Scalar::Int32 | Scalar::Uint32 => "IntBuffer",
         Scalar::Int64 | Scalar::Uint64 => "LongBuffer",
         Scalar::Float32 => "FloatBuffer",
@@ -1200,12 +1661,13 @@ const fn nio_buffer(scalar: Scalar) -> &'static str {
     }
 }
 
-/// The signed type of an unsigned scalar's size, which a view holds its
-/// elements in, with the same bits, as the runtime's view getters do
+/// The signed type of an unsigned scalar's size, or of a float16's, which a
+/// view holds its elements in, with the same bits, as the runtime's view
+/// getters do
 const fn signed_type(scalar: Scalar) -> Option<&'static str> {
     match scalar {
         Scalar::Uint8 => Some("byte"),
-        Scalar::Uint16 => Some("short"),
+        Scalar::Uint16 | Scalar::Float16 => Some("short"),
         Scalar::Uint32 => Some("int"),
         Scalar::Uint64 => Some("long"),
         _ => None,
@@ -1267,7 +1729,8 @@ fn method_name(scalar: Scalar) -> String {
 }
 
 /// Unsigned values widen to the next signed type, as the runtime returns
-/// them, except `uint64`, which is a `long` with its bits
+/// them, except `uint64`, which is a `long` with its bits, and a float16 to a
+/// `float`, which holds it exactly and which writers round to a float16
 const fn scalar_type(scalar: Scalar) -> &'static str {
     match scalar {
         Scalar::Bool => "boolean",
@@ -1275,13 +1738,28 @@ const fn scalar_type(scalar: Scalar) -> &'static str {
         Scalar::Uint8 | Scalar::Int16 => "short",
         Scalar::Uint16 | Scalar::Int32 => "int",
         Scalar::Uint32 | Scalar::Int64 | Scalar::Uint64 => "long",
-        Scalar::Float32 => "float",
+        Scalar::Float16 | Scalar::Float32 => "float",
         Scalar::Float64 => "double",
+    }
+}
+
+/// The box of a scalar's type, which a `Fields` record holds an optional
+/// scalar in, so that `null` leaves it out
+const fn boxed_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Bool => "Boolean",
+        Scalar::Int8 => "Byte",
+        Scalar::Uint8 | Scalar::Int16 => "Short",
+        Scalar::Uint16 | Scalar::Int32 => "Integer",
+        Scalar::Uint32 | Scalar::Int64 | Scalar::Uint64 => "Long",
+        Scalar::Float16 | Scalar::Float32 => "Float",
+        Scalar::Float64 => "Double",
     }
 }
 
 fn value_type(field_type: FieldType, schema: &Schema) -> String {
     match field_type {
+        FieldType::StringVector => "StringVector".to_owned(),
         FieldType::Scalar(scalar) => scalar_type(scalar).to_owned(),
         FieldType::Array(scalar) => format!("{}[]", scalar_type(scalar)),
         FieldType::String => "String".to_owned(),
@@ -1294,6 +1772,7 @@ fn value_type(field_type: FieldType, schema: &Schema) -> String {
 
 fn input_type(field_type: FieldType, schema: &Schema) -> String {
     match field_type {
+        FieldType::StringVector => "List<String>".to_owned(),
         FieldType::StructArray(index) => format!("{}[]", schema.definition(index).name),
         FieldType::Table(index) => format!("{}.Fields", schema.definition(index).name),
         FieldType::Vector(index) => format!("List<{}.Fields>", schema.definition(index).name),
@@ -1302,11 +1781,11 @@ fn input_type(field_type: FieldType, schema: &Schema) -> String {
 }
 
 /// The `VarHandle` constant that reads a scalar, and the array type it views,
-/// for those wider than a byte
+/// for those wider than a byte: a float16's bits are a short's
 const fn var_handle(scalar: Scalar) -> Option<(&'static str, &'static str)> {
     match scalar {
         Scalar::Bool | Scalar::Int8 | Scalar::Uint8 => None,
-        Scalar::Int16 | Scalar::Uint16 => Some(("INT16", "short[]")),
+        Scalar::Int16 | Scalar::Uint16 | Scalar::Float16 => Some(("INT16", "short[]")),
         Scalar::Int32 | Scalar::Uint32 => Some(("INT32", "int[]")),
         Scalar::Int64 | Scalar::Uint64 => Some(("INT64", "long[]")),
         Scalar::Float32 => Some(("FLOAT32", "float[]")),
@@ -1352,6 +1831,7 @@ fn struct_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("(int) INT32.get(bytes, {at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong((int) INT32.get(bytes, {at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("(long) INT64.get(bytes, {at})"),
+        Scalar::Float16 => format!("Float.float16ToFloat((short) INT16.get(bytes, {at}))"),
         Scalar::Float32 => format!("(float) FLOAT32.get(bytes, {at})"),
         Scalar::Float64 => format!("(double) FLOAT64.get(bytes, {at})"),
     }
@@ -1369,11 +1849,14 @@ fn view_read(scalar: Scalar, at: &str) -> String {
         Scalar::Int32 => format!("view.getInt({at})"),
         Scalar::Uint32 => format!("Integer.toUnsignedLong(view.getInt({at}))"),
         Scalar::Int64 | Scalar::Uint64 => format!("view.getLong({at})"),
+        Scalar::Float16 => format!("Float.float16ToFloat(view.getShort({at}))"),
         Scalar::Float32 => format!("view.getFloat({at})"),
         Scalar::Float64 => format!("view.getDouble({at})"),
     }
 }
 
+/// Writes a scalar, little-endian, a float16 rounded as the runtime's
+/// `setFloat16()` rounds it
 fn struct_write(scalar: Scalar, at: &str, field: &str) -> String {
     match scalar {
         Scalar::Bool => format!("bytes[{at}] = (byte) ({field} ? 1 : 0)"),
@@ -1384,6 +1867,7 @@ fn struct_write(scalar: Scalar, at: &str, field: &str) -> String {
         Scalar::Int32 => format!("INT32.set(bytes, {at}, {field})"),
         Scalar::Uint32 => format!("INT32.set(bytes, {at}, (int) {field})"),
         Scalar::Int64 | Scalar::Uint64 => format!("INT64.set(bytes, {at}, {field})"),
+        Scalar::Float16 => format!("INT16.set(bytes, {at}, TableWriter.float16Bits({field}))"),
         Scalar::Float32 => format!("FLOAT32.set(bytes, {at}, {field})"),
         Scalar::Float64 => format!("FLOAT64.set(bytes, {at}, {field})"),
     }

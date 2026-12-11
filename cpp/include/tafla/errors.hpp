@@ -35,16 +35,19 @@ public:
         /// The read of `byte_length()` bytes at `position()` would leave the
         /// `available()` bytes
         out_of_range,
-        /// The string at `position()` isn't valid UTF-8
+        /// The string at `position()` isn't valid UTF-8: a string field's
+        /// count, or the first byte of a string of a vector of strings,
+        /// which has no count
         invalid_utf8,
         /// The vector item at `position()` ends before it starts, at `end()`.
         /// An item starts where the item before it ends, and the first after
-        /// the ends.
+        /// the ends. So does a string of a vector of strings.
         item_ends_before_start,
         /// The header carries format `version()`, which the reader can't
-        /// read, since it reads version `supported()`. `ByteBuffer` doesn't
-        /// compare versions: a reader throws this when
-        /// `ByteBuffer::version()` isn't its own.
+        /// read, since it reads version `supported()`, or the versions from
+        /// `first_supported()` to it. `TableReader` doesn't compare versions:
+        /// a reader throws this when `TableReader::version()` isn't one that
+        /// it reads.
         unsupported_version,
     };
 
@@ -68,7 +71,15 @@ public:
     static DecodeError unsupported_version(std::uint32_t version, std::uint32_t supported) {
         auto message = "Unsupported format version " + std::to_string(version) + "; the reader reads version " +
                        std::to_string(supported);
-        return {Kind::unsupported_version, message, 0, 0, 0, version, supported};
+        return {Kind::unsupported_version, message, 0, 0, 0, version, supported, supported};
+    }
+
+    /// The error of a reader of the versions from `first` to `supported`, its
+    /// own, such as tafla-gen's of a message with a `since` attribute
+    static DecodeError unsupported_version(std::uint32_t version, std::uint32_t first, std::uint32_t supported) {
+        auto message = "Unsupported format version " + std::to_string(version) + "; the reader reads versions " +
+                       std::to_string(first) + " to " + std::to_string(supported);
+        return {Kind::unsupported_version, message, 0, 0, 0, version, supported, first};
     }
 
     [[nodiscard]] Kind kind() const noexcept {
@@ -100,21 +111,29 @@ public:
         return static_cast<std::uint32_t>(second_);
     }
 
-    /// The version that the reader of an unsupported version reads
+    /// The version that the reader of an unsupported version reads, its own,
+    /// or the last of those that it reads
     [[nodiscard]] std::uint32_t supported() const noexcept {
         return supported_;
     }
 
+    /// The first version that the reader of an unsupported version reads,
+    /// which is `supported()` for a reader of one version
+    [[nodiscard]] std::uint32_t first_supported() const noexcept {
+        return first_supported_;
+    }
+
 private:
     DecodeError(Kind kind, const std::string& message, std::size_t position, std::uint64_t byte_length,
-                std::size_t available, std::uint64_t second, std::uint32_t supported)
+                std::size_t available, std::uint64_t second, std::uint32_t supported, std::uint32_t first_supported = 0)
         : Error(message),
           kind_(kind),
           position_(position),
           byte_length_(byte_length),
           available_(available),
           second_(second),
-          supported_(supported) {}
+          supported_(supported),
+          first_supported_(first_supported) {}
 
     Kind kind_;
     std::size_t position_;
@@ -123,6 +142,7 @@ private:
     /// A vector item's end, or a header's version
     std::uint64_t second_;
     std::uint32_t supported_;
+    std::uint32_t first_supported_;
 };
 
 /// Thrown when a `TableBuilder`, or a `TableSizer` and its `TableWriter`,
@@ -278,12 +298,30 @@ private:
     Details details_;
 };
 
-namespace detail {
-
+/// Throw the errors of their names from cold functions, out of line, for code
+/// that checks bytes or lengths itself, such as tafla-gen's and the readers'.
+/// Building an error and its message where it's thrown makes the function
+/// that checks set up a larger frame, and save more registers, on the path
+/// that doesn't throw.
 [[noreturn]] TAFLA_COLD inline void throw_out_of_range(std::size_t position, std::uint64_t byte_length,
                                                        std::size_t available) {
     throw DecodeError::out_of_range(position, byte_length, available);
 }
+
+[[noreturn]] TAFLA_COLD inline void throw_unsupported_version(std::uint32_t version, std::uint32_t supported) {
+    throw DecodeError::unsupported_version(version, supported);
+}
+
+[[noreturn]] TAFLA_COLD inline void throw_unsupported_version(std::uint32_t version, std::uint32_t first,
+                                                              std::uint32_t supported) {
+    throw DecodeError::unsupported_version(version, first, supported);
+}
+
+[[noreturn]] TAFLA_COLD inline void throw_too_long(std::size_t index, std::uint64_t length, OffsetType offset_type) {
+    throw BuildError::too_long(index, length, offset_type);
+}
+
+namespace detail {
 
 /// Throws the error of `details`, which it takes by value, so that a writer
 /// that throws one of its own doesn't give its address away

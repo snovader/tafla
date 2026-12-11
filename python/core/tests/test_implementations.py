@@ -17,7 +17,7 @@ from functools import partial
 from types import ModuleType
 from typing import Any, override
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis.strategies import (
     DataObject,
     DrawFn,
@@ -40,8 +40,16 @@ from hypothesis.strategies import (
 )
 
 import tafla
-from tafla import byte_buffer, fixed_fields, layout, table_writer
-from tests.tables import FORMATS
+from tafla import (
+    OffsetType,
+    fixed_fields,
+    layout,
+    string_vector,
+    table_builder,
+    table_reader,
+    table_writer,
+)
+from tests.tables import FORMATS, float16_view
 from tests.test_fixed_fields import Misreported
 
 try:
@@ -50,6 +58,7 @@ except ImportError:
     _native = None
 
 OFFSET_TYPES = ("uint8", "uint16", "uint32")
+TABLE_OFFSET_TYPES: tuple[OffsetType, ...] = OFFSET_TYPES
 
 # Integers at the limits of the arguments that the classes take: within an
 # i64, beyond it, and beyond the digits that Python converts to a string.
@@ -90,10 +99,33 @@ class Index:
         return f"Index({self.value!r})"
 
 
+class Unpackable:
+    """An object whose ``__index__()`` raises an error that ``struct`` raises
+    itself for a value that it can't pack, which the scalar setters raise as
+    their ``ValueError``, and ``array()`` as it is"""
+
+    def __init__(self, error: type[Exception]) -> None:
+        self.error = error
+
+    def __index__(self) -> int:
+        raise self.error("no index")
+
+    @override
+    def __repr__(self) -> str:
+        return f"Unpackable({self.error.__name__})"
+
+
+UNPACKABLE: SearchStrategy[Unpackable] = builds(
+    Unpackable, sampled_from([OverflowError, IndexError, struct.error])
+)
+
 FLOATS: SearchStrategy[float] = one_of(
     floats(),
     floats(width=32),
     sampled_from([0.0, -0.0, 1e39, -1e39, 3.4028235677973366e38, 5e-324]),
+    # Around a float16's overflow, which rounds to infinity, and the
+    # smallest subnormal float16 and half of it, which rounds to 0
+    sampled_from([65504.0, 65519.99609375, 65520.0, -65520.0, 2.0**-24, 2.0**-25]),
     # NaNs of every payload, quiet and signaling
     integers(0, 2**64 - 1).map(
         lambda bits: struct.unpack("<d", bits.to_bytes(8, "little"))[0]
@@ -108,7 +140,97 @@ VALUES: SearchStrategy[Any] = one_of(
     just("x"),
     binary(max_size=6),
     builds(Index, one_of(none(), integers(-300, 300))),
+    UNPACKABLE,
 )
+
+
+class Int(int):
+    """An int of a subclass, which ``array()`` converts as an int"""
+
+
+class Float(float):
+    """A float of a subclass, which ``array()`` converts as a float"""
+
+
+class Doubled(list[Any]):
+    """A list whose items read as twice what it holds, as ``array()`` reads
+    them, through ``__getitem__()``, unlike an exact list's"""
+
+    @override
+    def __getitem__(self, index: Any) -> Any:
+        return 2 * super().__getitem__(index)
+
+
+class Tuple(tuple[Any, ...]):
+    """A tuple of a subclass"""
+
+
+# The limits of every array's elements and the integers beside them, and
+# integers beyond a double
+ELEMENT_LIMITS: list[int] = sorted(
+    {
+        limit + step
+        for bits in (8, 16, 32, 64)
+        for limit in (0, -(2 ** (bits - 1)), 2 ** (bits - 1) - 1, 2**bits - 1)
+        for step in (-1, 0, 1)
+    }
+    | {2**1024, -(2**1024)}
+)
+
+# Elements of the arrays that callers pass as sequences: integers, floats and
+# bools, which the native writer converts itself, their subclasses, objects
+# that array() converts through __index__(), and objects that it rejects
+ELEMENTS: SearchStrategy[Any] = one_of(
+    INTEGERS,
+    sampled_from(ELEMENT_LIMITS),
+    FLOATS,
+    booleans(),
+    builds(Int, integers(-300, 300)),
+    builds(Float, FLOATS),
+    builds(Index, one_of(none(), integers(-300, 300))),
+    UNPACKABLE,
+    none(),
+    just("x"),
+)
+
+SEQUENCES: list[Callable[[list[Any]], Any]] = [list, tuple, Doubled, Tuple]
+
+
+def sequences(elements: SearchStrategy[Any], max_size: int) -> SearchStrategy[Any]:
+    """Lists and tuples of elements, and their subclasses'"""
+    return tuples(sampled_from(SEQUENCES), lists(elements, max_size=max_size)).map(
+        lambda drawn: drawn[0](drawn[1])
+    )
+
+
+class Truthless:
+    """An object whose truth raises, as ``bool()`` takes it, and whose error
+    both writers raise for an array of bools that holds it"""
+
+    def __bool__(self) -> bool:
+        raise KeyError("no truth")
+
+    @override
+    def __repr__(self) -> str:
+        return "Truthless()"
+
+
+# Elements of the arrays of bools that callers pass: bools, which the native
+# writer converts itself, and anything else, which both convert as bool()
+# takes it, or raise its error for
+BOOL_ELEMENTS: SearchStrategy[Any] = one_of(booleans(), ELEMENTS, builds(Truthless))
+
+
+def convertible(kind: str) -> SearchStrategy[Any]:
+    """Elements that ``array()`` converts to an array of ``kind``"""
+    code = FORMATS[kind]
+    if code in "efd":
+        return one_of(FLOATS, integers(-(2**64), 2**64), booleans())
+
+    bits = 8 * struct.calcsize(code)
+    low = 0 if code.isupper() else -(2 ** (bits - 1))
+    high = low + 2**bits - 1
+    return one_of(integers(low, high), sampled_from([low, high]), booleans())
 
 
 @dataclass
@@ -116,28 +238,31 @@ class Implementation:
     """The classes of one implementation, which never mix with the other's"""
 
     name: str
-    ByteBuffer: Any
+    TableReader: Any
     FixedFields: Any
     TableLayout: Any
     TableWriter: Any
+    StringVector: Any
 
 
 PURE = Implementation(
     "python",
-    byte_buffer.ByteBuffer,
+    table_reader.TableReader,
     fixed_fields.FixedFields,
     layout.TableLayout,
     table_writer.TableWriter,
+    string_vector.StringVector,
 )
 
 
 def native_implementation(module: ModuleType) -> Implementation:
     return Implementation(
         "native",
-        module.ByteBuffer,
+        module.TableReader,
         module.FixedFields,
         module.TableLayout,
         module.TableWriter,
+        module.StringVector,
     )
 
 
@@ -233,6 +358,18 @@ def value_count(description: tuple[int, list[Any], bool]) -> int:
     return sum(value_count(each) if isinstance(each, tuple) else 1 for each in formats)
 
 
+def layout_from(
+    implementation: Any, arguments: dict[str, Any], version: int | None = None
+) -> Any:
+    """A layout of ``arguments``, an implementation's, with ``version`` when
+    it's versioned, or version 0 without one, as a reader's layout has"""
+    return implementation.TableLayout(
+        sized=arguments["sized"],
+        version=(0 if version is None else version) if arguments["versioned"] else None,
+        offset_type=arguments["offset_type"],
+    )
+
+
 def layout_arguments() -> SearchStrategy[dict[str, Any]]:
     return builds(
         dict,
@@ -255,13 +392,21 @@ class TestImplementations(unittest.TestCase):
     def test_tafla_uses_the_native_classes_unless_pure_python_is_forced(self) -> None:
         if tafla.IMPLEMENTATION == "native":
             self.assertIs(tafla.TableWriter, self.native.TableWriter)
-            self.assertIs(tafla.ByteBuffer, self.native.ByteBuffer)
+            self.assertIs(tafla.TableReader, self.native.TableReader)
+            self.assertIs(tafla.StringVector, self.native.StringVector)
         else:
             self.assertIs(tafla.TableWriter, PURE.TableWriter)
-            self.assertIs(tafla.ByteBuffer, PURE.ByteBuffer)
+            self.assertIs(tafla.TableReader, PURE.TableReader)
+            self.assertIs(tafla.StringVector, PURE.StringVector)
 
     def test_have_the_same_methods_with_the_same_parameters(self) -> None:
-        for name in ["ByteBuffer", "FixedFields", "TableLayout", "TableWriter"]:
+        for name in [
+            "TableReader",
+            "FixedFields",
+            "TableLayout",
+            "TableWriter",
+            "StringVector",
+        ]:
             pure, native = getattr(PURE, name), getattr(self.native, name)
             names = {
                 attribute
@@ -284,18 +429,18 @@ class TestImplementations(unittest.TestCase):
         arguments = {"sized": True, "versioned": True, "offset_type": "uint16"}
         tables = []
         for table_layout in [
-            self.native.TableLayout(**arguments),
-            PURE.TableLayout(**arguments),
+            layout_from(self.native, arguments, 3),
+            layout_from(PURE, arguments, 3),
         ]:
             fields = self.native.FixedFields(2, "h", layout=table_layout)
-            writer = self.native.TableWriter(2, table_layout, 3)
+            writer = self.native.TableWriter(2, table_layout)
             writer.set_fields(fields, (-2,))
             writer.set_string(1, "a")
             data = bytes(writer.bytes())
 
-            buffer = self.native.ByteBuffer(data, table_layout)
-            self.assertEqual(buffer.get_version(), 3)
-            self.assertEqual(buffer.get_fields(0, fields), (-2,))
+            reader = self.native.TableReader(data, table_layout)
+            self.assertEqual(reader.get_version(), 3)
+            self.assertEqual(reader.get_fields(0, fields), (-2,))
             tables.append(data)
 
         self.assertEqual(tables[1], tables[0])
@@ -317,11 +462,11 @@ class TestImplementations(unittest.TestCase):
         arguments = draw.draw(layout_arguments())
         content = draw.draw(binary(max_size=48))
         description = draw.draw(descriptions())
-        buffers = [
+        readers = [
             (
                 implementation,
-                implementation.ByteBuffer(
-                    content, implementation.TableLayout(**arguments)
+                implementation.TableReader(
+                    content, layout_from(implementation, arguments)
                 ),
             )
             for implementation in (PURE, self.native)
@@ -332,11 +477,38 @@ class TestImplementations(unittest.TestCase):
             args = draw.draw(READ_ARGUMENTS[method])
             outcomes = [
                 outcome(
-                    partial(read, buffer, implementation, method, args, description)
+                    partial(read, reader, implementation, method, args, description)
                 )
-                for implementation, buffer in buffers
+                for implementation, reader in readers
             ]
             self.assertEqual(outcomes[1], outcomes[0], describe_call(method, args))
+
+    @given(data())
+    def test_view_vectors_of_strings_as_each_other_whatever_the_bytes(
+        self, draw: DataObject
+    ) -> None:
+        """Each implementation's StringVector, of its own reader: its length,
+        its strings by index and every string, or the errors that they
+        raise"""
+        arguments = draw.draw(layout_arguments())
+        content = draw.draw(one_of(binary(max_size=48), STRING_VECTOR_TABLES))
+        position = draw.draw(one_of(integers(0, 8), POSITIONS))
+        indices = draw.draw(lists(one_of(integers(-8, 8), INTEGERS), max_size=4))
+        outcomes = [
+            outcome(
+                partial(
+                    view_strings, implementation, arguments, content, position, indices
+                )
+            )
+            for implementation in (PURE, self.native)
+        ]
+        self.assertEqual(outcomes[1], outcomes[0])
+
+    def test_native_string_vector_rejects_a_pure_python_reader(self) -> None:
+        reader = PURE.TableReader(bytes(8))
+
+        with self.assertRaises(TypeError):
+            self.native.StringVector(reader, 0)
 
     @given(data())
     def test_write_the_same_bytes_and_raise_the_same_errors_whatever_the_calls(
@@ -349,6 +521,137 @@ class TestImplementations(unittest.TestCase):
         calls = draw.draw(lists(WRITES, max_size=10))
 
         self.assert_same_writes(arguments, fields, version, description, calls)
+
+    @given(data())
+    def test_write_the_same_arrays_from_lists_and_tuples_of_any_elements(
+        self, draw: DataObject
+    ) -> None:
+        """An exact list or tuple of ints, floats and bools is converted
+        natively, and any other as ``array()`` converts it: each writes the
+        same elements, or raises the same error having written nothing, for
+        every array type, after fields that pad it, and while a view of the
+        bytes is held"""
+        arguments = draw.draw(layout_arguments())
+        kind = draw.draw(sampled_from(sorted(FORMATS)))
+        values = draw.draw(
+            one_of(
+                sequences(convertible(kind), max_size=40),
+                sequences(one_of(convertible(kind), ELEMENTS), max_size=6),
+            )
+        )
+        leading = draw.draw(integers(0, 3))
+
+        calls: list[tuple[str, tuple[Any, ...]]] = [
+            ("set_uint8", (index, 1)) for index in range(leading)
+        ]
+        if draw.draw(booleans()):
+            calls.append(("hold_view", ()))
+        calls.append((f"set_{kind}_array", (leading, values)))
+
+        self.assert_same_writes(arguments, leading + 1, None, (0, [], False), calls)
+
+    @given(data())
+    def test_write_the_same_arrays_of_bools_from_lists_and_tuples_of_any_values(
+        self, draw: DataObject
+    ) -> None:
+        """An exact list or tuple of bools is converted natively, and any
+        other values as ``bool()`` takes them: each writes the same bytes of 1
+        and 0, or raises the same error having written nothing, after fields
+        that pad it, and while a view of the bytes is held"""
+        arguments = draw.draw(layout_arguments())
+        values = draw.draw(
+            one_of(
+                sequences(booleans(), max_size=40),
+                sequences(BOOL_ELEMENTS, max_size=6),
+            )
+        )
+        leading = draw.draw(integers(0, 3))
+
+        calls: list[tuple[str, tuple[Any, ...]]] = [
+            ("set_uint8", (index, 1)) for index in range(leading)
+        ]
+        if draw.draw(booleans()):
+            calls.append(("hold_view", ()))
+        calls.append(("set_bool_array", (leading, values)))
+
+        self.assert_same_writes(arguments, leading + 1, None, (0, [], False), calls)
+
+    @given(data())
+    def test_convert_the_same_arrays_for_the_builder_from_any_values(
+        self, draw: DataObject
+    ) -> None:
+        """``TableBuilder`` converts an array when it's set, through the
+        writer's conversions, which convert an exact list or tuple of ints,
+        floats and bools natively, and anything else as the pure-Python ones
+        do: each returns the same elements, or raises the same error"""
+        kind = draw.draw(sampled_from(SCALARS))
+        if kind == "bool":
+            values = draw.draw(
+                one_of(
+                    sequences(booleans(), max_size=40),
+                    sequences(BOOL_ELEMENTS, max_size=6),
+                )
+            )
+        else:
+            values = draw.draw(
+                one_of(
+                    sequences(convertible(kind), max_size=40),
+                    sequences(one_of(convertible(kind), ELEMENTS), max_size=6),
+                )
+            )
+
+        pure, native = (
+            outcome(partial(builder_elements, implementation, kind, values))
+            for implementation in (PURE, self.native)
+        )
+
+        self.assertEqual(native, pure)
+
+    def test_convert_for_the_builder_as_the_pure_python_classes_whatever_the_type_code(
+        self,
+    ) -> None:
+        for type_code in ["e", "x", "ff", "", 1, None]:
+            for values in [[1], array("d", [1.0]), b"\x01"]:
+                with self.subTest(type_code=type_code, values=values):
+                    pure, native = (
+                        outcome(
+                            partial(
+                                implementation.TableWriter._as_elements,
+                                type_code,
+                                values,
+                            )
+                        )
+                        for implementation in (PURE, self.native)
+                    )
+                    self.assertEqual(native, pure)
+
+    def test_write_a_list_as_it_was_before_the_tables_start_changes_it(self) -> None:
+        """Regression: the native writer subtracted from the table's start
+        while it read a list's items, so a start from ``end_table()`` whose
+        subtraction changed the list made it read the changed items, or
+        freed ones of a list that it cleared. ``array()`` has converted the
+        list by then, so its elements convert, and only the start fails."""
+        outcomes = []
+        for implementation in (PURE, self.native):
+            values: list[Any] = [1.0, 2.0, 3.0]
+
+            class Start(int):
+                @override
+                def __sub__(self, other: int) -> int:
+                    values[0] = "not an element"  # noqa: B023
+                    return int(self) - other
+
+            writer = implementation.TableWriter(1)
+            writer.end_table(Start(2**70))
+            written = outcome(partial(writer.set_float64_array, 0, values))
+
+            self.assertEqual(values[0], "not an element", "the subtraction ran")
+            outcomes.append((written, outcome(writer.bytes)))
+
+        written = outcomes[0][0]
+        assert isinstance(written, Raised)
+        self.assertIs(written.error, ValueError)
+        self.assertEqual(outcomes[1], outcomes[0])
 
     def test_write_what_appends_no_bytes_while_a_view_is_held(self) -> None:
         """Regressions: the native writer raised BufferError for any write
@@ -421,6 +724,47 @@ class TestImplementations(unittest.TestCase):
                 calls = [("set_table", (0, 1)), ("write_table", ([1], ""))]
                 description = (300, ["b"], False)
                 self.assert_same_writes(arguments, 1, None, description, calls)
+
+    def test_raise_the_same_error_for_a_value_whose_index_raises_what_struct_raises(
+        self,
+    ) -> None:
+        """Regressions: for a value whose ``__index__()`` raised
+        ``OverflowError``, ``IndexError`` or ``struct.error``, the native
+        setters of integers raised that error, where the pure-Python ones
+        raise the ``ValueError`` of a value that ``struct`` can't pack"""
+        arguments = {"sized": False, "versioned": False, "offset_type": "uint16"}
+        description = (2, ["b", "Q"], False)
+        for error in (OverflowError, IndexError, struct.error):
+            value = Unpackable(error)
+            cases: list[list[tuple[str, tuple[Any, ...]]]] = [
+                *([(f"set_{kind}", (0, value))] for kind in sorted(FORMATS)),
+                [("set_fields", ([value, 1], ""))],
+                [("set_fields", ([1, value], ""))],
+                [("set_table", (0, 1)), ("write_table", ([1, value], ""))],
+                [("set_vector_tables", (0, [([1, 2], ""), ([value, 2], "")], 0))],
+            ]
+            for calls in cases:
+                with self.subTest(error=error.__name__, calls=calls):
+                    self.assert_same_writes(arguments, 2, None, description, calls)
+
+            written = [
+                outcome(
+                    partial(
+                        _write_message,
+                        implementation,
+                        arguments,
+                        description,
+                        (1, value),
+                        "",
+                        None,
+                    )
+                )
+                for implementation in (PURE, self.native)
+            ]
+            with self.subTest(error=error.__name__, call="write_fields"):
+                self.assertEqual(written[1], written[0])
+                assert isinstance(written[0], Raised)
+                self.assertIs(written[0].error, ValueError)
 
     def assert_same_writes(
         self,
@@ -510,6 +854,33 @@ class TestImplementations(unittest.TestCase):
         one_of(none(), integers(0, 2**16), integers(-1, 1), INTEGERS),
         tuples(integers(0, 2**16), integers(0, 255)),
     )
+    # A version that doesn't fit raises from the layout in both, before a
+    # value whose conversion raises an error of its own
+    @example(
+        arguments={"sized": False, "versioned": True, "offset_type": "uint8"},
+        description=(1, ["b"], False),
+        values=[Index(None)],
+        string="",
+        version=256,
+        corruption=(0, 0),
+    )
+    @example(
+        arguments={"sized": True, "versioned": True, "offset_type": "uint16"},
+        description=(3, ["d", (1, ["H"], False)], True),
+        values=[1.5, Index(None)],
+        string="a",
+        version=-1,
+        corruption=(0, 0),
+    )
+    # And the value's own error for a version that fits
+    @example(
+        arguments={"sized": True, "versioned": True, "offset_type": "uint8"},
+        description=(1, ["b"], False),
+        values=[Index(None)],
+        string="",
+        version=255,
+        corruption=(0, 0),
+    )
     def test_write_and_read_messages_of_fixed_fields_as_each_other_in_one_call(
         self,
         arguments: dict[str, Any],
@@ -565,6 +936,49 @@ class TestImplementations(unittest.TestCase):
                 self.assertEqual(read[1], read[0])
 
 
+def view_strings(
+    implementation: Implementation,
+    arguments: dict[str, Any],
+    content: bytes,
+    position: int,
+    indices: list[int],
+) -> list[object]:
+    """What a view of the vector of strings at ``position`` reads: its
+    length, its strings at ``indices`` and every string, each read's outcome
+    on its own"""
+    reader = implementation.TableReader(content, layout_from(implementation, arguments))
+    vector = implementation.StringVector(reader, position)
+    reads: list[Callable[[], object]] = [
+        partial(len, vector),
+        vector.tolist,
+        partial(list, vector),
+        *(partial(vector.__getitem__, index) for index in indices),
+    ]
+    return [outcome(read) for read in reads]
+
+
+def _string_vector_table(
+    offset_type: OffsetType, strings: list[str], overwrites: list[tuple[int, int]]
+) -> bytes:
+    """A table of a vector of strings, with some of its bytes overwritten"""
+    builder = table_builder.TableBuilder(1, layout.TableLayout(offset_type=offset_type))
+    builder.set_string_vector(strings)
+    data = bytearray(builder.bytes())
+    for at, byte in overwrites:
+        data[at % len(data)] = byte
+    return bytes(data)
+
+
+# Tables of a vector of short strings, which fit any offset type, and some
+# with bytes overwritten
+STRING_VECTOR_TABLES: SearchStrategy[bytes] = builds(
+    _string_vector_table,
+    sampled_from(TABLE_OFFSET_TYPES),
+    lists(text(characters(codec="utf-8"), max_size=4), max_size=5),
+    lists(tuples(integers(0, 100), integers(0, 255)), max_size=2),
+)
+
+
 def _write_message(
     implementation: Implementation,
     arguments: dict[str, Any],
@@ -575,9 +989,9 @@ def _write_message(
 ) -> object:
     """Writes a message with ``write_fields()``, with fields of a layout of
     ``arguments``"""
-    layout = implementation.TableLayout(**arguments)
+    layout = layout_from(implementation, arguments, version)
     fields = fixed_fields_of(implementation, description, layout)
-    data = implementation.TableWriter.write_fields(fields, values, string, version)
+    data = implementation.TableWriter.write_fields(fields, values, string)
     # Bytes, which the writer's bytes() would be a view of
     assert type(data) is bytes
     return Written(data)
@@ -590,9 +1004,9 @@ def _read_message(
     data: bytes,
     version: int | None,
 ) -> object:
-    layout = implementation.TableLayout(**arguments)
+    layout = layout_from(implementation, arguments)
     fields = fixed_fields_of(implementation, description, layout)
-    return implementation.ByteBuffer.read_fields(data, fields, version)
+    return implementation.TableReader.read_fields(data, fields, version)
 
 
 # Imports tafla with a finder that the module tafla._native finds first,
@@ -676,11 +1090,8 @@ def create_writer(
     version: int | None,
 ) -> None:
     """Appends a writer, unless creating it raises"""
-    table_layout = implementation.TableLayout(**arguments)
-    if version is None:
-        writer = implementation.TableWriter(fields, table_layout)
-    else:
-        writer = implementation.TableWriter(fields, table_layout, version)
+    table_layout = layout_from(implementation, arguments, version)
+    writer = implementation.TableWriter(fields, table_layout)
     writers.append((implementation, writer))
 
 
@@ -694,18 +1105,15 @@ class FixedTable:
     nested: bool
 
     def fields(self, implementation: Implementation) -> Any:
-        table_layout = implementation.TableLayout(**self.arguments)
+        table_layout = layout_from(implementation, self.arguments, 1)
         root_layout = None if self.nested else table_layout
         return fixed_fields_of(implementation, self.description, root_layout)
 
     def write(
         self, implementation: Implementation, values: tuple[Any, ...], string: str
     ) -> Written:
-        table_layout = implementation.TableLayout(**self.arguments)
-        version = [1] if self.arguments["versioned"] else []
-        writer = implementation.TableWriter(
-            self.description[0] + 1, table_layout, *version
-        )
+        table_layout = layout_from(implementation, self.arguments, 1)
+        writer = implementation.TableWriter(self.description[0] + 1, table_layout)
         fields = self.fields(implementation)
         if self.nested:
             writer.set_table(self.description[0], 1)
@@ -715,10 +1123,10 @@ class FixedTable:
         return Written(bytes(writer.bytes()))
 
     def read(self, implementation: Implementation, data: bytes) -> object:
-        table_layout = implementation.TableLayout(**self.arguments)
-        buffer = implementation.ByteBuffer(data, table_layout)
-        position = buffer.root_offset(self.description[0]) if self.nested else 0
-        return buffer.get_fields(position, self.fields(implementation))
+        table_layout = layout_from(implementation, self.arguments)
+        reader = implementation.TableReader(data, table_layout)
+        position = reader.root_offset(self.description[0]) if self.nested else 0
+        return reader.get_fields(position, self.fields(implementation))
 
 
 @dataclass(frozen=True)
@@ -736,7 +1144,32 @@ def describe_call(method: str, args: tuple[Any, ...]) -> str:
 
 
 # The writer's private methods that TableBuilder calls
-BUILDER_METHODS = {"_checked", "_copy_table", "_set_encoded_string"}
+BUILDER_METHODS = {
+    "_as_elements",
+    "_as_float16_elements",
+    "_bool_bytes",
+    "_checked",
+    "_copy_table",
+    "_set_encoded_string",
+    "_set_encoded_string_vector",
+}
+
+
+def builder_elements(
+    implementation: Implementation, kind: str, values: Any
+) -> tuple[str, bytes]:
+    """The format and bytes of the elements that ``TableBuilder`` records
+    for an array of ``kind`` set from ``values``"""
+    writer = implementation.TableWriter
+    if kind == "bool":
+        elements = writer._bool_bytes(values)
+    elif kind == "float16":
+        elements = writer._as_float16_elements(values)
+    else:
+        elements = writer._as_elements(FORMATS[kind], values)
+
+    view = memoryview(elements)
+    return view.format, view.tobytes()
 
 
 def parameters(method: Callable[..., object]) -> list[str]:
@@ -751,6 +1184,7 @@ ARRAY_READS = [f"get_{kind}_array" for kind in sorted(FORMATS)]
 READS = [
     *SCALAR_READS,
     *ARRAY_READS,
+    "get_bool_array",
     "get_string",
     "root_offset",
     "field_offset",
@@ -764,6 +1198,8 @@ READS = [
     "get_fields",
     "get_vector_fields",
     "iter_vector_fields",
+    "get_string_vector",
+    "get_string_vector_item",
     "get_size",
     "get_version",
     "bytes",
@@ -774,6 +1210,7 @@ SIZES = one_of(integers(-2, 20), INTEGERS)
 
 READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     **{method: tuples(POSITIONS) for method in SCALAR_READS + ARRAY_READS},
+    "get_bool_array": tuples(POSITIONS),
     "get_string": tuples(POSITIONS),
     "root_offset": tuples(POSITIONS),
     "field_offset": tuples(POSITIONS, POSITIONS),
@@ -782,6 +1219,8 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     "get_vector_length": tuples(POSITIONS),
     "get_vector_offset": tuples(POSITIONS, POSITIONS),
     "get_vector_item_offset": tuples(POSITIONS, integers(0, 12), POSITIONS),
+    "get_string_vector": tuples(POSITIONS),
+    "get_string_vector_item": tuples(POSITIONS, integers(0, 12), POSITIONS),
     "get_vector_offsets": tuples(POSITIONS),
     "get_vector": tuples(POSITIONS),
     "get_fields": tuples(POSITIONS),
@@ -794,7 +1233,7 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
 
 
 def read(
-    buffer: Any,
+    reader: Any,
     implementation: Implementation,
     method: str,
     args: tuple[Any, ...],
@@ -803,13 +1242,13 @@ def read(
     if method in {"get_fields", "get_vector_fields"}:
         # A nested table's fields, for any offset type
         fields = fixed_fields_of(implementation, description)
-        return getattr(buffer, method)(*args, fields)
+        return getattr(reader, method)(*args, fields)
     if method == "iter_vector_fields":
         fields = fixed_fields_of(implementation, description)
         return _items_until_error(
-            buffer.iter_vector_fields(*args, fields, lambda offset: ("read", offset))
+            reader.iter_vector_fields(*args, fields, lambda offset: ("read", offset))
         )
-    return getattr(buffer, method)(*args)
+    return getattr(reader, method)(*args)
 
 
 def _items_until_error(items: Iterator[object]) -> list[object]:
@@ -827,11 +1266,24 @@ def _items_until_error(items: Iterator[object]) -> list[object]:
 
 ARRAYS: SearchStrategy[Any] = one_of(
     lists(one_of(integers(-130, 300), INTEGERS, FLOATS), max_size=4),
+    sequences(one_of(integers(-130, 300), ELEMENTS), max_size=4),
     builds(array, just("i"), lists(integers(-(2**31), 2**31 - 1), max_size=4)),
     builds(array, just("d"), lists(FLOATS, max_size=4)),
     builds(array, just("B"), lists(integers(0, 255), max_size=4)),
+    # Float16s of any bits, NaNs with payloads too, which the float16 setters
+    # write as they are
+    binary(max_size=8).map(lambda data: float16_view(data[: len(data) // 2 * 2])),
     binary(max_size=8),
     binary(min_size=2, max_size=8).map(lambda data: memoryview(data)[::2]),
+)
+
+# What callers pass as an array of bools: sequences of any values, and other
+# iterables, of bytes and of ints, and an object that isn't iterable
+BOOL_ARRAYS: SearchStrategy[Any] = one_of(
+    sequences(BOOL_ELEMENTS, max_size=4),
+    binary(max_size=8),
+    builds(array, just("i"), lists(integers(-2, 2), max_size=4)),
+    none(),
 )
 
 STRUCTS: SearchStrategy[Any] = one_of(
@@ -846,6 +1298,21 @@ ALIGNMENTS: SearchStrategy[Any] = one_of(
 
 INDICES = one_of(integers(-6, 8), INTEGERS)
 
+# Strings as the writers take them, and a lone surrogate, which they reject
+WRITTEN_STRINGS: SearchStrategy[str] = one_of(
+    text(characters(codec="utf-8"), max_size=6), just("\ud800"), just("é" * 300)
+)
+
+# Vectors of strings: lists and tuples of strings, of their subclasses, a str,
+# which the writers reject, and sequences whose len() isn't their number
+STRING_VECTOR_VALUES: SearchStrategy[Any] = one_of(
+    sequences(WRITTEN_STRINGS, max_size=4),
+    WRITTEN_STRINGS,
+    tuples(lists(WRITTEN_STRINGS, max_size=3), sampled_from([-1, 1])).map(
+        lambda drawn: Misreported(drawn[0], max(len(drawn[0]) + drawn[1], 0))
+    ),
+)
+
 WRITES: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
     tuples(
         sampled_from([f"set_{kind}" for kind in sorted(FORMATS)]),
@@ -855,6 +1322,7 @@ WRITES: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
         sampled_from([f"set_{kind}_array" for kind in sorted(FORMATS)]),
         tuples(INDICES, ARRAYS),
     ),
+    tuples(just("set_bool_array"), tuples(INDICES, BOOL_ARRAYS)),
     tuples(
         just("set_string"),
         tuples(
@@ -863,6 +1331,7 @@ WRITES: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
         ),
     ),
     tuples(just("set_struct"), tuples(INDICES, STRUCTS)),
+    tuples(just("set_absent"), tuples(INDICES)),
     tuples(
         just("set_struct_array"),
         tuples(INDICES, STRUCTS, one_of(integers(-1, 4), INTEGERS), ALIGNMENTS),
@@ -903,6 +1372,12 @@ WRITES: SearchStrategy[tuple[str, tuple[Any, ...]]] = one_of(
             # How far the items' len() is from their number
             one_of(just(0), sampled_from([-1, 1])),
         ),
+    ),
+    tuples(just("set_string_vector"), tuples(INDICES, STRING_VECTOR_VALUES)),
+    # Bytes, which needn't be UTF-8, since TableBuilder encodes them
+    tuples(
+        just("_set_encoded_string_vector"),
+        tuples(INDICES, lists(binary(max_size=300), max_size=4)),
     ),
 )
 

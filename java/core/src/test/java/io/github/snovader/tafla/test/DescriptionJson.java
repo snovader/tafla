@@ -12,7 +12,10 @@ import java.util.*;
  * integers as decimal strings, and the floats that it has no number for by name.
  */
 final class DescriptionJson {
-    /** The bits of the quiet NaN, which {@code "NaN"} names, as a float32 and a float64 */
+    /**
+     * The bits of the quiet NaN, which {@code "NaN"} names, as a float16, a float32 and a float64
+     */
+    private static final long QUIET_NAN_16 = 0x7e00;
     private static final int QUIET_NAN_32 = 0x7fc0_0000;
     private static final long QUIET_NAN_64 = 0x7ff8_0000_0000_0000L;
 
@@ -26,8 +29,9 @@ final class DescriptionJson {
         var fields = table.getJsonArray("fields").stream()
             .map(field -> readField(field.asJsonObject()))
             .toList();
+        var missing = table.containsKey("missing") ? OptionalInt.of(table.getInt("missing")) : OptionalInt.empty();
 
-        return new TableDescription(layout, version, fields);
+        return new TableDescription(layout, version, fields, missing);
     }
 
     private static LayoutDescription readLayout(JsonObject layout) {
@@ -50,7 +54,9 @@ final class DescriptionJson {
         var type = field.getString("type");
 
         return switch (type) {
+            case "absent" -> new AbsentField();
             case "bool" -> new BoolField(field.getBoolean("value"));
+            case "bool[]" -> readBoolArray(field.getJsonArray("value"));
             case "string" -> new StringField(field.getString("value"));
             case "struct" -> new StructField(
                 field.getJsonArray("fields").stream().map(scalar -> readScalar(scalar.asJsonObject())).toList()
@@ -63,6 +69,9 @@ final class DescriptionJson {
             );
             case "vector" -> new VectorField(
                 field.getJsonArray("items").stream().map(item -> readNestedTable(item.asJsonObject())).toList()
+            );
+            case "string[]" -> new StringVectorField(
+                field.getJsonArray("value").stream().map(string -> ((JsonString) string).getString()).toList()
             );
             default -> type.endsWith("[]")
                 ? readArray(scalarType(type.substring(0, type.length() - "[]".length())), field.getJsonArray("value"))
@@ -118,6 +127,15 @@ final class DescriptionJson {
         return new ArrayField(type, readValues(type, json));
     }
 
+    private static BoolArrayField readBoolArray(JsonArray json) {
+        var values = new boolean[json.size()];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = json.getBoolean(i);
+        }
+
+        return new BoolArrayField(values);
+    }
+
     /** {@return the values of an array of the type, as {@link ScalarType} holds them} */
     static long[] readValues(ScalarType type, JsonArray json) {
         var values = new long[json.size()];
@@ -139,6 +157,8 @@ final class DescriptionJson {
             case UINT32 -> integer(value, 0, 0xffff_ffffL);
             case INT64 -> Long.parseLong(((JsonString) value).getString());
             case UINT64 -> Long.parseUnsignedLong(((JsonString) value).getString());
+            // Exact as a float16, so that it narrows to one exactly
+            case FLOAT16 -> ScalarType.float16Bits((float) float64(value));
             case FLOAT32 -> Float.floatToRawIntBits((float) float64(value));
             case FLOAT64 -> Double.doubleToRawLongBits(float64(value));
         };
@@ -153,7 +173,8 @@ final class DescriptionJson {
         return integer;
     }
 
-    private static double float64(JsonValue value) {
+    /** {@return a float of {@code cases.json}: a number, or {@code "NaN"} or another name} */
+    static double float64(JsonValue value) {
         // JsonNumber converts from a BigDecimal, which is exact
         if (value instanceof JsonNumber number) {
             return number.doubleValue();
@@ -177,8 +198,10 @@ final class DescriptionJson {
         for (var field : table.fields()) {
             fields.add(write(field));
         }
+        json.add("fields", fields);
+        table.missing().ifPresent(missing -> json.add("missing", missing));
 
-        return json.add("fields", fields).build();
+        return json.build();
     }
 
     static JsonObject write(LayoutDescription layout) {
@@ -203,6 +226,10 @@ final class DescriptionJson {
                 .add("type", array.type().jsonName() + "[]")
                 .add("value", writeValues(array.type(), array.values()))
                 .build();
+            case BoolArrayField array -> Json.createObjectBuilder()
+                .add("type", "bool[]")
+                .add("value", writeBools(array.values()))
+                .build();
             case StringField string -> Json.createObjectBuilder()
                 .add("type", "string")
                 .add("value", string.value())
@@ -211,6 +238,8 @@ final class DescriptionJson {
             case StructArrayField array -> writeStructArray(array);
             case TableField table -> writeTableField(table);
             case VectorField vector -> writeVector(vector);
+            case StringVectorField vector -> writeStringVector(vector);
+            case AbsentField ignored -> Json.createObjectBuilder().add("type", "absent").build();
         };
     }
 
@@ -272,6 +301,15 @@ final class DescriptionJson {
         return Json.createObjectBuilder().add("type", "vector").add("items", items).build();
     }
 
+    private static JsonObject writeStringVector(StringVectorField vector) {
+        var strings = Json.createArrayBuilder();
+        for (var string : vector.values()) {
+            strings.add(string);
+        }
+
+        return Json.createObjectBuilder().add("type", "string[]").add("value", strings).build();
+    }
+
     private static JsonArray writeValues(ScalarType type, long[] values) {
         var json = Json.createArrayBuilder();
         for (var value : values) {
@@ -281,10 +319,22 @@ final class DescriptionJson {
         return json.build();
     }
 
+    private static JsonArray writeBools(boolean[] values) {
+        var json = Json.createArrayBuilder();
+        for (var value : values) {
+            json.add(value);
+        }
+
+        return json.build();
+    }
+
     private static JsonValue writeValue(ScalarType type, long value) {
         return switch (type) {
             case INT64 -> Json.createValue(Long.toString(value));
             case UINT64 -> Json.createValue(Long.toUnsignedString(value));
+            case FLOAT16 -> Float.isNaN(Float.float16ToFloat((short) value)) && value != QUIET_NAN_16
+                ? otherNaN(value)
+                : writeFloat(Float.float16ToFloat((short) value));
             case FLOAT32 -> Float.isNaN(Float.intBitsToFloat((int) value)) && (int) value != QUIET_NAN_32
                 ? otherNaN(value & 0xffff_ffffL)
                 : writeFloat(Float.intBitsToFloat((int) value));
@@ -303,7 +353,7 @@ final class DescriptionJson {
         return Json.createValue(String.format("NaN 0x%x", bits));
     }
 
-    /** Writes a float32 as the float64 that equals it, as {@code cases.json} does */
+    /** Writes a float16 or float32 as the float64 that equals it, as {@code cases.json} does */
     private static JsonValue writeFloat(double value) {
         if (Double.isNaN(value)) {
             return Json.createValue("NaN");

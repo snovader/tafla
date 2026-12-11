@@ -1,11 +1,11 @@
 use std::{iter::FusedIterator, mem};
 
-use crate::{DecodeError, OffsetType, byte_buffer::read_slot};
+use crate::{DecodeError, OffsetType, table_reader::read_slot};
 
 /// A vector read from a table: its items, which are tables.
 ///
 /// The vector holds its count, the end of each item, counted from the
-/// vector's position, and then the items. `ByteBuffer::get_vector()` checks
+/// vector's position, and then the items. `TableReader::get_vector()` checks
 /// that the ends lie within the bytes, and each item is checked when it's
 /// read, so reading one can fail. [`Vector::get()`] and
 /// [`Vector::get_in_place()`] find any item from its end and the one before
@@ -13,11 +13,11 @@ use crate::{DecodeError, OffsetType, byte_buffer::read_slot};
 ///
 /// An item that has no header and its parent's offset type is read in
 /// place: from the bytes that [`Vector::get_in_place()`] returns, which start
-/// where it does and end where its parent's do, with a `ByteBuffer` of its
+/// where it does and end where its parent's do, with a `TableReader` of its
 /// parent's offset type, at position 0. Its reads may reach past its end, as
 /// those of any table read in place may. Any other item is read as a table
 /// of its own, from the bytes that [`Vector::get()`] returns, with a
-/// `ByteBuffer` of its own layout.
+/// `TableReader` of its own layout.
 #[derive(Clone, Copy, Debug)]
 pub struct Vector<'a> {
     /// The bytes from the vector's position, which is its count's, to the
@@ -56,6 +56,15 @@ impl<'a> Vector<'a> {
         self.len == 0
     }
 
+    /// The bytes from the vector's position to the end of the buffer
+    pub(crate) const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    pub(crate) const fn offset_type(&self) -> OffsetType {
+        self.offset_type
+    }
+
     /// Returns the bytes of item `index`, from its start to its end, to read
     /// it as a table of its own, or `None` past the end. Only the ends of the
     /// item and the one before it are read.
@@ -65,6 +74,12 @@ impl<'a> Vector<'a> {
     /// `Some(Err(_))` with [`DecodeError::ItemEndsBeforeStart`] if the item
     /// ends before the item before it, or [`DecodeError::OutOfRange`] if it
     /// ends past the bytes.
+    // Inlined into its callers, as `get_in_place()` is: called out of line,
+    // it read the vector's offset type from memory and branched on its size
+    // at every call, and the last of 100 sized tables was read in 6.1 ns
+    // rather than 4.1 ns
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn get(&self, index: usize) -> Option<Result<&'a [u8], DecodeError>> {
         let bounds = self.bounds(index)?;
 
@@ -78,6 +93,11 @@ impl<'a> Vector<'a> {
     /// # Errors
     ///
     /// `Some(Err(_))` as [`Vector::get()`] returns.
+    // Inlined into its callers, as `bounds()` is: with two of them, LLVM
+    // called it out of line, which `#[inline]` didn't change, and a
+    // generated view read the last item in 6.5 ns rather than 3.8 ns
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn get_in_place(&self, index: usize) -> Option<Result<&'a [u8], DecodeError>> {
         let bounds = self.bounds(index)?;
 
@@ -102,7 +122,7 @@ impl<'a> Vector<'a> {
     // callers rather than one, LLVM called it out of line, and a generated
     // view took half as long again to read the last item
     #[inline]
-    fn bounds(&self, index: usize) -> Option<Result<(usize, usize), DecodeError>> {
+    pub(crate) fn bounds(&self, index: usize) -> Option<Result<(usize, usize), DecodeError>> {
         if index >= self.len {
             return None;
         }
@@ -115,17 +135,32 @@ impl<'a> Vector<'a> {
         Some(start.and_then(|start| Ok((start, self.end(index)?))))
     }
 
-    const fn ends(&self) -> Ends<'a> {
+    pub(crate) const fn ends(&self) -> Ends<'a> {
+        let width = self.offset_type.size();
+
+        // The count and the ends lie within the bytes, as the reader
+        // checked, so this finds them, and LLVM folds the check of the
+        // count's slot into the reader's where it's inlined. Were they past
+        // the bytes, the vector would read as empty, rather than panic, as
+        // `split_at()` would.
+        let slots = match self.bytes.split_at_checked(width) {
+            Some((_, slots)) => match slots.split_at_checked(self.len * width) {
+                Some((slots, _)) => slots,
+                None => &[],
+            },
+            None => &[],
+        };
+
         Ends {
             vector: *self,
-            index: 0,
+            slots,
             start: self.items_start(),
         }
     }
 
     /// Where item 0 starts, from the vector's position: after the count and
     /// the ends
-    const fn items_start(&self) -> usize {
+    pub(crate) const fn items_start(&self) -> usize {
         // The count and the ends lie within the bytes, so this doesn't
         // overflow
         (self.len + 1) * self.offset_type.size()
@@ -149,7 +184,7 @@ impl<'a> Vector<'a> {
     /// Returns the bytes of the item from `start` to `end`, from the
     /// vector's position
     #[inline]
-    fn item(&self, start: usize, end: usize) -> Result<&'a [u8], DecodeError> {
+    pub(crate) fn item(&self, start: usize, end: usize) -> Result<&'a [u8], DecodeError> {
         if start > end {
             return Err(self.ends_before_start(start, end));
         }
@@ -191,7 +226,7 @@ impl<'a> Vector<'a> {
     /// The position in the buffer of `offset` from the vector's position,
     /// which an error reports. Saturating, since only a 32-bit host can
     /// overflow, at a position past any bytes.
-    const fn position_of(&self, offset: usize) -> usize {
+    pub(crate) const fn position_of(&self, offset: usize) -> usize {
         self.position.saturating_add(offset)
     }
 
@@ -231,10 +266,9 @@ impl<'a> Iterator for Items<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector;
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| vector.item(start, end)))
+        Some(self.ends.vector.item(start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -258,10 +292,9 @@ impl<'a> Iterator for ItemsInPlace<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector;
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| vector.item_in_place(start, end)))
+        Some(self.ends.vector.item_in_place(start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -276,33 +309,52 @@ impl FusedIterator for ItemsInPlace<'_> {}
 /// An iterator over where a [`Vector`]'s items start and end, from the
 /// vector's position, which reads each item's end once
 #[derive(Clone, Debug)]
-struct Ends<'a> {
+pub struct Ends<'a> {
     vector: Vector<'a>,
-    index: usize,
+    /// The slots of the ends of the items not yet read, which the reader
+    /// checked to lie within the bytes. Each is split off as `ChunksExact`
+    /// splits its chunks, which `Vector::iter()` can't make, as a `const fn`.
+    /// Read with `Vector::end()`, from the vector's bytes, each slot was
+    /// checked again.
+    slots: &'a [u8],
     /// Where the next item starts, from the vector's position, which is
     /// where the item before it ends
     start: usize,
 }
 
+impl<'a> Ends<'a> {
+    /// The vector whose items' bounds it iterates over
+    pub(crate) const fn vector(&self) -> Vector<'a> {
+        self.vector
+    }
+}
+
 impl Iterator for Ends<'_> {
-    type Item = Result<(usize, usize), DecodeError>;
+    type Item = (usize, usize);
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index == self.vector.len {
-            return None;
-        }
+        let (end, slots) = match self.vector.offset_type {
+            OffsetType::Uint8 => {
+                let (&end, slots) = self.slots.split_first()?;
+                (u32::from(end), slots)
+            }
+            OffsetType::Uint16 => {
+                let (&end, slots) = self.slots.split_first_chunk()?;
+                (u32::from(u16::from_le_bytes(end)), slots)
+            }
+            OffsetType::Uint32 => {
+                let (&end, slots) = self.slots.split_first_chunk()?;
+                (u32::from_le_bytes(end), slots)
+            }
+        };
+        self.slots = slots;
 
-        let bounds = self
-            .vector
-            .end(self.index)
-            .map(|end| (mem::replace(&mut self.start, end), end));
-        self.index += 1;
-
-        Some(bounds)
+        let end = end as usize;
+        Some((mem::replace(&mut self.start, end), end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.vector.len - self.index;
+        let remaining = self.slots.len() / self.vector.offset_type.size();
         (remaining, Some(remaining))
     }
 }

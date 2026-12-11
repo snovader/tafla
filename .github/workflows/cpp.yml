@@ -44,6 +44,7 @@ jobs:
           filters: |
             cpp:
               - ".github/actions/ccache/action.yml"
+              - ".github/actions/fetchcontent/action.yml"
               - ".github/workflows/cpp.yml"
               - "conformance/**"
               - "cpp/**"
@@ -102,6 +103,22 @@ jobs:
             os: ubuntu-latest
             cxx: clang++
             options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          # Strings of 16 bytes or more are checked as UTF-8 with NEON on
+          # arm64, as on macOS, and with SSSE3 on x86 only where the compiler
+          # targets it, which the jobs above don't, so that they test the
+          # check of a character at a time
+          - name: Sanitizers on arm64
+            os: ubuntu-24.04-arm
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug
+          - name: GCC with SSSE3
+            os: ubuntu-latest
+            cxx: g++
+            options: -DCMAKE_CXX_FLAGS=-mssse3
+          - name: Sanitizers with SSSE3
+            os: ubuntu-latest
+            cxx: clang++
+            options: -DTAFLA_SANITIZERS=address,undefined -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-mssse3
           # Reads and writes every array element by element, as a big-endian
           # host does
           - name: Byte swapping
@@ -130,11 +147,21 @@ jobs:
         with:
           name: ${{ matrix.name }}
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       # With warnings as errors, which tafla's own targets compile with
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ matrix.options }}
+          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ matrix.options }} ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
         run: cmake --build build
@@ -184,6 +211,10 @@ jobs:
         with:
           name: big-endian
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       # Statically linked, so that QEMU runs the tests without s390x's shared
       # libraries
       - name: Configure
@@ -191,7 +222,13 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Linux
           -DCMAKE_SYSTEM_PROCESSOR=s390x -DCMAKE_CXX_COMPILER=s390x-linux-gnu-g++
           -DCMAKE_EXE_LINKER_FLAGS=-static -DCMAKE_CROSSCOMPILING_EMULATOR=qemu-s390x
-          -DTAFLA_WARNINGS_AS_ERRORS=ON
+          -DTAFLA_WARNINGS_AS_ERRORS=ON ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
         run: cmake --build build
@@ -209,7 +246,7 @@ jobs:
   # libFuzzer's targets, built with the sanitizers and run briefly, so that a
   # change that breaks them fails here; cpp/README.md runs them for longer
   fuzz:
-    name: Fuzz
+    name: Fuzz (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-latest
@@ -217,6 +254,18 @@ jobs:
     defaults:
       run:
         working-directory: cpp
+    strategy:
+      fail-fast: false
+      # Strings' UTF-8 checked a character at a time, as x86-64 is built by
+      # default, and in blocks of 16 bytes, with SSSE3
+      matrix:
+        include:
+          - name: x86-64
+            cache: fuzz
+            options: ""
+          - name: SSSE3
+            cache: fuzz-ssse3
+            options: -DCMAKE_CXX_FLAGS=-mssse3
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -231,26 +280,37 @@ jobs:
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
+
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
 
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++
-          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined
+          -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ matrix.options }}
+          ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build the fuzz targets
-        run: cmake --build build --target fuzz_byte_buffer fuzz_conformance
+        run: cmake --build build --target fuzz_table_reader fuzz_conformance
 
       # Before the fuzz targets run, so that a crash doesn't discard the build
       - name: Save the compiler cache
         uses: ./.github/actions/ccache
         with:
-          name: fuzz
+          name: ${{ matrix.cache }}
           save: true
 
       - name: Run each fuzz target for a minute
         run: |
-          for target in byte_buffer conformance; do
+          for target in table_reader conformance; do
               mkdir -p build/corpus/$target
               build/fuzz/fuzz_$target build/corpus/$target ../conformance/valid ../conformance/equivalent \
                   ../conformance/invalid -max_total_time=60 -timeout=10
@@ -260,7 +320,9 @@ jobs:
     name: Benchmark
     needs: changes
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: macos-latest
+    # On Linux, whose runners GitHub has more of than macOS's, and with Clang,
+    # as on macOS
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -269,19 +331,41 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
+      # Homebrew's libraries, the versions that the published figures use,
+      # since Ubuntu's protobuf 3 lacks the setters of string_view that the
+      # protobuf codec calls. The runner's image includes Homebrew, off the
+      # PATH.
       - name: Install the libraries of the comparison
-        run: brew install ninja ccache flatbuffers protobuf msgpack-cxx
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ninja-build ccache
+          /home/linuxbrew/.linuxbrew/bin/brew install flatbuffers protobuf msgpack-cxx
 
       - name: Restore the compiler cache
         uses: ./.github/actions/ccache
         with:
           name: benchmark
 
+      - name: Restore the fetched dependencies
+        id: dependencies
+        uses: ./.github/actions/fetchcontent
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_BUILD_BENCHMARKS=ON -DTAFLA_WARNINGS_AS_ERRORS=ON
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_PREFIX_PATH=/home/linuxbrew/.linuxbrew -DTAFLA_BUILD_BENCHMARKS=ON -DTAFLA_WARNINGS_AS_ERRORS=ON
+          ${{ steps.dependencies.outputs.options }}
+
+      # Once they're fetched, so that a failing build doesn't discard them
+      - name: Save the fetched dependencies
+        uses: ./.github/actions/fetchcontent
+        with:
+          save: true
 
       - name: Build
-        run: cmake --build build --target tafla_comparison tafla_encoding tafla_allocation benchmarks_test
+        run: >
+          cmake --build build --target tafla_comparison tafla_strings tafla_encoding tafla_allocation tafla_lists
+          tafla_builders benchmarks_test
 
       # Before the benchmarks run, so that a failure doesn't discard the build
       - name: Save the compiler cache
@@ -299,11 +383,23 @@ jobs:
       - name: Run benchmarks briefly
         run: build/benchmarks/tafla_comparison --quick
 
+      - name: Run strings benchmarks briefly
+        run: build/benchmarks/tafla_strings --quick
+
+      - name: Run the lists of strings briefly
+        run: build/benchmarks/tafla_lists --quick
+
+      - name: Run the nested builders briefly
+        run: build/benchmarks/tafla_builders --quick
+
       - name: Print encoded sizes
         run: build/benchmarks/tafla_encoding
 
       - name: Print allocations
         run: build/benchmarks/tafla_allocation
+
+      - name: Print allocations of strings
+        run: build/benchmarks/tafla_allocation --strings
 
   # The check that the main branch's ruleset requires. It passes when every job
   # passed, or was skipped because the change doesn't touch C++.

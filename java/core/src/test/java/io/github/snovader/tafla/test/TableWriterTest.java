@@ -106,7 +106,7 @@ public class TableWriterTest {
 
         var bytes = Tables.write(table);
         assertArrayEquals(Tables.build(table).bytes(), bytes);
-        assertEquals(table, TableReader.strict(bytes, layout).readTable(table));
+        assertEquals(table, DescriptionReader.strict(bytes, layout).readTable(table));
     }
 
     @Property
@@ -145,6 +145,29 @@ public class TableWriterTest {
 
         assertArrayEquals(expected, Tables.write(table), string::toString);
         assertArrayEquals(expected, Tables.build(table).bytes(), string::toString);
+    }
+
+    @Property
+    void the_strings_of_a_vector_are_written_as_the_JDKs_encoder_encodes_them_with_each_lone_surrogate_as_U_FFFD(
+        @ForAll @Size(max = 4) List<@From("utf16Strings") String> strings
+    ) throws CharacterCodingException {
+        var table = new TableDescription(
+            LayoutDescription.headerless(OffsetType.UINT32),
+            OptionalLong.empty(),
+            List.of(new StringVectorField(strings))
+        );
+
+        // A vector whose items are the strings' bytes
+        var items = new byte[strings.size()][];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = utf8(strings.get(i));
+        }
+        var builder = new TableBuilder(1);
+        builder.setVector(items);
+        var expected = builder.bytes();
+
+        assertArrayEquals(expected, Tables.write(table), strings::toString);
+        assertArrayEquals(expected, Tables.build(table).bytes(), strings::toString);
     }
 
     /**
@@ -295,16 +318,10 @@ public class TableWriterTest {
     }
 
     @Example
-    void versions_and_field_counts_are_checked_as_TableBuilder_checks_them() {
-        var versioned = TableLayout.builder().versioned(true).offsetType(OffsetType.UINT8).build();
+    void field_counts_are_checked_as_TableBuilder_checks_them() {
+        var versioned = TableLayout.builder().version(255).offsetType(OffsetType.UINT8).build();
 
-        assertRejectedAlike(
-            () -> new TableBuilder(0, TableLayout.DEFAULT, 1),
-            () -> new TableSizer(0, TableLayout.DEFAULT, 1)
-        );
-        assertRejectedAlike(() -> new TableBuilder(0, versioned), () -> new TableSizer(0, versioned));
-        assertRejectedAlike(() -> new TableBuilder(0, versioned, 256), () -> new TableSizer(0, versioned, 256));
-        assertRejectedAlike(() -> new TableBuilder(0, versioned, -1), () -> new TableSizer(0, versioned, -1));
+        assertRejectedAlike(() -> new TableBuilder(255, versioned), () -> new TableSizer(255, versioned));
         assertRejectedAlike(() -> new TableBuilder(-1), () -> new TableSizer(-1));
     }
 
@@ -485,6 +502,28 @@ public class TableWriterTest {
         assertConverted(TableSizer::addFloat32, writer -> writer.setFloat32(0, (float) 1e300),
             builder -> builder.setFloat32((float) 1e300), 0, 0, 0x80, 0x7f);
 
+        // A float is rounded to the nearest float16, and one too large for it is infinity
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, 0.1f),
+            builder -> builder.setFloat16(0.1f), 0x66, 0x2e);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, 65_520),
+            builder -> builder.setFloat16(65_520), 0, 0x7c);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, (float) -1e300),
+            builder -> builder.setFloat16((float) -1e300), 0, 0xfc);
+
+        // A NaN is the quiet NaN of its sign, without its payload, as an array's element too
+        var nan = Float.intBitsToFloat(0x7f80_2001);
+        var negativeNaN = Float.intBitsToFloat(0xffff_ffff);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, nan),
+            builder -> builder.setFloat16(nan), 0, 0x7e);
+        assertConverted(TableSizer::addFloat16, writer -> writer.setFloat16(0, negativeNaN),
+            builder -> builder.setFloat16(negativeNaN), 0, 0xfe);
+        assertConverted(sizer -> sizer.addFloat16Array(3), writer -> writer.setFloat16Array(0, new float[] {nan, negativeNaN, 0.1f}),
+            builder -> builder.setFloat16Array(new float[] {nan, negativeNaN, 0.1f}), 3, 0, 0, 0, 0, 0x7e, 0, 0xfe, 0x66, 0x2e);
+
+        // A bool of an array of bools is written as 1 or 0
+        assertConverted(sizer -> sizer.addBoolArray(3), writer -> writer.setBoolArray(0, new boolean[] {true, false, true}),
+            builder -> builder.setBoolArray(new boolean[] {true, false, true}), 3, 0, 0, 0, 1, 0, 1);
+
         // A lone surrogate is written as U+FFFD
         assertConverted(sizer -> sizer.addString("\ud800"), writer -> writer.setString(0, "\ud800"),
             builder -> builder.setString("\ud800"), 3, 0, 0, 0, 0xef, 0xbf, 0xbd);
@@ -518,6 +557,34 @@ public class TableWriterTest {
     }
 
     @Property
+    void float16Bits_rounds_as_the_JDK_rounds_and_makes_every_NaN_the_quiet_NaN_of_its_sign(
+        @ForAll("floatBits") int floatBits
+    ) {
+        var value = Float.intBitsToFloat(floatBits);
+        var bits = TableWriter.float16Bits(value);
+
+        if (Float.isNaN(value)) {
+            assertEquals((short) (floatBits < 0 ? 0xfe00 : 0x7e00), bits);
+        } else {
+            assertEquals(Float.floatToFloat16(value), bits);
+            // Every float16 widens to a float that rounds back to it
+            assertEquals(bits, TableWriter.float16Bits(Float.float16ToFloat(bits)));
+        }
+    }
+
+    /** {@return the bits of any float, and often those of a NaN of any payload and sign} */
+    @Provide
+    Arbitrary<Integer> floatBits() {
+        var nans = Arbitraries.integers().between(1, 0x7f_ffff).map(payload -> 0x7f80_0000 | payload);
+        var signs = Arbitraries.of(0, Integer.MIN_VALUE);
+
+        return Arbitraries.frequencyOf(
+            Tuple.of(3, Arbitraries.integers()),
+            Tuple.of(1, Combinators.combine(nans, signs).as((nan, sign) -> nan | sign))
+        );
+    }
+
+    @Property
     void unsigned_arrays_are_written_as_their_elements_low_bits_before_the_next_field(
         @ForAll @Size(max = 40) long[] values,
         @ForAll OffsetType offsetType
@@ -538,10 +605,10 @@ public class TableWriterTest {
                 type.put(expected, value);
             }
 
-            var buffer = new ByteBuffer(bytes, layout);
-            var elements = buffer.rootOffset(0) + offsetType.size();
+            var reader = new TableReader(bytes, layout);
+            var elements = reader.rootOffset(0) + offsetType.size();
             assertArrayEquals(expected.array(), Arrays.copyOfRange(bytes, elements, elements + expected.capacity()));
-            assertEquals(0x12345678, buffer.getInt32(buffer.rootOffset(1)));
+            assertEquals(0x12345678, reader.getInt32(reader.rootOffset(1)));
         }
     }
 

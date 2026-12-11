@@ -26,7 +26,7 @@ TableBuilder build(const Table& table);
 Bytes to_bytes(const Table& table);
 
 /// Sets the field on `builder`, which borrows its value, or owns the bytes of
-/// structs
+/// structs and a copy of the strings of a vector of strings
 void set_field(const Field& field, TableBuilder& builder);
 
 /// Builds the table to nest, as its builder or its bytes
@@ -36,7 +36,9 @@ NestedTable build_nested(const Nested& nested);
 /// builder that it writes in place with `set_table(fields, fill)`, and each
 /// vector of them, when its items hold as many fields, with
 /// `set_vector(count, fields, fill)`, rather than from their builders. Its
-/// bytes and errors are `to_bytes()`'s.
+/// bytes and errors are `to_bytes()`'s, but for a vector whose count and
+/// items' ends alone make its table too long, which fails before its items
+/// are recorded.
 Bytes to_bytes_in_place(const Table& table);
 
 /// Whether the table nested from `nested` is recorded in place in a table of
@@ -72,6 +74,8 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 target.set_int64(value);
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 target.set_uint64(value);
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                target.set_float16(value);
             } else if constexpr (std::is_same_v<T, float>) {
                 target.set_float32(value);
             } else if constexpr (std::is_same_v<T, double>) {
@@ -94,12 +98,18 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                 target.set_int64_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 target.set_uint64_array(std::span(value));
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                target.set_float16_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 target.set_float32_array(std::span(value));
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 target.set_float64_array(std::span(value));
+            } else if constexpr (std::is_same_v<T, Bools>) {
+                target.set_bool_array(value.span());
             } else if constexpr (std::is_same_v<T, std::string>) {
                 target.set_string(std::string_view(value));
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                target.set_string_vector(std::vector<std::string>(value.strings));
             } else if constexpr (std::is_same_v<T, Struct>) {
                 target.set_struct(struct_bytes(value.scalars));
             } else if constexpr (std::is_same_v<T, StructArray>) {
@@ -109,6 +119,8 @@ void set_field_on(const Field& field, Target& target, std::optional<OffsetType> 
                     bytes.insert(bytes.end(), item_bytes.begin(), item_bytes.end());
                 }
                 target.set_struct_array(std::move(bytes), struct_size(value.types), struct_alignment(value.types));
+            } else if constexpr (std::is_same_v<T, Absent>) {
+                target.set_absent();
             } else if constexpr (std::is_same_v<T, TableField>) {
                 if (!value.alignment && records_in_place(value.nested, in_place)) {
                     const auto& fields = value.nested.table.fields;

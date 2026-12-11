@@ -12,23 +12,43 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Reads and rebuilds the tables of tafla's conformance suite, which the TypeScript runtime writes.
- * See {@code conformance/README.md} at the root of the repository for the format of their
- * descriptions in {@code cases.json}, which {@link DescriptionJson} reads.
+ * Reads and rebuilds the tables of tafla's conformance suite, which the TypeScript runtime writes,
+ * and its cases of presence, which lie apart from them in {@code presence/}: tables with absent
+ * fields, and tables that a reader of a later revision reads. See {@code conformance/README.md} at
+ * the root of the repository for the format of their descriptions in {@code cases.json}, which
+ * {@link DescriptionJson} reads.
  */
 public class ConformanceTest {
     private static final Path CONFORMANCE = Path.of(System.getProperty("tafla.conformance"));
-    private static final JsonObject SUITE = readSuite();
+    private static final Suite SUITE = Suite.read(CONFORMANCE);
+    private static final List<Suite> SUITES = List.of(SUITE, Suite.read(CONFORMANCE.resolve("presence")));
 
-    /** A case of the suite, which shows as its name when a property fails */
-    record Case(JsonObject description) {
+    /** The cases of a {@code cases.json}, whose files lie in its directory */
+    record Suite(Path directory, JsonObject json) {
+        static Suite read(Path directory) {
+            try (var reader = Json.createReader(
+                Files.newBufferedReader(directory.resolve("cases.json"), StandardCharsets.UTF_8)
+            )) {
+                return new Suite(directory, reader.readObject());
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }
+
+        List<Case> cases(String kind) {
+            return json.getJsonArray(kind).stream().map(value -> new Case(this, value.asJsonObject())).toList();
+        }
+    }
+
+    /** A case of a suite, which shows as its name when a property fails */
+    record Case(Suite suite, JsonObject description) {
         String name() {
             return description.getString("name");
         }
 
         byte[] bytes() {
             try {
-                return Files.readAllBytes(CONFORMANCE.resolve(description.getString("file")));
+                return Files.readAllBytes(suite.directory().resolve(description.getString("file")));
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             }
@@ -40,25 +60,59 @@ public class ConformanceTest {
         }
     }
 
-    private static JsonObject readSuite() {
-        try (var reader = Json.createReader(
-            Files.newBufferedReader(CONFORMANCE.resolve("cases.json"), StandardCharsets.UTF_8)
-        )) {
-            return reader.readObject();
-        } catch (IOException ex) {
-            throw new UncheckedIOException(ex);
+    /**
+     * A conversion of the main suite: a value that a writer converts to a {@code type} that doesn't
+     * hold it, and the bytes that it writes, which shows as its name when a property fails
+     */
+    record Conversion(JsonObject description) {
+        String name() {
+            return description.getString("name");
+        }
+
+        String type() {
+            return description.getString("type");
+        }
+
+        /** {@return the value, which is exact as a {@code float} as well as a {@code double}} */
+        float value() {
+            var value = DescriptionJson.float64(Objects.requireNonNull(description.get("value")));
+            var narrowed = (float) value;
+            if (Double.doubleToRawLongBits(narrowed) != Double.doubleToRawLongBits(value) && !Double.isNaN(value)) {
+                throw new IllegalArgumentException(String.format("%s isn't exact as a float: %s", name(), value));
+            }
+
+            return narrowed;
+        }
+
+        byte[] bytes() {
+            var json = description.getJsonArray("bytes");
+            var bytes = new byte[json.size()];
+            for (int i = 0; i < bytes.length; i++) {
+                bytes[i] = (byte) json.getInt(i);
+            }
+
+            return bytes;
+        }
+
+        @Override
+        public String toString() {
+            return name();
         }
     }
 
+    /** {@return the cases of a kind, of every suite} */
     private static List<Case> cases(String kind) {
-        return SUITE.getJsonArray(kind).stream().map(value -> new Case(value.asJsonObject())).toList();
+        return SUITES.stream().flatMap(suite -> suite.cases(kind).stream()).toList();
     }
 
-    /** {@return the valid case whose table description reads an equivalent or invalid case's bytes} */
+    /**
+     * {@return the valid case of its own suite whose table description reads an equivalent or
+     * invalid case's bytes}
+     */
     private static Case validCaseOf(Case otherCase) {
         var name = otherCase.description().getString("case");
 
-        return cases("valid").stream()
+        return otherCase.suite().cases("valid").stream()
             .filter(candidate -> candidate.name().equals(name))
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException("There's no valid case " + name));
@@ -67,6 +121,13 @@ public class ConformanceTest {
     /** {@return the description of the valid case's table} */
     private static TableDescription tableOf(Case validCase) {
         return DescriptionJson.readTable(validCase.description().getJsonObject("table"));
+    }
+
+    @Provide
+    Arbitrary<Conversion> conversions() {
+        return Arbitraries.of(
+            SUITE.json().getJsonArray("conversions").stream().map(value -> new Conversion(value.asJsonObject())).toList()
+        );
     }
 
     @Provide
@@ -84,11 +145,15 @@ public class ConformanceTest {
         return Arbitraries.of(cases("invalid"));
     }
 
+    /**
+     * Each value read back as described, each absent field's offset 0, and a table that describes
+     * the fields that a later revision appends without them
+     */
     @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
     void should_read_every_valid_table(@ForAll("validCases") Case validCase) {
         var table = tableOf(validCase);
 
-        assertEquals(table, TableReader.strict(validCase.bytes(), table.layout()).readTable(table));
+        assertEquals(table, DescriptionReader.strict(validCase.bytes(), table.layout()).readTable(table));
     }
 
     @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
@@ -104,7 +169,7 @@ public class ConformanceTest {
     void should_read_every_equivalent_table_as_its_valid_case(@ForAll("equivalentCases") Case equivalentCase) {
         var table = tableOf(validCaseOf(equivalentCase));
 
-        assertEquals(table, TableReader.strict(equivalentCase.bytes(), table.layout()).readTable(table));
+        assertEquals(table, DescriptionReader.strict(equivalentCase.bytes(), table.layout()).readTable(table));
     }
 
     @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
@@ -112,12 +177,55 @@ public class ConformanceTest {
         var table = tableOf(validCaseOf(invalidCase));
         var fields = table.fields();
         var field = invalidCase.description().getInt("field");
-        var reader = TableReader.strict(invalidCase.bytes(), table.layout());
+        var reader = DescriptionReader.strict(invalidCase.bytes(), table.layout());
 
         for (int index = 0; index < field; index++) {
             assertEquals(fields.get(index), reader.readRootField(index, fields.get(index)), "field " + index);
         }
 
         assertThrows(DecodeException.class, () -> reader.readRootField(field, fields.get(field)));
+    }
+
+    /**
+     * Writes each conversion's value as a float16 field and as an array's element, with the sizer's
+     * writer and with the builder, and as the bits of {@link TableWriter#float16Bits}, which
+     * generated structs write, and reads the bytes back as the value rounded
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
+    void should_write_every_conversion_as_its_bytes_and_read_them_back_rounded(
+        @ForAll("conversions") Conversion conversion
+    ) {
+        assertEquals("float16", conversion.type());
+        var value = conversion.value();
+        var expected = conversion.bytes();
+        var bits = (short) ((expected[0] & 0xff) | (expected[1] & 0xff) << Byte.SIZE);
+
+        var sizer = new TableSizer(2);
+        sizer.addFloat16();
+        sizer.addFloat16Array(1);
+        var writer = sizer.writer();
+        writer.setFloat16(0, value);
+        writer.setFloat16Array(1, new float[] {value});
+        var bytes = writer.bytes();
+
+        var builder = new TableBuilder(2);
+        builder.setFloat16(value);
+        builder.setFloat16Array(new float[] {value});
+
+        var reader = new TableReader(bytes);
+        var field = reader.rootOffset(0);
+        var array = reader.rootOffset(1);
+        var element = array + Integer.BYTES;
+
+        assertArrayEquals(bytes, builder.bytes());
+        assertArrayEquals(expected, Arrays.copyOfRange(bytes, field, field + Short.BYTES));
+        assertArrayEquals(expected, Arrays.copyOfRange(bytes, element, element + Short.BYTES));
+        assertEquals(bits, TableWriter.float16Bits(value));
+
+        // Floats compare by their bits, -0 as other than 0, and NaN as itself
+        var rounded = Float.float16ToFloat(bits);
+        assertEquals(rounded, reader.getFloat16(field));
+        assertArrayEquals(new float[] {rounded}, reader.getFloat16Array(array));
+        assertEquals(bits, reader.getFloat16ArrayView(array).get(0));
     }
 }

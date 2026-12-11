@@ -4,7 +4,7 @@
 use std::{fmt::Debug, str::FromStr};
 
 use serde_json::Value;
-use tafla::{Alignment, OffsetType};
+use tafla::{Alignment, F16, OffsetType};
 
 use super::description::{Field, Layout, Nested, ScalarType, Source, Table};
 
@@ -33,6 +33,9 @@ pub fn table_of(value: &Value) -> Table {
             .iter()
             .map(field_of)
             .collect(),
+        missing: value["missing"]
+            .as_u64()
+            .map(|missing| usize::try_from(missing).unwrap()),
     }
 }
 
@@ -47,6 +50,7 @@ fn field_of(field: &Value) -> Field {
     }
 
     match type_name {
+        "absent" => Field::Absent,
         "bool" => Field::Bool(value.as_bool().unwrap()),
         "int8[]" => Field::I8Array(elements(value, integer)),
         "uint8[]" => Field::U8Array(elements(value, integer)),
@@ -56,8 +60,10 @@ fn field_of(field: &Value) -> Field {
         "uint32[]" => Field::U32Array(elements(value, integer)),
         "int64[]" => Field::I64Array(elements(value, parse)),
         "uint64[]" => Field::U64Array(elements(value, parse)),
+        "float16[]" => Field::F16Array(elements(value, float16)),
         "float32[]" => Field::F32Array(elements(value, float32)),
         "float64[]" => Field::F64Array(elements(value, float64)),
+        "bool[]" => Field::BoolArray(elements(value, |value| value.as_bool().unwrap())),
         "string" => Field::String(value.as_str().unwrap().to_owned()),
         "struct" => Field::Struct(elements(&field["fields"], field_of)),
         "struct[]" => {
@@ -81,6 +87,9 @@ fn field_of(field: &Value) -> Field {
                 .map(nested_of)
                 .collect(),
         ),
+        "string[]" => Field::StringVector(elements(value, |string| {
+            string.as_str().unwrap().to_owned()
+        })),
         other => panic!("Unknown type {other}"),
     }
 }
@@ -97,6 +106,7 @@ fn scalar_type_of(name: &str) -> Option<ScalarType> {
         "uint32" => ScalarType::U32,
         "int64" => ScalarType::I64,
         "uint64" => ScalarType::U64,
+        "float16" => ScalarType::F16,
         "float32" => ScalarType::F32,
         "float64" => ScalarType::F64,
         _ => return None,
@@ -113,6 +123,7 @@ fn scalar_of(scalar: ScalarType, value: &Value) -> Field {
         ScalarType::U32 => Field::U32(integer(value)),
         ScalarType::I64 => Field::I64(parse(value)),
         ScalarType::U64 => Field::U64(parse(value)),
+        ScalarType::F16 => Field::F16(float16(value)),
         ScalarType::F32 => Field::F32(float32(value)),
         ScalarType::F64 => Field::F64(float64(value)),
     }
@@ -169,7 +180,7 @@ fn parse<T: FromStr<Err: Debug>>(value: &Value) -> T {
     value.as_str().unwrap().parse().unwrap()
 }
 
-fn float64(value: &Value) -> f64 {
+pub fn float64(value: &Value) -> f64 {
     match value {
         Value::Number(number) => number.as_f64().unwrap(),
         Value::String(name) => match name.as_str() {
@@ -183,8 +194,21 @@ fn float64(value: &Value) -> f64 {
     }
 }
 
+/// Returns a float16 that JSON holds as the f64 that equals it, or by name.
+/// NaN is the quiet NaN of a float16, `0x7e00`.
+pub fn float16(value: &Value) -> F16 {
+    let float = float32(value);
+    let narrowed = F16::from_f32(float);
+    assert!(
+        float.is_nan() || narrowed.to_f32().to_bits() == float.to_bits(),
+        "{float} isn't a float16"
+    );
+
+    narrowed
+}
+
 /// Returns a float32 that JSON holds as the f64 that equals it, or by name
-fn float32(value: &Value) -> f32 {
+pub fn float32(value: &Value) -> f32 {
     let float = float64(value);
 
     // NaN converts to an unspecified NaN, rather than the quiet one that the

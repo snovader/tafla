@@ -21,9 +21,11 @@
 #include <variant>
 #include <vector>
 
+#include "bools.hpp"
 #include "bytes.hpp"
 #include "element.hpp"
 #include "errors.hpp"
+#include "float16.hpp"
 #include "layout.hpp"
 #include "table_length.hpp"
 #include "table_writer.hpp"
@@ -51,6 +53,17 @@ struct OwnedValue final : Owned {
     T value;
 };
 
+/// Strings that a builder owns, and views of them, from which it writes a
+/// vector of strings. Moving them keeps each string where it is, within the
+/// vector's storage, so the views stay valid.
+struct OwnedStrings {
+    explicit OwnedStrings(std::vector<std::string>&& owned)
+        : strings(std::move(owned)), views(strings.begin(), strings.end()) {}
+
+    std::vector<std::string> strings;
+    std::vector<std::string_view> views;
+};
+
 /// A container that a setter would view after the call that it's given to
 /// ends, such as a `std::array` or a `const std::vector` returned by value,
 /// which the builder can't own. A setter that borrows its value deletes the
@@ -63,15 +76,15 @@ concept Temporary = std::ranges::contiguous_range<Range> && !std::ranges::borrow
 
 }  // namespace detail
 
-/// Builds a table, which a `ByteBuffer` reads back.
+/// Builds a table, which a `TableReader` reads back.
 ///
 /// A table is a header with one offset per field, after the table's total
 /// length and version when its layout has them, followed by the fields in
 /// the order they're set. Arrays, strings and vectors start with their
 /// count, and a vector then holds the end of each item. Arrays of scalars
 /// and of structs are padded so their elements are aligned from the start of
-/// the table. Fields are read back by index with `ByteBuffer::root_offset()`,
-/// or `ByteBuffer::field_offset()` for a table nested in another.
+/// the table. Fields are read back by index with `TableReader::root_offset()`,
+/// or `TableReader::field_offset()` for a table nested in another.
 ///
 /// Setting a field records it, and `to_bytes()` then writes every field
 /// through a `TableWriter`, into bytes of the table's exact length. Tables
@@ -96,23 +109,15 @@ concept Temporary = std::ranges::contiguous_range<Range> && !std::ranges::borrow
 class TableBuilder {
 public:
     /// Starts a table of `fields` fields in `layout`, which its readers must
-    /// use too. Nested tables use the default layout.
+    /// use too, with the layout's version in its header when it has one.
+    /// Nested tables use the default layout.
     ///
-    /// Throws a `BuildError` if the header alone is too long for the
-    /// layout's offset type.
-    TableBuilder(std::size_t fields, TableLayout<false> layout)
-        : TableBuilder(fields, detail::header_length(fields, layout.is_sized(), false, layout.offset_type()),
-                       layout.is_sized(), std::nullopt, layout.offset_type()) {}
-
-    /// Starts a table of `fields` fields in `layout`, with `version` in its
-    /// header. Readers can check it with `ByteBuffer::version()` before
-    /// reading any field.
-    ///
-    /// Throws a `BuildError` if `version` doesn't fit in the layout's offset
-    /// type, or the header alone is too long for it.
-    TableBuilder(std::size_t fields, TableLayout<true> layout, std::uint32_t version)
-        : TableBuilder(fields, versioned_header(fields, layout, version), layout.is_sized(), version,
-                       layout.offset_type()) {}
+    /// Throws a `BuildError` if the layout's version doesn't fit in its
+    /// offset type, or the header alone is too long for it.
+    template <bool Versioned>
+    TableBuilder(std::size_t fields, TableLayout<Versioned> layout)
+        : TableBuilder(fields, detail::checked_header(fields, layout), layout.is_sized(),
+                       detail::header_version(layout), layout.offset_type()) {}
 
     /// Moves `other`'s fields and what it owns, and leaves it as a builder
     /// that was just started, with its layout and number of fields, which
@@ -129,17 +134,16 @@ public:
     [[nodiscard]] Bytes to_bytes() const {
         check_complete();
 
-        // The constructor checked the header and the version, and each
-        // setter its field and the table's length, so the writer doesn't
-        // check them again
-        std::optional<std::uint32_t> version;
-        if (versioned_) {
-            version = version_;
+        // Through a writer of each offset type, as `write_fields()` describes
+        switch (offset_type_) {
+            case OffsetType::uint8:
+                return write_table<OffsetType::uint8>();
+            case OffsetType::uint16:
+                return write_table<OffsetType::uint16>();
+            case OffsetType::uint32:
+                break;
         }
-
-        Writer writer(length_, fields_, sized_, version, offset_type_);
-        write_fields(writer);
-        return writer.finish();
+        return write_table<OffsetType::uint32>();
     }
 
     /// The table's byte length with the fields set so far
@@ -187,6 +191,12 @@ public:
 
     void set_uint64(std::uint64_t value) {
         set_scalar(value);
+    }
+
+    /// Sets a float16 field, `value` rounded to the nearest float16, ties to
+    /// even, as `Float16(value)` rounds it
+    void set_float16(float value) {
+        set_scalar(Float16(value));
     }
 
     void set_float32(float value) {
@@ -290,6 +300,32 @@ public:
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
 
+    /// Sets an array field of float16s, from `Float16`s, written as their
+    /// bits, in a span that the builder borrows or a vector that it owns, or
+    /// from floats, which it rounds as `Float16(value)` rounds each into
+    /// `Float16`s of its own, allocating them as it owns a vector. Floats are
+    /// copied, so they may be a temporary.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_float16_array(std::span<const Float16> values) {
+        set_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        set_owned_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        // Checked before the floats are rounded, so that a field too long for
+        // the table allocates nothing
+        static_cast<void>(check_array(values.size(), sizeof(Float16)));
+        set_owned_array(std::vector<Float16>(values.begin(), values.end()));
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
+
     void set_float32_array(std::span<const float> values) {
         set_array(values);
     }
@@ -311,6 +347,25 @@ public:
 
     template <detail::Temporary Values>
     void set_float64_array(Values&& values) = delete;
+
+    /// Sets an array field of bools, written as a `uint8` array of 1 for each
+    /// true value and 0 for each false one, from a span that the builder
+    /// borrows or `Bools` that it owns, as those that
+    /// `TableReader::get_bool_array()` reads.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_bool_array(std::span<const bool> values) {
+        set_array(values);
+    }
+
+    void set_bool_array(Bools&& values) {
+        const auto length = check_array(values.size(), sizeof(bool));
+        const auto& owned = own(std::move(values));
+        commit(array_field(owned.data(), owned.size()), length);
+    }
+
+    template <detail::Temporary Values>
+    void set_bool_array(Values&& values) = delete;
 
     /// Sets a string field, from its UTF-8 bytes, which the builder borrows
     /// from a view or owns of a string.
@@ -361,20 +416,56 @@ public:
     /// number of structs, or as the scalars' setters do.
     void set_struct_array(std::span<const std::uint8_t> bytes, std::size_t size, Alignment alignment) {
         const auto length = check_struct_array(bytes.size(), size, alignment);
-        commit(struct_array_field(bytes.data(), bytes.size(), size, alignment), length);
+        values_.reserve(values_.size() + 3);
+        commit_struct_array(bytes.data(), bytes.size(), size, alignment, length);
     }
 
     void set_struct_array(std::vector<std::uint8_t>&& bytes, std::size_t size, Alignment alignment) {
         const auto length = check_struct_array(bytes.size(), size, alignment);
+        values_.reserve(values_.size() + 3);
         const auto& owned = own(std::move(bytes));
-        commit(struct_array_field(owned.data(), owned.size(), size, alignment), length);
+        commit_struct_array(owned.data(), owned.size(), size, alignment, length);
     }
 
     template <detail::Temporary Range>
     void set_struct_array(Range&& bytes, std::size_t size, Alignment alignment) = delete;
 
+    /// Sets the next field as absent: the offset 0 and no value. A reader
+    /// finds it by comparing the field's offset, from
+    /// `TableReader::root_offset()`, with 0, or one from `field_offset()` with
+    /// the nested table's position, before it reads the field, so only a
+    /// format whose readers make that check for the field can leave it out.
+    ///
+    /// Throws a `BuildError` if the table holds all its fields already.
+    void set_absent() {
+        const auto length = check_field(0);
+        commit(Field::of(Kind::absent, Alignment::one, 0), length);
+    }
+
+    /// Sets a vector of strings, from their UTF-8 bytes, after the end of
+    /// each, which lets readers find any string without reading the others.
+    /// It takes no more bytes for each string than its end, where a vector of
+    /// tables of one string takes each table's offset and the string's count
+    /// too. The builder borrows the views of a span, and the strings that
+    /// they view, or owns the strings of a vector.
+    ///
+    /// Throws a `BuildError` as the scalars' setters do.
+    void set_string_vector(std::span<const std::string_view> strings) {
+        const auto length = check_field(detail::string_vector_bytes(strings, width()));
+        commit(string_vector_field(strings.data(), strings.size()), length);
+    }
+
+    void set_string_vector(std::vector<std::string>&& strings) {
+        const auto length = check_field(detail::string_vector_bytes(strings, width()));
+        const auto& owned = own(detail::OwnedStrings(std::move(strings)));
+        commit(string_vector_field(owned.views.data(), owned.views.size()), length);
+    }
+
+    template <detail::Temporary Strings>
+    void set_string_vector(Strings&& strings) = delete;
+
     /// Embeds a table, from its builder or its bytes, without a length
-    /// prefix. Readers find its fields with `ByteBuffer::field_offset()` from
+    /// prefix. Readers find its fields with `TableReader::field_offset()` from
     /// the field's position, which reads offsets of the parent's offset type,
     /// so the table should have no header and the parent's offset type:
     /// that's the default layout in a parent of `uint32` offsets.
@@ -439,10 +530,16 @@ public:
     /// fields of item `index`, for each in order. Items aren't padded, as
     /// `set_vector()` doesn't pad them.
     ///
+    /// The builder takes memory in proportion to the fields that the items
+    /// record, rather than to `count` times the first item's, so a first
+    /// item far longer than the others, such as one that nests tables, costs
+    /// no more for the vector's count.
+    ///
     /// Throws a `BuildError` if the vector's count makes the table too long
-    /// before any item is recorded, if `fill` leaves an item's fields unset,
-    /// or as the setters do, and passes on what `fill` throws, leaving the
-    /// builder as it was either way.
+    /// before any item is recorded, with the length that its count and its
+    /// items' ends make it, if `fill` leaves an item's fields unset, or as
+    /// the setters do, and passes on what `fill` throws, leaving the builder
+    /// as it was either way.
     template <std::invocable<std::size_t, Item&> Fill>
     void set_vector(std::size_t count, std::size_t fields, Fill&& fill);
 
@@ -462,52 +559,139 @@ private:
         table_bytes,
         /// A vector, whose items follow it
         vector,
+        /// A field left out, which takes the offset 0 and no bytes
+        absent,
+        /// A vector of strings, from the `std::string_view`s of its strings
+        string_vector,
+        /// The number of structs of the array of structs before it, whose
+        /// own field holds its bytes' length
+        structs,
     };
 
-    /// A field that the builder records, to write it with the others. A table
-    /// nested in place is followed by its own fields, and a vector by its
-    /// items, so that a table and every table written in place in it are one
-    /// sequence of fields, in the order that they're written.
-    struct Field {
+    /// The first word of a field that the builder records
+    struct Head {
         Kind kind;
         /// The size of a scalar or of an array's elements
-        std::uint8_t size = 0;
+        std::uint8_t size;
         /// The alignment that the field needs from its table's start
-        Alignment alignment = Alignment::one;
-        /// The number of an array's elements, a vector's items or the fields
-        /// of a table in place, or the byte length of a string, a struct, the
-        /// structs of an array or a table's bytes, which the table's length
-        /// limits to 32 bits
-        std::uint32_t count = 0;
-        /// The number of an array's structs
-        std::uint32_t structs = 0;
-        /// A scalar's bits
-        std::uint64_t bits = 0;
-        /// The bytes of an array, string, struct or table
-        const void* data = nullptr;
+        Alignment alignment;
+        /// The number of an array's elements, a vector's items or strings,
+        /// the fields of a table in place or an array's structs, the byte
+        /// length of a string, a struct, the structs of an array or a table's
+        /// bytes, which the table's length limits to 32 bits, or the bits of
+        /// a scalar of up to 4 bytes
+        std::uint32_t count;
     };
 
-    /// The fields that a builder records: the first `Inline` within it, and
-    /// the others in a vector, which holds them all once they don't fit
+    /// A word of the fields that the builder records: a field's head, or the
+    /// value that follows it, of a scalar of 8 bytes or a field of bytes. A
+    /// field's kind says which its words are.
+    union Word {
+        Head head;
+        /// A scalar's bits
+        std::uint64_t bits;
+        /// The bytes of an array, string, struct or table, or the views of a
+        /// vector's strings
+        const void* data;
+    };
+
+    static_assert(sizeof(Word) == 8, "a word takes 8 bytes");
+
+    /// A field that the builder records, to write it with the others, in one
+    /// word or two: its head, and then its value, if it has one. A scalar of
+    /// up to 4 bytes, an absent field, and the head of a table in place or a
+    /// vector take one word, and other fields two, so that a table of many
+    /// small scalars records no more bytes than it takes. An array of structs,
+    /// which needs both its bytes' length and its number of structs, records
+    /// the number in a field of `Kind::structs` after it.
+    ///
+    /// A table nested in place is followed by its own fields, and a vector by
+    /// its items, so that a table and every table written in place in it are
+    /// one sequence of fields, in the order that they're written.
+    struct Field {
+        Head head;
+        Word value;
+
+        /// A field of `kind` without a value, of `count`
+        static Field of(Kind kind, Alignment alignment, std::uint32_t count) noexcept {
+            Field field{};
+            field.head = {kind, 0, alignment, count};
+            return field;
+        }
+
+        /// A field of `kind` of `count` and the bytes at `data`
+        static Field of(Kind kind, Alignment alignment, std::uint32_t count, const void* data) noexcept {
+            Field field{};
+            field.head = {kind, 0, alignment, count};
+            field.value.data = data;
+            return field;
+        }
+
+        /// A scalar of `size` bytes, whose bits are `bits`, in its head when
+        /// they fit in it
+        static Field scalar(std::uint8_t size, std::uint64_t bits) noexcept {
+            Field field{};
+            if (size <= sizeof(std::uint32_t)) {
+                field.head = {Kind::scalar, size, Alignment::one, static_cast<std::uint32_t>(bits)};
+            } else {
+                field.head = {Kind::scalar, size, Alignment::one, 0};
+                field.value.bits = bits;
+            }
+            return field;
+        }
+
+        /// The words that the field takes: its head, and its value if it has
+        /// one
+        [[nodiscard]] std::size_t words() const noexcept {
+            return has_value(head) ? 2 : 1;
+        }
+    };
+
+    /// Whether a word of value follows the field of `head`
+    static bool has_value(const Head& head) noexcept {
+        switch (head.kind) {
+            case Kind::scalar:
+                return head.size > sizeof(std::uint32_t);
+            case Kind::table:
+            case Kind::vector:
+            case Kind::absent:
+            case Kind::structs:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    /// The words of the fields that a builder records: the first `Inline`
+    /// within it, and the others in an array that it allocates, which holds
+    /// them all once they don't fit. The array is allocated for words that
+    /// are written before they're read, rather than a vector, so that a field
+    /// of two words is appended with one check of the room for both.
     class Fields {
     public:
-        static constexpr std::size_t Inline = 4;
+        /// The words within the builder, 128 bytes: the fields of a table of
+        /// up to 16 small scalars, or 8 strings. 8 words left a table of 9 to
+        /// 16 fields to allocate, and 24 made a builder slower to move, as
+        /// the items of a vector of builders are.
+        static constexpr std::size_t Inline = 16;
 
         Fields() = default;
 
-        /// Leaves `other` without fields, since its vector is moved, and its
-        /// size would otherwise count fields that its array doesn't hold
+        /// Leaves `other` without fields, since its array is moved, and its
+        /// size would otherwise count words that its inline array doesn't
+        /// hold
         Fields(Fields&& other) noexcept
-            : inline_(other.inline_), spilled_(std::move(other.spilled_)), size_(std::exchange(other.size_, 0)) {
-            other.spilled_.clear();
-        }
+            : inline_(other.inline_),
+              spilled_(std::move(other.spilled_)),
+              capacity_(std::exchange(other.capacity_, 0)),
+              size_(std::exchange(other.size_, 0)) {}
 
         Fields& operator=(Fields&& other) noexcept {
             if (this != &other) {
                 inline_ = other.inline_;
                 spilled_ = std::move(other.spilled_);
+                capacity_ = std::exchange(other.capacity_, 0);
                 size_ = std::exchange(other.size_, 0);
-                other.spilled_.clear();
             }
             return *this;
         }
@@ -516,109 +700,127 @@ private:
         Fields& operator=(const Fields&) = delete;
         ~Fields() = default;
 
+        /// The number of words
         [[nodiscard]] std::size_t size() const noexcept {
             return size_;
         }
 
-        [[nodiscard]] const Field& operator[](std::size_t index) const noexcept {
-            return data()[index];
+        [[nodiscard]] const Word* data() const noexcept {
+            return spilled_ ? spilled_.get() : inline_.data();
         }
 
-        [[nodiscard]] const Field* data() const noexcept {
-            return spilled_.empty() ? inline_.data() : spilled_.data();
-        }
-
-        /// Appends a field, inline while the array or the vector has room for
-        /// it, which is every field of a small table and most of a large one,
-        /// so that setting one doesn't call a function
+        /// Appends a field's words, inline while the array or the allocated
+        /// one has room for them, which is every field of a small table and
+        /// most of a large one, so that setting one doesn't call a function
         TAFLA_ALWAYS_INLINE void push_back(const Field& field) {
-            if (spilled_.empty()) {
-                if (size_ < Inline) [[likely]] {
-                    inline_[size_++] = field;
-                    return;
-                }
-            } else if (spilled_.size() < spilled_.capacity()) [[likely]] {
-                spilled_.push_back(field);
-                ++size_;
-                return;
+            if (!push_back_in_room(field)) [[unlikely]] {
+                push_back_spilled(field);
             }
-            push_back_spilled(field);
         }
 
-        /// Appends a field to the vector, moving the array's fields into it
-        /// first when it's empty
-        void push_back_spilled(const Field& field) {
-            if (spilled_.empty()) {
-                reserve(size_ + 1);
+        /// Appends a field's words if the array that holds the others has
+        /// room for them, and returns whether it had
+        TAFLA_ALWAYS_INLINE bool push_back_in_room(const Field& field) noexcept {
+            const auto words = field.words();
+            const auto size = size_;
+            Word* to = nullptr;
+            if (!spilled_) {
+                if (size + words > Inline) [[unlikely]] {
+                    return false;
+                }
+                to = inline_.data() + size;
+            } else {
+                if (capacity_ - size < words) [[unlikely]] {
+                    return false;
+                }
+                to = spilled_.get() + size;
             }
-            spilled_.push_back(field);
-            ++size_;
+            put(to, field, words, size);
+            return true;
+        }
+
+        /// Appends a field's words to the allocated array, moving the inline
+        /// array's words into it first when there's none. It takes the field
+        /// by value, in registers, so that the setter that calls it needn't
+        /// keep the field in memory.
+        void push_back_spilled(Field field) {
+            const auto words = field.words();
+            const auto size = size_;
+            reserve(size + words);
+            put(spilled_.get() + size, field, words, size);
         }
 
         /// Appends another builder's fields, copying them at once
         void append(const Fields& fields) {
             const auto size = size_ + fields.size_;
-            if (spilled_.empty() && size <= Inline) {
-                std::copy_n(fields.data(), fields.size_, inline_.data() + size_);
-            } else {
-                reserve(size);
-                spilled_.insert(spilled_.end(), fields.data(), fields.data() + fields.size_);
-            }
+            reserve(size);
+            std::copy_n(fields.data(), fields.size_, (spilled_ ? spilled_.get() : inline_.data()) + size_);
             size_ = size;
         }
 
-        /// Sets the alignment of the field at `index`, a table recorded in
-        /// place, which is known once its fields are
+        /// Sets the alignment of the field whose head is at `index`, a table
+        /// recorded in place, which is known once its fields are
         void set_alignment(std::size_t index, Alignment alignment) noexcept {
-            (spilled_.empty() ? inline_.data() : spilled_.data())[index].alignment = alignment;
+            (spilled_ ? spilled_.get() : inline_.data())[index].head.alignment = alignment;
         }
 
-        /// Removes the fields past the first `size`, which leaves the
-        /// vector's capacity as it was
+        /// Removes the words past the first `size`, which leaves the room
+        /// for them
         void truncate(std::size_t size) noexcept {
-            if (!spilled_.empty()) {
-                spilled_.erase(spilled_.begin() + static_cast<std::ptrdiff_t>(size), spilled_.end());
-            }
             size_ = size;
         }
 
-        /// Makes room for `size` fields, within the builder while they fit, and
-        /// otherwise in the vector, which grows at least twofold, so that
-        /// fields added a few at a time take amortized constant time
+        /// Makes room for `size` words, within the builder while they fit,
+        /// and otherwise in the allocated array, which grows at least
+        /// twofold, so that fields added a few at a time take amortized
+        /// constant time
         TAFLA_ALWAYS_INLINE void reserve(std::size_t size) {
-            if (size <= Inline) [[likely]] {
+            if (size <= (spilled_ ? capacity_ : Inline)) [[likely]] {
                 return;
             }
             grow(size);
         }
 
-        /// Makes room for more fields than the array holds, in the vector
+        /// Makes room for more words than the builder holds, in a new array,
+        /// to which it moves its words
         void grow(std::size_t size) {
-            if (spilled_.empty()) {
-                // The array holds every field while the vector is empty, so
-                // there are at most `Inline`, which the bound shows GCC, whose
-                // warnings otherwise see a copy past the array
-                const auto inline_fields = static_cast<std::ptrdiff_t>((std::min)(size_, Inline));
-                spilled_.reserve((std::max)(size, 2 * Inline));
-                spilled_.assign(inline_.begin(), inline_.begin() + inline_fields);
-            } else if (size > spilled_.capacity()) {
-                spilled_.reserve((std::max)(size, 2 * spilled_.capacity()));
+            const auto capacity = (std::max)(size, 2 * (spilled_ ? capacity_ : Inline));
+            // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): the words are written before they're read
+            auto spilled = std::make_unique_for_overwrite<Word[]>(capacity);
+            if (spilled_) {
+                std::copy_n(spilled_.get(), size_, spilled.get());
+            } else {
+                // The inline array holds every word, so there are at most
+                // `Inline`, which the bound shows GCC, whose warnings
+                // otherwise see a copy past the array
+                std::copy_n(inline_.data(), (std::min)(size_, Inline), spilled.get());
             }
+            spilled_ = std::move(spilled);
+            capacity_ = capacity;
         }
 
     private:
-        std::array<Field, Inline> inline_{};
-        std::vector<Field> spilled_;
+        /// Writes a field's `words` words at `to`, which has room for them,
+        /// after the `size` words already there. The new size is counted from
+        /// `size`, rather than from `size_` again, which the compiler would
+        /// otherwise reload, since the words written may alias it.
+        TAFLA_ALWAYS_INLINE void put(Word* to, const Field& field, std::size_t words, std::size_t size) noexcept {
+            to->head = field.head;
+            if (words == 2) {
+                to[1] = field.value;
+            }
+            size_ = size + words;
+        }
+
+        std::array<Word, Inline> inline_{};
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays): see the class
+        std::unique_ptr<Word[]> spilled_;
+        std::size_t capacity_ = 0;
         std::size_t size_ = 0;
     };
 
     TableBuilder(std::size_t fields, std::uint32_t header, bool sized, std::optional<std::uint32_t> version,
                  OffsetType offset_type);
-
-    static std::uint32_t versioned_header(std::size_t fields, TableLayout<true> layout, std::uint32_t version) {
-        detail::check_version(version, layout.offset_type());
-        return detail::header_length(fields, layout.is_sized(), true, layout.offset_type());
-    }
 
     /// What the builder counts of the table whose fields it's recording: its
     /// own, or those of a table that it records in place
@@ -641,12 +843,12 @@ private:
     }
 
     /// Makes room, after the first of a vector's `count` items recorded
-    /// `first` fields, for the others' fields: as many as the first's, so
+    /// `first` words, for the others' words: as many as the first's, so
     /// that items alike, which a vector of one table's items usually is,
     /// record theirs without growing the fields, but no more than twice the
-    /// `least` that each records, its table and each of its fields, so that
-    /// the room is never more than twice the fields that the items record,
-    /// as growing by doubling would leave it
+    /// `least` that each records, a word for its table and for each of its
+    /// fields, so that the room is never more than twice the words that the
+    /// items record, as growing by doubling would leave it
     void reserve_items_like(std::size_t first, std::size_t count, std::uint64_t least) {
         const auto others = count - 1;
         const auto like_first = detail::saturating_product(others, first);
@@ -662,7 +864,7 @@ private:
     /// `header` bytes, holds only their offsets, and starts counting its
     /// fields rather than this table's
     void start_in_place(std::size_t fields, std::uint32_t header) {
-        values_.push_back({Kind::table, 0, Alignment::one, static_cast<std::uint32_t>(fields), 0, 0, nullptr});
+        values_.push_back(Field::of(Kind::table, Alignment::one, static_cast<std::uint32_t>(fields)));
         restore({static_cast<std::uint32_t>(fields), 0, header, Alignment::one});
     }
 
@@ -681,40 +883,41 @@ private:
 
     /// A field of bytes, whose length the table's length check limits
     static Field bytes_field(Kind kind, const void* data, std::size_t length) noexcept {
-        return {kind, 0, Alignment::one, static_cast<std::uint32_t>(length), 0, 0, data};
+        return Field::of(kind, Alignment::one, static_cast<std::uint32_t>(length), data);
     }
 
-    /// A field of an array of structs, whose bytes `check_struct_array()`
+    /// Records an array of structs, whose bytes `check_struct_array()`
     /// checked are whole structs of `size` bytes, and whose length the table's
-    /// length check limits. Their number, which the table holds, is recorded
-    /// rather than their size, which may be wider than 32 bits for no structs.
-    static Field struct_array_field(const void* data, std::size_t length, std::size_t size,
-                                    Alignment alignment) noexcept {
-        return {Kind::struct_array,
-                0,
-                alignment,
-                static_cast<std::uint32_t>(length),
-                static_cast<std::uint32_t>(length / size),
-                0,
-                data};
+    /// length check limits, which makes the table `table_length` bytes long.
+    /// It takes two fields, of three words: the bytes, and then their number
+    /// of structs, which the table holds, rather than their size, which may
+    /// be wider than 32 bits for no structs. The caller makes room for them,
+    /// so that recording them doesn't throw.
+    void commit_struct_array(const void* data, std::size_t length, std::size_t size, Alignment alignment,
+                             std::uint32_t table_length) {
+        values_.push_back(Field::of(Kind::struct_array, alignment, static_cast<std::uint32_t>(length), data));
+        values_.push_back(Field::of(Kind::structs, Alignment::one, static_cast<std::uint32_t>(length / size)));
+        set(table_length, alignment);
+    }
+
+    /// A field of a vector of the `count` strings that `strings` view, whose
+    /// number the table's length check limits, since each takes an end
+    static Field string_vector_field(const std::string_view* strings, std::size_t count) noexcept {
+        return Field::of(Kind::string_vector, Alignment::one, static_cast<std::uint32_t>(count), strings);
     }
 
     template <class T>
     static Field array_field(const T* data, std::size_t count) noexcept {
-        return {Kind::array,
-                static_cast<std::uint8_t>(sizeof(T)),
-                static_cast<Alignment>(sizeof(T)),
-                static_cast<std::uint32_t>(count),
-                0,
-                0,
-                data};
+        auto field = Field::of(Kind::array, static_cast<Alignment>(sizeof(T)), static_cast<std::uint32_t>(count), data);
+        field.head.size = static_cast<std::uint8_t>(sizeof(T));
+        return field;
     }
 
     template <class T>
     TAFLA_ALWAYS_INLINE void set_scalar(T value) {
         const auto length = check_field(sizeof(T));
         const auto bits = std::bit_cast<detail::BitsOf<T>>(value);
-        commit({Kind::scalar, static_cast<std::uint8_t>(sizeof(T)), Alignment::one, 0, 0, bits, nullptr}, length);
+        commit(Field::scalar(static_cast<std::uint8_t>(sizeof(T)), bits), length);
     }
 
     template <class T>
@@ -732,12 +935,12 @@ private:
 
     /// Keeps a value until the table is written, and returns it where it's
     /// kept, which moving the builder doesn't change. It makes room for the
-    /// field that holds the value first, so that recording the field doesn't
-    /// throw, and leaves the value and the builder as they were if an
-    /// allocation fails.
+    /// field that holds the value first, its head and the value's bytes, so
+    /// that recording the field doesn't throw, and leaves the value and the
+    /// builder as they were if an allocation fails.
     template <class T>
     const T& own(T&& value) {
-        values_.reserve(values_.size() + 1);
+        values_.reserve(values_.size() + 2);
         reserve_owned(1);
 
         auto owned = std::make_shared<detail::OwnedValue<T>>(std::move(value));
@@ -763,9 +966,13 @@ private:
         owned_.erase(owned_.begin() + static_cast<std::ptrdiff_t>(owned), owned_.end());
     }
 
-    /// The offset size, the width of offsets, counts and lengths
+    /// The offset size, the width of offsets, counts and lengths: 2 to the
+    /// power of the offset type's enumerator, a shift, where `offset_size()`
+    /// compiled to two compare-and-select pairs in each setter
     [[nodiscard]] std::uint64_t width() const noexcept {
-        return offset_size(offset_type_);
+        static_assert(static_cast<int>(OffsetType::uint8) == 0 && static_cast<int>(OffsetType::uint16) == 1 &&
+                      static_cast<int>(OffsetType::uint32) == 2);
+        return std::uint64_t{1} << static_cast<unsigned>(offset_type_);
     }
 
     /// The table's length with an array of `count` elements of `size` bytes,
@@ -776,8 +983,8 @@ private:
     }
 
     [[nodiscard]] std::uint32_t check_struct_array(std::size_t length, std::size_t size, Alignment alignment) const {
-        if (size == 0 || length % size != 0) {
-            throw BuildError::not_whole_structs(length, size);
+        if (size == 0 || length % size != 0) [[unlikely]] {
+            throw_not_whole_structs(length, size);
         }
 
         return check_field(detail::array_bytes(length_, width(), length, alignment));
@@ -797,26 +1004,37 @@ private:
         }
 
         const auto length = detail::saturating_sum(length_, byte_length);
-        if (length > max_value(offset_type_)) [[unlikely]] {
+        if (length > max_length_) [[unlikely]] {
             throw_too_long(set_, length, offset_type_);
         }
         return static_cast<std::uint32_t>(length);
     }
 
-    /// Throw the errors of `check_field()`
+    /// Throws the error of `check_field()` that `throw_too_long()` doesn't
     [[noreturn]] TAFLA_COLD static void throw_too_many_fields(std::size_t fields) {
         throw BuildError::too_many_fields(fields);
     }
 
-    [[noreturn]] TAFLA_COLD static void throw_too_long(std::size_t index, std::uint64_t length,
-                                                       OffsetType offset_type) {
-        throw BuildError::too_long(index, length, offset_type);
+    [[noreturn]] TAFLA_COLD static void throw_not_whole_structs(std::size_t length, std::size_t size) {
+        throw BuildError::not_whole_structs(length, size);
     }
 
     /// Records a field of the table, which makes it `length` bytes long
     TAFLA_ALWAYS_INLINE void commit(const Field& field, std::uint32_t length) {
-        values_.push_back(field);
-        set(length, field.alignment);
+        if (!values_.push_back_in_room(field)) [[unlikely]] {
+            commit_spilled(field, length);
+            return;
+        }
+        set(length, field.head.alignment);
+    }
+
+    /// Records a field for which the fields' array has no room, which happens
+    /// once each time that it grows. The setter calls it last, as a tail
+    /// call, so that it calls no other function that returns, and needs no
+    /// stack frame beyond its frame pointer.
+    TAFLA_COLD void commit_spilled(Field field, std::uint32_t length) {
+        values_.push_back_spilled(field);
+        set(length, field.head.alignment);
     }
 
     /// Counts a field of the table, which makes it `length` bytes long and
@@ -824,13 +1042,22 @@ private:
     TAFLA_ALWAYS_INLINE void set(std::uint32_t length, Alignment alignment) noexcept {
         ++set_;
         length_ = length;
-        alignment_ = (std::max)(alignment_, alignment);
+        // A field aligned to one never raises the table's alignment, and a
+        // scalar's or a string's setter, where that's known, then neither
+        // loads nor stores it
+        if (alignment != Alignment::one) {
+            alignment_ = (std::max)(alignment_, alignment);
+        }
     }
 
     void check_complete() const {
-        if (set_ != fields_) {
-            throw BuildError::incomplete(set_, fields_);
+        if (set_ != fields_) [[unlikely]] {
+            throw_incomplete(set_, fields_);
         }
+    }
+
+    [[noreturn]] TAFLA_COLD static void throw_incomplete(std::size_t set, std::size_t fields) {
+        throw BuildError::incomplete(set, fields);
     }
 
     /// Whether the table is written in place in a table of `offset_type`
@@ -932,25 +1159,51 @@ private:
     /// they recorded it, and counted the table's length
     using Writer = BasicTableWriter<false>;
 
+    /// Writes the table through a writer of `Type` offsets, into which
+    /// `write_fields()` is inlined
+    template <OffsetType Type>
+    Bytes write_table() const {
+        // The constructor checked the header and the version, and each
+        // setter its field and the table's length, so the writer doesn't
+        // check them again
+        std::optional<std::uint32_t> version;
+        if (versioned_) {
+            version = version_;
+        }
+
+        Writer writer(length_, fields_, sized_, version, Type);
+        write_fields(writer);
+        return writer.finish();
+    }
+
     /// Writes the fields that were set, and the tables written in place in
     /// them, in the order that `values_` holds them, as the fields of the
     /// table that `writer` is writing.
     ///
     /// It walks the tables nested in place with a stack of its own, rather
-    /// than by recursing, so that it's inlined into `to_bytes()`, whose
-    /// writer nothing else sees. The writer's position then stays in
-    /// registers. A call that took the writer's address would leave it in
-    /// memory, where it's reloaded after each byte written, since the byte
-    /// may alias it. A profile of the recursive walk that it replaces, of
-    /// the benchmarks' vector of 100 nested tables, found the most time
-    /// spent on checks of a position just reloaded.
+    /// than by recursing, so that it's inlined into `write_table()`, whose
+    /// writer nothing else sees. A call that took the writer's address would
+    /// leave the writer's position in memory, where it's reloaded after each
+    /// byte written, since the byte may alias it. A profile of the recursive
+    /// walk that it replaces, of the benchmarks' vector of 100 nested tables,
+    /// found the most time spent on checks of a position just reloaded.
+    ///
+    /// `write_table()` is a copy of the walk for each offset type, in which
+    /// the offset size and the store of each slot are constants. In a single
+    /// walk that read them from the writer, every slot's store branched on
+    /// the offset type, and Clang, short of registers, kept the writer's
+    /// position on the stack, loading it 47 times; in each copy it stays in a
+    /// register.
     TAFLA_ALWAYS_INLINE void write_fields(Writer& writer) const;
 
-    /// Writes field `index`, of a kind that nests no table in place
-    TAFLA_ALWAYS_INLINE static void write_field(Writer& writer, std::size_t index, const Field& field) noexcept;
+    /// Writes field `index`, of a kind that nests no table in place, whose
+    /// head is `head`, and whose value, if it has one, `words` points to and
+    /// then past
+    TAFLA_ALWAYS_INLINE static void write_field(Writer& writer, std::size_t index, const Head& head,
+                                                const Word*& words) noexcept;
 
-    /// Writes an array's elements after its count, little-endian
-    TAFLA_ALWAYS_INLINE static void write_elements(Writer& writer, const Field& field) noexcept;
+    /// Writes an array's elements, from `data`, after its count, little-endian
+    TAFLA_ALWAYS_INLINE static void write_elements(Writer& writer, const Head& head, const void* data) noexcept;
 
     /// The fields that were set, and the fields of the tables nested in place
     /// in them
@@ -971,6 +1224,11 @@ private:
     bool sized_;
     OffsetType offset_type_;
     Alignment alignment_ = Alignment::one;
+    /// The longest table that the offset type addresses, `max_value()` of
+    /// it, which each setter checks the table's length against with one load
+    /// of it, where computing it took two compare-and-select pairs. It takes
+    /// the room that the builder's alignment left after the fields above.
+    std::uint32_t max_length_;
 };
 
 /// A table to nest with `TableBuilder::set_table()` or in
@@ -1046,11 +1304,12 @@ private:
         }
     }
 
-    /// The fields that recording the table in a table of `offset_type`
-    /// offsets adds: the table, and its fields when it's written in place
-    [[nodiscard]] std::size_t recorded_fields(OffsetType offset_type) const noexcept {
+    /// The words that recording the table in a table of `offset_type`
+    /// offsets adds: the table's head and its fields' words when it's
+    /// written in place, and otherwise the head and the view of its bytes
+    [[nodiscard]] std::size_t recorded_words(OffsetType offset_type) const noexcept {
         const auto* table = builder();
-        return table != nullptr && table->in_place_in(offset_type) ? 1 + table->values_.size() : 1;
+        return table != nullptr && table->in_place_in(offset_type) ? 1 + table->values_.size() : 2;
     }
 
     std::variant<const TableBuilder*, TableBuilder, std::span<const std::uint8_t>, Bytes, std::vector<std::uint8_t>>
@@ -1100,6 +1359,10 @@ public:
 
     void set_uint64(std::uint64_t value) {
         builder_->set_uint64(value);
+    }
+
+    void set_float16(float value) {
+        builder_->set_float16(value);
     }
 
     void set_float32(float value) {
@@ -1198,6 +1461,22 @@ public:
     template <detail::Temporary Values>
     void set_uint64_array(Values&& values) = delete;
 
+    void set_float16_array(std::span<const Float16> values) {
+        builder_->set_float16_array(values);
+    }
+
+    void set_float16_array(std::vector<Float16>&& values) {
+        builder_->set_float16_array(std::move(values));
+    }
+
+    void set_float16_array(std::span<const float> values) {
+        builder_->set_float16_array(values);
+    }
+
+    template <detail::Temporary Values>
+        requires(!std::convertible_to<Values, std::span<const float>>)
+    void set_float16_array(Values&& values) = delete;
+
     void set_float32_array(std::span<const float> values) {
         builder_->set_float32_array(values);
     }
@@ -1219,6 +1498,17 @@ public:
 
     template <detail::Temporary Values>
     void set_float64_array(Values&& values) = delete;
+
+    void set_bool_array(std::span<const bool> values) {
+        builder_->set_bool_array(values);
+    }
+
+    void set_bool_array(Bools&& values) {
+        builder_->set_bool_array(std::move(values));
+    }
+
+    template <detail::Temporary Values>
+    void set_bool_array(Values&& values) = delete;
 
     void set_string(std::string_view string) {
         builder_->set_string(string);
@@ -1256,6 +1546,21 @@ public:
 
     template <detail::Temporary Range>
     void set_struct_array(Range&& bytes, std::size_t size, Alignment alignment) = delete;
+
+    void set_absent() {
+        builder_->set_absent();
+    }
+
+    void set_string_vector(std::span<const std::string_view> strings) {
+        builder_->set_string_vector(strings);
+    }
+
+    void set_string_vector(std::vector<std::string>&& strings) {
+        builder_->set_string_vector(std::move(strings));
+    }
+
+    template <detail::Temporary Strings>
+    void set_string_vector(Strings&& strings) = delete;
 
     void set_table(NestedTable table) {
         builder_->set_table(std::move(table));
@@ -1328,14 +1633,17 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
     const auto owned = owned_.size();
     const auto parent = counters();
     try {
-        // Room for the vector and the fewest fields that its first item
-        // records, its table and each of its fields, and then for the others
-        // as many as the first recorded
-        const auto least = detail::saturating_sum(fields, 1);
-        if (least < SIZE_MAX - values - 1) {
-            values_.reserve(values + 1 + static_cast<std::size_t>(least));
+        // Room for the vector and the words that its first item records, a
+        // word for its table and up to two for each of its fields, which
+        // sets every one, and then for the others as many as the first
+        // recorded, but no more than twice the fewest, a word for each
+        // field, that each can record
+        const auto first = detail::saturating_sum(detail::saturating_product(2, fields), 1);
+        if (first < SIZE_MAX - values - 1) {
+            values_.reserve(values + 1 + static_cast<std::size_t>(first));
         }
-        values_.push_back({Kind::vector, 0, Alignment::one, static_cast<std::uint32_t>(count), 0, 0, nullptr});
+        const auto least = detail::saturating_sum(fields, 1);
+        values_.push_back(Field::of(Kind::vector, Alignment::one, static_cast<std::uint32_t>(count)));
 
         std::uint64_t nested_bytes = 0;
         for (std::size_t index = 0; index < count; ++index) {
@@ -1368,12 +1676,19 @@ inline TableBuilder::TableBuilder(std::size_t fields, std::uint32_t header, bool
       version_(version.value_or(0)),
       versioned_(version.has_value()),
       sized_(sized),
-      offset_type_(offset_type) {
-    // Room for the fields of a table of up to a few hundred, which a table
-    // of more grows from as they're set, rather than for every field that a
-    // header can hold, up to 2^30, whatever is set
+      offset_type_(offset_type),
+      max_length_(max_value(offset_type)) {
+    // Room for two words for each field of a table of up to a few hundred,
+    // which a table of more grows from as they're set, rather than for
+    // every field that a header can hold, up to 2^30, whatever is set. Two
+    // words, as a string or an 8-byte scalar takes, since a word each made
+    // a table of 100 strings grow at its 51st. A table of no more fields
+    // than the builder holds words reserves nothing, so that one of small
+    // scalars allocates only its table.
     constexpr std::size_t reserved = 256;
-    values_.reserve((std::min)(fields, reserved));
+    if (fields > Fields::Inline) {
+        values_.reserve(2 * (std::min)(fields, reserved));
+    }
 }
 
 inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
@@ -1386,7 +1701,8 @@ inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
       versioned_(other.versioned_),
       sized_(other.sized_),
       offset_type_(other.offset_type_),
-      alignment_(other.alignment_) {
+      alignment_(other.alignment_),
+      max_length_(other.max_length_) {
     other.owned_.clear();
     other.clear();
 }
@@ -1403,6 +1719,7 @@ inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
         sized_ = other.sized_;
         offset_type_ = other.offset_type_;
         alignment_ = other.alignment_;
+        max_length_ = other.max_length_;
         other.owned_.clear();
         other.clear();
     }
@@ -1423,7 +1740,7 @@ inline void TableBuilder::set_table(NestedTable table, Alignment alignment) {
     const std::uint64_t padding = detail::padding<std::uint64_t>(length_, alignment);
     const auto length = check_field(padding + table.byte_length());
 
-    values_.reserve(values_.size() + table.recorded_fields(offset_type_));
+    values_.reserve(values_.size() + table.recorded_words(offset_type_));
     append_nested(std::move(table), alignment);
     set(length, alignment);
 }
@@ -1434,7 +1751,7 @@ inline void TableBuilder::set_vector(std::vector<NestedTable> items) {
     for (const auto& item : items) {
         item.check_complete();
         nested_bytes = detail::saturating_sum(nested_bytes, item.byte_length());
-        recorded += item.recorded_fields(offset_type_);
+        recorded += item.recorded_words(offset_type_);
     }
 
     const auto slots = detail::vector_bytes(items.size(), width());
@@ -1445,7 +1762,7 @@ inline void TableBuilder::set_vector(std::vector<NestedTable> items) {
     const auto values = values_.size();
     const auto owned = owned_.size();
     values_.reserve(values + recorded);
-    values_.push_back({Kind::vector, 0, Alignment::one, static_cast<std::uint32_t>(items.size()), 0, 0, nullptr});
+    values_.push_back(Field::of(Kind::vector, Alignment::one, static_cast<std::uint32_t>(items.size())));
     try {
         for (auto& item : items) {
             append_nested(std::move(item), Alignment::one);
@@ -1463,7 +1780,7 @@ inline void TableBuilder::append_nested(NestedTable&& table, Alignment alignment
     // it owns, which this builder then keeps alive.
     if (auto* owned = std::get_if<TableBuilder>(&table.table_); owned != nullptr && owned->in_place_in(offset_type_)) {
         reserve_owned(owned->owned_.size());
-        values_.push_back({Kind::table, 0, alignment, owned->fields_, 0, 0, nullptr});
+        values_.push_back(Field::of(Kind::table, alignment, owned->fields_));
         values_.append(owned->values_);
         std::move(owned->owned_.begin(), owned->owned_.end(), std::back_inserter(owned_));
         return;
@@ -1472,7 +1789,7 @@ inline void TableBuilder::append_nested(NestedTable&& table, Alignment alignment
     if (const auto* const* borrowed = std::get_if<const TableBuilder*>(&table.table_);
         borrowed != nullptr && (*borrowed)->in_place_in(offset_type_)) {
         reserve_owned((*borrowed)->owned_.size());
-        values_.push_back({Kind::table, 0, alignment, (*borrowed)->fields_, 0, 0, nullptr});
+        values_.push_back(Field::of(Kind::table, alignment, (*borrowed)->fields_));
         values_.append((*borrowed)->values_);
         owned_.insert(owned_.end(), (*borrowed)->owned_.begin(), (*borrowed)->owned_.end());
         return;
@@ -1490,11 +1807,11 @@ inline void TableBuilder::append_nested(NestedTable&& table, Alignment alignment
     } else {
         bytes = table.bytes();
     }
-    values_.push_back({Kind::table_bytes, 0, alignment, static_cast<std::uint32_t>(bytes.size()), 0, 0, bytes.data()});
+    values_.push_back(Field::of(Kind::table_bytes, alignment, static_cast<std::uint32_t>(bytes.size()), bytes.data()));
 }
 
 TAFLA_ALWAYS_INLINE void TableBuilder::write_fields(Writer& writer) const {
-    const Field* values = values_.data();
+    const Word* words = values_.data();
     Levels outer;
     auto level = Level::table({}, fields_);
 
@@ -1516,95 +1833,112 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_fields(Writer& writer) const {
             continue;
         }
 
-        const Field& field = *values++;
+        const Head head = (words++)->head;
         const std::size_t index = level.next++;
         if (level.holds == Level::Holds::items) {
-            if (field.kind == Kind::table) {
+            if (head.kind == Kind::table) {
                 outer.push(level);
-                level = Level::table(writer.start_table(field.count), field.count);
+                level = Level::table(writer.start_table(head.count), head.count);
             } else {
-                writer.copy_table({static_cast<const std::uint8_t*>(field.data), field.count});
+                writer.copy_table({static_cast<const std::uint8_t*>((words++)->data), head.count});
                 writer.set_item_end(level.vector, index);
             }
             continue;
         }
 
-        switch (field.kind) {
+        switch (head.kind) {
             case Kind::table:
-                writer.set_table(index, field.alignment);
+                writer.set_table(index, head.alignment);
                 outer.push(level);
-                level = Level::table(writer.start_table(field.count), field.count);
+                level = Level::table(writer.start_table(head.count), head.count);
                 break;
             case Kind::vector:
                 outer.push(level);
-                level = Level::vector_of(writer.set_vector(index, field.count), field.count);
+                level = Level::vector_of(writer.set_vector(index, head.count), head.count);
                 break;
+            case Kind::struct_array: {
+                // Its bytes, and then its number of structs
+                const void* data = (words++)->data;
+                const std::uint32_t structs = (words++)->head.count;
+                writer.start_array(index, structs, head.alignment);
+                writer.push(data, head.count);
+                break;
+            }
             default:
-                write_field(writer, index, field);
+                write_field(writer, index, head, words);
                 break;
         }
     }
 }
 
-TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t index, const Field& field) noexcept {
-    switch (field.kind) {
+TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t index, const Head& head,
+                                                   const Word*& words) noexcept {
+    switch (head.kind) {
         case Kind::scalar:
             writer.set_offset(index);
-            switch (field.size) {
+            switch (head.size) {
                 case 1:
-                    writer.push_scalar(static_cast<std::uint8_t>(field.bits));
+                    writer.push_scalar(static_cast<std::uint8_t>(head.count));
                     return;
                 case 2:
-                    writer.push_scalar(static_cast<std::uint16_t>(field.bits));
+                    writer.push_scalar(static_cast<std::uint16_t>(head.count));
                     return;
                 case 4:
-                    writer.push_scalar(static_cast<std::uint32_t>(field.bits));
+                    writer.push_scalar(head.count);
                     return;
                 default:
-                    writer.push_scalar(field.bits);
+                    writer.push_scalar((words++)->bits);
                     return;
             }
         case Kind::array:
-            writer.start_array(index, field.count, field.alignment);
-            write_elements(writer, field);
+            writer.start_array(index, head.count, head.alignment);
+            write_elements(writer, head, (words++)->data);
             return;
         case Kind::string:
-            writer.set_string(index, {static_cast<const char*>(field.data), field.count});
+            writer.set_string(index, {static_cast<const char*>((words++)->data), head.count});
             return;
         case Kind::structure:
-            writer.set_struct(index, {static_cast<const std::uint8_t*>(field.data), field.count});
-            return;
-        case Kind::struct_array:
-            writer.start_array(index, field.structs, field.alignment);
-            writer.push(field.data, field.count);
+            writer.set_struct(index, {static_cast<const std::uint8_t*>((words++)->data), head.count});
             return;
         case Kind::table_bytes:
-            writer.set_table(index, field.alignment);
-            writer.copy_table({static_cast<const std::uint8_t*>(field.data), field.count});
+            writer.set_table(index, head.alignment);
+            writer.copy_table({static_cast<const std::uint8_t*>((words++)->data), head.count});
+            return;
+        case Kind::string_vector:
+            writer.set_string_vector(index, {static_cast<const std::string_view*>((words++)->data), head.count});
+            return;
+        case Kind::absent:
+            writer.set_absent(index);
             return;
         case Kind::table:
         case Kind::vector:
-            // `write_fields()` writes them, with the tables they nest
+        case Kind::struct_array:
+        case Kind::structs:
+            // `write_fields()` writes them, with the tables they nest and the
+            // fields that follow them
             return;
     }
 }
 
-TAFLA_ALWAYS_INLINE void TableBuilder::write_elements(Writer& writer, const Field& field) noexcept {
-    const std::size_t byte_length = std::size_t{field.count} * field.size;
-    if (detail::kHostOrder || field.size == 1) {
-        writer.push(field.data, byte_length);
+TAFLA_ALWAYS_INLINE void TableBuilder::write_elements(Writer& writer, const Head& head, const void* data) noexcept {
+    const std::size_t byte_length = std::size_t{head.count} * head.size;
+
+    // Elements of a byte are copied as they are, bools among them, as
+    // `BasicTableWriter::set_bool_array()` copies them
+    if (detail::kHostOrder || head.size == 1) {
+        writer.push(data, byte_length);
         return;
     }
 
-    switch (field.size) {
+    switch (head.size) {
         case 2:
-            writer.push_elements(static_cast<const std::uint16_t*>(field.data), field.count);
+            writer.push_elements(static_cast<const std::uint16_t*>(data), head.count);
             return;
         case 4:
-            writer.push_elements(static_cast<const std::uint32_t*>(field.data), field.count);
+            writer.push_elements(static_cast<const std::uint32_t*>(data), head.count);
             return;
         default:
-            writer.push_elements(static_cast<const std::uint64_t*>(field.data), field.count);
+            writer.push_elements(static_cast<const std::uint64_t*>(data), head.count);
             return;
     }
 }

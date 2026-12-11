@@ -1,0 +1,129 @@
+# Changelog
+
+The changes in each release of `Tafla` on NuGet, tafla's runtime for .NET.
+Each of tafla's packages has a version and a changelog of its own, as
+[RELEASING.md](https://github.com/snovader/tafla/blob/main/RELEASING.md)
+describes. The format is that of
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+The first release. Changed lists what changed since the repository's first
+commits, for code built from its source before the release.
+
+### Added
+
+- The runtime, for .NET 10, which writes and reads tables in the format that
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
+  tables of scalars, strings, typed arrays, nested tables, vectors of tables,
+  structs and arrays of structs, with a layout that sets the header and the
+  offset type (`uint8`, `uint16` or `uint32`). `TableBuilder` writes tables,
+  and `TableReader` reads them, with arrays as `ReadOnlySpan<T>`s of the bytes
+  on a little-endian host, and structs and vector items as spans of the
+  bytes. `TableReader` and `Vector` are `ref struct`s over a
+  `ReadOnlySpan<byte>` of any memory, such as an array's, a slice's, or stack
+  or native memory, so that no read converts the bytes to a span.
+- A layout holds its table's version, `new TableLayout { Version = 1 }`, which
+  `TableBuilder`, `TableSizer` and `TableWriter.CreateTableBytes()` write to
+  the header, and throw a `BuildException` for when it doesn't fit the
+  layout's offset type. `layout with { Version = 2 }` is the layout of
+  another version of the same format, and `Versioned` says whether a layout
+  has one. A `TableReader` reads tables of any version, whatever its
+  layout's, and has the `Sized` and `OffsetType` that it reads with.
+- The package, which is trimmable and compatible with Native AOT, with its
+  symbols in a `.snupkg`, whose Source Link finds the sources of its commit
+  on GitHub.
+- `TableSizer` and `TableWriter`, which write a table whose fields are known
+  in advance into bytes of its exact length, or into the start of bytes that
+  the caller reuses, with nested tables, vector items and structs written in
+  place, as the other runtimes' generated code writes tables. The bytes are
+  those that `TableBuilder` writes.
+- `TableBuilder.SetTable(fields, fill)` and `SetVector(count, fields, fill)`,
+  which record a nested table, or each item of a vector, in place among the
+  builder's own bytes through a `TableBuilder.Item`, without a builder of its
+  own for each, as the other runtimes' builders do, and write the bytes that
+  nested builders write. Their overloads that take a `state` pass it to a
+  `static` lambda, so that recording them allocates nothing.
+- Bounds-checked reads, which fail on malformed input with a
+  `DecodeException`, and builders that reject what they can't write with a
+  `BuildException`. A `TableWriter` whose fields differ from those that its
+  `TableSizer` counted throws one of kind `NotAsSized`, as Go's, Rust's and
+  C++'s writers report it, and never writes past the table, even into
+  reused bytes longer than it.
+- `TableSizer.AddTableBytes()`, `TableWriter.ReserveTableBytes()`,
+  `TableWriter.CreateTableBytes()` and `TableSizer.Utf8Length()`, with which
+  code that lays out a table of fields of fixed sizes itself, such as
+  tafla-gen's, writes it whole rather than field by field: a vector's items
+  and nested tables in the bytes that the writer reserves for them, and a
+  message of such fields and a string after them in new bytes with its
+  header, without a sizer and a writer.
+- Arrays of bools, stored as `uint8` arrays of 1 and 0:
+  `TableBuilder.SetBoolArray()`, `TableSizer.AddBoolArray()`,
+  `TableWriter.SetBoolArray()`, which writes a bool that unsafe code makes of
+  another byte as 1 too, and `TableReader.GetBoolArray()`, which reads them
+  into a new `bool[]`, true where a byte isn't 0.
+- float16s, which are .NET's `Half`: `TableReader.GetFloat16()` and
+  `GetFloat16Array()`, which reads them in place as a `ReadOnlySpan<Half>`
+  where other arrays are, `TableSizer.AddFloat16()` and `AddFloat16Array()`,
+  and the setters of `TableBuilder`, its `Item` and `TableWriter`,
+  `SetFloat16()` and `SetFloat16Array()`, which write a `Half` as its bits,
+  and round a `float` to the nearest float16 as SPEC.md fixes it, with a NaN
+  as the quiet NaN `0x7e00` of its sign. Arrays are aligned to 2.
+- A public `DecodeException.OutOfRange()`, beside `UnsupportedVersion()`,
+  with which code that reads bytes without a `TableReader`, such as the
+  structs that tafla-gen generates, fails as the runtime's reads do.
+- The runtime reads and rebuilds the golden tables of tafla's conformance
+  suite byte for byte, as every implementation of the format does.
+- `TableBuilder.SetAbsent()`, `TableBuilder.Item.SetAbsent()` and
+  `TableWriter.SetAbsent()`, which leave a field out of a table with the
+  offset 0 and no value, for a format that lets it be absent, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#absent-fields)
+  describes. The runtime reads and rebuilds the cases of absent fields and of
+  tables of later revisions in `conformance/presence/` too.
+- Vectors of strings, which `TableBuilder.SetStringVector()`,
+  `TableSizer.AddStringVector()` and `TableWriter.SetStringVector()` write
+  from a span of strings, and which `TableReader.GetStringVector()` reads as a
+  `StringVector`, a `ref struct` over the bytes, as a `Vector` is, whose
+  indexer reads one string from its two ends without reading the others, and
+  whose `ToArray()` and enumerator read every string, in order. Each string
+  is decoded as `GetString()` decodes a string, and checked as UTF-8 on its
+  own, so an end that splits a character fails both strings around it.
+
+### Changed
+
+- `TableReader.GetString()` decodes a string of up to 1,024 bytes without
+  counting its characters first: up to 128 bytes in one pass into characters
+  on the stack, and a longer one, if it's ASCII, widened into the string by
+  `Encoding.Latin1`, or else decoded into 1,024 characters that each thread
+  allocates once. Longer strings are counted and then decoded, as before.
+  Tables of 16 strings were read in 0.68 to 0.84 of the time, but for ASCII
+  strings of 8 and 42 bytes, at 0.90 to 1.00, and the benchmarks'
+  record, whose 16-byte name is ASCII, in 23.4 ns rather than 24.4 ns. Its
+  values and errors are unchanged.
+- `TableReader.GetString()` widens ASCII of any length over 128 bytes into
+  the string, as it did up to 1,024 bytes, checking it 1,024 bytes at a
+  time, and decodes a string of more than 1,024 bytes that isn't ASCII in
+  one pass rather than two: it counts the characters after the whole
+  1,024-byte chunks of ASCII that it starts with, and decodes them into a
+  string of that length. Tables of 16 ASCII strings of 1,025 bytes were
+  read in 0.78 of the time, and ASCII strings of 1,025 bytes to 16 KiB
+  decoded in 0.79 to 0.86 of it, and those of other UTF-8 of 1 KiB to 1 MiB
+  in 0.62 to 0.76. Strings of up to 1,024 bytes decode as before. Its
+  values and errors are unchanged, but a read of a string of more than
+  1,024 bytes that isn't valid UTF-8 may allocate the string, up to 2 bytes
+  for each of its bytes, before it throws. Every other read that throws
+  still allocates nothing but its error.
+- `TableBuilder.SetString()` and `SetStringVector()` encode each string's
+  UTF-8 once, without counting it first. `SetString()` encodes it into room
+  for 3 bytes a UTF-16 code unit, or into the room that the bytes have where
+  it may fit. Otherwise it grows them for 3 bytes a code unit of a string of
+  up to 255 code units, and for 1 byte a code unit of a longer one, and again
+  only for the rest of one that isn't ASCII, by 3 bytes a code unit of that
+  rest, so that a long string of ASCII takes no more room than its length.
+  A vector reserves 1 byte a code unit beforehand. Tables of 16 strings were
+  written in 0.57 to 0.88 of the time, allocating as before but for 1% more
+  at 64 chars and 11% less at 128 to 129, and vectors of strings in 0.70 to
+  0.92. The bytes written and the errors are unchanged.
+
+[Unreleased]: https://github.com/snovader/tafla/commits/main/csharp

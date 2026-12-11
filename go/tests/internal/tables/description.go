@@ -19,6 +19,11 @@ type Table struct {
 	// The version in the header, present only when the layout is versioned
 	Version uint32
 	Fields  []Field
+	// How many fields a reader of a later revision of the table knows after
+	// Fields, each of which it must find missing from the table, as
+	// conformance/README.md describes the cases of presence. A reader counts
+	// those that it finds missing in its place.
+	Missing int
 }
 
 // Layout is a table's layout, as a description gives it.
@@ -36,31 +41,44 @@ type Field interface {
 }
 
 type (
-	Int8    int8
-	Uint8   uint8
-	Int16   int16
-	Uint16  uint16
-	Int32   int32
-	Uint32  uint32
-	Int64   int64
-	Uint64  uint64
+	Int8   int8
+	Uint8  uint8
+	Int16  int16
+	Uint16 uint16
+	Int32  int32
+	Uint32 uint32
+	Int64  int64
+	Uint64 uint64
+	// Float16 is a float16, which the runtime takes and returns as a
+	// float32. A description holds one that a float16 holds exactly, or
+	// NaN, which reads back as the quiet NaN of its sign.
+	Float16 float32
 	Float32 float32
 	Float64 float64
 	// Bool is a bool, which the runtimes have no API for: it's written as
 	// the uint8 1 or 0, and read as true when its byte isn't 0. It's a field
 	// only, rather than a scalar of structs.
-	Bool         bool
-	Int8Array    []int8
-	Uint8Array   []uint8
-	Int16Array   []int16
-	Uint16Array  []uint16
-	Int32Array   []int32
-	Uint32Array  []uint32
-	Int64Array   []int64
-	Uint64Array  []uint64
+	Bool        bool
+	Int8Array   []int8
+	Uint8Array  []uint8
+	Int16Array  []int16
+	Uint16Array []uint16
+	Int32Array  []int32
+	Uint32Array []uint32
+	Int64Array  []int64
+	Uint64Array []uint64
+	// Float16Array is an array of float16s, as the bits that the runtime
+	// writes and reads in place.
+	Float16Array []tafla.Float16
 	Float32Array []float32
 	Float64Array []float64
-	String       string
+	// BoolArray is an array of bools, which the runtimes write as a uint8
+	// array of 1 and 0, and read as true where a byte isn't 0.
+	BoolArray []bool
+	String    string
+	// StringVector is a vector of strings: a count, the end of each string
+	// and the strings' UTF-8, one after another.
+	StringVector []string
 	// Struct is a struct of scalar fields, one after another.
 	Struct []Field
 	// StructArray is an array of structs of scalars of Types, as the scalar
@@ -76,6 +94,9 @@ type (
 		Alignment tafla.Alignment
 	}
 	Vector []Nested
+	// Absent is a field left out of its table, whose offset is 0, which
+	// SetAbsent sets. Only the cases of presence hold it.
+	Absent struct{}
 )
 
 func (Int8) isField()         {}
@@ -86,6 +107,7 @@ func (Int32) isField()        {}
 func (Uint32) isField()       {}
 func (Int64) isField()        {}
 func (Uint64) isField()       {}
+func (Float16) isField()      {}
 func (Float32) isField()      {}
 func (Float64) isField()      {}
 func (Bool) isField()         {}
@@ -97,13 +119,17 @@ func (Int32Array) isField()   {}
 func (Uint32Array) isField()  {}
 func (Int64Array) isField()   {}
 func (Uint64Array) isField()  {}
+func (Float16Array) isField() {}
 func (Float32Array) isField() {}
 func (Float64Array) isField() {}
+func (BoolArray) isField()    {}
 func (String) isField()       {}
+func (StringVector) isField() {}
 func (Struct) isField()       {}
 func (StructArray) isField()  {}
 func (TableField) isField()   {}
 func (Vector) isField()       {}
+func (Absent) isField()       {}
 
 // Nested is a table nested from its builder or from the bytes that its
 // builder writes.
@@ -132,6 +158,7 @@ const (
 	Uint32Type
 	Int64Type
 	Uint64Type
+	Float16Type
 	Float32Type
 	Float64Type
 )
@@ -139,7 +166,7 @@ const (
 // ScalarTypes are every scalar type.
 var ScalarTypes = []ScalarType{
 	Int8Type, Uint8Type, Int16Type, Uint16Type, Int32Type, Uint32Type,
-	Int64Type, Uint64Type, Float32Type, Float64Type,
+	Int64Type, Uint64Type, Float16Type, Float32Type, Float64Type,
 }
 
 // Size returns the scalar's size in bytes, which is also its alignment in an
@@ -148,7 +175,7 @@ func (t ScalarType) Size() int {
 	switch t {
 	case Int8Type, Uint8Type:
 		return 1
-	case Int16Type, Uint16Type:
+	case Int16Type, Uint16Type, Float16Type:
 		return 2
 	case Int32Type, Uint32Type, Float32Type:
 		return 4
@@ -225,6 +252,8 @@ func ScalarTypeOf(field Field) ScalarType {
 		return Int64Type
 	case Uint64:
 		return Uint64Type
+	case Float16:
+		return Float16Type
 	case Float32:
 		return Float32Type
 	case Float64:
@@ -254,6 +283,8 @@ func AppendScalar(bytes []byte, field Field) []byte {
 		return appendLE(bytes, uint64(value), 8)
 	case Uint64:
 		return appendLE(bytes, uint64(value), 8)
+	case Float16:
+		return appendLE(bytes, uint64(tafla.Float16FromFloat32(float32(value))), 2)
 	case Float32:
 		return appendLE(bytes, uint64(math.Float32bits(float32(value))), 4)
 	case Float64:
@@ -271,14 +302,26 @@ func appendLE(bytes []byte, value uint64, size int) []byte {
 	return bytes
 }
 
-// TableLayout returns the runtime's layout of a description's.
+// TableLayout returns the runtime's layout of the table, with its version
+// when its layout is versioned.
+func (t Table) TableLayout() tafla.TableLayout {
+	layout := t.Layout.TableLayout()
+	if t.Layout.Versioned {
+		layout = layout.WithVersion(t.Version)
+	}
+
+	return layout
+}
+
+// TableLayout returns the runtime's layout of a description's, which reads
+// tables of any version: its own is zero when it's versioned.
 func (l Layout) TableLayout() tafla.TableLayout {
 	layout := tafla.TableLayout{}.WithOffsetType(l.OffsetType)
 	if l.Sized {
 		layout = layout.Sized()
 	}
 	if l.Versioned {
-		layout = layout.Versioned()
+		layout = layout.WithVersion(0)
 	}
 
 	return layout
@@ -299,7 +342,7 @@ func (l Layout) HeaderSize() int {
 // Equal reports whether two tables are the same, with floats compared by
 // their bits.
 func Equal(a, b Table) bool {
-	if a.Layout != b.Layout || a.Version != b.Version || len(a.Fields) != len(b.Fields) {
+	if a.Layout != b.Layout || a.Version != b.Version || a.Missing != b.Missing || len(a.Fields) != len(b.Fields) {
 		return false
 	}
 
@@ -316,6 +359,9 @@ func Equal(a, b Table) bool {
 // by their bits.
 func EqualFields(a, b Field) bool {
 	switch a := a.(type) {
+	case Float16:
+		b, ok := b.(Float16)
+		return ok && math.Float32bits(float32(a)) == math.Float32bits(float32(b))
 	case Float32:
 		b, ok := b.(Float32)
 		return ok && math.Float32bits(float32(a)) == math.Float32bits(float32(b))
@@ -355,6 +401,15 @@ func EqualFields(a, b Field) bool {
 		return ok && equalSlices(a, b, equal)
 	case Uint64Array:
 		b, ok := b.(Uint64Array)
+		return ok && equalSlices(a, b, equal)
+	case Float16Array:
+		b, ok := b.(Float16Array)
+		return ok && equalSlices(a, b, equal)
+	case BoolArray:
+		b, ok := b.(BoolArray)
+		return ok && equalSlices(a, b, equal)
+	case StringVector:
+		b, ok := b.(StringVector)
 		return ok && equalSlices(a, b, equal)
 	case Struct:
 		b, ok := b.(Struct)

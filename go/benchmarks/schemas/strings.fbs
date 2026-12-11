@@ -1,0 +1,6 @@
+// The strings suite's table, a vector of strings, as the other languages'
+// strings suites write it, from which `flatc --go` generates
+// ../generated/fbs/Strings.go, as README.md describes.
+namespace fbs;
+
+table Strings { items: [string]; }

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod check;
+pub mod cli;
 mod diagnostic;
 mod generate;
 mod lexer;
@@ -36,5 +37,6 @@ pub fn compile(
     options: &Options,
 ) -> Result<Vec<GeneratedFile>, Vec<Diagnostic>> {
     let schema = parse(source)?;
+
     Ok(generate::generate(&schema, file_name, target, options))
 }

@@ -6,11 +6,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 #include <vector>
 
 #include "../codec.hpp"
 #include "../codecs/tafla.hpp"
+#include "strings/strings.hpp"
 #include "tafla/workloads.hpp"
 
 namespace tafla::benchmarks {
@@ -23,10 +25,14 @@ namespace tafla::benchmarks {
 /// writes whole instead, each field at a constant position in bytes of its
 /// length. Its readers view strings and columns, as tafla's do.
 ///
-/// It takes the workloads' types, as the other codecs do, so it collects the
-/// generated fields of the vector's items and the generated structs of the
-/// array into a vector in each call, as the protobuf codec builds its
-/// messages, since the generated code writes them from spans.
+/// It takes the workloads' types, as the other codecs do, and writes the
+/// vector's items and the array's structs from views of the workload's items
+/// with the generated generic fields structs, which convert each item as they
+/// write it, rather than collecting the items into the generated types first.
+///
+/// The strings suite's table is the code that tafla-gen generates from
+/// `strings.tafla`, in `generated/strings/`, which writes the 16 strings from
+/// the generated fields, which view them, and reads each with its getter.
 struct TaflaGen {
     static constexpr std::string_view name = "tafla-gen";
 
@@ -71,12 +77,8 @@ struct TaflaGen {
     }
 
     [[nodiscard]] Bytes serialize(ListShape, const List& input) const {
-        std::vector<::workloads::ItemFields> items(input.items.size());
-        for (std::size_t index = 0; index < items.size(); ++index) {
-            const auto& item = input.items[index];
-            items[index] = {.value = item.value, .pair = {.first = item.first, .second = item.second}};
-        }
-        return ::workloads::ItemListFields{.items = items}.serialize();
+        const auto items = input.items | std::views::transform(item_fields_of);
+        return ::workloads::generic::ItemListFields{.items = items}.serialize();
     }
 
     /// Reads the items through the generated getter's view, which reads each
@@ -94,12 +96,8 @@ struct TaflaGen {
     }
 
     [[nodiscard]] Bytes serialize(StructsShape, const List& input) const {
-        std::vector<::workloads::Triple> items(input.items.size());
-        for (std::size_t index = 0; index < items.size(); ++index) {
-            const auto& item = input.items[index];
-            items[index] = {.value = item.value, .first = item.first, .second = item.second};
-        }
-        return ::workloads::TriplesFields{.items = items}.serialize();
+        const auto items = input.items | std::views::transform(triple_of);
+        return ::workloads::generic::TriplesFields{.items = items}.serialize();
     }
 
     [[nodiscard]] List deserialize(StructsShape, std::span<const std::uint8_t> bytes) const {
@@ -124,7 +122,51 @@ struct TaflaGen {
         return {sample.key, sample.a, sample.b};
     }
 
+    [[nodiscard]] Bytes serialize(StringsShape, const Strings& input) const {
+        const ::strings::StringsFields fields{
+            .s0 = input[0].view(),
+            .s1 = input[1].view(),
+            .s2 = input[2].view(),
+            .s3 = input[3].view(),
+            .s4 = input[4].view(),
+            .s5 = input[5].view(),
+            .s6 = input[6].view(),
+            .s7 = input[7].view(),
+            .s8 = input[8].view(),
+            .s9 = input[9].view(),
+            .s10 = input[10].view(),
+            .s11 = input[11].view(),
+            .s12 = input[12].view(),
+            .s13 = input[13].view(),
+            .s14 = input[14].view(),
+            .s15 = input[15].view(),
+        };
+        return fields.serialize();
+    }
+
+    [[nodiscard]] Strings deserialize(StringsShape, std::span<const std::uint8_t> bytes) const {
+        const ::strings::Strings table(bytes);
+        return {
+            Text::borrowed(table.s0()),  Text::borrowed(table.s1()),  Text::borrowed(table.s2()),
+            Text::borrowed(table.s3()),  Text::borrowed(table.s4()),  Text::borrowed(table.s5()),
+            Text::borrowed(table.s6()),  Text::borrowed(table.s7()),  Text::borrowed(table.s8()),
+            Text::borrowed(table.s9()),  Text::borrowed(table.s10()), Text::borrowed(table.s11()),
+            Text::borrowed(table.s12()), Text::borrowed(table.s13()), Text::borrowed(table.s14()),
+            Text::borrowed(table.s15()),
+        };
+    }
+
 private:
+    /// The generated fields of an item of the vector
+    static constexpr auto item_fields_of = [](const Item& item) noexcept -> ::workloads::ItemFields {
+        return {.value = item.value, .pair = {.first = item.first, .second = item.second}};
+    };
+
+    /// The generated struct of an item of the array
+    static constexpr auto triple_of = [](const Item& item) noexcept -> ::workloads::Triple {
+        return {.value = item.value, .first = item.first, .second = item.second};
+    };
+
     /// The generated fields of a document, which view its name and columns
     static ::workloads::DocumentFields fields_of(const Document& input) {
         return {

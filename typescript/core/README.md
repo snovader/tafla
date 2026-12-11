@@ -1,105 +1,138 @@
 # tafla
 
 Binary tables of scalars, strings and typed arrays. `TableBuilder` writes a
-table at its exact size, copying typed arrays in bulk, and `ByteBuffer` reads
+table at its exact size, copying typed arrays in bulk, and `TableReader` reads
 fields back by offset, with arrays as views of the bytes where it can. Every
 read checks that it stays within the bytes it was given.
 
 ```ts
-import { ByteBuffer, TableBuilder, TableLayout } from 'tafla';
+import { TableReader, TableBuilder, TableLayout } from 'tafla';
 
 // A format's header, shared by its writer and its readers
-const LAYOUT = TableLayout.create({ sized: true, versioned: true });
 const FORMAT_VERSION = 1;
+const LAYOUT = TableLayout.create({ sized: true, version: FORMAT_VERSION });
 
 const series = new TableBuilder(2);
 series.setUint32Array(timestamps); // a Uint32Array is copied as bytes
 series.setFloat32Array(values); // a number[] would be converted first
 
-const builder = new TableBuilder(3, LAYOUT, FORMAT_VERSION);
+const builder = new TableBuilder(3, LAYOUT);
 builder.setFloat64(59.3293);
 builder.setString('Europe/Stockholm');
 builder.setTable(series); // written straight into the table
 const bytes = builder.bytes();
 
-const buffer = new ByteBuffer(bytes, LAYOUT);
-if (buffer.getVersion() !== FORMAT_VERSION) {
+const reader = new TableReader(bytes, LAYOUT);
+if (reader.getVersion() !== FORMAT_VERSION) {
     throw new Error('Unsupported format version');
 }
 
-const latitude = buffer.getFloat64(buffer.rootOffset(0));
-const timeZone = buffer.getString(buffer.rootOffset(1));
-const table = buffer.rootOffset(2);
-const read = buffer.getFloat32Array(buffer.fieldOffset(table, 1));
+const latitude = reader.getFloat64(reader.rootOffset(0));
+const timeZone = reader.getString(reader.rootOffset(1));
+const table = reader.rootOffset(2);
+const read = reader.getFloat32Array(reader.fieldOffset(table, 1));
 ```
 
-`StructWriter`, and the read and write functions, one of each per scalar
-type, such as `readUint32()` and `writeFloat64()`, read and write records at
-fixed offsets, such as stream frames, without a header or offsets. The write
-functions write into a `Uint8Array` at an offset, and throw a `RangeError` for
-a value that doesn't lie within it, without writing any of it.
+`StructWriter`, and the read and write functions, one of each per scalar type,
+such as `readUint32()` and `writeFloat64()`, read and write records at fixed
+offsets, such as stream frames, without a header or offsets. The write functions
+write into a `Uint8Array` at an offset, and throw a `RangeError` for a value
+that doesn't lie within it, before converting the value and without writing any
+of it.
 
-`TableSizer` and `TableWriter` write a table whose fields are known before
-it's written, as the code that tafla-gen generates writes its tables. The
-sizer counts the table's length from its fields, and its writer writes the
-same fields, in the same order, into bytes of that length. `TableBuilder`
-records its fields and counts their length as they're set, and then writes
-them through a `TableWriter` too, so the two write the same bytes.
+`TableSizer` and `TableWriter` write a table whose fields are known before it's
+written, as the code that tafla-gen generates writes its tables. The sizer
+counts the table's length from its fields, and its writer writes the same
+fields, in the same order, into bytes of that length. `TableBuilder` records its
+fields and counts their length as they're set, and then writes them through a
+`TableWriter` too, so the two write the same bytes.
 
-The sizer's `writer()` writes into new bytes, and `writer(bytes)` into the
-start of `bytes`, such as bytes that a program reuses for each table it
-sends, and its writer's `bytes()` is then the view of them that holds the
-table. The bytes stay the caller's, and the writer keeps no reference to
-them, so the view, and what's read from it, change when they're written
-again. The generated `serializeInto()` writes a message so. The table's
-arrays are aligned from its start, so bytes that start at an offset of their
-`ArrayBuffer` that isn't a multiple of 8 make readers copy the arrays that
-are then unaligned, as for any bytes received at such an offset.
+The sizer's `writer()` writes into new bytes, and `writer(bytes)` into the start
+of `bytes`, such as bytes that a program reuses for each table it sends, and its
+writer's `bytes()` is then the view of them that holds the table. The bytes stay
+the caller's, and the writer keeps no reference to them, so the view, and what's
+read from it, change when they're written again. The generated `serializeInto()`
+writes a message so. The table's arrays are aligned from its start, so bytes
+that start at an offset of their `ArrayBuffer` that isn't a multiple of 8 make
+readers copy the arrays that are then unaligned, as for any bytes received at
+such an offset.
 
-`TableWriter` is the target of the generated code, whose calls follow from
-the schema, so it doesn't check them again. Its contract:
+`TableWriter` is the target of the generated code, whose calls follow from the
+schema, so it doesn't check them again. Its contract:
 
-- Fields are set in index order, each once, as the sizer added them, and
-  each vector item is followed by its `setItemEnd()`.
+- Fields are set in index order, each once, as the sizer added them, and each
+  vector item is followed by its `setItemEnd()`.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
-  undefined. Every write still stays within the writer's bytes: one whose
-  slot lies past them writes nothing.
-- Fields that differ from those the sizer counted, in their lengths or
-  number, throw a `RangeError` rather than end past the bytes, and `bytes()`
-  throws one when they didn't fill them.
+  undefined. Every write still stays within the writer's bytes: one whose slot
+  lies past them writes nothing.
+- Fields that differ from those the sizer counted, in their lengths or number,
+  throw a `RangeError` rather than end past the bytes, and `bytes()` throws one
+  when they didn't fill them.
 
 Rust's writer also reports an index past its table's fields, since the parent
 that the generated code hands back already carries the count. The others don't
 keep that count for each nested table, so the contract doesn't promise it.
 Hand-written tables use `TableBuilder`, which checks every field.
 
+The generated code lays out the fields whose sizes the schema fixes itself, at
+positions that the generator works out, through API that's for it and may change
+with it:
+
+- The sizer's `addTableBytes(count, byteLength)` adds a nested table, or a
+  vector's items, of fixed length in one call.
+- The writer's `reserveTableBytes()`, `reserveTableVector()` and
+  `reserveStructArray()` write a field's offset, and a vector's count and item
+  ends or an array's count and padding, and return the position in `target()`,
+  the writer's bytes, where the caller writes the nested table, the vector's
+  items or the structs.
+- `TableWriter.tableBytes()` returns the bytes of a message written whole,
+  without a sizer and a writer, with its header written, and checks its header
+  and length as the sizer and its `writer()` check them. `utf8Length()` and
+  `writeUtf8()` count and write a string after its fields of fixed size.
+- `viewOf()` makes a `DataView` of a range of bytes, through which the generated
+  code writes a run of 128 bytes or more of structs or nested tables, and writes
+  shorter runs with the write functions, since a `DataView` writes each scalar
+  faster but takes longer to create.
+
 ## Format
 
-All values are little-endian. A table is its header, one offset per field
-and then the fields in the order they were set:
+All values are little-endian. A table is its header, one offset per field and
+then the fields in the order they were set:
 
-- The header holds the table's byte length when the layout is `sized`, and
-  then its version when it's `versioned`.
-- Header slots, offsets, counts, lengths and item ends are all of the
-  layout's offset type, `offsetType`: `'uint8'`, `'uint16'` or `'uint32'`,
-  whose offset size is 1, 2 or 4 bytes. It limits the table to 255 bytes,
-  64 KiB or 4 GiB.
-- Offsets count from the table's start. A table nested with `setTable()` has
-  no header, and its offsets count from its own start.
-- A struct is its scalars one after another, without padding, and
-  `setStruct()` writes its bytes in place, like a scalar.
-- Arrays and strings start with their element count. Typed arrays are padded
-  so that their elements are aligned to their size from the table's start,
-  and arrays of structs, which `setStructArray()` writes, to their largest
-  scalar's size. `setTable()` aligns a nested table to the largest alignment
-  of its arrays when given its builder, and to 4 bytes by default when given
-  bytes.
-- A vector starts with its item count and the end of each item, counted from
-  the vector's start, so `getVectorOffset()` finds any item from two ends,
-  without reading the items before it. `getVectorItemOffset()` finds it from
-  the count that `getVectorLength()` returned, so that reading many items
-  reads and checks the count once, as the generated views do.
+- The header holds the table's byte length when the layout is `sized`, and then
+  the layout's `version` when it has one.
+- Header slots, offsets, counts, lengths and item ends are all of the layout's
+  offset type, `offsetType`: `'uint8'`, `'uint16'` or `'uint32'`, whose offset
+  size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or 4 GiB.
+- Offsets count from the table's start. A table nested with `setTable()` has no
+  header, and its offsets count from its own start.
+- A struct is its scalars one after another, without padding, and `setStruct()`
+  writes its bytes in place, like a scalar.
+- Arrays and strings start with their element count. Typed arrays are padded so
+  that their elements are aligned to their size from the table's start, and
+  arrays of structs, which `setStructArray()` writes, to their largest scalar's
+  size. `setTable()` aligns a nested table to the largest alignment of its
+  arrays when given its builder, and to 4 bytes by default when given bytes.
+- A vector starts with its item count and the end of each item, counted from the
+  vector's start, so `getVectorOffset()` finds any item from two ends, without
+  reading the items before it. `getVectorItemOffset()` finds it from the count
+  that `getVectorLength()` returned, so that reading many items reads and checks
+  the count once, as the generated views do.
+- A `float16` is an IEEE 754 binary16. `setFloat16()` rounds a number to it,
+  `setFloat16Array()` writes a `Float16Array` as its bytes and rounds any other
+  array-like, and `getFloat16()` and `getFloat16Array()` read a number and a
+  `Float16Array`, aligned to 2 like any typed array of 2-byte elements.
+  `readFloat16()` and `writeFloat16()` read and write one at an offset, as
+  `StructWriter.setFloat16()` writes one in a struct.
+- An array of bools is a `uint8` array of 1 and 0, which `setBoolArray()` writes
+  from bools and `getBoolArray()` reads into bools, true where a byte isn't 0.
+  `getUint8Array()` reads its bytes in place.
+- A vector of strings lays out its count and ends as a vector of tables does,
+  and then each string's UTF-8, without a count of its own. `setStringVector()`
+  writes one from an array of strings, `getStringVector()` reads every string,
+  and a `StringVector` reads one string from its ends with `get(i)` and every
+  string with `toArray()`.
 
 The repository's `conformance` directory holds golden tables of every part of
 the format, which every implementation of tafla reads and rebuilds byte for
@@ -108,39 +141,38 @@ byte; its README describes them. This package writes them, and
 
 ## Performance
 
-- **Typed arrays of the field's element type are copied as bytes.** Any
-  other array-like, such as a `number[]` or a typed array of another type, is
+- **Typed arrays of the field's element type are copied as bytes.** Any other
+  array-like, such as a `number[]` or a typed array of another type, is
   converted as the typed array's constructor would convert it. Writing 27,028
-  floats took 3.3–5.7 µs from a `Float32Array` and 14–16 µs from a `number[]`
-  in Node 26 and 27 and in d8. Conversion is a built-in rather than a JS
-  loop, so it doesn't slow down when a program passes many kinds of input.
-- **Array reads return views when they can.** A view shares the bytes'
-  storage, so it's free and reflects later changes to the bytes. An array
-  that isn't aligned to its element size in the backing `ArrayBuffer` is
-  copied instead, because typed arrays can't start there. Tables that
-  `TableBuilder` writes are aligned; bytes received at an odd offset aren't.
-  On a big-endian host, arrays of multi-byte elements are always copies, with
-  each element's bytes swapped to the host's order.
-- **Scalar getters keep up with views in a loop.** Each scalar getter is a
-  call with a range check, yet summing a 27,028-element Float32 array with
-  `getFloat32()` took 23 µs in Node 26 and 27 and in d8, as long as through
-  the array's view.
-- **Nest builders rather than bytes.** `setTable()` and `setVector()` write
-  a `TableBuilder` straight into its parent when the parent is finalized, so
-  the outermost table allocates and writes all the bytes once. A table nested
-  as bytes was built into a buffer of its own and is copied, as is a builder
-  that was finalized already or whose layout has a header or another offset
-  type. In Node 27, a vector of 100 tables that each nest another took
-  14 µs to build from builders and 24 µs from bytes, and a table nesting
-  100,000 rows of three columns took 30 µs and 80 µs.
+  floats took 3.5–5 µs from a `Float32Array` and 14–20 µs from a `number[]` in
+  Node and d8. Conversion is a built-in rather than a JS loop, so it doesn't
+  slow down when a program passes many kinds of input.
+- **Array reads return views when they can.** A view shares the bytes' storage,
+  so it's free and reflects later changes to the bytes. An array that isn't
+  aligned to its element size in the backing `ArrayBuffer` is copied instead,
+  because typed arrays can't start there. Tables that `TableBuilder` writes are
+  aligned; bytes received at an odd offset aren't. On a big-endian host, arrays
+  of multi-byte elements are always copies, with each element's bytes swapped to
+  the host's order.
+- **Read arrays whole.** Each scalar getter is a call with a range check:
+  summing a 27,028-element Float32 array with `getFloat32()` took about 60 µs,
+  against about 23 µs through the array's view.
+- **Nest builders rather than bytes.** `setTable()` and `setVector()` write a
+  `TableBuilder` straight into its parent when the parent is finalized, so the
+  outermost table allocates and writes all the bytes once. A table nested as
+  bytes was built into a buffer of its own and is copied, as is a builder that
+  was finalized already or whose layout has a header or another offset type. In
+  Node, a vector of 100 tables that each nest another took 12 µs to build from
+  builders and 49 µs from bytes, and a table nesting 100,000 rows of three
+  columns took 30 µs and 77 µs.
 - **Record nested tables in place.** `setTableInPlace(fields, fill)` and
-  `setVectorInPlace(count, fields, fill)` record a nested table, or each item
-  of a vector, among the builder's own fields, rather than from a builder of
-  its own. `fill` sets the fields on the `TableItem` that it's given, which
-  is the builder itself, counting the nested table's fields until `fill`
-  returns. They write the bytes that nested builders write, and leave the
-  builder as it was if `fill` throws or leaves fields unset. A table built
-  elsewhere, or reused, is still nested from its builder or its bytes.
+  `setVectorInPlace(count, fields, fill)` record a nested table, or each item of
+  a vector, among the builder's own fields, rather than from a builder of its
+  own. `fill` sets the fields on the `TableItem` that it's given, which is the
+  builder itself, counting the nested table's fields until `fill` returns. They
+  write the bytes that nested builders write, and leave the builder as it was if
+  `fill` throws or leaves fields unset. A table built elsewhere, or reused, is
+  still nested from its builder or its bytes.
 
   ```ts
   builder.setVectorInPlace(items.length, 2, (item, index) => {
@@ -152,75 +184,71 @@ byte; its README describes them. This package writes them, and
   });
   ```
 
-  The comparison suite's tafla codec writes its vector of 100 nested tables
-  so. In Node 26 and 27, it took 10.3–11.0 µs, against 14–15 µs from a
-  builder per item, and allocated 31 KB on V8's heap rather than 53 KB. V8
-  optimizes the builder's code for every way that a program uses it, so in
-  a program that records tables in place, tables built from builders took
-  longer than in one that doesn't: the vector 4–14% in Node 27, and smaller
-  tables 2–8%.
-- **Write records of fixed size as arrays of structs.** An array of 100
-  structs of three float32s took 0.8 µs to write and 1,208 bytes, against
-  10 µs and 3,208 bytes for a vector of 100 tables that each nest a table of
-  two of them, recorded in place, since it's one field of bytes rather than
-  200 tables.
+  In Node 26, the comparison suite's vector of 100 nested tables took 11.5 µs
+  so, against 13.7 µs from a builder per item, and allocated 31 KB on V8's heap
+  rather than 47 KB. V8 optimizes the builder's code for every way that a
+  program uses it, so in a program that records tables in place, tables built
+  from builders took 2–8% longer than in one that doesn't.
+
+- **Write records of fixed size as arrays of structs.** An array of 100 structs
+  of three float32s took about 1 µs to write and 1,208 bytes, against 13 µs and
+  3,208 bytes for a vector of 100 tables that each nest a table of two of them,
+  since it's one field of bytes rather than 200 builders.
 - **Generated code writes tables directly.** `TableSizer` and `TableWriter`
   write each field once, where `TableBuilder` records it and every nested
-  builder first, and then writes them through a `TableWriter`. In Node 27,
-  the generated code wrote a vector of 100 nested tables of scalars in
-  5.5–5.8 µs, against 10 µs recorded in place and 14 µs from a builder per
-  table, and a table of two float64s, an int64 and a string in 0.12 µs
-  rather than 0.17 µs.
-  `TableWriter` writes scalars as bytes, since V8 keeps a `Uint8Array` of up
-  to 64 bytes on its heap until a `DataView` or `subarray()` asks for its
-  `ArrayBuffer`, which took 140 ns.
-- **Reuse bytes for tables that you write again and again.** New bytes of
-  more than 64 are allocated outside V8's heap and zeroed, and the pages of
-  large ones are new to the process, which faults on the first write of
-  each. In Node 27, the generated code wrote a table nesting 100,000 rows of
-  three columns, 1.2 MB, in 30 µs into new bytes and in 19 µs into reused
-  ones, with `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.48 µs and
-  0.33 µs. A vector of 100 nested tables, 3.2 KB, took 0.3 µs less,
-  8% of its write, and a table of 60 bytes, which V8 allocates on its
-  heap, no less.
+  builder first, and then writes them through a `TableWriter`. In Node 27, the
+  generated code wrote a vector of 100 nested tables of scalars in 4–6 µs rather
+  than 13 µs, since it creates no builders, and a table of two float64s, an
+  int64 and a string in 0.16 µs rather than 0.18 µs. `TableWriter` writes
+  scalars as bytes, since V8 keeps a `Uint8Array` of up to 64 bytes on its heap
+  until a `DataView` or `subarray()` asks for its `ArrayBuffer`, which took 140
+  ns.
+- **Reuse bytes for tables that you write again and again.** New bytes of more
+  than 64 are allocated outside V8's heap and zeroed, and the pages of large
+  ones are new to the process, which faults on the first write of each. In Node
+  27, the generated code wrote a table nesting 100,000 rows of three columns,
+  1.2 MB, in 31 µs into new bytes and in 19 µs into reused ones, with
+  `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.49 µs and 0.33 µs. A
+  vector of 100 nested tables, 3.2 KB, took the same 0.2 µs less, 5% of its
+  write, and a table of 60 bytes, which V8 allocates on its heap, no less.
 - **Small tables cost about the allocation of their bytes.** A table of two
-  float64s, a string and an int64 took 0.16 µs from `bytes()` in Node 27,
-  and 0.32 µs from `finalize()`, whose `ByteBuffer` asks for the
-  bytes' `ArrayBuffer` for its `DataView`. Call `bytes()` for a table that you send
-  or store rather than read. A nested table allocates neither, so the
-  vector of 100 nested tables, recorded in place, took 10 µs against 7–14 µs
-  in flatbuffers, protobufjs and msgpackr, and tafla read it 3.9–6.4 times
-  as fast as they did.
+  float64s, a string and an int64 took 0.18–0.20 µs from `bytes()` in Node 27,
+  and 0.34 µs from `finalize()`, whose `TableReader` asks for the bytes'
+  `ArrayBuffer` for its `DataView`. Call `bytes()` for a table that you send or
+  store rather than read. A nested builder allocates neither, so the vector of
+  100 nested tables took 12 µs against 7–13 µs in flatbuffers, protobufjs and
+  msgpackr, and tafla read it 2–3 times as fast as they did.
 
 ## Conversions
 
 Builders and writers convert each value to its field's type as `DataView`'s
 setters and typed arrays convert it:
 
-| Value                                                                   | Written as                                                                                                                          |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| An integer outside its field's range                                    | Wrapped, as `DataView`'s setters wrap it: 300 as a `uint8` is 44, and -1 is 255. A `bigint` outside its 64-bit type wraps the same. |
-| A fraction or `NaN` for an integer field                                | Truncated: 1.5 is 1, and `NaN` is 0.                                                                                                |
-| A number too large for a `float32`                                      | Infinity of its sign. Other numbers round to the nearest `float32`.                                                                 |
-| A lone surrogate in a string                                            | U+FFFD.                                                                                                                             |
-| A `number` for an `int64` or `uint64`, or a `bigint` for any other type | Throws a `TypeError`, from a writer's setter or a builder's `finalize()`.                                                           |
+| Value                                                                   | Written as                                                                                                                                                                |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An integer outside its field's range                                    | Wrapped, as `DataView`'s setters wrap it: 300 as a `uint8` is 44, and -1 is 255. A `bigint` outside its 64-bit type wraps the same.                                       |
+| A fraction or `NaN` for an integer field                                | Truncated: 1.5 is 1, and `NaN` is 0.                                                                                                                                      |
+| A number too large for a `float32`                                      | Infinity of its sign. Other numbers round to the nearest `float32`.                                                                                                       |
+| A number for a `float16`                                                | Rounded to the nearest `float16`, ties to even, as `Math.f16round()` rounds it: from 65,520 to infinity of its sign, and below 2^-14 to subnormals and zeros of its sign. |
+| `NaN` for a `float16`                                                   | The quiet NaN `0x7e00`, whatever its sign bit and payload, in a number, an array or any other typed array. A `Float16Array` is copied as its bytes.                       |
+| A lone surrogate in a string                                            | U+FFFD.                                                                                                                                                                   |
+| A `number` for an `int64` or `uint64`, or a `bigint` for any other type | Throws a `TypeError`, from a writer's setter or a builder's `finalize()`.                                                                                                 |
 
 ## Validation and errors
 
 Validation is always on:
 
-- Every read checks its range against the bytes the `ByteBuffer` was given,
-  even when the backing `ArrayBuffer` is larger, and throws a `DecodeError`
-  if it would leave them. Strings must be valid UTF-8. A truncated or
-  corrupted buffer therefore throws rather than returning values from outside
-  it.
-- Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk
-  below bytes of fixed length, every read throws a `DecodeError`. Bytes made
-  over a resizable buffer without a length track its length instead, so once
-  the buffer is resized, a read returns what they then hold or throws a
-  `DecodeError`.
-- `DecodeError` extends `RangeError`. Its message gives the read's position
-  and length and the bytes available, and an invalid string's error has the
+- Every read checks its range against the bytes the `TableReader` was given,
+  even when the backing `ArrayBuffer` is larger, and throws a `DecodeError` if
+  it would leave them. Strings must be valid UTF-8, and so must each string of a
+  vector of strings, which is checked when it's read. A truncated or corrupted
+  buffer therefore throws rather than returning values from outside it.
+- Once the bytes' `ArrayBuffer` is detached, or a resizable one has shrunk below
+  bytes of fixed length, every read throws a `DecodeError`. Bytes made over a
+  resizable buffer without a length track its length instead, so once the buffer
+  is resized, a read returns what they then hold or throws a `DecodeError`.
+- `DecodeError` extends `RangeError`. Its message gives the read's position and
+  length and the bytes available, and an invalid string's error has the
   `TypeError` from decoding as its `cause`.
 - Checks can't tell a value that was corrupted within range from a real one,
   such as an offset that points at another field. A format that needs that
@@ -229,27 +257,27 @@ Validation is always on:
 Using the API wrongly throws other errors, whatever the bytes:
 
 - `TableLayout.create()` throws a `RangeError` for an offset type other than
-  `'uint8'`, `'uint16'` and `'uint32'`, and a `TypeError` for an option other
-  than `sized`, `versioned` and `offsetType`.
+  `'uint8'`, `'uint16'` and `'uint32'`, or a version that isn't an integer that
+  fits in it, and a `TypeError` for an option other than `sized`, `version` and
+  `offsetType`.
 - `TableBuilder` throws a `RangeError` for more or fewer fields than it was
-  created with, or a version that doesn't fit. A field that would make the
-  table too long for its offset type throws a `RangeError` from its setter
-  and isn't added. A version missing from or given for a layout, or a field
-  set after `finalize()`, throws a `TypeError`. `finalize()` and `bytes()`
-  throw a `RangeError`, and leave the builder unfinalized, when arrays have
-  changed length since they were set so that the fields no longer fit the
-  table or fill it.
-- `TableSizer` throws as `TableBuilder`'s constructor does for its header and
-  version, and its `byteLength()` and `writer()` throw a `RangeError` for a
-  table too long for its offset type, and `writer(bytes)` for a table longer
-  than `bytes`, before writing any of them. A `TableWriter` throws a `RangeError`
-  from `bytes()` when its fields didn't fill the bytes that its sizer
-  counted, and from `setString()` for a string longer than the one counted.
-  It's the target of generated code, and trusts each field's index and each
-  item end to be its own; hand-written tables use `TableBuilder`.
-- A struct size that isn't a positive integer, for an array of structs, and
-  an alignment other than 1, 2, 4 or 8 throw a `RangeError`.
-- `getVersion()` throws a `TypeError` when the layout isn't versioned.
+  created with. A field that would make the table too long for its offset type
+  throws a `RangeError` from its setter and isn't added. A field set after
+  `finalize()` throws a `TypeError`. `finalize()` and `bytes()` throw a
+  `RangeError`, and leave the builder unfinalized, when arrays have changed
+  length since they were set so that the fields no longer fit the table or fill
+  it.
+- `TableSizer` throws as `TableBuilder`'s constructor does for its header, and
+  its `byteLength()` and `writer()` throw a `RangeError` for a table too long
+  for its offset type, and `writer(bytes)` for a table longer than `bytes`,
+  before writing any of them. A `TableWriter` throws a `RangeError` from
+  `bytes()` when its fields didn't fill the bytes that its sizer counted, and
+  from `setString()` for a string longer than the one counted. It's the target
+  of generated code, and trusts each field's index and each item end to be its
+  own; hand-written tables use `TableBuilder`.
+- A struct size that isn't a positive integer, for an array of structs, and an
+  alignment other than 1, 2, 4 or 8 throw a `RangeError`.
+- `getVersion()` throws a `TypeError` when the layout has no version.
 - `getVectorOffset()` throws a `RangeError` for an index outside the vector,
-  once its count has been checked against the bytes, and
-  `getVectorItemOffset()` for an index outside the count it's given.
+  once its count has been checked against the bytes, and `getVectorItemOffset()`
+  for an index outside the count it's given.

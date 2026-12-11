@@ -1,10 +1,22 @@
 use std::slice;
 
-use crate::Alignment;
+use crate::{Alignment, F16};
 
 /// A number type that tables store in arrays: `i8`, `u8`, `i16`, `u16`,
-/// `i32`, `u32`, `i64`, `u64`, `f32` or `f64`. Elements are stored
+/// `i32`, `u32`, `i64`, `u64`, [`F16`], `f32` or `f64`. Elements are stored
 /// little-endian and aligned to their size from the table's start.
+///
+/// It's sealed, since an [`ArrayView`](crate::ArrayView) may return its
+/// elements in place, which is sound only for types of which every bit
+/// pattern is a value. That rules out `bool`, of which any byte but 0 or 1
+/// is undefined behavior: [`TableReader::get_bool_array()`](crate::TableReader::get_bool_array)
+/// reads an array of bools into a new `Vec`, and
+/// [`TableReader::get_u8_array()`](crate::TableReader::get_u8_array) reads
+/// its bytes in place.
+///
+/// ```compile_fail,E0277
+/// let bools: tafla::ArrayView<'_, bool>;
+/// ```
 pub trait Element: sealed::Sealed {}
 
 pub mod sealed {
@@ -57,16 +69,39 @@ macro_rules! impl_element {
 
 impl_element!(
     i8 => One, u8 => One,
-    i16 => Two, u16 => Two,
+    i16 => Two, u16 => Two, F16 => Two,
     i32 => Four, u32 => Four, f32 => Four,
     i64 => Eight, u64 => Eight, f64 => Eight
 );
 
-/// Appends `values` to `bytes`, little-endian. Into reserved capacity, the
-/// iterator of each element's bytes copies them as fast as a memcpy.
+/// Appends `values` to `bytes`, little-endian.
+///
+/// A little-endian host copies the elements' bytes as one slice. A
+/// big-endian one converts each element, through an iterator of each
+/// element's bytes.
+// Not from that iterator on a little-endian host, since std's extend from
+// it isn't always inlined: with `TableWriter`'s calls inlined into
+// tafla-gen's code, it was called out of line for the document of 100 rows'
+// float32 arrays, which took the bytes' address and kept the writer's
+// fields in memory, and the generated code took 966 instructions rather
+// than 564.
 #[inline]
 pub fn extend_elements<T: Element>(values: &[T], bytes: &mut Vec<u8>) {
-    bytes.extend(values.iter().flat_map(|value| value.to_le()));
+    if cfg!(target_endian = "little") {
+        bytes.extend_from_slice(as_bytes(values));
+    } else {
+        bytes.extend(values.iter().flat_map(|value| value.to_le()));
+    }
+}
+
+/// Returns the bytes of `values` in the host's byte order
+#[inline]
+const fn as_bytes<T: Element>(values: &[T]) -> &[u8] {
+    // SAFETY: The elements are integers, floats or `F16`s, which are
+    // transparent `u16`s, none of which has padding, so every byte of the
+    // slice is initialized. A byte is aligned anywhere, and the bytes cover
+    // exactly the elements, which they borrow immutably for as long.
+    unsafe { slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) }
 }
 
 /// Returns little-endian bytes as elements in place, which is possible on a
@@ -82,9 +117,9 @@ pub fn elements_in_place<T: Element>(bytes: &[u8]) -> Option<&[T]> {
         return None;
     }
 
-    // SAFETY: The elements are integers or floats, for which every bit
-    // pattern is valid, in the host's byte order. The pointer is aligned for
-    // them, and the slice covers whole elements within `bytes`, which it
-    // borrows immutably for as long.
+    // SAFETY: The elements are integers, floats or `F16`s, which are
+    // transparent `u16`s, for which every bit pattern is valid, in the host's
+    // byte order. The pointer is aligned for them, and the slice covers whole
+    // elements within `bytes`, which it borrows immutably for as long.
     Some(unsafe { slice::from_raw_parts(pointer, bytes.len() / size_of::<T>()) })
 }

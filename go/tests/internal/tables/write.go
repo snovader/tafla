@@ -10,12 +10,7 @@ import (
 // Sizer starts a sizer of the table's layout, version and number of fields,
 // with no field added.
 func (t Table) Sizer() (tafla.TableSizer, error) {
-	layout := t.Layout.TableLayout()
-	if t.Layout.Versioned {
-		return tafla.NewVersionedTableSizer(len(t.Fields), layout, t.Version)
-	}
-
-	return tafla.NewTableSizer(len(t.Fields), layout)
+	return tafla.NewTableSizer(len(t.Fields), t.TableLayout())
 }
 
 // Write sizes and writes the table. The tables nested in it are written in
@@ -57,7 +52,7 @@ func (t Table) NestedInPlace() Table {
 		fields[index] = nestedInPlace(field, layout)
 	}
 
-	return Table{Layout: t.Layout, Version: t.Version, Fields: fields}
+	return Table{Layout: t.Layout, Version: t.Version, Fields: fields, Missing: t.Missing}
 }
 
 // Alignment returns the alignment that SetTable pads the table to when given
@@ -108,6 +103,8 @@ func Add(sizer *tafla.TableSizer, field Field) {
 		sizer.AddInt64()
 	case Uint64:
 		sizer.AddUint64()
+	case Float16:
+		sizer.AddFloat16()
 	case Float32:
 		sizer.AddFloat32()
 	case Float64:
@@ -128,12 +125,20 @@ func Add(sizer *tafla.TableSizer, field Field) {
 		sizer.AddInt64Array(len(value))
 	case Uint64Array:
 		sizer.AddUint64Array(len(value))
+	case Float16Array:
+		sizer.AddFloat16Array(len(value))
 	case Float32Array:
 		sizer.AddFloat32Array(len(value))
 	case Float64Array:
 		sizer.AddFloat64Array(len(value))
+	case BoolArray:
+		sizer.AddBoolArray(len(value))
 	case String:
 		sizer.AddString(string(value))
+	case StringVector:
+		sizer.AddStringVector(value)
+	case Absent:
+		sizer.AddAbsent()
 	case Struct:
 		sizer.AddStruct(StructSize(StructTypes(value)))
 	case StructArray:
@@ -170,6 +175,8 @@ func Write(writer *tafla.TableWriter, index int, field Field) {
 		writer.SetInt64(index, int64(value))
 	case Uint64:
 		writer.SetUint64(index, uint64(value))
+	case Float16:
+		writer.SetFloat16(index, float32(value))
 	case Float32:
 		writer.SetFloat32(index, float32(value))
 	case Float64:
@@ -192,12 +199,20 @@ func Write(writer *tafla.TableWriter, index int, field Field) {
 		writer.SetInt64Array(index, value)
 	case Uint64Array:
 		writer.SetUint64Array(index, value)
+	case Float16Array:
+		writer.SetFloat16Array(index, value)
 	case Float32Array:
 		writer.SetFloat32Array(index, value)
 	case Float64Array:
 		writer.SetFloat64Array(index, value)
+	case BoolArray:
+		writer.SetBoolArray(index, value)
 	case String:
 		writer.SetString(index, string(value))
+	case StringVector:
+		writer.SetStringVector(index, value)
+	case Absent:
+		writer.SetAbsent(index)
 	case Struct:
 		writer.SetStruct(index, StructBytes(value))
 	case StructArray:
@@ -225,7 +240,7 @@ func Write(writer *tafla.TableWriter, index int, field Field) {
 // the alignment that a nested table is set with, or else 1.
 func FieldAlignment(field Field) tafla.Alignment {
 	switch value := field.(type) {
-	case Int16Array, Uint16Array:
+	case Int16Array, Uint16Array, Float16Array:
 		return tafla.Align2
 	case Int32Array, Uint32Array, Float32Array:
 		return tafla.Align4
@@ -242,7 +257,7 @@ func FieldAlignment(field Field) tafla.Alignment {
 		}
 		return value.Nested.Table.Alignment()
 	default:
-		// Arrays of bytes, and the fields that aren't padded
+		// Arrays of bytes and of bools, and the fields that aren't padded
 		return tafla.Align1
 	}
 }
@@ -256,7 +271,7 @@ func nestedInPlace(field Field, layout Layout) Field {
 			fields[index] = nestedInPlace(field, layout)
 		}
 
-		return Nested{From: FromBuilder, Table: Table{Layout: layout, Fields: fields}}
+		return Nested{From: FromBuilder, Table: Table{Layout: layout, Fields: fields, Missing: nested.Table.Missing}}
 	}
 
 	switch value := field.(type) {

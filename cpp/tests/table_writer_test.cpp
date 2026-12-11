@@ -4,7 +4,8 @@
 // with nested tables written in place. They fail as the builder fails: for a
 // table too long for its offsets, a header too long and a version too large.
 // A writer given other fields than the sizer added fails rather than writing
-// past the bytes, and no calls make it crash, which the sanitizers check. A
+// past the bytes, and no calls make it crash, which the sanitizers check. The
+// unchecked writer writes the same tables from the fields that were added. A
 // writer into bytes that the caller gives writes the same table at their
 // start, padding included, leaves the rest of them as they were, and rejects
 // bytes too short before writing any.
@@ -16,11 +17,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
+#include <list>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -97,6 +101,37 @@ RC_GTEST_PROP(TableWriter, WritesAnyTableIntoTheStartOfGivenBytesAsIntoNewOnesAn
 
     auto bytes = given;
     const auto length = write_into(table, std::span(bytes).subspan(before));
+
+    RC_ASSERT(length == expected.size());
+    RC_ASSERT(std::ranges::equal(std::span(bytes).subspan(before, length), expected));
+    RC_ASSERT(std::ranges::equal(std::span(bytes).first(before), std::span(given).first(before)));
+    RC_ASSERT(std::ranges::equal(std::span(bytes).last(after), std::span(given).last(after)));
+}
+
+/// The unchecked writer, which tafla-gen's code of a plain fields struct
+/// writes with, writes the same table from the fields that the sizer added,
+/// into new bytes and into the start of given ones, leaving the others, and
+/// fails as the checked one does for a table too long for its offsets
+RC_GTEST_PROP(TableWriter, AnUncheckedWriterWritesAnyTableAsTheCheckedOneDoes, ()) {
+    const auto table = *in_place_tables(strategy::layout());
+    const auto written = written_by([&] { return write(table); });
+    const auto unchecked = written_by([&] { return write_unchecked(table); });
+
+    RC_ASSERT(unchecked.bytes == written.bytes);
+    RC_ASSERT(unchecked.error.has_value() == written.error.has_value());
+    if (written.error) {
+        RC_ASSERT(same_details(*unchecked.error, *written.error));
+        return;
+    }
+
+    const auto& expected = *written.bytes;
+    const auto before = *rc::gen::inRange<std::size_t>(0, 9);
+    const auto after = *rc::gen::inRange<std::size_t>(0, 9);
+    const auto given = *rc::gen::container<std::vector<std::uint8_t>>(before + expected.size() + after,
+                                                                      rc::gen::arbitrary<std::uint8_t>());
+
+    auto bytes = given;
+    const auto length = write_unchecked_into(table, std::span(bytes).subspan(before));
 
     RC_ASSERT(length == expected.size());
     RC_ASSERT(std::ranges::equal(std::span(bytes).subspan(before, length), expected));
@@ -307,6 +342,78 @@ RC_GTEST_PROP(TableWriter, WritesStructsFromTheirConversionAsFromAllTheirBytes, 
     RC_ASSERT(same_written(from_octets, from_octet_bytes));
 }
 
+/// A nested table of a uint8 and a uint16, whose fields' sizes are fixed,
+/// which it writes whole, as tafla-gen's fields structs of such tables do
+struct FixedPair {
+    std::uint8_t first;
+    std::uint16_t second;
+
+    static constexpr std::size_t SIZE = 11;
+
+    void to_bytes(std::uint8_t* bytes) const noexcept {
+        detail::store(bytes, std::uint32_t{8});
+        detail::store(bytes + 4, std::uint32_t{9});
+        detail::store(bytes + 8, first);
+        detail::store(bytes + 9, second);
+    }
+};
+
+static_assert(FixedTable<FixedPair>);
+
+/// Writes a table of an array of `before` bytes and a vector of `pairs`:
+/// whole, with `add_fixed_vector()` and `set_fixed_vector()`, and field by
+/// field, as nested tables of the vector
+std::pair<Written, Written> write_fixed_vector(std::size_t before, const std::vector<FixedPair>& pairs) {
+    const auto whole = written_by([&] {
+        TableSizer sizer(2, TableLayout());
+        sizer.add_uint8_array(before);
+        sizer.add_fixed_vector(pairs.size(), FixedPair::SIZE);
+
+        auto writer = sizer.writer();
+        writer.set_uint8_array(0, std::vector<std::uint8_t>(before, 7));
+        writer.set_fixed_vector<FixedPair>(1, pairs);
+        return writer.finish();
+    });
+
+    const auto by_field = written_by([&] {
+        TableSizer sizer(2, TableLayout());
+        sizer.add_uint8_array(before);
+        sizer.add_vector(pairs.size());
+        for (std::size_t item = 0; item < pairs.size(); ++item) {
+            const auto parent = sizer.start_table(2);
+            sizer.add_uint8();
+            sizer.add_uint16();
+            sizer.end_table(parent);
+        }
+
+        auto writer = sizer.writer();
+        writer.set_uint8_array(0, std::vector<std::uint8_t>(before, 7));
+        const auto vector = writer.set_vector(1, pairs.size());
+        for (std::size_t item = 0; item < pairs.size(); ++item) {
+            const auto parent = writer.start_table(2);
+            writer.set_uint8(0, pairs[item].first);
+            writer.set_uint16(1, pairs[item].second);
+            writer.end_table(parent);
+            writer.set_item_end(vector, item);
+        }
+        return writer.finish();
+    });
+
+    return {whole, by_field};
+}
+
+/// A vector of tables of fixed size, written whole, takes the bytes that its
+/// tables take written field by field, after a field of any length
+RC_GTEST_PROP(TableWriter, WritesAVectorOfFixedTablesAsItsTablesFieldByField, ()) {
+    const auto before = *rc::gen::inRange<std::size_t>(0, 8);
+    const auto pairs = *rc::gen::container<std::vector<FixedPair>>(
+        rc::gen::construct<FixedPair>(rc::gen::arbitrary<std::uint8_t>(), rc::gen::arbitrary<std::uint16_t>()));
+
+    const auto [whole, by_field] = write_fixed_vector(before, pairs);
+    RC_ASSERT(whole.bytes.has_value());
+    RC_ASSERT(whole.bytes == by_field.bytes);
+}
+
 /// A sizer of the table with every field added
 TableSizer sized(const Table& table) {
     auto sizer = sizer_of(table);
@@ -330,7 +437,7 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
     const auto calls = *rc::gen::resize(
         rc::kNominalSize, rc::gen::mapcat(rc::gen::inRange<std::size_t>(0, 25), [=](std::size_t count) {
             return rc::gen::container<std::vector<std::tuple<int, std::size_t, std::size_t, Alignment>>>(
-                count, rc::gen::tuple(rc::gen::inRange(0, 10), small, small, alignments));
+                count, rc::gen::tuple(rc::gen::inRange(0, 13), small, small, alignments));
         }));
 
     std::optional<TableSizer> sizer;
@@ -385,6 +492,15 @@ RC_GTEST_PROP(TableWriter, NoCallsMakeAWriterCrash, ()) {
                 break;
             case 8:
                 vectors.push_back(writer.set_vector(index, count));
+                break;
+            case 9:
+                writer.set_bool_array(index, Bools(few));
+                break;
+            case 10:
+                writer.set_float16_array(index, std::vector<float>(few, 1.5F));
+                break;
+            case 11:
+                writer.set_fixed_vector<FixedPair>(index, std::vector<FixedPair>(few, {1, 2}));
                 break;
             default:
                 if (!vectors.empty()) {
@@ -663,10 +779,10 @@ TEST(TableWriter, RejectsAHeaderTooLongForItsOffsetsAsTableBuilderDoes) {
             EXPECT_TRUE(same_details(build_error_of([&] { TableSizer(fields + 1, layout); }),
                                      build_error_of([&] { TableBuilder(fields + 1, layout); })));
 
-            const auto versioned = layout.versioned();
-            EXPECT_NO_THROW(TableSizer(fields - 1, versioned, 0));
-            EXPECT_TRUE(same_details(build_error_of([&] { TableSizer(fields, versioned, 0); }),
-                                     build_error_of([&] { TableBuilder(fields, versioned, 0); })));
+            const auto versioned = layout.with_version(0);
+            EXPECT_NO_THROW(TableSizer(fields - 1, versioned));
+            EXPECT_TRUE(same_details(build_error_of([&] { TableSizer(fields, versioned); }),
+                                     build_error_of([&] { TableBuilder(fields, versioned); })));
         }
     }
 
@@ -677,12 +793,12 @@ TEST(TableWriter, RejectsAHeaderTooLongForItsOffsetsAsTableBuilderDoes) {
 TEST(TableWriter, RejectsAVersionTooLargeForItsSlotAsTableBuilderDoes) {
     for (const auto& [offset_type, version] :
          {std::pair{OffsetType::uint8, 0x100U}, std::pair{OffsetType::uint16, 0x1'0000U}}) {
-        const auto layout = TableLayout().with_offset_type(offset_type).versioned();
+        const auto layout = TableLayout().with_offset_type(offset_type);
         const auto error = BuildError::version_too_large(version, offset_type);
 
-        EXPECT_TRUE(same_details(build_error_of([&] { TableSizer(1, layout, version); }), error));
-        EXPECT_TRUE(same_details(build_error_of([&] { TableBuilder(1, layout, version); }), error));
-        EXPECT_NO_THROW(TableSizer(1, layout, version - 1));
+        EXPECT_TRUE(same_details(build_error_of([&] { TableSizer(1, layout.with_version(version)); }), error));
+        EXPECT_TRUE(same_details(build_error_of([&] { TableBuilder(1, layout.with_version(version)); }), error));
+        EXPECT_NO_THROW(TableSizer(1, layout.with_version(version - 1)));
     }
 }
 
@@ -693,6 +809,69 @@ TEST(TableWriter, FailsForAStringLongerThanTheOneSized) {
     writer.set_string(0, "ab");
 
     // The offset and length were written before the string didn't fit
+    EXPECT_TRUE(
+        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 9)));
+}
+
+TEST(TableWriter, WritesAnArrayOfBoolsAsTableBuilderDoes) {
+    const bool values[] = {false, true, true};
+
+    TableSizer sizer(2, TableLayout());
+    sizer.add_bool_array(3);
+    sizer.add_bool_array(0);
+    auto writer = sizer.writer();
+    writer.set_bool_array(0, values);
+    writer.set_bool_array(1, {});
+
+    TableBuilder builder(2, TableLayout());
+    builder.set_uint8_array(std::vector<std::uint8_t>{0, 1, 1});
+    builder.set_uint8_array(std::vector<std::uint8_t>());
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+/// Float16s are written rounded from floats, as `TableBuilder` rounds them,
+/// or as their bits
+TEST(TableWriter, WritesFloat16sAsTableBuilderDoes) {
+    const std::vector<float> floats{1.5F, 65520.0F, -std::numeric_limits<float>::quiet_NaN()};
+    const std::vector<Float16> float16s{Float16::from_bits(0x7d01), Float16::from_bits(0x8000)};
+
+    TableSizer sizer(4, TableLayout());
+    sizer.add_float16();
+    sizer.add_float16_array(floats.size());
+    sizer.add_float16_array(float16s.size());
+    sizer.add_float16_array(0);
+    auto writer = sizer.writer();
+    writer.set_float16(0, 0.1F);
+    writer.set_float16_array(1, floats);
+    writer.set_float16_array(2, float16s);
+    writer.set_float16_array(3, std::span<const Float16>());
+
+    TableBuilder builder(4, TableLayout());
+    builder.set_uint16(0x2e66);
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x3e00, 0x7c00, 0xfe00});
+    builder.set_uint16_array(std::vector<std::uint16_t>{0x7d01, 0x8000});
+    builder.set_uint16_array(std::vector<std::uint16_t>());
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
+}
+
+TEST(TableWriter, FailsForMoreFloat16sThanThoseSized) {
+    TableSizer sizer(1, TableLayout());
+    sizer.add_float16_array(1);
+    auto writer = sizer.writer();
+    writer.set_float16_array(0, std::vector<float>{1.0F, 2.0F});
+
+    // The offset and count were written before the float16s didn't fit
+    EXPECT_TRUE(
+        same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 10)));
+}
+
+TEST(TableWriter, FailsForMoreBoolsThanThoseSized) {
+    TableSizer sizer(1, TableLayout());
+    sizer.add_bool_array(1);
+    auto writer = sizer.writer();
+    writer.set_bool_array(0, Bools{true, false});
+
+    // The offset and count were written before the bools didn't fit
     EXPECT_TRUE(
         same_details(build_error_of([&] { static_cast<void>(writer.finish()); }), BuildError::not_as_sized(8, 9)));
 }
@@ -708,6 +887,40 @@ TEST(TableWriter, FailsForFieldsShorterThanThoseSized) {
     EXPECT_EQ(error.written(), 9U);
     EXPECT_EQ(error.length(), 10U);
     EXPECT_STREQ(error.what(), "The fields wrote 9 of the table's 10 bytes");
+}
+
+TEST(TableWriter, FailsForStringsOfAVectorLongerOrShorterThanThoseSized) {
+    const std::vector<std::string_view> sized{"a", "b"};
+    const auto writer_of = [&sized] {
+        TableSizer sizer(1, TableLayout());
+        sizer.add_string_vector(sized);
+        return sizer.writer();
+    };
+    const auto finish = [](TableWriter& writer) { static_cast<void>(writer.finish()); };
+
+    // The table's offset, the count, two ends and "a" were written before
+    // "bc" didn't fit
+    const std::vector<std::string_view> longer{"a", "bc"};
+    auto longer_writer = writer_of();
+    longer_writer.set_string_vector(0, longer);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(longer_writer); }), BuildError::not_as_sized(17, 18)));
+
+    // Without room for a third end, after the table's offset
+    const std::vector<std::string_view> more{"a", "b", ""};
+    auto more_writer = writer_of();
+    more_writer.set_string_vector(0, more);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(more_writer); }), BuildError::not_as_sized(4, 18)));
+
+    const std::vector<std::string_view> shorter{"a", ""};
+    auto shorter_writer = writer_of();
+    shorter_writer.set_string_vector(0, shorter);
+    EXPECT_TRUE(same_details(build_error_of([&] { finish(shorter_writer); }), BuildError::not_as_sized(17, 18)));
+
+    auto writer = writer_of();
+    writer.set_string_vector(0, sized);
+    TableBuilder builder(1, TableLayout());
+    builder.set_string_vector(sized);
+    EXPECT_EQ(writer.finish(), builder.to_bytes());
 }
 
 TEST(TableWriter, FailsForAFieldPastItsTablesFields) {
@@ -851,6 +1064,60 @@ TEST(TableWriter, FinishesAWriterIntoGivenBytesWithFinishIntoAndOneIntoNewBytesW
     EXPECT_EQ(fresh.finish().to_vector(), (std::vector<std::uint8_t>{4, 0, 0, 0, 7}));
 }
 
+/// Strings and structs of up to 16 bytes are copied by their first and last
+/// bytes, which overlap, and longer ones whole: each length, from any
+/// address to any, writes exactly its bytes, as the builder writes them, and
+/// none past the table, which ends with them
+TEST(TableWriter, CopiesStringsAndStructsOfAnyLengthFromAndToAnyAddressWithoutWritingPastThem) {
+    std::string characters;
+    std::vector<std::uint8_t> bytes;
+    for (std::size_t index = 0; index < 48; ++index) {
+        characters.push_back(static_cast<char>('A' + index));
+        bytes.push_back(static_cast<std::uint8_t>(0x80 + index));
+    }
+
+    for (std::size_t length = 0; length <= 40; ++length) {
+        for (std::size_t from = 0; from < 8; ++from) {
+            // Bytes before the string and the struct move them to any
+            // address
+            for (std::size_t before = 0; before < 8; ++before) {
+                const std::string_view string(characters.data() + from, length);
+                const std::span<const std::uint8_t> structure(bytes.data() + from, length);
+                const std::vector<std::uint8_t> padding(before, 0x11);
+
+                TableSizer sizer(3, TableLayout());
+                sizer.add_uint8_array(before);
+                sizer.add_string(string);
+                sizer.add_struct(length);
+                const auto table_length = sizer.byte_length();
+
+                std::vector<std::uint8_t> given(table_length + 32, 0xee);
+                auto writer = sizer.writer(given);
+                writer.set_uint8_array(0, padding);
+                writer.set_string(1, string);
+                writer.set_struct(2, structure);
+                ASSERT_EQ(writer.finish_into(), table_length);
+
+                const std::span<const std::uint8_t> table(given.data(), table_length);
+                const TableReader reader(table, TableLayout());
+                EXPECT_EQ(reader.get_string(reader.root_offset(1)), string) << length << ", " << from << ", " << before;
+                const auto read = reader.get_struct(reader.root_offset(2), length);
+                EXPECT_TRUE(std::ranges::equal(read, structure)) << length << ", " << from << ", " << before;
+                EXPECT_TRUE(std::ranges::all_of(given.begin() + static_cast<std::ptrdiff_t>(table_length), given.end(),
+                                                [](std::uint8_t byte) { return byte == 0xee; }))
+                    << length << ", " << from << ", " << before;
+
+                TableBuilder builder(3, TableLayout());
+                builder.set_uint8_array(padding);
+                builder.set_string(string);
+                builder.set_struct(structure);
+                EXPECT_TRUE(std::ranges::equal(builder.to_bytes().span(), table))
+                    << length << ", " << from << ", " << before;
+            }
+        }
+    }
+}
+
 /// Fields that differ from those sized fail as they do into new bytes, and
 /// leave the given bytes with what was written of the table
 TEST(TableWriter, AWriterIntoGivenBytesFailsForFieldsShorterThanThoseSized) {
@@ -987,6 +1254,147 @@ TEST(TableWriter, PassesOnTheExceptionsOfAStructsConversion) {
     const std::array<Noexcept, 1> structs{};
     static_assert(noexcept(writer.set_struct(0, structs[0])));
     static_assert(noexcept(writer.set_structs(1, std::span<const Noexcept>(structs))));
+}
+
+/// The first `yielded` of `items`, which a view yields, whose count it gives
+/// as `count`, which may differ from theirs, as no view that keeps
+/// `std::ranges::sized_range`'s promise does. The writer counts the items of
+/// a `std::vector` by their iterators' distance, and those of a `std::list`
+/// one by one.
+template <class Items>
+struct Miscounted {
+    typename Items::const_iterator first;
+    typename Items::const_iterator last;
+    std::size_t count;
+
+    Miscounted(const Items& items, std::size_t yielded, std::size_t given)
+        : first(items.begin()), last(std::next(items.begin(), static_cast<std::ptrdiff_t>(yielded))), count(given) {}
+
+    [[nodiscard]] auto begin() const {
+        return first;
+    }
+
+    [[nodiscard]] auto end() const {
+        return last;
+    }
+
+    [[nodiscard]] std::size_t size() const {
+        return count;
+    }
+};
+
+/// A vector of fixed tables of another count than the sizer added, or that
+/// yields another count than it gives, fails rather than writing past the
+/// table or leaving the ends of tables unwritten
+TEST(TableWriter, FailsForAVectorOfFixedTablesOfAnotherCountThanSizedOrGiven) {
+    const auto check = [](const auto& pairs) {
+        const auto written = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            TableSizer sizer(1, TableLayout());
+            sizer.add_fixed_vector(sized, FixedPair::SIZE);
+            auto writer = sizer.writer();
+            writer.set_fixed_vector<FixedPair>(0, Miscounted(pairs, yielded, count));
+            return written_by([&] { return writer.finish(); });
+        };
+        const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            return written(sized, count, yielded).error.value();
+        };
+
+        // The offset, then the count, two ends and two tables of 11 bytes: 38
+        // bytes. Without room for three, only the offset is written.
+        EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(4, 38)));
+        // The count and two ends, but one table
+        EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(27, 38)));
+        // Two of three tables that the view yields, though it gives two
+        EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(38, 38)));
+        // One of the two that it gives
+        EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(4, 23)));
+
+        EXPECT_EQ(written(2, 2, 2).bytes.value().size(), 38U);
+    };
+
+    const std::vector<FixedPair> pairs{{1, 2}, {3, 4}, {5, 6}};
+    check(pairs);
+    check(std::list<FixedPair>(pairs.begin(), pairs.end()));
+}
+
+// GCC for s390x unrolls the loop over the three structs below, and its
+// -Wstringop-overflow reports the third at byte 12 of a table of 10 or 12
+// bytes, before it folds the check of the room for the count, which leaves
+// at most two to write. It's off for this test alone, where
+// AddressSanitizer finds no such write. The test stores each struct's bytes
+// itself, since GCC reports a write where its code lies, which a
+// `detail::store()` here would leave outside these lines.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
+
+/// An array of structs of another count than the sizer added, or that yields
+/// another count than it gives, fails rather than writing past the table
+TEST(TableWriter, FailsForStructsOfAnotherCountThanSizedOrGiven) {
+    const auto check = [](const auto& items) {
+        const auto written = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            TableSizer sizer(1, TableLayout());
+            sizer.add_struct_array(sized, 2, Alignment::two);
+            auto writer = sizer.writer();
+            const auto store = [](std::uint16_t item, std::uint8_t* bytes) {
+                bytes[0] = static_cast<std::uint8_t>(item);
+                bytes[1] = static_cast<std::uint8_t>(item >> 8U);
+            };
+            writer.set_structs<2>(0, Miscounted(items, yielded, count), store, Alignment::two);
+            return written_by([&] { return writer.finish(); });
+        };
+        const auto error_of = [&](std::size_t sized, std::size_t count, std::size_t yielded) {
+            return written(sized, count, yielded).error.value();
+        };
+
+        // The offset, then the count and two structs of 2 bytes: 12 bytes.
+        // Without room for three, only the offset and the count are written.
+        EXPECT_TRUE(same_details(error_of(2, 3, 3), BuildError::not_as_sized(8, 12)));
+        // The count, but one struct
+        EXPECT_TRUE(same_details(error_of(2, 2, 1), BuildError::not_as_sized(10, 12)));
+        // Two of three structs that the view yields, though it gives two
+        EXPECT_TRUE(same_details(error_of(2, 2, 3), BuildError::not_as_sized(12, 12)));
+        // One of the two that it gives
+        EXPECT_TRUE(same_details(error_of(1, 2, 1), BuildError::not_as_sized(8, 10)));
+
+        EXPECT_EQ(written(2, 2, 2).bytes, (std::vector<std::uint8_t>{4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 2, 0}));
+    };
+
+    const std::vector<std::uint16_t> items{1, 2, 3};
+    check(items);
+    check(std::list<std::uint16_t>(items.begin(), items.end()));
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+/// The sizer counts a vector of fixed tables in any offset type, of any count
+/// and size, and names it when it makes the table too long, as it does a
+/// vector of tables added field by field
+TEST(TableWriter, SizesAVectorOfFixedTablesOfAnyCountInEachOffsetType) {
+    for (const auto offset_type : {OffsetType::uint8, OffsetType::uint16, OffsetType::uint32}) {
+        const std::uint64_t width = offset_size(offset_type);
+        for (const std::size_t count : {std::size_t{0}, std::size_t{1}, std::size_t{20}, std::size_t{21},
+                                        std::size_t{5000}, std::size_t{6000}, SIZE_MAX / 2, SIZE_MAX}) {
+            TableSizer sizer(2, TableLayout().with_offset_type(offset_type));
+            sizer.add_uint8();
+            sizer.add_fixed_vector(count, FixedPair::SIZE);
+
+            // The offsets and the uint8, then the count, the ends and tables
+            const auto exact = (std::uint64_t{count} + 1) * width + std::uint64_t{count} * FixedPair::SIZE;
+            const bool past = count > UINT64_MAX / (width + FixedPair::SIZE);
+            const std::uint64_t length = past ? UINT64_MAX : 2 * width + 1 + exact;
+            if (!past && length <= max_value(offset_type)) {
+                EXPECT_EQ(sizer.byte_length(), length);
+                continue;
+            }
+
+            const auto error = build_error_of([&] { static_cast<void>(sizer.byte_length()); });
+            EXPECT_TRUE(same_details(error, BuildError::too_long(1, length, offset_type)));
+        }
+    }
 }
 
 }  // namespace

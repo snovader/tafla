@@ -13,6 +13,7 @@ import (
 	"math"
 	"testing"
 
+	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/internal/tables"
 	"pgregory.net/rapid"
 )
@@ -101,7 +102,8 @@ func TestArraysStartAtAMultipleOfTheirAlignment(t *testing.T) {
 // Scalars hold their values' little-endian bytes, structs their scalars',
 // arrays and strings their counts' and their elements', and vectors their
 // counts' and their items' ends', which count from the vector's position,
-// after the ends
+// after the ends. Vectors of strings hold their counts', their strings' ends'
+// and then their strings' UTF-8, one after another without padding.
 func TestValuesAreLittleEndian(t *testing.T) {
 	checkFormat(t, func(t *rapid.T, found tableIn) {
 		width := found.table.Layout.OffsetType.Size()
@@ -117,6 +119,11 @@ func TestValuesAreLittleEndian(t *testing.T) {
 					!bytes.Equal(bytesOf[width:], value.bytes)) {
 					t.Fatalf("%+v holds % x", field.field, bytesOf)
 				}
+				continue
+			}
+
+			if strings, ok := field.field.(tables.StringVector); ok {
+				checkStringVectorBytes(t, bytesOf, strings, width)
 				continue
 			}
 
@@ -139,6 +146,30 @@ func TestValuesAreLittleEndian(t *testing.T) {
 			}
 		}
 	})
+}
+
+// checkStringVectorBytes checks that the bytes of a vector of strings hold their
+// count, the end of each string from the vector's position, and then the
+// strings' UTF-8, one after another, each from the end of the one before it
+func checkStringVectorBytes(t *rapid.T, bytesOf []byte, strings tables.StringVector, width int) {
+	if !bytes.Equal(bytesOf[:width], slotBytes(len(strings), width)) {
+		t.Fatalf("a vector of %d strings holds the count % x", len(strings), bytesOf[:width])
+	}
+
+	start := (len(strings) + 1) * width
+	for index, value := range strings {
+		end := start + len(value)
+
+		slot := bytesOf[(index+1)*width : (index+2)*width]
+		if !bytes.Equal(slot, slotBytes(end, width)) {
+			t.Fatalf("string %d ends at % x rather than %d", index, slot, end)
+		}
+		if !bytes.Equal(bytesOf[start:end], []byte(value)) {
+			t.Fatalf("string %d holds % x rather than %q", index, bytesOf[start:end], value)
+		}
+
+		start = end
+	}
 }
 
 // Values follow the header and offsets in field order, each after the
@@ -233,6 +264,12 @@ func findTables(bytes []byte, table tables.Table, ownBytes []byte, found *[]tabl
 				end += findNested(bytes, end, item, found)
 			}
 			length = end - position
+		case tables.StringVector:
+			// The strings follow the count and the ends
+			length = (len(field) + 1) * width
+			for _, value := range field {
+				length += len(value)
+			}
 		default:
 			value, _ := valueOf(field)
 			length = value.byteLength(width)
@@ -276,7 +313,7 @@ func valueOf(field tables.Field) (value, bool) {
 
 	switch field := field.(type) {
 	case tables.Int8, tables.Uint8, tables.Int16, tables.Uint16, tables.Int32, tables.Uint32,
-		tables.Int64, tables.Uint64, tables.Float32, tables.Float64:
+		tables.Int64, tables.Uint64, tables.Float16, tables.Float32, tables.Float64:
 		return scalar(tables.AppendScalar(nil, field))
 	case tables.Bool:
 		if field {
@@ -293,6 +330,10 @@ func valueOf(field tables.Field) (value, bool) {
 		})
 	case tables.Uint16Array:
 		return arrayValue(field, 2, binary.LittleEndian.AppendUint16)
+	case tables.Float16Array:
+		return arrayValue(field, 2, func(b []byte, v tafla.Float16) []byte {
+			return binary.LittleEndian.AppendUint16(b, uint16(v))
+		})
 	case tables.Int32Array:
 		return arrayValue(field, 4, func(b []byte, v int32) []byte {
 			return binary.LittleEndian.AppendUint32(b, uint32(v))
@@ -312,6 +353,14 @@ func valueOf(field tables.Field) (value, bool) {
 	case tables.Float64Array:
 		return arrayValue(field, 8, func(b []byte, v float64) []byte {
 			return binary.LittleEndian.AppendUint64(b, math.Float64bits(v))
+		})
+	case tables.BoolArray:
+		// A byte of 1 or 0 for each bool, unpadded
+		return arrayValue(field, 1, func(b []byte, v bool) []byte {
+			if v {
+				return append(b, 1)
+			}
+			return append(b, 0)
 		})
 	case tables.String:
 		return value{array: true, alignment: 1, count: len(field), bytes: []byte(field)}, true

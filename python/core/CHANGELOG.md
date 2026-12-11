@@ -14,29 +14,35 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableBuilder.set_absent()` and `TableWriter.set_absent()`, natively too,
+  which leave a field out of a table with the offset 0 and no value, for a
+  format that lets it be absent, as
+  [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#absent-fields)
+  describes. The runtime reads and rebuilds the cases of absent fields and
+  of tables of later revisions in `conformance/presence/`.
 - The runtime, which writes and reads tables in the format that
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md) describes:
   tables of scalars, strings, typed arrays, nested tables, vectors of tables,
   structs and arrays of structs, with a layout that sets the header and the
   offset type (`uint8`, `uint16` or `uint32`). `TableBuilder` and
-  `TableWriter` write tables, and `ByteBuffer` reads them.
+  `TableWriter` write tables, and `TableReader` reads them.
 - The classes that generated code uses have a native implementation, written
   in Rust, which the wheels for Linux, macOS and Windows hold, and a
   pure-Python one, which installs on any other platform.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
-- `ByteBuffer.get_vector_item_offset()`, which finds a vector item from the
+- `TableReader.get_vector_item_offset()`, which finds a vector item from the
   count that `get_vector_length()` read, so that a reader of several items
   reads and checks the count once.
-- `ByteBuffer.get_fields()`, which reads every field of a table at once, when
+- `TableReader.get_fields()`, which reads every field of a table at once, when
   its offsets are those that `TableWriter` writes, for the code that tafla-gen
   generates.
-- `TableWriter.write_fields()` and `ByteBuffer.read_fields()`, which write
+- `TableWriter.write_fields()` and `TableReader.read_fields()`, which write
   a message of only the fields that a `FixedFields` describes into bytes of
   its own, and read their values back, each in one call and without a
   writer or a reader, for the code that tafla-gen generates.
-- `ByteBuffer.iter_vector_fields()`, which iterates over the values of a
+- `TableReader.iter_vector_fields()`, which iterates over the values of a
   vector's items as `get_fields()` reads each, reading each item's end when
   it reaches the item, so that the code that tafla-gen generates iterates
   over a vector's values without reading them all at once.
@@ -47,25 +53,84 @@ repository's first commits, for code built from its source before the release.
   the benchmarks' vector of 100 nested tables took 28% to 30% less time so
   with the native classes, and 23% less with the pure-Python ones, holding
   half the memory at its peak.
+- Arrays of bools, stored as `uint8` arrays of 1 and 0:
+  `TableBuilder.set_bool_array()` and `TableWriter.set_bool_array()` write
+  each value's truth, as `bool()` takes it, and `TableReader.get_bool_array()`
+  reads a list of bools, true wherever a byte isn't 0. The native writer
+  converts an exact `list` or `tuple` of bools itself.
+- float16s, IEEE 754 binary16s, which `SPEC.md` adds to the format, as
+  fields, in structs and in arrays aligned to 2: `TableBuilder.set_float16()`
+  and `TableWriter.set_float16()` round a float, a float64, once and straight
+  to the nearest float16, ties to even, to infinity of its sign from 65,520,
+  and a NaN to the quiet NaN of its sign, `0x7e00` or `0xfe00`, as `SPEC.md`
+  describes. `TableReader.get_float16()` widens one to a float exactly.
+  `set_float16_array()` rounds the elements of any iterable as `set_float16()`
+  rounds a value, and copies a buffer of float16s, such as a numpy float16
+  array, as its bits, and `get_float16_array()` reads a view of the format
+  `e`. `FixedFields` describes a float16 as `"e"`, and `float16_bits()`
+  rounds a float to a float16's bits, which the structs that tafla-gen
+  generates pack. The pure-Python classes convert with `struct`'s format
+  `e`, but for a magnitude from 65,520, for which it raises, and a NaN,
+  whose payload it keeps, and the native ones on the bits, to the same bits.
+- A vector of strings, which `SPEC.md` adds to the format:
+  `TableBuilder.set_string_vector()` and `TableWriter.set_string_vector()`
+  write one from a sequence of strings, rejecting a lone surrogate as
+  `set_string()` does, `TableReader.get_string_vector()` reads every string
+  into a list, `TableReader.get_string_vector_item()` reads one from its ends,
+  and `StringVector`, which the code that tafla-gen generates returns for a
+  `[string]` field, views one: `len()`, a string by index, and `tolist()`.
 
 ### Changed
 
+- A layout holds its table's version, `TableLayout(version=1)`, rather than
+  only whether the header has a slot for one, and the argument `versioned` is
+  gone. `TableBuilder`, `TableWriter` and `TableWriter.write_fields()` take
+  the version from the layout rather than as an argument of their own, so a
+  version missing from or given for a layout can no longer be written, and
+  `TableLayout` has no type parameter. A version that doesn't fit the offset
+  type raises `ValueError` from `TableLayout()`, once, rather than from each
+  builder. `with_version()` returns a layout for another version of the same
+  format, and `version()` the layout's own. Readers read tables of any
+  version, as before, and `TableReader.read_fields()` still takes the version
+  to check.
 - The project is named tafla rather than buffy.
+- The class that reads a table is `TableReader` rather than `ByteBuffer`.
 - A layout's offset width is its offset type, `uint8`, `uint16` or `uint32`,
   in the API and its errors.
-- `ByteBuffer` reads a vector item in place within its message, as the format
+- `TableReader` reads a vector item in place within its message, as the format
   now specifies, including an item whose offsets point past its end.
+- The native `TableWriter` converts an array from an exact `list` or `tuple`
+  of `int`s, `float`s and `bool`s itself, straight into the table's bytes,
+  rather than into an `array` that it copies, with the values and errors of
+  `array()`, which still converts anything else. The benchmarks' documents
+  written from lists took 87% less time for 100,000 rows and 69% less for
+  100, with the native module built for the Python it runs on, and 55% and
+  48% less with the abi3 wheels', whose stable ABI makes a call for each
+  element.
+- With the native module, `TableBuilder` converts an array from an exact
+  `list` or `tuple` of `int`s, `float`s and `bool`s natively too, into bytes
+  that it holds until it writes them, with the values and errors of
+  `array()`. It still converts when the field is set, so a value that
+  doesn't convert raises from its setter, as with the pure-Python classes,
+  which convert as before. In CPython 3.14, the benchmarks' documents
+  written from lists through `TableBuilder` took 87% less time for 100,000
+  rows and 36% less for 100, and the builders suite's tables of 1,000 uint8
+  arrays 32% less.
+- `TableBuilder.set_vector()` counts and writes items given as `bytes`
+  without a view of each. The builders suite's new row of a vector of 5,000
+  tables of 32 B from bytes took 65% less time with the native classes, and
+  50% less with the pure-Python ones, and its vectors of builders 1% less.
 
 ### Removed
 
-- `ByteBuffer` only reads tables, and its setters are removed, with
+- `TableReader` only reads tables, and its setters are removed, with
   `reset()`. Tables are written with `TableBuilder` or `TableWriter`, and
   structs and other records at fixed offsets with the standard library's
   `struct`.
 
 ### Fixed
 
-- `ByteBuffer` fails with `DecodeError` on huge positions and non-contiguous
+- `TableReader` fails with `DecodeError` on huge positions and non-contiguous
   buffers.
 - `get_vector_offsets()` returns positions past 4 GiB rather than
   overflowing.
@@ -85,5 +150,25 @@ repository's first commits, for code built from its source before the release.
   slots alone are longer than the offset type addresses, as the constructor
   does for the root's header, rather than `MemoryError` or `OverflowError`
   from allocating them, which differed by the count and the implementation.
+- A scalar setter of an integer field raises `ValueError` for a value whose
+  `__index__()` raises an error that `struct` raises itself, `OverflowError`,
+  `IndexError` or `struct.error`, in both implementations, and so do
+  `set_fields()`, `write_table()`, `set_vector_tables()` and `write_fields()`.
+  The native ones raised the value's error as it was, where the pure-Python
+  ones, which can't tell it from `struct`'s, raised `ValueError`.
+- `TableBuilder` writes tables nested at any depth, with either
+  implementation. It wrote them by recursion, one to five Python frames per
+  level, so under CPython's default recursion limit, writing a chain of 200
+  to 1,000 nested tables, by how they were nested, raised `RecursionError`:
+  nested from builders, copied from builders whose layout has a header, or
+  recorded in place, as tables or as vectors' items. It still recurses,
+  which is CPython's fastest way to write them, and writes a table nested
+  too deep for that again in a loop, which reads the table's buffers again.
+  So a `RecursionError` that a buffer raises as it's written is retried
+  once, as the builder can't tell it from its own. Recording tables in place
+  still recurses through the fills of `set_table_in_place()` and
+  `set_vector_in_place()`, two Python frames per level, so a chain of them
+  raises `RecursionError` as it's recorded, about 500 deep under CPython's
+  default limit.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/python

@@ -1,10 +1,10 @@
 import {
+    toJsonNumber,
     type FieldDescription,
     type JsonNumber,
     type LayoutDescription,
     type ScalarType,
-    type TableDescription,
-    toJsonNumber
+    type TableDescription
 } from '../conformance/description.ts';
 
 // The fields of generated messages and tables in the conformance suite's
@@ -37,13 +37,17 @@ export function array(
     return { type: `${type}[]`, value: Array.from(values, jsonOf) };
 }
 
+export function boolArray(values: Iterable<boolean>): FieldDescription {
+    return { type: 'bool[]', value: [...values] };
+}
+
 export function string(value: string): FieldDescription {
     return { type: 'string', value };
 }
 
 /** A struct of scalars of these types and values, as generated code writes it */
 export function struct(
-    scalars: ReadonlyArray<readonly [ScalarType, number | bigint]>
+    scalars: Array<[ScalarType, number | bigint]>
 ): FieldDescription {
     return {
         type: 'struct',
@@ -54,7 +58,7 @@ export function struct(
 /** An array of structs of scalars of these types, with each struct's values */
 export function structArray(
     types: ScalarType[],
-    items: ReadonlyArray<ReadonlyArray<number | bigint>>
+    items: Array<Array<number | bigint>>
 ): FieldDescription {
     return {
         type: 'struct[]',
@@ -73,7 +77,7 @@ export function table(fields: FieldDescription[]): FieldDescription {
 }
 
 /** A vector of tables from their builders, as generated code writes it */
-export function vector(items: readonly FieldDescription[][]): FieldDescription {
+export function vector(items: FieldDescription[][]): FieldDescription {
     return {
         type: 'vector',
         items: items.map(fields => ({
@@ -89,9 +93,7 @@ export function message(
     fields: FieldDescription[],
     version?: number
 ): TableDescription {
-    return version === undefined
-        ? { layout, fields }
-        : { layout, version, fields };
+    return version == null ? { layout, fields } : { layout, version, fields };
 }
 
 function jsonOf(value: number | bigint): JsonNumber {
