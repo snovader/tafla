@@ -1,4 +1,4 @@
-//go:build !arm64 || purego
+//go:build !(amd64 || arm64) || purego
 
 package tafla
 
@@ -7,8 +7,9 @@ import (
 	"unsafe"
 )
 
-// longRest reports false: only arm64 has a faster check than utf8.Valid,
-// which checks every rest here, and on arm64 built with the purego tag.
+// longRest reports false: only amd64 and arm64 have a faster check than
+// utf8.Valid, which checks every rest here, and in builds with the purego
+// tag.
 func longRest([]byte, int) bool { return false }
 
 // validBlocks reports whether the length bytes at bytes are valid UTF-8, as

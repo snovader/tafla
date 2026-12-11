@@ -575,20 +575,26 @@ func TestRejectsInvalidUTF8(t *testing.T) {
 
 // Strings of up to 256 bytes are checked for ASCII 16 bytes at a time, the
 // last 16 overlapping the 16 before them, and shorter strings as their first
-// and last 8 or 4 bytes, or their first, middle and last byte, before
-// the rest is checked. Every length on either side of those parts and
-// of 256 reads an ASCII string and its characters of 2 and 4 bytes at every
+// and last 8 or 4 bytes, or their first, middle and last byte, before the
+// rest is checked. Every length on either side of those parts and of 256
+// reads an ASCII string and its characters of 2, 3 and 4 bytes at every
 // position, in the last part too, and fails at a continuation or a leading
-// byte alone at every position, at every alignment in memory, through
-// GetString and a vector of strings.
+// byte alone at every position, and at a character cut short at its end, at
+// every alignment in memory, through GetString and a vector of strings.
 func TestChecksEveryByteOfAStringOfAnyLength(t *testing.T) {
 	lengths := slices.Concat(intRange(0, 41), intRange(56, 73), intRange(248, 265))
 	for _, length := range lengths {
 		ascii := bytes.Repeat([]byte("abcdefgh"), 34)[:length]
 		expectString(t, ascii, true)
 
+		for _, cut := range [][]byte{{0xc2}, {0xe2, 0x82}, {0xf0, 0x9f, 0x8c}} {
+			if len(cut) <= length {
+				expectString(t, slices.Concat(ascii[:length-len(cut)], cut), false)
+			}
+		}
+
 		for at := range length {
-			for _, character := range []string{"é", "🌍"} {
+			for _, character := range []string{"é", "€", "🌍"} {
 				if at+len(character) <= length {
 					expectString(t, slices.Concat(ascii[:at], []byte(character), ascii[at+len(character):]), true)
 				}
