@@ -154,10 +154,6 @@ byte; its README describes them. This package writes them, and
   aligned; bytes received at an odd offset aren't. On a big-endian host, arrays
   of multi-byte elements are always copies, with each element's bytes swapped to
   the host's order.
-- **Read arrays whole.** Each scalar getter is a call with a range check, which
-  V8 doesn't always remove. Summing a 27,028-element Float32 array with
-  `getFloat32()` once took about 60 µs, against about 23 µs through the array's
-  view. In Node 26 and 27, in a loop over one table, both now take 23 µs.
 - **Nest builders rather than bytes.** `setTable()` and `setVector()` write a
   `TableBuilder` straight into its parent when the parent is finalized, so the
   outermost table allocates and writes all the bytes once. A table nested as
