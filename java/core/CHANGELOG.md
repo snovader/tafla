@@ -89,6 +89,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader` reads an empty string as the constant `""`, rather than
+  allocating one with the `String` constructor. In the benchmarks' strings
+  suite, a table of 16 empty strings took 0.040 µs to read rather than 0.088
+  on JDK 25, and 0.037 rather than 0.079 on JDK 27, and allocated 104 bytes
+  rather than 488.
 - `TableBuilder.setString()` records an empty string as its count alone,
   without counting its bytes or a lambda that captures it. In the benchmarks'
   strings suite, a table of 16 empty strings took 0.050 µs to write rather

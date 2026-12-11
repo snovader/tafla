@@ -174,6 +174,106 @@ public class DecodeExceptionTest {
         }
     }
 
+    /**
+     * Bytes that are mostly UTF-8, of 0 to about 140 bytes, either side of the length from which
+     * the reader decodes with the JDK, with the forms that a decoder must reject among them
+     */
+    @Property(tries = 2000)
+    void any_string_reads_as_a_strict_decoder_decodes_it_or_throws_DecodeException(
+        @ForAll("mostlyUtf8") byte[] utf8
+    ) {
+        var reader = new TableReader(stringTable(utf8));
+
+        String expected;
+        try {
+            expected = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
+        } catch (CharacterCodingException ex) {
+            var exception = assertThrows(DecodeException.class, () -> reader.getString(0));
+            assertInstanceOf(CharacterCodingException.class, exception.getCause());
+            return;
+        }
+
+        assertEquals(expected, reader.getString(0));
+    }
+
+    @Provide
+    Arbitrary<byte[]> mostlyUtf8() {
+        var pieces = Arbitraries.frequencyOf(
+            // ASCII runs, of up to two words, so that a non-ASCII byte lands at any offset
+            Tuple.of(4, Arbitraries.bytes().between((byte) 0, (byte) 0x7f).array(byte[].class).ofMaxSize(17)),
+            Tuple.of(4, validCodePoints().map(DecodeExceptionTest::utf8Of)),
+            // A truncated sequence: a valid one without its last bytes
+            Tuple.of(1, validCodePoints().filter(codePoint -> codePoint >= 0x80).flatMap(codePoint -> {
+                var utf8 = utf8Of(codePoint);
+                return Arbitraries.integers().between(1, utf8.length - 1).map(length -> Arrays.copyOf(utf8, length));
+            })),
+            Tuple.of(1, Arbitraries.bytes().map(b -> new byte[] {b})),
+            Tuple.of(1, Arbitraries.of(INVALID_SEQUENCES))
+        );
+
+        return pieces.list().ofMaxSize(40).map(DecodeExceptionTest::concatenate).filter(bytes -> bytes.length <= 140);
+    }
+
+    private static Arbitrary<Integer> validCodePoints() {
+        return Arbitraries.oneOf(
+            Arbitraries.integers().between(0x80, 0x7ff),
+            Arbitraries.integers().between(0x800, 0xffff).filter(codePoint -> !Character.isSurrogate((char) (int) codePoint)),
+            Arbitraries.integers().between(0x1_0000, Character.MAX_CODE_POINT),
+            // The bounds of each length, U+FEFF, and U+FFFD, which a reader must tell from bytes
+            // that the JDK replaces with it
+            Arbitraries.of(0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xfeff, 0xfffd, 0xffff, 0x1_0000, 0x10_ffff)
+        );
+    }
+
+    private static byte[] utf8Of(int codePoint) {
+        return Character.toString(codePoint).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] concatenate(List<byte[]> pieces) {
+        var bytes = new java.io.ByteArrayOutputStream();
+        pieces.forEach(bytes::writeBytes);
+
+        return bytes.toByteArray();
+    }
+
+    /** A table of one string, its count and then its bytes */
+    private static byte[] stringTable(byte[] utf8) {
+        return java.nio.ByteBuffer.allocate(Integer.BYTES + utf8.length)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(utf8.length)
+            .put(utf8)
+            .array();
+    }
+
+    /** Forms that no UTF-8 holds, which the reader must reject wherever they are */
+    private static final List<byte[]> INVALID_SEQUENCES = List.of(
+        new byte[] {(byte) 0x80}, // A lone continuation byte
+        new byte[] {(byte) 0xbf},
+        new byte[] {(byte) 0xc0, (byte) 0xaf}, // Overlong forms of 2, 3 and 4 bytes
+        new byte[] {(byte) 0xc1, (byte) 0xbf},
+        new byte[] {(byte) 0xe0, (byte) 0x80, (byte) 0xaf},
+        new byte[] {(byte) 0xe0, (byte) 0x9f, (byte) 0xbf},
+        new byte[] {(byte) 0xf0, (byte) 0x80, (byte) 0x80, (byte) 0xaf},
+        new byte[] {(byte) 0xf0, (byte) 0x8f, (byte) 0xbf, (byte) 0xbf},
+        new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0x80}, // Encoded surrogates, high and low
+        new byte[] {(byte) 0xed, (byte) 0xbf, (byte) 0xbf},
+        new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0xbd, (byte) 0xed, (byte) 0xb8, (byte) 0x80}, // An encoded pair
+        new byte[] {(byte) 0xf4, (byte) 0x90, (byte) 0x80, (byte) 0x80}, // Past U+10FFFF
+        new byte[] {(byte) 0xf5, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+        new byte[] {(byte) 0xf8, (byte) 0x88, (byte) 0x80, (byte) 0x80, (byte) 0x80},
+        new byte[] {(byte) 0xff},
+        new byte[] {(byte) 0xe2, (byte) 0x28, (byte) 0xa1} // A lead byte followed by ASCII
+    );
+
+    @Example
+    void should_read_U_FFFD_and_a_leading_U_FEFF_in_the_bytes_as_themselves() {
+        for (var string : List.of("\uFFFD", "a\uFFFD", "\uFEFFa", "\uFEFF\u4e00", "\uFEFF" + "a".repeat(100))) {
+            var reader = new TableReader(stringTable(string.getBytes(StandardCharsets.UTF_8)));
+
+            assertEquals(string, reader.getString(0));
+        }
+    }
+
     @Example
     void should_throw_DecodeException_for_a_vector_item_that_ends_before_it_starts() {
         // A count of 2 puts the first item after the ends, at 12, but it ends at 11
