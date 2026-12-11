@@ -90,8 +90,12 @@ internal static class Utf16Length
             lanes += Vector128.LessThan(vector, continuation) - ((Vector128.GreaterThan(vector, lead) & vector) >> 7);
         }
 
+        // Summed as ints: Mono on s390x returns Vector128.Sum() of sbytes or shorts zero-extended,
+        // so a negative sum of shorts came back 65,536 too high
         var (lower, upper) = Vector128.Widen(lanes);
-        return Vector128.Sum(lower + upper);
+        var (lowerInts, upperInts) = Vector128.Widen(lower + upper);
+
+        return Vector128.Sum(lowerInts + upperInts);
     }
 
     /// <summary>
