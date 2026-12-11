@@ -170,9 +170,11 @@ first commits, for code built from its source before the release.
   1.15 µs rather than 6.2, ahead of FlatBuffers' 1.36, and its other shapes
   outside ASCII in 0.30–0.82 of the time; the lists suite reads vectors of
   strings of 8 characters of 3 bytes in 0.33–0.48, and vectors of tables of
-  one in 0.63–0.70. A string whose rest is shorter than 16 bytes takes one
-  more call, so that 8 characters with one of 2 bytes, and 33 with the last
-  of 2 bytes, read in 1.02–1.05 of the time.
+  one in 0.63–0.70. A string whose rest is shorter than 16 bytes still goes
+  to `utf8.Valid()`, after a choice that the readers make themselves, so
+  that it takes no more calls than before: 8 characters with one of 2 bytes,
+  and 33 with the last of 2 bytes, read in 1.02–1.03 of the time, and in
+  1.01–1.02 on GitHub's Neoverse N2.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte

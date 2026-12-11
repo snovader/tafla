@@ -2,11 +2,18 @@
 
 package tafla
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
+	"unsafe"
+)
 
-// validRest reports whether bytes are valid UTF-8, given that they're ASCII
-// before start, as asciiPrefix returns. Only arm64 has a faster check, so
-// utf8.Valid checks the rest here, and on arm64 built with the purego tag.
-func validRest(bytes []byte, start int) bool {
-	return utf8.Valid(bytes[start:])
+// longRest reports false: only arm64 has a faster check than utf8.Valid,
+// which checks every rest here, and on arm64 built with the purego tag.
+func longRest([]byte, int) bool { return false }
+
+// validBlocks reports whether the length bytes at bytes are valid UTF-8, as
+// utf8.Valid does. The readers don't call it here, since longRest reports
+// false.
+func validBlocks(bytes *byte, start, length int) bool {
+	return utf8.Valid(unsafe.Slice(bytes, length)[start:])
 }
