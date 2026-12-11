@@ -330,6 +330,31 @@ public class DecodeExceptionTests
     }
 
     /// <summary>
+    /// Long UTF-8 with stray bytes whose count of characters is still one that valid UTF-8 of its
+    /// length could have, so that only the decode into a string of that count finds it invalid: a
+    /// count too low, for stray continuation bytes, too high, for stray lead bytes of 4, and the
+    /// valid characters' own, for one of each
+    /// </summary>
+    [Fact]
+    public void RejectsInvalidUtf8WhoseCountedCharactersFitItsBytes()
+    {
+        byte[][] strays = [[0x80], [0x80, 0xbf, 0x80], [0xf0], [0xf0, 0xf4], [0x80, 0xf0], [0xf0, 0x80]];
+
+        foreach (var characters in (int[])[513, 600, 1024, 5000])
+        {
+            var valid = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("é", characters)));
+
+            foreach (var stray in strays)
+            {
+                AssertInvalidUtf8([.. stray, .. valid]);
+                AssertInvalidUtf8([.. valid[..characters], .. stray, .. valid[characters..]]);
+                AssertInvalidUtf8([.. valid, .. stray]);
+                AssertInvalidUtf8([.. Enumerable.Repeat((byte)'a', 2048), .. valid, .. stray]);
+            }
+        }
+    }
+
+    /// <summary>
     /// UTF-8 of characters of any width, at any length, with bytes overwritten, reads as .NET's strict
     /// UTF-8 decoder reads it: as the same string, or as invalid
     /// </summary>
