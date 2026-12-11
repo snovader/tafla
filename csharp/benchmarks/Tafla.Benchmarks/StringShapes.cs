@@ -50,8 +50,9 @@ internal static class StringShapes
     /// <see cref="TableReader.GetString"/> decodes up to 128 bytes in one pass, into chars on the
     /// stack, and longer ones as Latin-1 if they're ASCII, and into the thread's chars if not.</item>
     /// <item>1,024 and 1,025 chars of ASCII, and 341 and 342 chars of 3 bytes, 1,023 and 1,026 bytes:
-    /// <see cref="TableReader.GetString"/> decodes a string of more than 1,024 bytes in two passes,
-    /// counting its chars first.</item>
+    /// <see cref="TableReader.GetString"/> decodes a string of more than 1,024 bytes that isn't ASCII
+    /// in two passes, counting the chars after its ASCII first, and checks ASCII 1,024 bytes at a
+    /// time.</item>
     /// </list>
     /// </summary>
     public static readonly StringShape[] All =

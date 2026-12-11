@@ -53,12 +53,19 @@ public readonly ref struct TableReader
     private const int MaxStackStringLength = 128;
 
     /// <summary>
-    /// The longest string, in bytes, that <see cref="GetString"/> decodes without counting its chars
-    /// when they don't fit on the stack: ASCII widened into the string, and other UTF-8 decoded into
-    /// <see cref="MediumStringChars"/>. Longer strings keep the BCL's two passes, so that no thread
-    /// holds on to chars as long as the longest string that it read, and as none was timed.
+    /// The longest string, in bytes, that isn't ASCII and that <see cref="GetString"/> decodes into
+    /// <see cref="MediumStringChars"/> in one pass. A longer one is decoded in two passes, so that no
+    /// thread holds on to chars as long as the longest string that it read. ASCII of any length
+    /// longer than <see cref="MaxStackStringLength"/> is widened into the string.
     /// </summary>
     private const int MaxMediumStringLength = 1024;
+
+    /// <summary>
+    /// The bytes of a string longer than <see cref="MaxMediumStringLength"/> that each call of
+    /// <see cref="Ascii.IsValid(ReadOnlySpan{byte})"/> checks, so that the second pass over a string
+    /// that isn't ASCII starts after the chunks that were found to be ASCII
+    /// </summary>
+    private const int AsciiChunkLength = 1024;
 
     /// <summary>
     /// The chars that a string of up to <see cref="MaxMediumStringLength"/> bytes that isn't ASCII
@@ -361,24 +368,79 @@ public readonly ref struct TableReader
         return status == OperationStatus.Done ? new string(chars, 0, length) : throw InvalidUtf8(bytes, position);
     }
 
-    /// <summary>Decodes a string of any length, whose chars the BCL counts and then decodes.</summary>
+    /// <summary>
+    /// Decodes a string of more than <see cref="MaxMediumStringLength"/> bytes. ASCII is widened into
+    /// the string, as a medium string's is, and other UTF-8 decoded in two passes after the ASCII that
+    /// it starts with.
+    /// </summary>
+    // Not inlined, so that GetString and StringVector's DecodeString keep the code that they had for
+    // shorter strings when this counted and decoded in a try block, which kept it from being inlined
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static string DecodeLongString(ReadOnlySpan<byte> bytes, int position)
+    {
+        // UTF-8 has at most one character per byte, so only a string of more bytes than a string
+        // holds characters can have too many, which is counted from the start
+        var ascii = bytes.Length <= MaxStringLength ? AsciiLength(bytes) : 0;
+
+        return ascii == bytes.Length ? Encoding.Latin1.GetString(bytes) : CountAndDecodeString(bytes, ascii, position);
+    }
+
+    /// <summary>
+    /// Returns the length of <paramref name="bytes"/> if they're ASCII, and otherwise that of the
+    /// ASCII before them in whole chunks of <see cref="AsciiChunkLength"/> bytes
+    /// </summary>
+    private static int AsciiLength(ReadOnlySpan<byte> bytes)
+    {
+        var length = 0;
+        while (bytes.Length - length > AsciiChunkLength)
+        {
+            if (!Ascii.IsValid(bytes.Slice(length, AsciiChunkLength)))
+            {
+                return length;
+            }
+
+            length += AsciiChunkLength;
+        }
+
+        return Ascii.IsValid(bytes[length..]) ? bytes.Length : length;
+    }
+
+    /// <summary>
+    /// Decodes a string whose first <paramref name="ascii"/> bytes are ASCII in two passes: the strict
+    /// decoder counts the chars of the rest, which checks that they're valid UTF-8 and that a string
+    /// holds them, and then the ASCII is widened and the rest decoded into a string of that length.
+    /// A read of invalid UTF-8 allocates nothing but its error.
+    /// </summary>
+    private static string CountAndDecodeString(ReadOnlySpan<byte> bytes, int ascii, int position)
     {
         try
         {
-            // UTF-8 has at most one character per byte, so only a string of more bytes than a string
-            // holds characters is counted, before anything is allocated for it
-            if (bytes.Length > MaxStringLength && StrictUtf8.GetCharCount(bytes) > MaxStringLength)
+            var length = ascii + (long)StrictUtf8.GetCharCount(bytes[ascii..]);
+            if (length > MaxStringLength)
             {
                 throw DecodeException.StringTooLong(position, bytes.Length);
             }
 
-            return StrictUtf8.GetString(bytes);
+            return string.Create((int)length, new AsciiPrefixed(bytes, ascii), WidenAndDecodeInto);
         }
         catch (DecoderFallbackException exception)
         {
             throw DecodeException.InvalidUtf8(position, exception);
         }
+    }
+
+    /// <summary>Widens the ASCII of <paramref name="utf8"/> into <paramref name="chars"/>, and decodes the rest after it.</summary>
+    private static void WidenAndDecodeInto(Span<char> chars, AsciiPrefixed utf8)
+    {
+        var ascii = Encoding.Latin1.GetChars(utf8.Bytes[..utf8.Ascii], chars);
+        StrictUtf8.GetChars(utf8.Bytes[ascii..], chars[ascii..]);
+    }
+
+    /// <summary>The bytes of a string that <see cref="WidenAndDecodeInto"/> decodes, of which the first <see cref="Ascii"/> are ASCII</summary>
+    private readonly ref struct AsciiPrefixed(ReadOnlySpan<byte> bytes, int ascii)
+    {
+        public readonly ReadOnlySpan<byte> Bytes = bytes;
+        public readonly int Ascii = ascii;
     }
 
     /// <summary>
