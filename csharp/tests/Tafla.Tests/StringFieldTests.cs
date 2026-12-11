@@ -19,12 +19,16 @@ public class StringFieldTests
     private static readonly Gen<string> AnyUtf16 =
         Gen.Frequency<char>(
                 (4, Gen.Char['a', 'z']),
-                (1, Gen.Char['\u0080', '߿']),
-                (1, Gen.Char['ࠀ', '￿']),
+                (1, Gen.Char['\u0080', '\u07ff']),
+                (1, Gen.Char['\u0800', '\uffff']),
                 (1, Gen.Char['\ud800', '\udfff'])
             )
             .Array[0, 300]
             .Select(characters => new string(characters));
+
+    /// <summary>Tables of the offset types whose limits a string reaches within a test</summary>
+    private static readonly Gen<Table> ShortTables =
+        Strategy.TablesOf(Strategy.LayoutsOf(Gen.OneOf(OffsetType.UInt8, OffsetType.UInt16)));
 
     /// <summary>Strings at the edges of the room for them, and lone surrogates at each end</summary>
     public static readonly TheoryData<string> Edges =
@@ -205,6 +209,110 @@ public class StringFieldTests
         Assert.Equal(most, bytes.Length);
         Assert.Equal(7, reader.GetUInt8(reader.RootOffset(0)));
         Assert.Equal([AsWritten(first), AsWritten(longest)], reader.GetStringVector(reader.RootOffset(1)).ToArray());
+    }
+
+    /// <summary>
+    /// Strings and vectors of strings too long for a table of uint8 or uint16 offsets, rejected
+    /// before any of its fields, leave no bytes behind, though the builder may have encoded part of
+    /// them before they passed the limit: it then writes the table that a fresh builder does, whose
+    /// fields that follow them are padded with zeros, up to an aligned array last.
+    /// </summary>
+    [Fact]
+    public void StringsTooLongLeaveNoBytesBehind() =>
+        ShortTables.Select(WithAlignedArray)
+            .Where(table => Fits(table))
+            .SelectMany(table =>
+                Gen.Select(Gen.Int[0, table.Fields.Count - 1], TooLongStrings(table.Layout.OffsetType))
+                    .Array[1, 4]
+                    .Select(rejected => (table, rejected))
+            )
+            .Check(sample =>
+            {
+                var (table, rejected) = sample;
+                var offsetType = table.Layout.OffsetType;
+                var builder = table.Builder();
+
+                for (var index = 0; index < table.Fields.Count; index++)
+                {
+                    foreach (var (at, tooLong) in rejected)
+                    {
+                        if (at == index)
+                        {
+                            var error = Assert.Throws<BuildException>(() => tooLong.Set(builder));
+                            Assert.Equal((BuildErrorKind.TooLong, index, offsetType), (error.Kind, error.Index, error.OffsetType));
+                        }
+                    }
+
+                    Build.Set(builder, table.Fields[index]);
+                }
+
+                Assert.Equal(table.Bytes(), builder.ToArray());
+            });
+
+    /// <summary>A string, or a vector of strings, too long for a table</summary>
+    private sealed record TooLong(bool IsVector, Seq<string> Strings)
+    {
+        public void Set(TableBuilder builder)
+        {
+            if (IsVector)
+            {
+                builder.SetStringVector([.. Strings]);
+            }
+            else
+            {
+                builder.SetString(Strings[0]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Strings too long for any table of <paramref name="offsetType"/>, alone or among strings of any
+    /// UTF-16 in a vector: any UTF-16, then as many of a character of 1 to 4 bytes, or of a lone
+    /// surrogate, as take its UTF-8 past the limit. Those of fewer code units than the room left in
+    /// the table are encoded in part before they pass it.
+    /// </summary>
+    private static Gen<TooLong> TooLongStrings(OffsetType offsetType)
+    {
+        var tooLong = Gen.Select(
+            AnyUtf16,
+            Gen.OneOf("a", "é", "東", "😀", "\ud800"),
+            Gen.Int[1, 4],
+            (start, character, more) =>
+            {
+                var missing = Math.Max(0, (int)offsetType.MaxValue - Encoding.UTF8.GetByteCount(start));
+                var count = missing / Encoding.UTF8.GetByteCount(character) + more;
+
+                return start + string.Concat(Enumerable.Repeat(character, count));
+            }
+        );
+
+        return Gen.OneOf(
+            tooLong.Select(value => new TooLong(false, new Seq<string>([value]))),
+            Gen.Select(
+                AnyUtf16.Array[0, 3],
+                tooLong,
+                AnyUtf16.Array[0, 3],
+                (before, value, after) => new TooLong(true, new Seq<string>([.. before, value, .. after]))
+            )
+        );
+    }
+
+    /// <summary>The table with an array of an int64 after its fields, aligned to 8 bytes, which may need padding</summary>
+    private static Table WithAlignedArray(Table table) =>
+        table with { Fields = new Seq<Field>([.. table.Fields, new ArrayField(ScalarType.Int64, new ulong[] { ulong.MaxValue })]) };
+
+    /// <summary>Whether the table fits its offset type</summary>
+    private static bool Fits(Table table)
+    {
+        try
+        {
+            table.Bytes();
+            return true;
+        }
+        catch (BuildException error) when (error.Kind == BuildErrorKind.TooLong)
+        {
+            return false;
+        }
     }
 
     /// <summary>The string that reads back from a string written as <paramref name="value"/>, with each lone surrogate as U+FFFD</summary>

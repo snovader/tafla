@@ -54,6 +54,14 @@ public sealed partial class TableBuilder
     private const int InitialCapacity = 64;
 
     /// <summary>
+    /// The most UTF-16 code units of a string that the bytes grow to have room for 3 bytes each,
+    /// at most 765 bytes, so that it's encoded in one pass whatever its characters. The bytes grow
+    /// for a longer string's ASCII, 1 byte a code unit, and again only for the rest of one that
+    /// isn't ASCII, so that a long string takes no more room than doubling gives.
+    /// </summary>
+    private const int MostCharsAtThreeBytes = 255;
+
+    /// <summary>
     /// The longest part of a string that's counted at once: its UTF-8 is at most 3 bytes a char,
     /// which an <see cref="int"/> counts for this many chars
     /// </summary>
@@ -954,9 +962,9 @@ public sealed partial class TableBuilder
     /// Encodes <paramref name="value"/>'s UTF-8, as <see cref="Encoding.UTF8"/> encodes it, at
     /// <paramref name="at"/> in the bytes, which may be past their end, and returns where it ends,
     /// once, without counting it first: into room for the most bytes that it can take, 3 for each
-    /// UTF-16 code unit, or, where the bytes have less, into the room that they have, if it may fit,
-    /// as ASCII does, or else room that they grow to have. When it would end past the limit of the
-    /// table being set, it leaves the bytes as they were and returns where it would end.
+    /// UTF-16 code unit, or, where the bytes have less, as <see cref="EncodeUtf8BeyondRoom"/> does.
+    /// When it would end past the limit of the table being set, it leaves the bytes as they were and
+    /// returns where it would end.
     /// </summary>
     private long EncodeUtf8(ReadOnlySpan<char> value, int at)
     {
@@ -973,12 +981,29 @@ public sealed partial class TableBuilder
     /// <summary>
     /// Encodes <paramref name="value"/>'s UTF-8 at <paramref name="at"/>, as
     /// <see cref="EncodeUtf8"/> does, where the bytes' <paramref name="room"/> is less than 3 bytes
-    /// a code unit: a string that may still fit, as ASCII does, is encoded into the room first, so
-    /// that short strings don't grow the bytes before they need to.
+    /// a code unit. A string that may still fit, as ASCII does, is encoded into the room first, so
+    /// that short strings don't grow the bytes before they need to. Otherwise the bytes grow to
+    /// have room for 3 bytes a code unit of a string of up to <see cref="MostCharsAtThreeBytes"/>,
+    /// and for 1 byte a code unit, the fewest that any string takes, of a longer one, which
+    /// <see cref="EncodeUtf8IntoRoom"/> grows again only for the rest of one that isn't ASCII.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private long EncodeUtf8BeyondRoom(ReadOnlySpan<char> value, int at, int room) =>
-        value.Length <= room ? EncodeUtf8IntoRoom(value, at, later: 0) : GrowAndEncodeUtf8(value, at, later: 0);
+    private long EncodeUtf8BeyondRoom(ReadOnlySpan<char> value, int at, int room)
+    {
+        if (value.Length > room)
+        {
+            long fewest = (long)at + value.Length;
+            if (fewest > _table.Limit)
+            {
+                return at + Utf8Length(value);
+            }
+
+            long most = fewest + 2L * value.Length;
+            Reserve((int)(value.Length <= MostCharsAtThreeBytes && most <= _table.Limit ? most : fewest));
+        }
+
+        return EncodeUtf8IntoRoom(value, at, later: 0);
+    }
 
     /// <summary>
     /// Encodes <paramref name="value"/>'s UTF-8 at <paramref name="at"/>, within the bytes, as
