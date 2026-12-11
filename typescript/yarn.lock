@@ -697,6 +697,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@snovader/benk@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "@snovader/benk@npm:0.1.0"
+  bin:
+    benk-d8: ./dist/benk-d8.js
+  checksum: 10c0/929dba9288d962f38dd0e3c132d86e614bcdb85bba4f7f6b3f301c5bf86286bd9bb4bb8758401ba74daf3143edacf29a04991b3ab432ad7a4eb8ce00b5dbb82b
+  languageName: node
+  linkType: hard
+
 "@snovader/node-hooks@npm:^0.3.0":
   version: 0.3.0
   resolution: "@snovader/node-hooks@npm:0.3.0"
@@ -1022,15 +1031,6 @@ __metadata:
   version: 2.0.1
   resolution: "assertion-error@npm:2.0.1"
   checksum: 10c0/bbbcb117ac6480138f8c93cf7f535614282dea9dc828f540cdece85e3c665e8f78958b96afac52f29ff883c72638e6a87d469ecc9fe5bc902df03ed24a55dba8
-  languageName: node
-  linkType: hard
-
-"benk@github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448":
-  version: 0.0.0
-  resolution: "benk@https://github.com/snovader/benk.git#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
-  bin:
-    benk-d8: ./dist/benk-d8.js
-  checksum: 10c0/2b5dc27e6842d03aeaaa66280b9b5226f4d5d42eb541385c4ab9edac06e07fbac729d7e4101f40d96de4baaf2b26a015a0fbac2c8311227b5867a044cc9be97c
   languageName: node
   linkType: hard
 
@@ -1497,7 +1497,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "tafla-benchmarks@workspace:benchmarks"
   dependencies:
-    benk: "github:snovader/benk#commit=44e3c51013b80e3bf149efcc7e5b600288e30448"
+    "@snovader/benk": "npm:^0.1.0"
     flatbuffers: "npm:25.9.23"
     msgpackr: "npm:2.1.4"
     protobufjs: "npm:8.8.1"
