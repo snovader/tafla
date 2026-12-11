@@ -553,8 +553,10 @@ marked `NoInlining`:
 - The suite times string fields, so **tafla** writes a table of 16 string
   fields, rather than a vector of strings, which
   [Lists of strings](#lists-of-strings) times, with a `TableBuilder`, whose
-  `SetString()` counts each string's UTF-8 with `Encoding.UTF8` and then
-  encodes it into the table, and reads each string with `GetString()`.
+  `SetString()` encodes each string's UTF-8 into the table in one pass,
+  into room for 3 bytes a UTF-16 code unit, or for 1 byte a code unit of a
+  string of more than 255, grown for the rest of one that isn't ASCII, and
+  reads each string with `GetString()`.
   **tafla-gen**'s code of `strings.tafla`, a copy of the TypeScript suite's
   schema, in `Tafla.Benchmarks/Generated/Strings/`, writes the same table
   from its generated fields, which the codec creates in each call, counting
@@ -756,9 +758,11 @@ the others'.
   `Encoding.UTF8` decodes it, as each codec's read of strings with a lead
   byte without its continuation showed. FlatBuffers' verifier checks where
   each string lies, and not its UTF-8.
-- tafla, tafla-gen, FlatBuffers and protobuf count each string's UTF-8
-  before they encode it, and MessagePack encodes it into room for the
-  most bytes that its characters can take. MessagePack and MemoryPack
+- tafla-gen, FlatBuffers and protobuf count each string's UTF-8 before
+  they encode it, and MessagePack encodes it into room for the most bytes
+  that its characters can take. `TableBuilder` does too for a string of up
+  to 255 chars, and encodes a longer one into room for 1 byte a char, which
+  it grows for the rest of one that isn't ASCII. MessagePack and MemoryPack
   write into pooled buffers and copy each message into new bytes, which
   their `IBufferWriter<byte>` overloads would avoid, as in the comparison.
 - `TableBuilder` starts with room for 64 bytes after its header, and
