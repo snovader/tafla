@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using CsCheck;
 using Tafla.Tests.Tables;
@@ -120,13 +121,13 @@ public class StringFieldTests
 
         // The offsets, then the string's count and UTF-8, and the vector's count, ends and strings
         var expected = new List<byte>();
-        expected.AddRange(BitConverter.GetBytes(8u));
-        expected.AddRange(BitConverter.GetBytes(12u + (uint)utf8.Length));
-        expected.AddRange(BitConverter.GetBytes((uint)utf8.Length));
+        expected.AddRange(Slot(8u));
+        expected.AddRange(Slot(12u + (uint)utf8.Length));
+        expected.AddRange(Slot((uint)utf8.Length));
         expected.AddRange(utf8);
-        expected.AddRange(BitConverter.GetBytes(2u));
-        expected.AddRange(BitConverter.GetBytes(12u + (uint)utf8.Length));
-        expected.AddRange(BitConverter.GetBytes(12u + 2 * (uint)utf8.Length));
+        expected.AddRange(Slot(2u));
+        expected.AddRange(Slot(12u + (uint)utf8.Length));
+        expected.AddRange(Slot(12u + 2 * (uint)utf8.Length));
         expected.AddRange(utf8);
         expected.AddRange(utf8);
         Assert.Equal(expected, bytes);
@@ -313,6 +314,15 @@ public class StringFieldTests
         {
             return false;
         }
+    }
+
+    /// <summary>A count, offset or end as a table of uint32 offsets holds it, little-endian on any host</summary>
+    private static byte[] Slot(uint value)
+    {
+        var slot = new byte[sizeof(uint)];
+        BinaryPrimitives.WriteUInt32LittleEndian(slot, value);
+
+        return slot;
     }
 
     /// <summary>The string that reads back from a string written as <paramref name="value"/>, with each lone surrogate as U+FFFD</summary>
