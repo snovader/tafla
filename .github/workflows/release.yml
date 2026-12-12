@@ -1435,7 +1435,9 @@ jobs:
           path: csharp/artifacts/package/release/
           if-no-files-found: error
 
-  # Publishes the package, and its symbols, that nuget-build built and tested
+  # Publishes the package, and its symbols, that nuget-build built and tested.
+  # The NUGET_USER secret names the owner of the trusted publishing policy, so
+  # the job needs no API key.
   nuget-publish:
     name: NuGet (publish)
     needs: [plan, checks-csharp, nuget-build]
@@ -1449,48 +1451,20 @@ jobs:
       contents: read
       # Trusted publishing
       id-token: write
-    env:
-      DOTNET_NOLOGO: "true"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
     steps:
-      - name: Download the package
-        uses: actions/download-artifact@v8
+      # The action that publishes
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
         with:
-          name: nuget
-          path: nuget
+          sparse-checkout: .github/actions
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
-
-      # Exchanges the workflow's OIDC token for an API key that lasts an hour,
-      # as the trusted publishing policy on nuget.org allows, which can publish
-      # a package's first version too. The key is the policy's owner's, whose
-      # nuget.org user name is the NUGET_USER secret, so the job needs no
-      # API key.
-      - name: Authenticate with trusted publishing
-        id: auth
-        uses: NuGet/login@v1
-        with:
-          user: ${{ secrets.NUGET_USER }}
-
-      # Pushes the .snupkg beside the package too. A version that nuget.org
-      # has fails, as on the other registries, but an attempt that runs the
-      # job again skips what an earlier attempt pushed, such as the package
-      # once its symbols failed.
       - name: Publish to NuGet
-        env:
-          NUGET_API_KEY: ${{ steps.auth.outputs.NUGET_API_KEY }}
-          VERSION: ${{ inputs.version }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          options=()
-          if ((RUN_ATTEMPT > 1)); then
-            options+=(--skip-duplicate)
-          fi
-          dotnet nuget push "nuget/Tafla.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
-            --source https://api.nuget.org/v3/index.json "${options[@]}"
+        uses: ./.github/actions/publish-nuget
+        with:
+          artifact: nuget
+          package: Tafla
+          version: ${{ inputs.version }}
+          user: ${{ secrets.NUGET_USER }}
 
   # Builds the tafla-gen command that the package Tafla.Gen packs for a host,
   # on a runner of the host, and runs it there. Linux's are built for musl,
@@ -1505,7 +1479,9 @@ jobs:
       # Every host's command builds, so that one failure shows all of them
       fail-fast: false
       matrix:
-        include:
+        # The hosts whose commands Tafla.Gen holds, which nuget-gen-test tests
+        # the package on too
+        include: &nuget-gen-hosts
           - host: linux-x64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
@@ -1570,8 +1546,7 @@ jobs:
           if-no-files-found: error
 
   # Packs Tafla.Gen with every host's command, and the runtime's package,
-  # whose API the generated code calls, and tests Tafla.Gen as a project that
-  # uses it would
+  # whose API the generated code calls
   nuget-gen-build:
     name: NuGet (pack Tafla.Gen)
     needs: [plan, checks-csharp, checks-rust, nuget-gen-commands]
@@ -1607,9 +1582,6 @@ jobs:
           dotnet pack src/Tafla
           dotnet pack src/Tafla.Gen
 
-      - name: Test the package
-        run: scripts/test-gen-package.sh
-
       - name: Upload the packages
         uses: actions/upload-artifact@v7
         with:
@@ -1617,9 +1589,9 @@ jobs:
           path: csharp/artifacts/package/release/*.nupkg
           if-no-files-found: error
 
-  # Tests the package on each other host whose command it holds, as
-  # nuget-gen-build tested it on Linux x64, so that a project there finds its
-  # host's command and runs it
+  # Tests the package as a project that uses it would, on each host whose
+  # command it holds, so that a project there finds its host's command and
+  # runs it
   nuget-gen-test:
     name: NuGet (test Tafla.Gen on ${{ matrix.host }})
     needs: [plan, nuget-gen-build]
@@ -1629,17 +1601,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - host: linux-arm64
-            runner: ubuntu-24.04-arm
-          - host: osx-arm64
-            runner: macos-latest
-          - host: osx-x64
-            runner: macos-15-intel
-          - host: win-x64
-            runner: windows-latest
-          - host: win-arm64
-            runner: windows-11-arm
+        include: *nuget-gen-hosts
     defaults:
       run:
         shell: bash
@@ -1681,41 +1643,19 @@ jobs:
       contents: read
       # Trusted publishing
       id-token: write
-    env:
-      DOTNET_NOLOGO: "true"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
     steps:
-      - name: Download the packages
-        uses: actions/download-artifact@v8
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
         with:
-          name: nuget-gen
-          path: nuget
+          sparse-checkout: .github/actions
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Authenticate with trusted publishing
-        id: auth
-        uses: NuGet/login@v1
-        with:
-          user: ${{ secrets.NUGET_USER }}
-
-      # An attempt that runs the job again skips a package that an earlier
-      # attempt pushed
       - name: Publish to NuGet
-        env:
-          NUGET_API_KEY: ${{ steps.auth.outputs.NUGET_API_KEY }}
-          VERSION: ${{ inputs.version }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          options=()
-          if ((RUN_ATTEMPT > 1)); then
-            options+=(--skip-duplicate)
-          fi
-          dotnet nuget push "nuget/Tafla.Gen.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
-            --source https://api.nuget.org/v3/index.json "${options[@]}"
+        uses: ./.github/actions/publish-nuget
+        with:
+          artifact: nuget-gen
+          package: Tafla.Gen
+          version: ${{ inputs.version }}
+          user: ${{ secrets.NUGET_USER }}
 
   # Tags the commit that a package was published from <package>/v<version>,
   # once its publish job has succeeded, in a job of its own, so that the jobs
