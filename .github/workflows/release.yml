@@ -503,7 +503,8 @@ jobs:
   # Builds the native wheels for a platform, and tests each on its own: abi3
   # for CPython 3.14 and later, cp314t for free-threaded 3.14, and abi3t for
   # 3.15 and later, free-threaded or not. maturin-action builds Linux's in a
-  # manylinux or musllinux container, and the others on the runner.
+  # manylinux or musllinux container, and the others on the runner: for glibc,
+  # manylinux_2_28.
   pypi-wheels:
     name: PyPI (native wheels, ${{ matrix.name }})
     needs: [plan, checks-python]
@@ -514,23 +515,20 @@ jobs:
       # Every platform's wheels build, so that one failure shows all of them
       fail-fast: false
       matrix:
-        include:
+        # The platforms of PyPI's wheels, which pypi-gen-wheels builds for too
+        include: &wheel-platforms
           - name: Linux x86_64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            manylinux: "2_28"
           - name: Linux aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            manylinux: "2_28"
           - name: Linux x86_64, musl
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            manylinux: musllinux_1_2
           - name: Linux aarch64, musl
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            manylinux: musllinux_1_2
           - name: macOS arm64
             runner: macos-latest
             target: aarch64-apple-darwin
@@ -544,6 +542,9 @@ jobs:
       run:
         shell: bash
         working-directory: python
+    env:
+      # Linux's alone
+      MANYLINUX: ${{ contains(matrix.target, '-linux-') && (endsWith(matrix.target, '-musl') && 'musllinux_1_2' || '2_28') || '' }}
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -589,7 +590,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3 }} --features pyo3/abi3-py314
 
       - name: Build the cp314t wheel, for free-threaded CPython 3.14
@@ -598,7 +599,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.cp314t }}
 
       - name: Build the abi3t wheel, for free-threaded CPython 3.15 and later
@@ -607,7 +608,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3t }} --features pyo3/abi3t-py315
 
       # musl's run in Alpine, with uv's musl builds of CPython
@@ -645,22 +646,16 @@ jobs:
       # Trusted publishing
       id-token: write
     steps:
-      - name: Download the distributions
-        uses: actions/download-artifact@v8
+      # The action that publishes
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to PyPI
+        uses: ./.github/actions/publish-pypi
         with:
           pattern: pypi-*
-          merge-multiple: true
-          path: dist
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: false
-
-      # PyPI trusts this workflow as a publisher, pending one for the first
-      # release, so the job needs no token
-      - name: Publish to PyPI
-        run: uv publish --trusted-publishing always dist/*
 
   # tafla-gen's distribution on PyPI holds the generator's command, the binary
   # of the crate in rust/gen, without any Python. Rust's workflow checks the
@@ -712,7 +707,8 @@ jobs:
   # Builds the wheel that holds the command for a platform, with the Rust
   # workspace's lock file, and tests it. One wheel serves every Python, since
   # the command links none. maturin-action builds Linux's in a manylinux or
-  # musllinux container, and the others on the runner.
+  # musllinux container, and the others on the runner. For glibc, it chooses
+  # the manylinux, as auto asks.
   pypi-gen-wheels:
     name: PyPI (tafla-gen, wheel, ${{ matrix.name }})
     needs: [plan, checks-rust]
@@ -723,36 +719,13 @@ jobs:
       # Every platform's wheel builds, so that one failure shows all of them
       fail-fast: false
       matrix:
-        include:
-          - name: Linux x86_64
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            manylinux: auto
-          - name: Linux aarch64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            manylinux: auto
-          - name: Linux x86_64, musl
-            runner: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            manylinux: musllinux_1_2
-          - name: Linux aarch64, musl
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-            manylinux: musllinux_1_2
-          - name: macOS arm64
-            runner: macos-latest
-            target: aarch64-apple-darwin
-          - name: macOS x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - name: Windows x64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
+        include: *wheel-platforms
     defaults:
       run:
         shell: bash
         working-directory: python
+    env:
+      MANYLINUX: ${{ contains(matrix.target, '-linux-') && (endsWith(matrix.target, '-musl') && 'musllinux_1_2' || 'auto') || '' }}
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -768,7 +741,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/gen
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out dist
 
       # musl's runs in Alpine
@@ -806,22 +779,15 @@ jobs:
       # Trusted publishing
       id-token: write
     steps:
-      - name: Download the distributions
-        uses: actions/download-artifact@v8
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to PyPI
+        uses: ./.github/actions/publish-pypi
         with:
           pattern: tafla-gen-pypi-*
-          merge-multiple: true
-          path: dist
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: false
-
-      # PyPI trusts this workflow as a publisher, pending one for the first
-      # release, so the job needs no token
-      - name: Publish to PyPI
-        run: uv publish --trusted-publishing always dist/*
 
   # crates.io
 
