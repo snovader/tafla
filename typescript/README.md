@@ -94,7 +94,10 @@ Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
 runs a command, and removes the bundle. `yarn test` runs the tests through it,
 all in one process, and `yarn bench`, `yarn bench:compare` and
-`yarn bench:strings` run the benchmarks through it. The big-endian tests run
+`yarn bench:strings` run the benchmarks through it. `yarn test` then runs the
+tests a second time with `core/test/no-buffer.ts` preloaded, which removes
+Node's `Buffer`, so that the strings that tafla writes and counts with it in
+Node are also written and counted as in a browser. The big-endian tests run
 after the others, in a process of their own, of the source, since they emulate a
 big-endian host by mocking `source/constants.ts`, which the bundle has no module
 of. `vi.mock()` needs the preload `hypotes/register`, which that process and
