@@ -274,11 +274,54 @@ and `ReserveTableBytes()` returns each one's bytes, for the caller to write
 its offsets and its fields at the positions that it works out. A message of
 such fields, and a string after them, is written whole without a sizer and a
 writer, into the bytes that `TableWriter.CreateTableBytes()` returns with
-its header, after `TableSizer.Utf8Length()` counts the string. On an Apple M2
+its header, once the string's length in UTF-8 is known, which
+`TableSizer.Utf8Length()` counts. On an Apple M2
 Pro with .NET 10, tafla-gen's code wrote a vector of 100 tables of a
 `float32` and a nested table of two `float32`s in 0.31 of the time that
 writing each field took, and a table of three 8-byte scalars and a 16-byte
-string in 0.67 of the time.
+string, counted, in 0.67 of the time.
+
+A sizer's `AddString()` counts a string's UTF-8, and the writer's
+`SetString()` then encodes it, so each string is read twice. A
+`StringScratch` encodes a table's strings once instead: `Rent()` takes the
+thread's scratch bytes, of up to 64 KiB, `StringScratch.MaxRoom`, with room
+for the most bytes that the strings can take, the sum of each string's
+`Room()`, its count and 3 bytes for each UTF-16 code unit; `Encode()`
+writes each string where the one before it ended, as it lies in the table,
+its count and then its UTF-8, and returns where it ends; the sizer's
+`AddEncodedStrings()` adds the strings by their length there; and the
+writer's `SetEncodedStrings()` copies the strings of adjacent fields into
+the table at once, and writes their offsets. `Return()` then gives the
+scratch back to the thread:
+
+```csharp
+string timeZone = "Europe/Stockholm";
+string city = "Stockholm";
+
+var room = StringScratch.Room(timeZone, OffsetType.UInt32) + StringScratch.Room(city, OffsetType.UInt32);
+var strings = StringScratch.Rent(room); // at most StringScratch.MaxRoom
+var end = strings.Encode(0, timeZone, OffsetType.UInt32);
+end = strings.Encode(end, city, OffsetType.UInt32);
+
+var sizer = new TableSizer(3, Layout);
+sizer.AddFloat64();
+sizer.AddEncodedStrings(end);
+
+var writer = sizer.CreateWriter();
+writer.SetFloat64(0, 59.3293);
+writer.SetEncodedStrings(1, count: 2, strings.Encoded(0, end));
+strings.Return();
+byte[] encoded = writer.Bytes; // the bytes of SetString() for each string
+```
+
+It's for the code that tafla-gen generates, whose messages' `Serialize()`
+writes their own strings this way, and counts strings that may take more
+room than a scratch has. A scratch is the renter's alone until it's
+returned: code that runs on the thread in between and writes a table of its
+own rents another, which is allocated, and a scratch that isn't returned, as
+when the table is too long and the sizer throws, is left to the collector.
+The scratch is never shortened, so a thread that writes tables with strings
+keeps up to 64 KiB for them.
 
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
@@ -377,6 +420,8 @@ throw the argument exceptions of .NET's own APIs:
 | `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
+| `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
+| `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
 
 ## Conversions
 
@@ -551,6 +596,12 @@ The tests in `tests/Tafla.Tests` are:
   and of every boundary: signed zero, NaN, integer limits, empty arrays, the
   limits of each offset type, strings outside the Basic Multilingual Plane
   and unaligned bytes.
+- `StringScratchTests`: a table whose own strings are encoded once, into a
+  `StringScratch`, holds the bytes that the builder writes, for the
+  descriptions' tables with strings of any UTF-16 code units and absent
+  fields among them, with room below, at and above a scratch's, and is
+  rejected as a sizer that counts its strings rejects it; a scratch rented
+  while another is holds its own strings.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what
@@ -561,7 +612,12 @@ The tests in `tests/Tafla.Tests` are:
   `NamesTests` runs the code of `tests/names.tafla`, of names that would
   clash in C#, and `PresenceTests` the code of `schemas/presence.tafla`, of
   optional fields and fields added by later versions and revisions, which its
-  readers find missing from older tables.
+  readers find missing from older tables. `EncodedStringsTests` checks that
+  `Serialize()`, which encodes a message's strings once, writes what
+  `SerializeInto()` writes after counting them, and throws what it throws:
+  for strings of any code units, with room either side of a scratch's, in
+  messages too long for their offset types, and in messages written while
+  another is and on two threads at once.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.
@@ -646,7 +702,8 @@ earlier runs grew, uploading what fails.
 
 tafla-gen's `csharp` target generates a file of C# from a schema, whose
 readers read its messages and tables through a `TableReader`, and whose
-fields write them with a `TableSizer` and a `TableWriter`, as
+fields write them with a `TableSizer` and a `TableWriter`, a message's own
+strings through a `StringScratch`, as
 [its README](../rust/gen/README.md) describes. The code that it generates
 from the example schemas at the root of the repository is its golden output,
 which `rust/gen/tests/golden.rs` keeps as it generates it: regenerate it with
