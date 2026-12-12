@@ -405,11 +405,11 @@ jobs:
           yarn npm publish --provenance --access public
 
   # Packs @tafla/gen, the npm package that runs the generator's WebAssembly
-  # module, which packing builds. The TypeScript workflow checks the package's
-  # command and API against the build.
+  # module, with the module that gen-wasm built. The TypeScript workflow checks
+  # the package's command and API against a build.
   npm-gen-build:
     name: npm (pack @tafla/gen)
-    needs: [plan, checks-typescript, checks-rust]
+    needs: [plan, checks-typescript, checks-rust, gen-wasm]
     if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -420,18 +420,18 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
         with:
-          target: wasm32-unknown-unknown
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-workspaces: rust -> target
-          cache-key: wasm
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
 
       - name: Prepare dependencies
         uses: ./.github/actions/prepare-node-dependencies
 
       - name: Pack the package
+        env:
+          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
         run: yarn workspace @tafla/gen pack --out "$RUNNER_TEMP/npm-gen/%s-%v.tgz"
 
       - name: Upload the package
@@ -443,7 +443,7 @@ jobs:
 
   npm-gen-publish:
     name: npm (publish @tafla/gen)
-    needs: [plan, checks-typescript, checks-rust, npm-gen-build]
+    needs: [plan, checks-typescript, checks-rust, gen-wasm, npm-gen-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -461,12 +461,12 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Publishing packs the package, which builds the generator's module
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+      # Publishing packs the package, with the module that npm-gen-build packed
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
         with:
-          target: wasm32-unknown-unknown
-          cache: false
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
 
       - name: Prepare dependencies
         uses: ./.github/actions/prepare-node-dependencies
@@ -476,6 +476,7 @@ jobs:
       - name: Publish to npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
         run: |
           if [[ -n "$NPM_TOKEN" ]]; then
             export YARN_NPM_AUTH_TOKEN="$NPM_TOKEN"
