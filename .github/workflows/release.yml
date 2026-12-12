@@ -297,6 +297,49 @@ jobs:
       all_paths: true
       skip_benchmarks: true
 
+  # tafla-gen's WebAssembly module
+
+  # Builds the generator's WebAssembly module once, for each package that runs
+  # it, @tafla/gen on npm and the jar on Maven Central, whose build and publish
+  # jobs download it, and checks that it has no imports and generates the
+  # golden files
+  gen-wasm:
+    name: tafla-gen (WebAssembly module)
+    needs: [plan, checks-rust]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: wasm32-unknown-unknown
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: rust -> target
+          cache-key: wasm
+
+      - name: Setup Node
+        uses: ./.github/actions/prepare-node-environment
+
+      - name: Build the module
+        run: cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm
+
+      - name: Check that the module has no imports and generates the golden files
+        run: node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+
+      - name: Upload the module
+        uses: actions/upload-artifact@v7
+        with:
+          name: gen-wasm
+          path: rust/target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+          if-no-files-found: error
+
   # npm
 
   npm-build:
@@ -936,40 +979,28 @@ jobs:
     environment:
       name: maven-central
       url: https://central.sonatype.com/artifact/io.github.snovader.tafla/tafla/${{ inputs.version }}
-    defaults:
-      run:
-        working-directory: java
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      - name: Setup Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: "microsoft"
-          java-version: 25
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      # Uploads a signed deployment to the Central Portal, and publishes it
-      # once the portal has validated it. Without a key, signing fails rather
-      # than publishing unsigned artifacts.
+      # Builds the library again, from the commit that maven-build built,
+      # since the deployment is signed with the release's key
       - name: Publish to Maven Central
-        env:
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
-        run: ./gradlew :core:publishToMavenCentral
+        uses: ./.github/actions/publish-maven
+        with:
+          project: core
+          username: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          signing-key: ${{ secrets.SIGNING_KEY }}
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
 
-  # Builds the generator's WebAssembly module and the jar that runs it,
-  # compiled to classes of the JVM, and publishes it to a local repository.
-  # Java's workflow runs the jar's command against the generator's golden
-  # files.
+  # Builds the jar that runs the generator's WebAssembly module, which gen-wasm
+  # built, compiled to classes of the JVM, and publishes it to a local
+  # repository. Java's workflow runs the jar's command against the generator's
+  # golden files.
   maven-gen-build:
     name: Maven Central (build tafla-gen)
-    needs: [plan, checks-java, checks-rust]
+    needs: [plan, checks-java, checks-rust, gen-wasm]
     if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -980,13 +1011,11 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
         with:
-          target: wasm32-unknown-unknown
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-workspaces: rust -> target
-          cache-key: wasm
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
 
       - name: Setup Java
         uses: actions/setup-java@v6
@@ -1000,6 +1029,8 @@ jobs:
       # As the runtime's dry run: signed with a key of its own, which nothing
       # trusts, and its signatures checked
       - name: Publish to a local repository, signed with a throwaway key
+        env:
+          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -m 700 "$GNUPGHOME"
@@ -1023,7 +1054,7 @@ jobs:
 
   maven-gen-publish:
     name: Maven Central (publish tafla-gen)
-    needs: [plan, checks-java, checks-rust, maven-gen-build]
+    needs: [plan, checks-java, checks-rust, gen-wasm, maven-gen-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
     runs-on: ubuntu-latest
     # Waits for the Central Portal to validate the deployment
@@ -1031,37 +1062,27 @@ jobs:
     environment:
       name: maven-central
       url: https://central.sonatype.com/artifact/io.github.snovader.tafla/tafla-gen/${{ inputs.version }}
-    defaults:
-      run:
-        working-directory: java
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Publishing builds the jar, which builds the generator's module
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
+      # The module that maven-gen-build's jar ran
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
         with:
-          target: wasm32-unknown-unknown
-          cache: false
-
-      - name: Setup Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: "microsoft"
-          java-version: 25
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
 
       # As the runtime is published, with the same account and key
       - name: Publish to Maven Central
-        env:
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
-        run: ./gradlew :gen:publishToMavenCentral
+        uses: ./.github/actions/publish-maven
+        with:
+          project: gen
+          generator-module: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
+          username: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          signing-key: ${{ secrets.SIGNING_KEY }}
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
 
   # Go module proxy
 
