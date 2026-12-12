@@ -121,23 +121,36 @@ function findBufferWrite(): BufferWrite | undefined {
 
 /**
  * The longest string whose ASCII `encodeInto()` writes a byte at a time, in
- * UTF-16 code units: 48 where `TextEncoder` writes the longer ones, and 24
- * where `Buffer` does. In Node 26 and 27, the loop wrote 16, 24, 32 and 48
- * characters in 21, 30, 39 and 61 ns, and `Buffer` any of them in 18–34 ns.
+ * UTF-16 code units: 48 where `TextEncoder` writes the longer ones, and 32
+ * where `Buffer` does, which writes 33 characters and more in less time than
+ * the loop.
+ *
+ * It's no lower than {@link SHORT_STRING}, so that `encodeIntoOutOfLine()`
+ * knows where the ASCII ends in every string that it may write a unit at a
+ * time. With a limit of 24, a string of 25 to 32 units went to `Buffer`
+ * whenever its first unit was below U+0100, whatever came after it: tables
+ * of 16 strings of 27 to 30 characters with one of 3 bytes took 1.27–1.55
+ * times as long to write in Node 24 and 26, and of 28 characters of ASCII
+ * 0.99–1.11 times.
  */
-const ASCII_STRING = bufferWrite === undefined ? 48 : 24;
+const ASCII_STRING = bufferWrite === undefined ? 48 : 32;
 
 /**
- * The longest string that `encodeInto()` writes a unit at a time when
- * `Buffer` could write it, and its first unit outside ASCII is below
- * U+0100, in UTF-16 code units. V8 holds a string of such units in a byte
- * each, and `Buffer` wrote one of 16, 24 and 32 units in 25–38 ns in Node 26
- * and 27, where the loop took 27–32, 38–45 and 52–65 ns. A string with a
- * unit from U+0100, which V8 holds in two bytes a unit, took `Buffer` 61–78
- * ns at 24 and 33 units, and the loop 38–58 ns, so one whose first unit
- * outside ASCII is such a unit is left to the loop as before. A string with
- * a unit below U+0100 before one from U+0100 is taken for the first kind,
- * and written by `Buffer` in that longer time.
+ * The longest rest of a string after its ASCII that `encodeInto()` writes a
+ * unit at a time when `Buffer` could write the string, and the rest's first
+ * unit is below U+0100, in UTF-16 code units. V8 holds a string of such
+ * units in a byte each, and `Buffer` wrote one of 16, 24 and 32 units in
+ * 25–38 ns in Node 26 and 27, where the loop took 27–32, 38–45 and 52–65 ns.
+ * A string with a unit from U+0100, which V8 holds in two bytes a unit, took
+ * `Buffer` 61–78 ns at 24 and 33 units, and the loop 38–58 ns, so one whose
+ * first unit outside ASCII is such a unit is left to the loop as before. A
+ * string with a unit below U+0100 before one from U+0100 is taken for the
+ * first kind, and written by `Buffer` in that longer time.
+ *
+ * It's the rest that counts, since `Buffer` writes the string from its
+ * start, over the ASCII that `encodeInto()` wrote: by the string's length,
+ * tables of 16 strings of 20 characters, the last of 2 bytes, took 1.37–1.45
+ * times as long to write in Node 24 and 26.
  */
 const LATIN1_STRING = 16;
 
@@ -438,7 +451,7 @@ export function decodeShortAscii(
  * of 48 rather than 32, tables of 16 strings of 40 characters of ASCII were
  * written in 0.91–0.96 times the time, and with 64, tables of 16 strings of
  * 64 characters in 1.16–1.33. Where Node's `Buffer` writes the longer
- * strings, the limit is lower, as {@link ASCII_STRING} describes.
+ * strings, the limit is 32, as {@link ASCII_STRING} describes.
  *
  * @returns The number of bytes written.
  * @throws {RangeError} If `bytes` are too short for the string.
@@ -512,7 +525,8 @@ function encodeIntoOutOfLine(
 ): number {
     const length = string.length;
 
-    const long = length - ascii > SHORT_STRING;
+    const rest = length - ascii;
+    const long = rest > SHORT_STRING;
 
     // write() stops before the first character that doesn't fit, and
     // returns the bytes of those before it, as it does of a string that
@@ -523,8 +537,7 @@ function encodeIntoOutOfLine(
     if (
         bufferWrite !== undefined &&
         (long ||
-            (length > LATIN1_STRING &&
-                string.charCodeAt(ascii) < TWO_BYTE_UNIT))
+            (rest > LATIN1_STRING && string.charCodeAt(ascii) < TWO_BYTE_UNIT))
     ) {
         const room = bytes.length - position;
         if (room >= length) {

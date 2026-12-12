@@ -412,12 +412,14 @@ it.prop([MIDDLE_STRINGS, fc.nat({ max: 8 }), fc.integer({ min: -4, max: 8 })])(
         const encoded = ENCODER.encode(string);
         const bytes = new Uint8Array(Math.max(0, offset + encoded.length + spare));
 
-        if (spare < 0 && encoded.length > 0) {
+        const end = offset + encoded.length;
+
+        // An empty string too, at an offset past the end of the bytes
+        if (end > bytes.length) {
             expect(() => writeUtf8(bytes, offset, string)).toThrow(RangeError);
             return;
         }
 
-        const end = offset + encoded.length;
         expect(writeUtf8(bytes, offset, string)).toBe(encoded.length);
         expect(bytes.subarray(offset, end)).toStrictEqual(encoded);
         expect(bytes.subarray(end)).toStrictEqual(new Uint8Array(bytes.length - end));
@@ -425,7 +427,7 @@ it.prop([MIDDLE_STRINGS, fc.nat({ max: 8 }), fc.integer({ min: -4, max: 8 })])(
 );
 
 // The ASCII of a string of up to 48 units is written a byte at a time, or of
-// up to 24 where Node's Buffer writes the longer ones, and the rest after it
+// up to 32 where Node's Buffer writes the longer ones, and the rest after it
 // a unit at a time when it's no more than 32 units
 it.each([
     ['a character of 2 bytes', 'é'],
