@@ -151,6 +151,13 @@ const ASCII_STRING = bufferWrite === undefined ? 48 : 32;
  * start, over the ASCII that `encodeInto()` wrote: by the string's length,
  * tables of 16 strings of 20 characters, the last of 2 bytes, took 1.37–1.45
  * times as long to write in Node 24 and 26.
+ *
+ * With `Buffer`, tables of 16 strings of 32 characters of 2 bytes are
+ * written in 0.78–0.81 times the time in Node 26 and 27, and of 28 with
+ * every other of 2 bytes in 0.89–0.93. Of 18 characters of 2 bytes they
+ * take as long as with the loop there, and 1.12–1.17 times as long in Node
+ * 24, whose loss the limit accepts for the gain of the later versions from
+ * 20 units.
  */
 const LATIN1_STRING = 16;
 

@@ -53,6 +53,7 @@ export const SHAPES: Shape[] = [
     shape('30 chars, last of 3 bytes', 30, 36, i => i === 29, threeBytes),
     shape('28 chars, 3 bytes from the 7th', 28, 37, i => i >= 6, threeBytes),
     shape('32 chars of ASCII', 32, 19),
+    shape('32 chars of 2 bytes', 32, 42, every, twoBytes),
     shape('32 chars of 3 bytes', 32, 6, every, threeBytes),
     shape('33 chars of ASCII', 33, 11),
     shape('33 chars, last of 2 bytes', 33, 12, i => i === 32, twoBytes),
