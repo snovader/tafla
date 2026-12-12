@@ -307,6 +307,26 @@ export class TableSizer {
     }
 
     /**
+     * Adds a run of strings, fields that follow one another, which were
+     * encoded already, as `encodeScratchString()` encodes them: `byteLength`
+     * bytes of each string's count and UTF-8. The writer's
+     * `reserveStringRun()` then moves past them, and the writer's caller
+     * writes them, and each string's offset. It takes the place of each
+     * string's `addString()`, which would count its UTF-8.
+     *
+     * It's for the code that tafla-gen generates, which encodes a message's
+     * strings once, and may change with it.
+     *
+     * @returns The run's position in the writer's `target()`.
+     */
+    addStringRun(byteLength: number): number {
+        const start = this._position;
+        this._position = start + byteLength;
+
+        return start;
+    }
+
+    /**
      * Adds `count` nested tables of `byteLength` bytes each, whose fields'
      * sizes the schema fixes, which the writer's caller writes whole: a
      * field's table, after `addTable()`, or a vector's items, after
@@ -902,10 +922,30 @@ export class TableWriter {
         this._position = position;
     }
 
-    // The writer's caller writes the fields that the next three reserve,
-    // whose sizes the schema fixes, into target() at the position that each
-    // returns, as the code that tafla-gen generates writes them, at
-    // positions that it works out. They may change with the generator.
+    // The writer's caller writes the fields that the next four reserve
+    // into target() at the position that each returns, as the code that
+    // tafla-gen generates writes them: strings that it encoded already,
+    // and fields whose sizes the schema fixes, at positions that it works
+    // out. They may change with the generator.
+
+    /**
+     * Reserves a run of strings of `byteLength` bytes, the fields that the
+     * sizer's `addStringRun()` added, and returns its position in
+     * `target()`. The caller writes the run there, each string's count and
+     * UTF-8, as it lies in the string scratch, and each string's offset
+     * from the table's start in the field's slot, at any time before
+     * `bytes()`. It takes the place of each string's `setString()`, which
+     * would encode it.
+     *
+     * @throws {RangeError} If the run doesn't fit, without moving.
+     */
+    reserveStringRun(byteLength: number): number {
+        const start = this._position;
+        assertFits(this._bytes, start + byteLength);
+        this._position = start + byteLength;
+
+        return start;
+    }
 
     /**
      * Reserves a nested table of `byteLength` bytes, which the sizer's
@@ -1099,7 +1139,7 @@ export class TableWriter {
  * DataView's setters wrap it; the sizer rejects a table long enough to need
  * one.
  */
-function setSlot(
+export function setSlot(
     bytes: Uint8Array,
     position: number,
     size: OffsetSize,

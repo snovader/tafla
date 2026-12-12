@@ -1,0 +1,60 @@
+// Messages whose strings follow one another, which the TypeScript that
+// tafla-gen generates encodes as runs into the runtime's string scratch,
+// and copies into the table a run at a time. rust/gen/tests/benchmarks.rs
+// checks the generated code beside this schema, and string-runs.test.ts
+// runs it.
+
+/// Two runs of strings, each before an array whose padding depends on the
+/// strings' lengths, with a string that may be left out in the first
+message Runs {
+    first: string;
+    second: string?;
+    third: string;
+    keys: [uint32];
+    last: string;
+    values: [float64];
+}
+
+/// The fields of `Runs` in a sized table of `uint8` offsets, whose strings'
+/// counts take a byte each
+message NarrowRuns (sized, offset_type: uint8) {
+    first: string;
+    second: string?;
+    third: string;
+    keys: [uint32];
+    last: string;
+    values: [float64];
+}
+
+/// The fields of `Runs` in a versioned table of `uint16` offsets
+message ShortRuns (offset_type: uint16, version: 3) {
+    first: string;
+    second: string?;
+    third: string;
+    keys: [uint32];
+    last: string;
+    values: [float64];
+}
+
+/// Only strings and a scalar, whose sizes take nothing else of the fields
+message Names {
+    given: string;
+    family: string;
+    id: uint32;
+    title: string?;
+}
+
+/// Fields of fixed size and a string after them, written whole
+message Labeled {
+    id: uint32;
+    weight: float64;
+    label: string;
+}
+
+/// The fields of `Labeled` in a table of `uint8` offsets, whose string's
+/// count takes a byte
+message NarrowLabeled (offset_type: uint8) {
+    id: uint32;
+    weight: float64;
+    label: string;
+}

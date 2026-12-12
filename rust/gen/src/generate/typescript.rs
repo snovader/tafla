@@ -3,7 +3,9 @@
 //! written from interfaces of their fields. Structs are read eagerly. The
 //! fields whose sizes the schema fixes are written at positions that the
 //! generator works out: nested tables of them whole, and messages of them,
-//! and a string after them, without a sizer and a writer.
+//! and a string after them, without a sizer and a writer. A message's
+//! `serialize()` encodes its strings once, into the runtime's string scratch,
+//! which gives the table's length without counting their UTF-8 first.
 
 use super::fixed::FixedSizes;
 use super::prose::article;
@@ -89,8 +91,19 @@ enum StructRead {
 enum Output {
     /// Into new bytes, as `serialize()` does
     New,
+    /// Into new bytes, as the `#serializeSized()` of a message with strings
+    /// does, which counts them, where its `serialize()` encodes them into
+    /// the string scratch
+    Sized,
     /// Into the caller's bytes, as `serializeInto()` does
     Into,
+}
+
+impl Output {
+    /// Whether the bytes are new, and so zero
+    const fn is_new(self) -> bool {
+        matches!(self, Self::New | Self::Sized)
+    }
 }
 
 pub fn generate(
@@ -489,20 +502,22 @@ impl Generator<'_> {
         let has_whole_string = wholes.iter().flatten().any(|whole| whole.string);
         let has_runs = self.runs.items.iter().any(|&item| item);
 
-        let readers = self.read_functions();
-        let writers = self.write_functions(&wholes);
-
         // The names are listed in the order that the TypeScript project's
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
-        let mut values: Vec<String> = readers;
+        let mut values = self.scratch_functions(&wholes);
+        let has_scratch = !values.is_empty();
+        values.extend(self.read_functions());
+        if has_scratch {
+            values.push("takeStringScratch".to_owned());
+        }
         if has_whole_string {
             values.push("utf8Length".to_owned());
         }
         if has_runs {
             values.push("viewOf".to_owned());
         }
-        values.extend(writers);
+        values.extend(self.write_functions(&wholes));
         if has_whole_string {
             values.push("writeUtf8".to_owned());
         }
@@ -565,6 +580,43 @@ impl Generator<'_> {
             }
             writer.close(format!("}} from '{runtime}';"));
         }
+    }
+
+    /// The runtime's functions of its string scratch, but for
+    /// `takeStringScratch`, which the others imply, in the order that the
+    /// runtime exports them. A message with strings of its own encodes them
+    /// into the scratch: one written whole its string's UTF-8, and any other
+    /// its strings with their counts, after which it asks whether the
+    /// scratch still holds them if sizing it read its fields.
+    fn scratch_functions(&self, wholes: &[Option<WholeMessage>]) -> Vec<String> {
+        let scratches = |whole: bool, checked: bool| {
+            self.schema
+                .definitions
+                .iter()
+                .zip(wholes)
+                .any(|(definition, written_whole)| {
+                    matches!(definition.kind, Kind::Message(_))
+                        && has_strings(definition)
+                        && written_whole.is_some() == whole
+                        && (!checked || sizes_by_values(definition))
+                })
+        };
+
+        let mut functions = Vec::new();
+        if scratches(true, false) || scratches(false, false) {
+            functions.push("copyScratchStrings".to_owned());
+        }
+        if scratches(false, false) {
+            functions.push("encodeScratchString".to_owned());
+        }
+        if scratches(true, false) {
+            functions.push("encodeScratchUtf8".to_owned());
+        }
+        if scratches(false, true) {
+            functions.push("holdsScratchStrings".to_owned());
+        }
+
+        functions
     }
 
     /// Whether a table of the schema holds a vector of strings, whose
@@ -675,6 +727,10 @@ impl Generator<'_> {
 
         self.serializer(writer, definition, layout, Output::New);
         writer.blank();
+        if has_strings(definition) {
+            self.serializer(writer, definition, layout, Output::Sized);
+            writer.blank();
+        }
         self.serializer(writer, definition, layout, Output::Into);
 
         self.getters(writer, definition, true);
@@ -779,6 +835,62 @@ impl Generator<'_> {
         output: Output,
     ) {
         let name = &definition.name;
+        self.serializer_signature(writer, name, output);
+
+        let scratch = matches!(output, Output::New) && has_strings(definition);
+        if let Some(whole) = self.whole_message(definition, layout) {
+            if scratch {
+                self.whole_message_scratch_writes(writer, definition, &whole);
+            } else {
+                self.whole_message_writes(writer, definition, &whole, output);
+            }
+            writer.close("}");
+            return;
+        }
+
+        let strings = scratch.then(|| {
+            let strings = ScratchStrings::of(definition, layout);
+            strings.encodes(writer, name);
+            writer.blank();
+            strings
+        });
+
+        let arguments = vec![
+            text(definition.fields.len().to_string()),
+            text(format!("{name}.#LAYOUT")),
+        ];
+        writer.statement(
+            &STYLE,
+            "const sizer = ",
+            &call("new TableSizer", arguments),
+            ";",
+        );
+        match &strings {
+            Some(strings) => self.scratch_sizes(writer, definition, strings),
+            None => self.sizes(writer, definition),
+        }
+        writer.blank();
+        writer.line(match output {
+            Output::New | Output::Sized => "const writer = sizer.writer();",
+            Output::Into => "const writer = sizer.writer(bytes);",
+        });
+        match &strings {
+            Some(strings) => {
+                strings.copies(writer, name);
+                strings.offsets(writer);
+                writer.blank();
+                self.scratch_writes(writer, definition, strings);
+            }
+            None => self.writes(writer, definition),
+        }
+        writer.blank();
+        writer.line("return writer.bytes();");
+        writer.close("}");
+    }
+
+    /// The documentation of a message's serializer, and its signature, which
+    /// opens it
+    fn serializer_signature(&self, writer: &mut CodeWriter, name: &str, output: Output) {
         let fields = ("fields", format!("{name}Fields"));
 
         match output {
@@ -792,6 +904,28 @@ impl Generator<'_> {
                     ],
                 );
                 self.signature(writer, "static serialize", &[fields], "Uint8Array");
+            }
+            Output::Sized => {
+                self.doc(
+                    writer,
+                    &[
+                        format!(
+                            "Writes {} with every field, as `serialize()` does when",
+                            article(name)
+                        ),
+                        "its strings may need more room than the string scratch keeps, or"
+                            .to_owned(),
+                        "the scratch was taken while it sized the table: it counts each".to_owned(),
+                        "string's UTF-8, and then encodes it. It reads again the fields that"
+                            .to_owned(),
+                        "`serialize()` read before it, so their getters run once more".to_owned(),
+                    ],
+                    &[
+                        format!("@param {{{name}Fields}} fields"),
+                        "@returns {Uint8Array}".to_owned(),
+                    ],
+                );
+                self.signature(writer, "static #serializeSized", &[fields], "Uint8Array");
             }
             Output::Into => {
                 self.doc(
@@ -826,33 +960,93 @@ impl Generator<'_> {
                 );
             }
         }
+    }
 
-        if let Some(whole) = self.whole_message(definition, layout) {
-            self.whole_message_writes(writer, definition, &whole, output);
-            writer.close("}");
-            return;
+    /// The body of the `serialize()` of a message that's written whole, with
+    /// a string after its fields of fixed size: the string's UTF-8 is
+    /// encoded into the string scratch, which gives the table's length, and
+    /// copied from it before any other field is read, since a getter of the
+    /// caller's could serialize another message into the scratch. Its count
+    /// is written into the table, as `#serializeSized()` writes it.
+    fn whole_message_scratch_writes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        whole: &WholeMessage,
+    ) {
+        let name = &definition.name;
+        // Named after the field's index, since its name may be a reserved
+        // word
+        let index = definition.fields.len() - 1;
+        let string = format!("string{index}");
+        let length = format!("length{index}");
+        writer.line(format!(
+            "const {string} = fields.{};",
+            identifier(&definition.fields[index].name)
+        ));
+        writer.open(format!(
+            "if (takeStringScratch({string}.length, 0) === 0) {{"
+        ));
+        writer.line(format!("return {name}.#serializeSized(fields);"));
+        writer.close("}");
+        writer.line(format!("const {length} = encodeScratchUtf8(0, {string});"));
+        writer.blank();
+
+        let table = call(
+            "TableWriter.tableBytes",
+            vec![
+                text(definition.fields.len().to_string()),
+                text(format!("{name}.#LAYOUT")),
+                text(format!("{} + {length}", whole.length)),
+            ],
+        );
+        writer.statement(&STYLE, "const table = ", &table, ";");
+        let copy = call(
+            "copyScratchStrings",
+            vec![
+                text("0"),
+                text(&length),
+                text("table"),
+                text(whole.length.to_string()),
+            ],
+        );
+        writer.statement(&STYLE, "", &copy, ";");
+        writer.blank();
+
+        for (index, &position) in whole.positions.iter().enumerate() {
+            let slot = whole.header + index * whole.width;
+            let offset = Slot::Constant(position);
+            slot_stores(
+                writer,
+                "table",
+                None,
+                slot,
+                whole.width,
+                &offset,
+                Output::New,
+            );
+        }
+        writer.blank();
+        for (field, &position) in definition.fields.iter().zip(&whole.positions) {
+            if field.field_type == FieldType::String {
+                let count = Slot::Local(&length);
+                slot_stores(
+                    writer,
+                    "table",
+                    None,
+                    position,
+                    whole.width,
+                    &count,
+                    Output::New,
+                );
+            } else {
+                let write = self.fixed_write(field, "table", text(position.to_string()));
+                writer.statement(&STYLE, "", &write, ";");
+            }
         }
 
-        let arguments = vec![
-            text(definition.fields.len().to_string()),
-            text(format!("{name}.#LAYOUT")),
-        ];
-        writer.statement(
-            &STYLE,
-            "const sizer = ",
-            &call("new TableSizer", arguments),
-            ";",
-        );
-        self.sizes(writer, definition);
         writer.blank();
-        writer.line(match output {
-            Output::New => "const writer = sizer.writer();",
-            Output::Into => "const writer = sizer.writer(bytes);",
-        });
-        self.writes(writer, definition);
-        writer.blank();
-        writer.line("return writer.bytes();");
-        writer.close("}");
+        writer.line("return table;");
     }
 
     /// How the generated code writes each message whole, by each
@@ -2287,20 +2481,46 @@ impl Generator<'_> {
     /// The calls that add a table's fields to its sizer, in order
     fn sizes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for field in &definition.fields {
-            if !field.optional {
-                self.size(writer, field);
-                continue;
-            }
-
-            // An absent field adds nothing: its offset is counted with the
-            // table's others
-            writer.open(format!(
-                "if (fields.{} != null) {{",
-                identifier(&field.name)
-            ));
-            self.size(writer, field);
-            writer.close("}");
+            self.present_size(writer, field);
         }
+    }
+
+    /// The calls that add a message's fields to its sizer, in order, when
+    /// its strings were encoded into the string scratch: each run of them
+    /// is added by its length there, and its position kept for its copy
+    fn scratch_sizes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        strings: &ScratchStrings,
+    ) {
+        for (index, field) in definition.fields.iter().enumerate() {
+            if field.field_type != FieldType::String {
+                self.present_size(writer, field);
+            } else if let Some(run) = strings.run_from(index) {
+                writer.line(format!(
+                    "const run{index} = sizer.addStringRun({});",
+                    run.byte_length()
+                ));
+            }
+        }
+    }
+
+    /// The calls that add a field to its table's sizer, if it's present
+    fn present_size(&self, writer: &mut CodeWriter, field: &Field) {
+        if !field.optional {
+            self.size(writer, field);
+            return;
+        }
+
+        // An absent field adds nothing: its offset is counted with the
+        // table's others
+        writer.open(format!(
+            "if (fields.{} != null) {{",
+            identifier(&field.name)
+        ));
+        self.size(writer, field);
+        writer.close("}");
     }
 
     /// The calls that add a field to its table's sizer
@@ -2373,21 +2593,45 @@ impl Generator<'_> {
     /// The calls that write a table's fields, in order
     fn writes(&self, writer: &mut CodeWriter, definition: &Definition) {
         for (index, field) in definition.fields.iter().enumerate() {
-            if !field.optional {
-                self.write(writer, index, field);
-                continue;
-            }
-
-            writer.open(format!(
-                "if (fields.{} == null) {{",
-                identifier(&field.name)
-            ));
-            writer.line(format!("writer.setAbsent({index});"));
-            writer.close("} else {");
-            writer.indent();
-            self.write(writer, index, field);
-            writer.close("}");
+            self.present_write(writer, index, field);
         }
+    }
+
+    /// The calls that write a message's fields, in order, when its strings
+    /// were copied from the string scratch, with their offsets: the writer
+    /// moves past each run
+    fn scratch_writes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        strings: &ScratchStrings,
+    ) {
+        for (index, field) in definition.fields.iter().enumerate() {
+            if field.field_type != FieldType::String {
+                self.present_write(writer, index, field);
+            } else if let Some(run) = strings.run_from(index) {
+                writer.line(format!("writer.reserveStringRun({});", run.byte_length()));
+            }
+        }
+    }
+
+    /// The calls that write field `index` of a table, or leave it out if
+    /// it's absent
+    fn present_write(&self, writer: &mut CodeWriter, index: usize, field: &Field) {
+        if !field.optional {
+            self.write(writer, index, field);
+            return;
+        }
+
+        writer.open(format!(
+            "if (fields.{} == null) {{",
+            identifier(&field.name)
+        ));
+        writer.line(format!("writer.setAbsent({index});"));
+        writer.close("} else {");
+        writer.indent();
+        self.write(writer, index, field);
+        writer.close("}");
     }
 
     /// The calls that write field `index` of a table
@@ -2788,6 +3032,323 @@ impl Generator<'_> {
     }
 }
 
+/// Whether a message holds a string field of its own, which its
+/// `serialize()` encodes into the runtime's string scratch. The strings of
+/// its nested tables and vectors are counted and then encoded, as before.
+fn has_strings(definition: &Definition) -> bool {
+    definition
+        .fields
+        .iter()
+        .any(|field| field.field_type == FieldType::String)
+}
+
+/// Whether sizing a message's fields other than its strings reads the
+/// fields that its `serialize()` was given: whether one may be left out, or
+/// is anything but a scalar or a struct. Reading them can run a getter of
+/// the caller's, which could serialize another message into the string
+/// scratch, so the `serialize()` then asks whether the scratch still holds
+/// its strings.
+fn sizes_by_values(definition: &Definition) -> bool {
+    definition.fields.iter().any(|field| {
+        field.field_type != FieldType::String
+            && (field.optional
+                || !matches!(
+                    field.field_type,
+                    FieldType::Scalar(_) | FieldType::Struct(_)
+                ))
+    })
+}
+
+/// A message's own string fields, as the `serialize()` of a message that
+/// isn't written whole encodes them into the runtime's string scratch: one
+/// after another from position 0, each as its count and its UTF-8, so that
+/// the strings of fields that follow one another lie there as they do in the
+/// table, and one copy moves the run
+struct ScratchStrings {
+    /// The width of a string's count, and of an offset
+    width: usize,
+    /// The position of the table's first offset, after its header
+    header: usize,
+    /// Whether the `serialize()` asks if the scratch still holds the
+    /// strings before it copies them, and so keeps its take's number
+    checked: bool,
+    strings: Vec<ScratchString>,
+}
+
+/// A string field in the string scratch. Its locals are named after the
+/// field's index, since its name may be a reserved word.
+struct ScratchString {
+    index: usize,
+    /// The field, as `fields` holds it
+    name: String,
+    optional: bool,
+    /// The local that holds the string
+    local: String,
+    /// The position where it starts: 0, or the local of the end of the
+    /// string before it
+    start: String,
+    /// The local of the position after it
+    end: String,
+    /// The index of the first field of its run, which the local of the
+    /// run's position in the table is named after
+    run: usize,
+    /// The position where its run starts
+    run_start: String,
+}
+
+impl ScratchString {
+    /// The expression of its offset in the table: its run's position
+    /// there, and its own from the start of the run
+    fn offset(&self) -> String {
+        let run = format!("run{}", self.run);
+        if self.start == self.run_start {
+            run
+        } else {
+            format!("{run} + {}", span(&self.run_start, &self.start))
+        }
+    }
+}
+
+/// The strings of fields that follow one another
+struct StringRun<'a> {
+    start: &'a str,
+    end: &'a str,
+}
+
+impl StringRun<'_> {
+    /// The expression of the bytes of its strings' counts and UTF-8
+    fn byte_length(&self) -> String {
+        span(self.start, self.end)
+    }
+}
+
+/// The expression of the bytes from `start` to `end` in the string scratch
+fn span(start: &str, end: &str) -> String {
+    if start == "0" {
+        end.to_owned()
+    } else {
+        format!("{end} - {start}")
+    }
+}
+
+impl ScratchStrings {
+    fn of(definition: &Definition, layout: Layout) -> Self {
+        let mut strings: Vec<ScratchString> = Vec::new();
+        for (index, field) in definition.fields.iter().enumerate() {
+            if field.field_type != FieldType::String {
+                continue;
+            }
+
+            let before = strings.last();
+            let start = before.map_or_else(|| "0".to_owned(), |before| before.end.clone());
+            let (run, run_start) = match before {
+                Some(before) if before.index + 1 == index => (before.run, before.run_start.clone()),
+                _ => (index, start.clone()),
+            };
+            strings.push(ScratchString {
+                index,
+                name: identifier(&field.name),
+                optional: field.optional,
+                local: format!("string{index}"),
+                start,
+                end: format!("end{index}"),
+                run,
+                run_start,
+            });
+        }
+
+        Self {
+            width: layout.offset_type.size(),
+            header: layout.header_size(),
+            checked: sizes_by_values(definition),
+            strings,
+        }
+    }
+
+    /// The run that the string of field `index` starts, if the field before
+    /// it isn't a string too
+    fn run_from(&self, index: usize) -> Option<StringRun<'_>> {
+        let first = self
+            .strings
+            .iter()
+            .find(|string| string.index == index && string.run == index)?;
+        let last = self
+            .strings
+            .iter()
+            .rfind(|string| string.run == index)
+            .unwrap_or(first);
+
+        Some(StringRun {
+            start: &first.start,
+            end: &last.end,
+        })
+    }
+
+    /// Reads each string into a local, takes the scratch for them, or
+    /// returns what `#serializeSized()` writes if they may not fit, and
+    /// encodes them. Every string is read before the scratch is taken, and
+    /// nothing of the caller's runs while they're encoded.
+    fn encodes(&self, writer: &mut CodeWriter, message: &str) {
+        for string in &self.strings {
+            writer.line(format!("const {} = fields.{};", string.local, string.name));
+        }
+
+        // A string that's left out takes no units, and no count, whose
+        // bytes the room has anyway
+        let single = self.strings.len() == 1;
+        let units: Vec<String> = self
+            .strings
+            .iter()
+            .map(|string| match (string.optional, single) {
+                (false, _) => format!("{}.length", string.local),
+                (true, true) => format!("{0} == null ? 0 : {0}.length", string.local),
+                // As an operand of the sum
+                (true, false) => format!("({0} == null ? 0 : {0}.length)", string.local),
+            })
+            .collect();
+        let count_bytes = self.strings.len() * self.width;
+        let take = |units: &str| format!("takeStringScratch({units}, {count_bytes})");
+        let condition = |take: &str| {
+            if self.checked {
+                format!("const strings = {take};")
+            } else {
+                format!("if ({take} === 0) {{")
+            }
+        };
+        // In a method, indented twice
+        let mut line = condition(&take(&units.join(" + ")));
+        if !fits(2, &line) {
+            sum_statement(writer, "const units = ", &units);
+            line = condition(&take("units"));
+        }
+        if self.checked {
+            writer.line(line);
+            writer.open("if (strings === 0) {");
+        } else {
+            writer.open(line);
+        }
+        writer.line(format!("return {message}.#serializeSized(fields);"));
+        writer.close("}");
+
+        for string in &self.strings {
+            let encode = call(
+                "encodeScratchString",
+                vec![
+                    text(&string.start),
+                    text(&string.local),
+                    text(self.width.to_string()),
+                ],
+            );
+            if string.optional {
+                writer.line(format!("let {} = {};", string.end, string.start));
+                writer.open(format!("if ({} != null) {{", string.local));
+                writer.statement(&STYLE, &format!("{} = ", string.end), &encode, ";");
+                writer.close("}");
+            } else {
+                writer.statement(&STYLE, &format!("const {} = ", string.end), &encode, ";");
+            }
+        }
+    }
+
+    /// Copies each run from the scratch to its position in the table, which
+    /// the sizer returned, once the writer has the table's bytes, and before
+    /// any other field is written, whose getter could serialize another
+    /// message. If sizing the table read the caller's fields, it first
+    /// returns what `#serializeSized()` writes when the scratch was taken
+    /// since.
+    fn copies(&self, writer: &mut CodeWriter, message: &str) {
+        if self.checked {
+            writer.open("if (!holdsScratchStrings(strings)) {");
+            writer.line(format!("return {message}.#serializeSized(fields);"));
+            writer.close("}");
+        }
+
+        writer.line("const table = writer.target();");
+        for string in &self.strings {
+            let Some(run) = self.run_from(string.index) else {
+                continue;
+            };
+            let copy = call(
+                "copyScratchStrings",
+                vec![
+                    text(run.start),
+                    text(run.end),
+                    text("table"),
+                    text(format!("run{}", string.index)),
+                ],
+            );
+            writer.statement(&STYLE, "", &copy, ";");
+        }
+    }
+
+    /// Writes each string's offset in its field's slot, a byte at a time,
+    /// as the offsets of a message written whole are written. A string
+    /// that's left out keeps the 0 of the table's new bytes, which marks it
+    /// absent.
+    fn offsets(&self, writer: &mut CodeWriter) {
+        for string in &self.strings {
+            if string.optional {
+                writer.open(format!("if ({} != null) {{", string.local));
+            }
+
+            // A local, unless the offset is that of its run
+            let mut offset = string.offset();
+            if self.width > 1 && offset.contains(' ') {
+                let local = format!("offset{}", string.index);
+                writer.line(format!("const {local} = {offset};"));
+                offset = local;
+            }
+            let slot = self.header + string.index * self.width;
+            let stored = Slot::Local(&offset);
+            slot_stores(
+                writer,
+                "table",
+                None,
+                slot,
+                self.width,
+                &stored,
+                Output::New,
+            );
+
+            if string.optional {
+                writer.close("}");
+            }
+        }
+    }
+}
+
+/// Whether `line` fits in the width when it's indented `levels` times
+fn fits(levels: usize, line: &str) -> bool {
+    levels * STYLE.indent.len() + line.len() <= STYLE.width
+}
+
+/// Writes `prefix` and the sum of `operands` as a statement of a method's
+/// body, which is indented twice, broken as oxfmt breaks it: after the
+/// prefix when it's too long for a line, and then at each operand
+fn sum_statement(writer: &mut CodeWriter, prefix: &str, operands: &[String]) {
+    let sum = operands.join(" + ");
+    if fits(2, &format!("{prefix}{sum};")) {
+        writer.line(format!("{prefix}{sum};"));
+        return;
+    }
+
+    writer.line(prefix.trim_end());
+    writer.indent();
+    if fits(3, &format!("{sum};")) {
+        writer.line(format!("{sum};"));
+    } else {
+        let last = operands.len() - 1;
+        for (index, operand) in operands.iter().enumerate() {
+            writer.line(if index < last {
+                format!("{operand} +")
+            } else {
+                format!("{operand};")
+            });
+        }
+    }
+    writer.dedent();
+}
+
 /// The checks before the read of a field that may be missing, which
 /// return `missing` when the table doesn't hold it, as `presence`
 /// describes them. A nested table's reader finds an absent field's
@@ -3024,7 +3585,7 @@ fn slot_stores(
         let stored = match value {
             Slot::Constant(constant) => {
                 let stored = (constant >> (8 * byte)) & 0xff;
-                if stored == 0 && matches!(output, Output::New) {
+                if stored == 0 && output.is_new() {
                     continue;
                 }
                 stored.to_string()

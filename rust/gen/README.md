@@ -433,6 +433,27 @@ another where the writer reserves them, rather than into bytes of their own:
 a run of fewer than 128 bytes with `writeAt()`, and a longer one through a
 `DataView` with `writeView()`, which writes each scalar faster but takes
 longer to create, the longest for bytes of up to 64 that V8 keeps on its heap.
+A TypeScript or JavaScript message's `serialize()` encodes the message's own
+strings once, into the runtime's string scratch, bytes that it keeps between
+calls, which gives each string's UTF-8 length, and so the table's, without
+counting it first. It reads every string, takes the scratch with
+`takeStringScratch()`, and encodes each with `encodeScratchString()`, the
+strings of fields that follow one another as they lie in the table, each as
+its count and its UTF-8. The sizer adds such a run with `addStringRun()`,
+which returns its position, one copy with `copyScratchStrings()` moves it
+into the table's bytes, the generated code writes each string's offset, and
+the writer's `reserveStringRun()` moves past the run. A message that's
+written whole, with one string after its fields of fixed size, encodes the
+string's UTF-8 alone, with `encodeScratchUtf8()`, and writes its count. The strings are copied before any other field is written,
+and if sizing the table read the fields, whose getters could serialize
+another message, `holdsScratchStrings()` first tells whether the scratch
+still holds them. The scratch has room for 3 bytes for each UTF-16 code unit,
+and keeps up to 64 KiB: a message whose strings may need more, or whose
+strings the scratch no longer holds, is written by its private
+`#serializeSized()`, which counts each string with the sizer and then encodes
+it, as `serializeInto()` does, and as the strings of nested tables, of
+vectors of tables and of vectors of strings are written. The bytes and the
+errors are the same either way.
 C# writes such a message whole too, into the bytes that the runtime's
 `TableWriter.CreateTableBytes()` returns with its header, after
 `TableSizer.Utf8Length()` counts its string, and a nested table of only
@@ -1302,8 +1323,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/benchmarks.rs`: the code generated from each language's comparison
   suite's `workloads.tafla` matches the files in the suite, and the suites'
   copies of the schema are the same. So do the code generated from each
-  strings suite's `strings.tafla` and the copies of that schema, and from
-  each lists suite's `lists.tafla`.
+  strings suite's `strings.tafla` and the copies of that schema, from each
+  lists suite's `lists.tafla`, and from the TypeScript tests' schema of runs
+  of strings, `typescript/core/test/string-runs/string-runs.tafla`, whose
+  generated code lies beside it and is run by the tests there.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose

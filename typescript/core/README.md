@@ -90,6 +90,21 @@ with it:
   without a sizer and a writer, with its header written, and checks its header
   and length as the sizer and its `writer()` check them. `utf8Length()` and
   `writeUtf8()` count and write a string after its fields of fixed size.
+- `takeStringScratch()`, `encodeScratchString()`, `encodeScratchUtf8()`,
+  `holdsScratchStrings()` and `copyScratchStrings()` encode a message's strings
+  once, into the string scratch, bytes that the package keeps between calls, so
+  that a table's length follows from its strings as they're encoded, rather than
+  from a count of each one's UTF-8 before it's encoded. The strings of fields
+  that follow one another are encoded as they lie in the table, each as its
+  count and its UTF-8, so that one copy moves the run. The sizer's
+  `addStringRun(byteLength)` adds a run, and returns the position that it's
+  copied to, the writer's `reserveStringRun()` moves past it, and the caller
+  writes each string's offset. The scratch has room for 3 bytes for each UTF-16
+  code unit of the strings, and keeps up to 64 KiB: `takeStringScratch()`
+  returns 0 for strings that may need more, which are then counted and encoded
+  as before. A take lasts until the next, so a serializer copies its strings out
+  before it runs any code of its caller's, such as a getter of its fields, or
+  asks `holdsScratchStrings()` after it.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar
