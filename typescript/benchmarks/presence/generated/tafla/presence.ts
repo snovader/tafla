@@ -57,7 +57,8 @@ export class Plain {
      * Writes a `Plain` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: PlainFields): Uint8Array {
         const sizer = new TableSizer(4, Plain.#LAYOUT);
@@ -210,7 +211,8 @@ export class Optional {
      * Writes an `Optional` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: OptionalFields): Uint8Array {
         const sizer = new TableSizer(6, Optional.#LAYOUT);
@@ -395,7 +397,8 @@ export class Full {
      * Writes a `Full` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: FullFields): Uint8Array {
         const sizer = new TableSizer(6, Full.#LAYOUT);
@@ -569,7 +572,8 @@ export class Exact {
      * Writes an `Exact` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: ExactFields): Uint8Array {
         const sizer = new TableSizer(5, Exact.#LAYOUT);
@@ -747,7 +751,8 @@ export class Ranged {
      * Writes a `Ranged` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: RangedFields): Uint8Array {
         const sizer = new TableSizer(5, Ranged.#LAYOUT);
@@ -905,7 +910,8 @@ export class RangedV1 {
      * Writes a `RangedV1` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: RangedV1Fields): Uint8Array {
         const sizer = new TableSizer(4, RangedV1.#LAYOUT);

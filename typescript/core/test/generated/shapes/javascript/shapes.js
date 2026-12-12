@@ -99,7 +99,8 @@ export class Point {
      * Writes a `Point` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {PointFields} fields
      * @returns {Uint8Array}
@@ -435,7 +436,8 @@ export class Document {
      * Writes a `Document` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {DocumentFields} fields
      * @returns {Uint8Array}
@@ -1300,7 +1302,8 @@ export class Task {
      * Writes a `Task` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {TaskFields} fields
      * @returns {Uint8Array}

@@ -58,7 +58,8 @@ export class Uint8Offsets {
      * Writes a `Uint8Offsets` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint8OffsetsFields} fields
      * @returns {Uint8Array}
@@ -190,7 +191,8 @@ export class Uint8OffsetsSized {
      * Writes a `Uint8OffsetsSized` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint8OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -356,7 +358,8 @@ export class Uint8OffsetsVersioned {
      * Writes a `Uint8OffsetsVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint8OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -526,7 +529,8 @@ export class Uint8OffsetsSizedVersioned {
      * Writes a `Uint8OffsetsSizedVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint8OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}
@@ -659,7 +663,8 @@ export class Uint16Offsets {
      * Writes a `Uint16Offsets` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint16OffsetsFields} fields
      * @returns {Uint8Array}
@@ -792,7 +797,8 @@ export class Uint16OffsetsSized {
      * Writes a `Uint16OffsetsSized` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint16OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -959,7 +965,8 @@ export class Uint16OffsetsVersioned {
      * Writes a `Uint16OffsetsVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint16OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -1130,7 +1137,8 @@ export class Uint16OffsetsSizedVersioned {
      * Writes a `Uint16OffsetsSizedVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint16OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}
@@ -1265,7 +1273,8 @@ export class Uint32Offsets {
      * Writes a `Uint32Offsets` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint32OffsetsFields} fields
      * @returns {Uint8Array}
@@ -1400,7 +1409,8 @@ export class Uint32OffsetsSized {
      * Writes a `Uint32OffsetsSized` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint32OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -1568,7 +1578,8 @@ export class Uint32OffsetsVersioned {
      * Writes a `Uint32OffsetsVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint32OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -1740,7 +1751,8 @@ export class Uint32OffsetsSizedVersioned {
      * Writes a `Uint32OffsetsSizedVersioned` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {Uint32OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}

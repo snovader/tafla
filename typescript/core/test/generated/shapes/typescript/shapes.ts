@@ -89,7 +89,8 @@ export class Point {
      * Writes a `Point` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: PointFields): Uint8Array {
         const string3 = fields.name;
@@ -381,7 +382,8 @@ export class Document {
      * Writes a `Document` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: DocumentFields): Uint8Array {
         const sizer = new TableSizer(4, Document.#LAYOUT);
@@ -1117,7 +1119,8 @@ export class Task {
      * Writes a `Task` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: TaskFields): Uint8Array {
         const sizer = new TableSizer(4, Task.#LAYOUT);

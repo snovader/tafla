@@ -243,6 +243,7 @@ first commits, for code built from its source before the release.
   scratch keeps, at 3 bytes for each UTF-16 code unit, are counted and encoded
   as before, by a private `#serializeSized()`, which also writes a message
   whose field's getter serialized another message while the table was sized.
+  It reads the fields again, so their getters run once more than before.
   `serializeInto()`, `byteLength()`, the strings of nested tables and of
   vectors, and messages without strings of their own are generated as before.
   Tables of 16 strings of 8 to 32 characters are written in 0.50–0.80 times

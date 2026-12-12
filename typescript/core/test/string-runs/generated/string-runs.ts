@@ -99,7 +99,8 @@ export class Runs {
      * Writes a `Runs` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: RunsFields): Uint8Array {
         const sizer = new TableSizer(6, Runs.#LAYOUT);
@@ -274,7 +275,8 @@ export class NarrowRuns {
      * Writes a `NarrowRuns` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: NarrowRunsFields): Uint8Array {
         const sizer = new TableSizer(6, NarrowRuns.#LAYOUT);
@@ -479,7 +481,8 @@ export class ShortRuns {
      * Writes a `ShortRuns` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: ShortRunsFields): Uint8Array {
         const sizer = new TableSizer(6, ShortRuns.#LAYOUT);
@@ -651,7 +654,8 @@ export class Names {
      * Writes a `Names` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: NamesFields): Uint8Array {
         const sizer = new TableSizer(4, Names.#LAYOUT);
@@ -776,7 +780,8 @@ export class Labeled {
      * Writes a `Labeled` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: LabeledFields): Uint8Array {
         const string2 = fields.label;
@@ -919,7 +924,8 @@ export class NarrowLabeled {
      * Writes a `NarrowLabeled` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: NarrowLabeledFields): Uint8Array {
         const string2 = fields.label;

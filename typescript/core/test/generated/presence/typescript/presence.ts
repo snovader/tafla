@@ -524,7 +524,8 @@ export class Record {
      * Writes a `Record` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: RecordFields): Uint8Array {
         const sizer = new TableSizer(9, Record.#LAYOUT);
@@ -1138,7 +1139,8 @@ export class RecordV1 {
      * Writes a `RecordV1` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: RecordV1Fields): Uint8Array {
         const sizer = new TableSizer(7, RecordV1.#LAYOUT);
@@ -2460,7 +2462,8 @@ export class Wide {
      * Writes a `Wide` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      */
     static #serializeSized(fields: WideFields): Uint8Array {
         const sizer = new TableSizer(3, Wide.#LAYOUT);

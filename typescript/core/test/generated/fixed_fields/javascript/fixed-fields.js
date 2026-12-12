@@ -988,7 +988,8 @@ export class Tagged {
      * Writes a `Tagged` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {TaggedFields} fields
      * @returns {Uint8Array}
@@ -1594,7 +1595,8 @@ export class Track {
      * Writes a `Track` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {TrackFields} fields
      * @returns {Uint8Array}
@@ -1744,7 +1746,8 @@ export class Label {
      * Writes a `Label` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {LabelFields} fields
      * @returns {Uint8Array}
@@ -1891,7 +1894,8 @@ export class Span {
      * Writes a `Span` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {SpanFields} fields
      * @returns {Uint8Array}

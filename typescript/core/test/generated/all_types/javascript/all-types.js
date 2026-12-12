@@ -987,7 +987,8 @@ export class Nested {
      * Writes a `Nested` with every field, as `serialize()` does when
      * its strings may need more room than the string scratch keeps, or
      * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
      *
      * @param {NestedFields} fields
      * @returns {Uint8Array}

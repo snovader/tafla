@@ -916,7 +916,9 @@ impl Generator<'_> {
                         "its strings may need more room than the string scratch keeps, or"
                             .to_owned(),
                         "the scratch was taken while it sized the table: it counts each".to_owned(),
-                        "string's UTF-8, and then encodes it".to_owned(),
+                        "string's UTF-8, and then encodes it. It reads again the fields that"
+                            .to_owned(),
+                        "`serialize()` read before it, so their getters run once more".to_owned(),
                     ],
                     &[
                         format!("@param {{{name}Fields}} fields"),
