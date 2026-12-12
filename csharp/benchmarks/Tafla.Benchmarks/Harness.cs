@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime;
 using System.Threading;
 
 namespace Tafla.Benchmarks;
@@ -30,7 +31,8 @@ internal sealed record HarnessOptions(int Rounds, int WarmupRounds, TimeSpan Sam
 /// counts. Load from other processes then slows every variant alike, and only for some rounds. Each
 /// variant's sample, in every round, starts after a full garbage collection, so that one variant's
 /// garbage doesn't slow another, and the collections that a variant's allocations cause within its
-/// sample count as its own.
+/// sample count as its own. Each benchmark starts after a collection that compacts the heap, its
+/// large objects too, so that its times don't depend on the benchmarks that ran before it.
 /// </summary>
 internal static class Harness
 {
@@ -45,6 +47,7 @@ internal static class Harness
 
     public static Measurement[] Measure(IReadOnlyList<Variant> variants, HarnessOptions options)
     {
+        Compact();
         Tier(variants, options.TieringPasses);
 
         var repetitions = variants.Select(variant => Calibrate(variant, options.SampleTime)).ToArray();
@@ -159,6 +162,23 @@ internal static class Harness
         }
 
         return fewest;
+    }
+
+    /// <summary>
+    /// Collects the heap and compacts it, the large objects too, which a collection otherwise leaves
+    /// where they are. The results that earlier benchmarks left alive then lie together, and the
+    /// collector gives back the memory that they held between them. A benchmark whose calls allocate
+    /// large objects, such as the read of a document of 100,000 rows, otherwise takes them from that
+    /// memory for as long as it lasts, without the page faults of new memory: its calls took 36 to
+    /// 75 µs from one process to the next, by how much of it the benchmarks before had left, and 77
+    /// to 85 µs after this collection, in every process.
+    /// </summary>
+    private static void Compact()
+    {
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+        Collect();
     }
 
     private static void Collect()

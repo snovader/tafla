@@ -221,6 +221,14 @@ describe.
   sample count as its own. The
   project runs the workstation garbage collector without its background
   thread, so that a collection doesn't run beside the next round.
+- Each benchmark starts after a collection that compacts the heap, its
+  large objects too, so that its times don't depend on the benchmarks
+  before it. Their last results stay alive, and the large ones hold the
+  memory around them, which a benchmark whose calls allocate large objects
+  then takes its own from without the page faults of new memory: reading
+  the document of 100,000 rows took 36 to 75 µs from one process to the
+  next, by how much of that memory there was, and 77 to 85 µs in every
+  process after such a collection.
 - Every call stores its result in a static field, so that the JIT can't
   leave the call out, and the last results are kept alive to the end.
 - After the rounds, the harness counts the bytes that each variant's calls
