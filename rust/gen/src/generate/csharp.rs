@@ -5,7 +5,8 @@
 //! then writes, nested tables and vector items in place. A message's
 //! `Serialize()` encodes its own strings once, into the thread's
 //! `StringScratch`, which gives the sizer their lengths, and copies them
-//! into the table. Structs are `readonly
+//! into the table, and returns its fields' `SerializeCounted()` for strings
+//! that may take more room than a scratch has. Structs are `readonly
 //! record struct`s, read from and written into spans of their bytes with
 //! `BinaryPrimitives`. Enums are C# `enum`s of their integer types, which
 //! hold any integer of the type, as a field of an enum does, so that a field
@@ -67,7 +68,7 @@ const STYLE: Style = Style {
 /// with or hide, so fields named after them take a `_` after their name:
 /// those of `object`, the private `PrintMembers()` of a record, a message's
 /// `FormatVersion`, `FirstVersion`, `VersionOf()` and `TableLayout`, the
-/// `Serialize()` and `SerializeInto()` of its fields, the `AddTo()` and
+/// `Serialize()`, `SerializeInto()` and `SerializeCounted()` of its fields, the `AddTo()` and
 /// `WriteTo()` with which a table's fields are written in its parent, or
 /// `PutTo()`, with which a table of fields of fixed sizes is written whole,
 /// and a struct's `Size`, `Alignment`, `Write()` and `SerializeArray()`. A
@@ -76,7 +77,7 @@ const STYLE: Style = Style {
 /// keeps declarations from taking the names of these members, which their
 /// own types would declare. The `Has<Field>` properties, whose names depend
 /// on the schema, take the `_` themselves, as `presence_member()` names them.
-const MEMBERS: [&str; 21] = [
+const MEMBERS: [&str; 22] = [
     "AddTo",
     "Alignment",
     "Equals",
@@ -91,6 +92,7 @@ const MEMBERS: [&str; 21] = [
     "ReferenceEquals",
     "Serialize",
     "SerializeArray",
+    "SerializeCounted",
     "SerializeInto",
     "Size",
     "TableLayout",
@@ -815,6 +817,61 @@ impl Generator<'_> {
         writer.indent();
         self.serialize_body(writer, definition, true);
         writer.close("}");
+
+        if !strings.is_empty() {
+            writer.blank();
+            self.serialize_counted(writer, definition, layout, whole.as_ref(), constant);
+        }
+    }
+
+    /// The `SerializeCounted()` of a message with strings of its own, which
+    /// its `Serialize()` returns when they may take more room than a scratch
+    /// has: it counts each string's UTF-8 for the table's length and then
+    /// encodes it into the table, as `SerializeInto()` does. It's a method
+    /// of its own, which the JIT is told not to inline, so that the code of
+    /// `Serialize()` holds only the path that nearly every message takes.
+    fn serialize_counted(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        layout: Layout,
+        whole: Option<&WholeMessage>,
+        constant: bool,
+    ) {
+        let name = &definition.name;
+        summary(
+            writer,
+            &[
+                format!(
+                    "Writes {} {} as <see cref=\"Serialize\"/> does, when its strings may take more room than a",
+                    indefinite_article(name),
+                    cref(name)
+                ),
+                format!(
+                    "{} has: each string's UTF-8 is counted, for the message's length, and then encoded",
+                    cref(&self.runtime_type("StringScratch"))
+                ),
+                "into its bytes.".to_owned(),
+            ],
+        );
+        if !constant {
+            writer.line(format!(
+                "/// <exception cref=\"{}\">The message is longer than its offset type, {}, addresses.</exception>",
+                self.runtime_type("BuildException"),
+                layout.offset_type.name()
+            ));
+        }
+        writer.line(
+            "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]",
+        );
+        writer.line("private byte[] SerializeCounted()");
+        writer.line("{");
+        writer.indent();
+        match whole {
+            Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
+            None => self.serialize_body(writer, definition, false),
+        }
+        writer.close("}");
     }
 
     /// The layout of a message that `Serialize()` writes whole, when its
@@ -969,7 +1026,8 @@ impl Generator<'_> {
     /// of their UTF-8 without counting it, and copies them into the table,
     /// the strings of adjacent fields at once. Strings that may take more
     /// room than a scratch has, by their lengths alone, are counted and then
-    /// encoded into the table, as `SerializeInto()` writes them.
+    /// encoded into the table, as `SerializeInto()` writes them, by the
+    /// message's `SerializeCounted()`.
     fn serialize_encoded(
         &self,
         writer: &mut CodeWriter,
@@ -996,7 +1054,14 @@ impl Generator<'_> {
             .collect();
         sum(writer, "var room = ", &rooms);
 
-        open_block(writer, format!("if (room <= {scratch}.MaxRoom)"));
+        open_block(writer, format!("if (room > {scratch}.MaxRoom)"));
+        writer.line(
+            "// Strings that may take more room than a scratch has are counted, and then encoded",
+        );
+        writer.line("return SerializeCounted();");
+        writer.close("}");
+        writer.blank();
+
         writer.line(
             "// The strings are encoded once, into the thread's scratch, and copied into the table",
         );
@@ -1008,17 +1073,6 @@ impl Generator<'_> {
             writer.blank();
             self.serialize_sized(writer, definition, false, strings);
         }
-        writer.close("}");
-
-        open_block(writer, "else");
-        writer.line(
-            "// Strings that may take more room than a scratch has are counted, and then encoded",
-        );
-        match whole {
-            Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
-            None => self.serialize_body(writer, definition, false),
-        }
-        writer.close("}");
     }
 
     /// The calls that encode a message's `strings` into the scratch, one
@@ -2569,8 +2623,8 @@ mod tests {
 
     /// A message's own strings are encoded into a scratch, those of adjacent
     /// fields as one run and an optional one as a run of its own, and written
-    /// with a copy of each run, where `SerializeInto()` and a nested table
-    /// count them
+    /// with a copy of each run, where `SerializeCounted()`, `SerializeInto()`
+    /// and a nested table count them
     #[test]
     fn test_serialize_encodes_a_messages_strings_in_runs() {
         let source = "message Entry {\n    key: string;\n    name: string;\n    count: uint32;\n    \
@@ -2583,41 +2637,53 @@ mod tests {
             global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
             + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32)
             + (Note is null ? 0 : global::Tafla.StringScratch.Room(Note, global::Tafla.OffsetType.UInt32));
-        if (room <= global::Tafla.StringScratch.MaxRoom)
+        if (room > global::Tafla.StringScratch.MaxRoom)
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            return SerializeCounted();
+        }
 ";
-        let encodes = "            var strings = global::Tafla.StringScratch.Rent(room);
-            var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
-            end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
-            var end3 = Note is null ? end0 : strings.Encode(end0, Note, global::Tafla.OffsetType.UInt32);
+        let encodes = "        var strings = global::Tafla.StringScratch.Rent(room);
+        var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
+        end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
+        var end3 = Note is null ? end0 : strings.Encode(end0, Note, global::Tafla.OffsetType.UInt32);
 ";
-        let sizes = "            sizer.AddEncodedStrings(end0);
-            sizer.AddUInt32();
-            sizer.AddEncodedStrings(end3 - end0);
-            sizer.AddUInt8Array(Values.Length);
+        let sizes = "        sizer.AddEncodedStrings(end0);
+        sizer.AddUInt32();
+        sizer.AddEncodedStrings(end3 - end0);
+        sizer.AddUInt8Array(Values.Length);
 ";
-        let writes = "            writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
-            writer.SetUInt32(2, Count);
-            if (Note is null)
-            {
-                writer.SetAbsent(3);
-            }
-            else
-            {
-                writer.SetEncodedStrings(3, count: 1, strings.Encoded(end0, end3));
-            }
-            writer.SetUInt8Array(4, Values.Span);
-            writer.SetTable(5, alignment: 1);
-            Inner.WriteTo(ref writer);
-            strings.Return();
+        let writes = "        writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
+        writer.SetUInt32(2, Count);
+        if (Note is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetEncodedStrings(3, count: 1, strings.Encoded(end0, end3));
+        }
+        writer.SetUInt8Array(4, Values.Span);
+        writer.SetTable(5, alignment: 1);
+        Inner.WriteTo(ref writer);
+        strings.Return();
 
-            return writer.Bytes;
+        return writer.Bytes;
 ";
         for expected in [room, encodes, sizes, writes] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
 
         // The strings are counted where a scratch has no room for them, by
-        // SerializeInto() and by the nested table
+        // SerializeCounted(), which the JIT doesn't inline, by SerializeInto()
+        // and by the nested table
+        let counted = "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(6, Entry.TableLayout);
+        sizer.AddString(Key);
+";
+        assert!(code.contains(counted), "{code}");
         assert_eq!(code.matches("sizer.AddString(Key);").count(), 2, "{code}");
         assert_eq!(code.matches("writer.SetString(1, Name);").count(), 2);
         assert_eq!(code.matches("sizer.AddString(Label);").count(), 1);
@@ -2633,21 +2699,26 @@ mod tests {
         let schema = crate::parse(source).unwrap();
         let code = &generate(&schema, "tags", "header", &Options::default())[0].contents;
 
-        let whole = "            var strings = global::Tafla.StringScratch.Rent(room);
-            var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
-            var table = global::Tafla.TableWriter.CreateTableBytes(2, Tag.TableLayout, 8 + (long)end);
-            global::System.Span<byte> bytes = table;
+        let whole = "        var strings = global::Tafla.StringScratch.Rent(room);
+        var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
+        var table = global::Tafla.TableWriter.CreateTableBytes(2, Tag.TableLayout, 8 + (long)end);
+        global::System.Span<byte> bytes = table;
 
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 4);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 8);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], Id);
-            strings.Encoded(0, end).CopyTo(bytes[8..]);
-            strings.Return();
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 4);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 8);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], Id);
+        strings.Encoded(0, end).CopyTo(bytes[8..]);
+        strings.Return();
 
-            return table;
+        return table;
 ";
         assert!(code.contains(whole), "{code}");
-        assert!(code.contains("var length = global::Tafla.TableSizer.Utf8Length(Name);"));
+
+        let counted = "    private byte[] SerializeCounted()
+    {
+        var length = global::Tafla.TableSizer.Utf8Length(Name);
+";
+        assert!(code.contains(counted), "{code}");
     }
 
     /// A message whose strings are all in nested tables, vectors' items and
@@ -2661,6 +2732,7 @@ mod tests {
 
         assert!(!code.contains("StringScratch"), "{code}");
         assert!(!code.contains("EncodedStrings"), "{code}");
+        assert!(!code.contains("SerializeCounted"), "{code}");
         assert_eq!(
             code.matches("sizer.AddStringVector(Names.Span);").count(),
             2

@@ -919,11 +919,17 @@ they do in the table, each after its count, so one copy writes all of them,
 and an optional string that's null takes no bytes there either:
 
 ```csharp
-var room =
-    global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
-    + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
-if (room <= global::Tafla.StringScratch.MaxRoom)
+public byte[] Serialize()
 {
+    var room =
+        global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
+        + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+    if (room > global::Tafla.StringScratch.MaxRoom)
+    {
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
+    }
+
     // The strings are encoded once, into the thread's scratch, and copied into the table
     var strings = global::Tafla.StringScratch.Rent(room);
     var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
@@ -940,11 +946,6 @@ if (room <= global::Tafla.StringScratch.MaxRoom)
 
     return writer.Bytes;
 }
-else
-{
-    // Strings that may take more room than a scratch has are counted, and then encoded
-    // ...
-}
 ```
 
 The strings' room in the scratch is the most that their UTF-8 can take, 3
@@ -954,10 +955,13 @@ scratch, `StringScratch.MaxRoom`, so a message whose strings may take more,
 such as one string of more than 21,844 code units, is counted with a
 `TableSizer` and then encoded into the table by its `TableWriter`, as
 `SerializeInto()` writes every message, and as `Serialize()` wrote every
-message before. Either way the bytes and the errors are the same: a null
-string throws an `ArgumentNullException`, and a message too long for its
-offset type a `BuildException` that names its length, before the table is
-allocated.
+message before. That is the fields' private `SerializeCounted()`, a method
+of its own that the JIT doesn't inline, so that the code of `Serialize()`
+holds only the path that nearly every message takes. A field named
+`serialize_counted` is the property `SerializeCounted_`. Either way the
+bytes and the errors are the same: a null string throws an
+`ArgumentNullException`, and a message too long for its offset type a
+`BuildException` that names its length, before the table is allocated.
 
 Only a message's own string fields are encoded this way. The strings of its
 nested tables and of its vectors' items, and its vectors of strings, are

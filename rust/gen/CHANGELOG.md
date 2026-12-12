@@ -281,9 +281,10 @@ first commits, for code built from its source before the release.
   rather than counting their UTF-8 with a `TableSizer` and then encoding it
   with a `TableWriter`. A message whose strings may take more than a
   scratch's 64 KiB, at 3 bytes a UTF-16 code unit, is counted and encoded as
-  before, as are `SerializeInto()`, the strings of nested tables and of
-  vectors' items, and vectors of strings. The bytes and the errors are
-  unchanged. C#'s suites, on an Apple M2 Pro with .NET 10, wrote tables of
+  before, by its fields' private `SerializeCounted()`, as are
+  `SerializeInto()`, the strings of nested tables and of vectors' items,
+  and vectors of strings. The bytes and the errors are unchanged, and a
+  field named `serialize_counted` is the property `SerializeCounted_`. C#'s suites, on an Apple M2 Pro with .NET 10, wrote tables of
   16 strings of up to 1,025 characters in 0.50 to 0.83 of the time, the
   record, with its string of 16 bytes, in 0.86, and the document of 100
   rows in 0.90. The document of 100,000 rows, whose one string is 16 of its
