@@ -391,8 +391,71 @@ it.each([
     expect(utf8Length(string)).toBe(ENCODER.encode(string).length);
 });
 
-// The ASCII of a string of up to 48 units is written a byte at a time, and
-// the rest after it a unit at a time when it's no more than 32 units
+// Where Node's Buffer writes a string, it stops before a character that
+// doesn't fit without throwing, so these strings end at, before and past the
+// end of the bytes: ASCII, with a unit below U+0100 first or a unit from
+// U+0100 first, and with lone surrogates, of the lengths around which a
+// string is written a unit at a time, by Buffer or by TextEncoder
+const MIDDLE_STRINGS: fc.Arbitrary<string> = fc
+    .tuple(
+        fc.string({ unit: fc.constant('a'), maxLength: 48 }),
+        fc.string({
+            unit: fc.constantFrom('a', 'é', '€', '😀', '\ud800', '\udc00'),
+            maxLength: 40
+        })
+    )
+    .map(([ascii, rest]) => ascii + rest);
+
+/**
+ * Expects `string` to be written at `offset` as `TextEncoder` encodes it,
+ * and nothing after it, into bytes that end `spare` bytes after its end, and
+ * `RangeError` from bytes that end before it
+ */
+function expectWrittenOrRejected(string: string, offset: number, spare: number): void {
+    const encoded = ENCODER.encode(string);
+    const bytes = new Uint8Array(Math.max(0, offset + encoded.length + spare));
+
+    const end = offset + encoded.length;
+
+    // An empty string too, at an offset past the end of the bytes
+    if (end > bytes.length) {
+        expect(() => writeUtf8(bytes, offset, string)).toThrow(RangeError);
+        return;
+    }
+
+    expect(writeUtf8(bytes, offset, string)).toBe(encoded.length);
+    expect(bytes.subarray(offset, end)).toStrictEqual(encoded);
+    expect(bytes.subarray(end)).toStrictEqual(new Uint8Array(bytes.length - end));
+}
+
+/** How far the bytes end after a string's end, or before it when negative */
+const SPARE_BYTES = fc.integer({ min: -4, max: 8 });
+
+it.prop([MIDDLE_STRINGS, fc.nat({ max: 8 }), SPARE_BYTES])(
+    'should write a string of up to 88 code units as TextEncoder encodes it into bytes that end at or after its end, writing nothing after it, and throw RangeError into bytes that end before it',
+    expectWrittenOrRejected
+);
+
+// TextEncoder.encodeInto() stops before characters that fit in strings of
+// more than 256 units, from Node 25.4. Buffer mustn't, since a string that
+// it cuts off with 4 bytes or more to spare is taken for a whole one.
+it.prop([LONG_STRINGS, fc.nat({ max: 8 }), SPARE_BYTES])(
+    'should write a long string as TextEncoder encodes it into bytes that end at or after its end, writing nothing after it, and throw RangeError into bytes that end before it',
+    expectWrittenOrRejected
+);
+
+it.each(Object.entries(SHORTFALL_STRINGS))(
+    'should write a %s string that encodeInto() stops short of into bytes that end up to 8 bytes after its end',
+    (_, string) => {
+        for (let spare = -4; spare <= 8; spare++) {
+            expectWrittenOrRejected(string, 0, spare);
+        }
+    }
+);
+
+// The ASCII of a string of up to 48 units is written a byte at a time, or of
+// up to 32 where Node's Buffer writes the longer ones, and the rest after it
+// a unit at a time when it's no more than 32 units
 it.each([
     ['a character of 2 bytes', 'é'],
     ['a surrogate pair', '😀'],
