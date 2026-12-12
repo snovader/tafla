@@ -97,15 +97,16 @@ all in one process, and `yarn bench`, `yarn bench:compare` and
 `yarn bench:strings` run the benchmarks through it. `yarn test` then runs the
 tests a second time with `core/test/no-buffer.ts` preloaded, which removes
 Node's `Buffer`, so that the strings that tafla writes and counts with it in
-Node are also written and counted as in a browser. The big-endian tests run
-after the others, in a process of their own, of the source, since they emulate a
-big-endian host by mocking `source/constants.ts`, which the bundle has no module
-of. `vi.mock()` needs the preload `hypotes/register`, which that process and
-`yarn test:watch` import after `@snovader/node-hooks`. Node runs the hook
-registered last first, and the TypeScript hook ends the chain, so hypotes' hook
-hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs every
-test of the source, each file in a process of its own, as nothing bundles the
-package again when it changes.
+Node are also written and counted as in a browser.
+`yarn bench:strings:no-buffer` preloads it for the strings suite. The big-endian
+tests run after the others, in a process of their own, of the source, since they
+emulate a big-endian host by mocking `source/constants.ts`, which the bundle has
+no module of. `vi.mock()` needs the preload `hypotes/register`, which that
+process and `yarn test:watch` import after `@snovader/node-hooks`. Node runs the
+hook registered last first, and the TypeScript hook ends the chain, so hypotes'
+hook hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs
+every test of the source, each file in a process of its own, as nothing bundles
+the package again when it changes.
 
 `yarn workspace tafla build` bundles the package into `dist/index.js` with
 rolldown, and compiles its declarations to `dist` with tsc. In one module, the

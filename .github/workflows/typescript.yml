@@ -177,6 +177,11 @@ jobs:
       - name: Run strings comparison
         run: yarn bench:strings --rounds 3 --sample-ms 0.2
 
+      # Without Node's Buffer, as in a browser: every codec must still read
+      # back what it wrote
+      - name: Run strings comparison without Buffer
+        run: yarn bench:strings:no-buffer --rounds 3 --sample-ms 0.2
+
       - name: Run nested builders
         run: yarn bench:builders --long --rounds 3 --sample-ms 0.2
 
