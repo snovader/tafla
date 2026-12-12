@@ -29,7 +29,7 @@ const codesOfLength = Array.from(
 );
 
 /** The most bytes that a UTF-16 code unit or a surrogate pair takes in UTF-8 */
-const MAX_CHARACTER_BYTES = 4;
+export const MAX_CHARACTER_BYTES = 4;
 
 /** `Buffer.prototype.write()`, called on a `Uint8Array` */
 type BufferWrite = (
@@ -47,9 +47,19 @@ interface BufferConstructor {
     byteLength?: BufferByteLength;
 }
 
+/** `Buffer.prototype.copy()`, called on a `Uint8Array` */
+type BufferCopy = (
+    this: Uint8Array,
+    target: Uint8Array,
+    targetStart: number,
+    sourceStart: number,
+    sourceEnd: number
+) => number;
+
 interface BufferPrototype {
     write?: BufferWrite;
     utf8Write?: unknown;
+    copy?: BufferCopy;
 }
 
 /**
@@ -88,17 +98,23 @@ function findBufferByteLength(): BufferByteLength | undefined {
     }
 }
 
-function findBufferWrite(): BufferWrite | undefined {
+/**
+ * Node's `Buffer.prototype`, and `undefined` where there's no `Buffer`, or
+ * one written in JavaScript for browsers, which has no `utf8Write()`, and
+ * would write a string more slowly than `TextEncoder` does, and copy bytes
+ * no faster than `set()`
+ */
+function nativeBufferPrototype(): BufferPrototype | undefined {
     const prototype = (globalThis as { Buffer?: BufferConstructor }).Buffer
         ?.prototype;
-    const write = prototype?.write;
 
-    // A Buffer written in JavaScript for browsers has no utf8Write(), and
-    // would write a string more slowly than TextEncoder does
-    if (
-        typeof write !== 'function' ||
-        typeof prototype?.utf8Write !== 'function'
-    ) {
+    return typeof prototype?.utf8Write === 'function' ? prototype : undefined;
+}
+
+function findBufferWrite(): BufferWrite | undefined {
+    const write = nativeBufferPrototype()?.write;
+
+    if (typeof write !== 'function') {
         return undefined;
     }
 
@@ -114,6 +130,35 @@ function findBufferWrite(): BufferWrite | undefined {
             bytes[3] === 0xa9;
 
         return wrote ? write : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Node's `Buffer.prototype.copy()`, where it copies a range of any
+ * `Uint8Array` into another, and `undefined` elsewhere, such as in a browser
+ */
+export function findBufferCopy(): BufferCopy | undefined {
+    const copy = nativeBufferPrototype()?.copy;
+
+    if (typeof copy !== 'function') {
+        return undefined;
+    }
+
+    try {
+        // The middle two of four bytes, between Uint8Arrays that are no
+        // Buffers
+        const target = new Uint8Array(4);
+        const copied = copy.call(Uint8Array.of(1, 2, 3, 4), target, 1, 1, 3);
+        const valid =
+            copied === 2 &&
+            target[0] === 0 &&
+            target[1] === 2 &&
+            target[2] === 3 &&
+            target[3] === 0;
+
+        return valid ? copy : undefined;
     } catch {
         return undefined;
     }
