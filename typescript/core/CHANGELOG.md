@@ -79,6 +79,18 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- In Node, strings are written and counted with `Buffer`, where it takes less
+  time than a loop or `TextEncoder`: `Buffer.prototype.write()` writes ASCII of
+  more than 24 characters, a string of more than 16 UTF-16 code units whose
+  first character outside ASCII is below U+0100, and any string with more than
+  32 units after its ASCII, and `Buffer.byteLength()` counts a string of 33 to
+  256 units. Tables of 16 strings of 33 to 256 characters of ASCII are written
+  in 0.49–0.70 times the time in Node 26 and 27, and in 0.64–0.93 in Node 24, of
+  1,024 characters in 0.83–0.98, of 31 and 32 characters in 0.87–0.97, and of
+  256 characters of 3 bytes in 0.66–0.74. Shorter strings, and those of up to 32
+  units that start with a character from U+0100, are written as before, and so
+  are all strings where there's no `Buffer`, as in a browser, or where it's one
+  written in JavaScript. The bytes and the errors are the same.
 - The classes hold their fields as TypeScript's `private` fields, named with a
   `_`, rather than as `#` fields, which V8 holds as mutable and of any type,
   since they're defined before the constructor assigns them. Reads of nested

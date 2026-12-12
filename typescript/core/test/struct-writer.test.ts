@@ -391,8 +391,42 @@ it.each([
     expect(utf8Length(string)).toBe(ENCODER.encode(string).length);
 });
 
-// The ASCII of a string of up to 48 units is written a byte at a time, and
-// the rest after it a unit at a time when it's no more than 32 units
+// Where Node's Buffer writes a string, it stops before a character that
+// doesn't fit without throwing, so these strings end at, before and past the
+// end of the bytes: ASCII, with a unit below U+0100 first or a unit from
+// U+0100 first, and with lone surrogates, of the lengths around which a
+// string is written a unit at a time, by Buffer or by TextEncoder
+const MIDDLE_STRINGS: fc.Arbitrary<string> = fc
+    .tuple(
+        fc.string({ unit: fc.constant('a'), maxLength: 48 }),
+        fc.string({
+            unit: fc.constantFrom('a', 'é', '€', '😀', '\ud800', '\udc00'),
+            maxLength: 40
+        })
+    )
+    .map(([ascii, rest]) => ascii + rest);
+
+it.prop([MIDDLE_STRINGS, fc.nat({ max: 8 }), fc.integer({ min: -4, max: 8 })])(
+    'should write a string of up to 88 code units as TextEncoder encodes it into bytes that end at or after its end, writing nothing after it, and throw RangeError into bytes that end before it',
+    (string, offset, spare) => {
+        const encoded = ENCODER.encode(string);
+        const bytes = new Uint8Array(Math.max(0, offset + encoded.length + spare));
+
+        if (spare < 0 && encoded.length > 0) {
+            expect(() => writeUtf8(bytes, offset, string)).toThrow(RangeError);
+            return;
+        }
+
+        const end = offset + encoded.length;
+        expect(writeUtf8(bytes, offset, string)).toBe(encoded.length);
+        expect(bytes.subarray(offset, end)).toStrictEqual(encoded);
+        expect(bytes.subarray(end)).toStrictEqual(new Uint8Array(bytes.length - end));
+    }
+);
+
+// The ASCII of a string of up to 48 units is written a byte at a time, or of
+// up to 24 where Node's Buffer writes the longer ones, and the rest after it
+// a unit at a time when it's no more than 32 units
 it.each([
     ['a character of 2 bytes', 'é'],
     ['a surrogate pair', '😀'],

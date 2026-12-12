@@ -12,12 +12,6 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const SHORT_STRING = 32;
 
 /**
- * The longest string whose ASCII `encodeInto()` writes a byte at a time, in
- * UTF-16 code units
- */
-const ASCII_STRING = 48;
-
-/**
  * The longest ASCII string that `decodeShortUtf8()` reads from its bytes as
  * the arguments of one `String.fromCharCode()`, rather than
  * `decodeShortAscii()` from an array of them
@@ -33,6 +27,129 @@ const codesOfLength = Array.from(
     { length: SHORT_STRING + 1 },
     (_, length) => new Array<number>(length)
 );
+
+/** The most bytes that a UTF-16 code unit or a surrogate pair takes in UTF-8 */
+const MAX_CHARACTER_BYTES = 4;
+
+/** `Buffer.prototype.write()`, called on a `Uint8Array` */
+type BufferWrite = (
+    this: Uint8Array,
+    string: string,
+    offset: number,
+    length: number,
+    encoding: 'utf8'
+) => number;
+
+type BufferByteLength = (string: string, encoding: 'utf8') => number;
+
+interface BufferConstructor {
+    prototype?: BufferPrototype;
+    byteLength?: BufferByteLength;
+}
+
+interface BufferPrototype {
+    write?: BufferWrite;
+    utf8Write?: unknown;
+}
+
+/**
+ * Node's `Buffer.prototype.write()`, where it writes a string's UTF-8 into
+ * any `Uint8Array`, and `undefined` elsewhere, such as in a browser.
+ *
+ * It writes a long string at a position, where `TextEncoder.encodeInto()`
+ * needs a `subarray()` that starts there, and returns an object. In Node 26
+ * and 27, writing 16 strings of 33 to 256 characters of ASCII one after
+ * another took 25–30 ns a string with it rather than 61–72 ns, 49 ns rather
+ * than 77–84 ns for 1,024 characters, and 154–160 ns rather than 167–182 ns
+ * for 256 characters of 3 bytes.
+ */
+const bufferWrite = findBufferWrite();
+
+/**
+ * Node's `Buffer.byteLength()`, where `bufferWrite` is Node's, which counts
+ * a string's UTF-8 without writing it: 18–25 ns for 24 to 64 characters in
+ * Node 26 and 27, where encoding them into `scratch` took 35–72 ns
+ */
+const bufferByteLength =
+    bufferWrite === undefined ? undefined : findBufferByteLength();
+
+function findBufferByteLength(): BufferByteLength | undefined {
+    const byteLength = (globalThis as { Buffer?: BufferConstructor }).Buffer
+        ?.byteLength;
+
+    try {
+        // A lone surrogate counts as the 3 bytes of U+FFFD
+        return typeof byteLength === 'function' &&
+            byteLength('a\u00e9\ud800', 'utf8') === 6
+            ? byteLength
+            : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function findBufferWrite(): BufferWrite | undefined {
+    const prototype = (globalThis as { Buffer?: BufferConstructor }).Buffer
+        ?.prototype;
+    const write = prototype?.write;
+
+    // A Buffer written in JavaScript for browsers has no utf8Write(), and
+    // would write a string more slowly than TextEncoder does
+    if (
+        typeof write !== 'function' ||
+        typeof prototype?.utf8Write !== 'function'
+    ) {
+        return undefined;
+    }
+
+    try {
+        // U+00E9 after an "a", into a Uint8Array that is no Buffer
+        const bytes = new Uint8Array(MAX_CHARACTER_BYTES);
+        const written = write.call(bytes, 'a\u00e9', 1, 3, 'utf8');
+        const wrote =
+            written === 3 &&
+            bytes[0] === 0 &&
+            bytes[1] === 0x61 &&
+            bytes[2] === 0xc3 &&
+            bytes[3] === 0xa9;
+
+        return wrote ? write : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The longest string whose ASCII `encodeInto()` writes a byte at a time, in
+ * UTF-16 code units: 48 where `TextEncoder` writes the longer ones, and 24
+ * where `Buffer` does. In Node 26 and 27, the loop wrote 16, 24, 32 and 48
+ * characters in 21, 30, 39 and 61 ns, and `Buffer` any of them in 18–34 ns.
+ */
+const ASCII_STRING = bufferWrite === undefined ? 48 : 24;
+
+/**
+ * The longest string that `encodeInto()` writes a unit at a time when
+ * `Buffer` could write it, and its first unit outside ASCII is below
+ * U+0100, in UTF-16 code units. V8 holds a string of such units in a byte
+ * each, and `Buffer` wrote one of 16, 24 and 32 units in 25–38 ns in Node 26
+ * and 27, where the loop took 27–32, 38–45 and 52–65 ns. A string with a
+ * unit from U+0100, which V8 holds in two bytes a unit, took `Buffer` 61–78
+ * ns at 24 and 33 units, and the loop 38–58 ns, so one whose first unit
+ * outside ASCII is such a unit is left to the loop as before. A string with
+ * a unit below U+0100 before one from U+0100 is taken for the first kind,
+ * and written by `Buffer` in that longer time.
+ */
+const LATIN1_STRING = 16;
+
+/** The first UTF-16 code unit that V8 can't hold in a byte */
+const TWO_BYTE_UNIT = 0x100;
+
+/**
+ * The longest string that `utf8LengthByEncoding()` counts with
+ * `Buffer.byteLength()`, in UTF-16 code units. Node 24 counts 1,024
+ * characters of ASCII with it in 166 ns, rather than 47 ns by encoding them.
+ */
+const BYTE_LENGTH_STRING = 256;
 
 /** The bytes that `utf8LengthByEncoding()` encodes a string into */
 const scratch = new Uint8Array(4096);
@@ -320,7 +437,8 @@ export function decodeShortAscii(
  * `encodeInto()` took 58–71 ns for either in Node 24, 26 and 27: with a limit
  * of 48 rather than 32, tables of 16 strings of 40 characters of ASCII were
  * written in 0.91–0.96 times the time, and with 64, tables of 16 strings of
- * 64 characters in 1.16–1.33.
+ * 64 characters in 1.16–1.33. Where Node's `Buffer` writes the longer
+ * strings, the limit is lower, as {@link ASCII_STRING} describes.
  *
  * @returns The number of bytes written.
  * @throws {RangeError} If `bytes` are too short for the string.
@@ -394,7 +512,40 @@ function encodeIntoOutOfLine(
 ): number {
     const length = string.length;
 
-    if (length - ascii > SHORT_STRING) {
+    const long = length - ascii > SHORT_STRING;
+
+    // write() stops before the first character that doesn't fit, and
+    // returns the bytes of those before it, as it does of a string that
+    // fits. So a string has been written whole when more room is left than
+    // any character takes. Any other, such as a table's last string, which
+    // ends where its bytes end, is counted, and one that doesn't fit is
+    // encoded again below, which throws for it.
+    if (
+        bufferWrite !== undefined &&
+        (long ||
+            (length > LATIN1_STRING &&
+                string.charCodeAt(ascii) < TWO_BYTE_UNIT))
+    ) {
+        const room = bytes.length - position;
+        if (room >= length) {
+            const written = bufferWrite.call(
+                bytes,
+                string,
+                position,
+                room,
+                'utf8'
+            );
+            if (
+                room - written >= MAX_CHARACTER_BYTES ||
+                (bufferByteLength !== undefined &&
+                    bufferByteLength(string, 'utf8') <= room)
+            ) {
+                return written;
+            }
+        }
+    }
+
+    if (long) {
         const { read, written } = encoder.encodeInto(
             string,
             bytes.subarray(position)
@@ -547,6 +698,10 @@ export function utf8Length(string: string): number {
  * as little as in Node 27 for ASCII.
  */
 function utf8LengthByEncoding(string: string): number {
+    if (bufferByteLength !== undefined && string.length <= BYTE_LENGTH_STRING) {
+        return bufferByteLength(string, 'utf8');
+    }
+
     let { read, written } = encoder.encodeInto(string, scratch);
     let length = written;
 
