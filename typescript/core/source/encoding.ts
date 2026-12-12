@@ -60,7 +60,7 @@ interface BufferPrototype {
  * needs a `subarray()` that starts there, and returns an object. In Node 26
  * and 27, writing 16 strings of 33 to 256 characters of ASCII one after
  * another took 25–30 ns a string with it rather than 61–72 ns, 49 ns rather
- * than 77–84 ns for 1,024 characters, and 154–160 ns rather than 167–182 ns
+ * than 77–84 ns for 1,024 characters, and 154–160 ns rather than 167–183 ns
  * for 256 characters of 3 bytes.
  */
 const bufferWrite = findBufferWrite();
@@ -489,8 +489,9 @@ export function encodeInto(
  *
  * The rest of a string after them, of up to {@link SHORT_STRING} UTF-16 code
  * units, is written a unit or a surrogate pair at a time, as
- * `TextEncoder.encodeInto()` encodes them, and any other string with
- * `TextEncoder.encodeInto()`, from its start. The loop doesn't check that
+ * `TextEncoder.encodeInto()` encodes them, and any other string from its
+ * start, with Node's `Buffer` where {@link bufferWrite} has it, and with
+ * `TextEncoder.encodeInto()` elsewhere, or when the string may not fit. The loop doesn't check that
  * each byte lies within `bytes`, since a typed array ignores a write past its
  * end, and throws afterwards for a string that ended past them. The bytes
  * then hold the start of the string, which may end with the first bytes of a
@@ -532,8 +533,9 @@ function encodeIntoOutOfLine(
     // returns the bytes of those before it, as it does of a string that
     // fits. So a string has been written whole when more room is left than
     // any character takes. Any other, such as a table's last string, which
-    // ends where its bytes end, is counted, and one that doesn't fit is
-    // encoded again below, which throws for it.
+    // ends where its bytes end, is counted, and is whole when that many
+    // bytes were written. One that doesn't fit is encoded again below,
+    // which throws for it.
     if (
         bufferWrite !== undefined &&
         (long ||
@@ -551,7 +553,7 @@ function encodeIntoOutOfLine(
             if (
                 room - written >= MAX_CHARACTER_BYTES ||
                 (bufferByteLength !== undefined &&
-                    bufferByteLength(string, 'utf8') <= room)
+                    bufferByteLength(string, 'utf8') === written)
             ) {
                 return written;
             }
