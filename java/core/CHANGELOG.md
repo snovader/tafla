@@ -161,5 +161,12 @@ repository's first commits, for code built from its source before the release.
   `IllegalArgumentException`, as they reject a builder with fields left to
   set. They accepted it once that table's fields were set, and the parent's
   `bytes()` failed later.
+- `TableBuilder` writes the tables nested more than 32 deep, from builders or
+  recorded in place, in a loop, rather than by recursion, a few calls for each
+  table. A chain of 50,000 nested builders threw `StackOverflowError` on a
+  256-KiB thread stack, and now writes on it. Shallower tables are written by
+  recursion as before, which is faster: in the builder benchmarks, a chain of
+  200 nested builders took 9.2 µs rather than 7.6, and one of 200 tables
+  recorded in place 11.1 µs rather than 10.2.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/java
