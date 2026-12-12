@@ -163,6 +163,7 @@ public class AllTypesTests
             ScalarsFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Scalars(bytes))
         ),
@@ -171,6 +172,7 @@ public class AllTypesTests
             ArraysFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Arrays(bytes))
         ),
@@ -179,6 +181,7 @@ public class AllTypesTests
             NestedFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Nested(bytes))
         ),
@@ -187,6 +190,7 @@ public class AllTypesTests
             ReservedFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Reserved(bytes))
         ),
@@ -195,6 +199,7 @@ public class AllTypesTests
             StructsFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Structs(bytes))
         ),

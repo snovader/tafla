@@ -42,6 +42,7 @@ public class FixedFieldsTests
             Gen.Select(UInt16s, UInt8s, (id, kind) => new FixedFields.TinyFields { Id = id, Kind = kind }),
             fields => Message(TinyLayout, Of(fields.Id), Of(fields.Kind)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -59,6 +60,7 @@ public class FixedFieldsTests
             ),
             fields => Message(TaggedLayout, FixedFields.Tagged.FormatVersion, Of(fields.Id), Describe(fields.Position), Of(fields.Label)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -76,6 +78,7 @@ public class FixedFieldsTests
             ),
             fields => Message(HeaderLayout, Of(fields.Kind), Of(fields.Length), Of(fields.Values.Span)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -88,6 +91,7 @@ public class FixedFieldsTests
             Gen.Select(Vec2s, UInt32s, (position, color) => new FixedFields.PixelFields { Position = position, Color = color }),
             fields => Message(PixelLayout, FixedFields.Pixel.FormatVersion, Describe(fields.Position), Of(fields.Color)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -105,6 +109,7 @@ public class FixedFieldsTests
             ),
             fields => Message(StripLayout, Of(fields.Id), Describe(fields.Origin), Of(fields.Values.Span)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -117,6 +122,7 @@ public class FixedFieldsTests
             Gen.Select(Vec2s, Vec2s, Ranges, (min, max, range) => new FixedFields.BoxFields { Min = min, Max = max, Range = range }),
             fields => Message(BoxLayout, FixedFields.Box.FormatVersion, Describe(fields.Min), Describe(fields.Max), Describe(fields.Range)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -151,6 +157,7 @@ public class FixedFieldsTests
                     Of(fields.Name)
                 ),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -170,6 +177,7 @@ public class FixedFieldsTests
             Strings.Select(text => new FixedFields.LabelFields { Text = text }),
             fields => Message(DefaultLayout, Of(fields.Text)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Message(DefaultLayout, Of(new FixedFields.Label(bytes).Text))
         ),
@@ -197,6 +205,7 @@ public class FixedFieldsTests
                     Vector(fields.Ranges.ToArray().Select(Describe))
                 ),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {

@@ -123,7 +123,9 @@ comparisons use their counterparts:
   `TableSizer` and writes with a `TableWriter`, the vector's items, each a
   table of fixed size, whole, and the structs straight into the table. The
   record's and the documents' strings it encodes once, into the thread's
-  `StringScratch`, which gives their lengths, and copies into the table. It
+  `StringScratch`, which gives their lengths, and copies into the table.
+  The borrowed table times its `SerializeBorrowed()`, which writes them
+  into the thread's `TableScratch` and lends the bytes. It
   takes the workloads' types, as the other codecs do, so it creates the
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
@@ -521,6 +523,48 @@ Median of the fastest rounds in µs per call, and its ratio to tafla's:
   which these didn't repeat, PR 263's span `TableReader` took 0.30 to 0.72
   times the time of the `ReadOnlyMemory<byte>` reader before it on these
   rows.
+
+### tafla-gen's borrowed writes
+
+The `borrowed` table times tafla-gen's `SerializeBorrowed()`, which writes
+the record and the documents forward into the thread's `TableScratch`, with
+no sizer, and lends the bytes, beside its `Serialize()` into new bytes and
+its A/A copy, in the same rounds. The borrowed call keeps the length of
+the bytes lent, and checks before timing that they're the bytes of
+`Serialize()`, as `RoundTripTests` does. The document of 100,000 rows may
+take more than a scratch's 64 KiB, so `SerializeBorrowed()` writes it into
+new bytes with `Serialize()`, and it has no row: `Serialize()`'s call keeps
+its 1.2 MB until the next, and the borrowed call doesn't, which took the
+borrowed call 0.45 of the time on the large object heap. The strings suite
+has the same table, of its 16 strings.
+
+```sh
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run ': borrowed$'
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings --run ': borrowed$'
+```
+
+The fastest of four processes in ns per call, on an Apple M2 Pro with .NET
+10.0, on 2026-12-12, and the range of the ratio to `Serialize()` over the
+processes. The A/A pairs agreed within 1%, and `SerializeBorrowed()`
+allocated nothing:
+
+| Benchmark                         | Serialize() | A/A   | SerializeBorrowed() | Ratio     |
+| --------------------------------- | ----------: | ----: | ------------------: | --------: |
+| record                            |        17.0 |  17.0 |                10.4 | 0.60–0.61 |
+| document of 100 rows              |         111 |   111 |                65.2 | 0.58–0.61 |
+| 16 × empty                        |         119 |   119 |                 101 | 0.85–0.86 |
+| 16 × 8 chars of ASCII             |         135 |   135 |                 107 | 0.79      |
+| 16 × 32 chars of ASCII            |         184 |   184 |                 135 | 0.73–0.74 |
+| 16 × 8 chars of 3 bytes           |         260 |   260 |                 224 | 0.85–0.86 |
+| 16 × 128 chars of ASCII           |         300 |   301 |                 195 | 0.64–0.65 |
+| 16 × 256 chars of 3 bytes         |       3,920 | 3,932 |               3,429 | 0.86–0.87 |
+| 16 × 1,024 chars of ASCII         |       1,250 | 1,250 |                 701 | 0.55–0.57 |
+
+The other shapes of the strings suite took 0.70 to 0.88. The borrowed write
+saves the allocation of the table's bytes and the copy of its strings
+from the `StringScratch` into them, so it saves most on long
+ASCII strings, whose encoding is quick, and least on characters of 3 bytes,
+whose encoding takes most of the time.
 
 ## Strings
 

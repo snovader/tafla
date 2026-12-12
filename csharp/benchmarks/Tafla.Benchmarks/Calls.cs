@@ -162,6 +162,42 @@ internal readonly struct SerializeDocumentInto<TCodec>(Document document, byte[]
         Sink.Bytes == reused && Sink.Length == expected.Length && reused.AsSpan(0, Sink.Length).SequenceEqual(expected);
 }
 
+/// <summary>
+/// Writes the record into bytes that the thread keeps, which must be <paramref name="expected"/>, those
+/// of the codec's write into new bytes. The call keeps their length, since the thread keeps the bytes.
+/// </summary>
+internal readonly struct SerializeRecordBorrowed<TCodec>(Record record, byte[] expected) : ICall
+    where TCodec : struct, IBorrowedCodec
+{
+    public string Name => default(TCodec).Name + " borrowed";
+
+    public void Call() => Sink.Length = default(TCodec).SerializeRecordBorrowed(record).Length;
+
+    public bool Check() => default(TCodec).SerializeRecordBorrowed(record).SequenceEqual(expected);
+}
+
+/// <summary>Writes the document into bytes that the thread keeps, as <see cref="SerializeRecordBorrowed{TCodec}"/> writes the record.</summary>
+internal readonly struct SerializeDocumentBorrowed<TCodec>(Document document, byte[] expected) : ICall
+    where TCodec : struct, IBorrowedCodec
+{
+    public string Name => default(TCodec).Name + " borrowed";
+
+    public void Call() => Sink.Length = default(TCodec).SerializeDocumentBorrowed(document).Length;
+
+    public bool Check() => default(TCodec).SerializeDocumentBorrowed(document).SequenceEqual(expected);
+}
+
+/// <summary>Writes the 16 strings into bytes that the thread keeps, as <see cref="SerializeRecordBorrowed{TCodec}"/> writes the record.</summary>
+internal readonly struct SerializeStringsBorrowed<TCodec>(string[] strings, byte[] expected) : ICall
+    where TCodec : struct, IBorrowedCodec
+{
+    public string Name => default(TCodec).Name + " borrowed";
+
+    public void Call() => Sink.Length = default(TCodec).SerializeStringsBorrowed(strings).Length;
+
+    public bool Check() => default(TCodec).SerializeStringsBorrowed(strings).SequenceEqual(expected);
+}
+
 internal readonly struct DeserializeDocument<TCodec>(byte[] bytes, Document document) : ICall
     where TCodec : struct, IDocumentCodec
 {

@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using Gen = global::Workloads;
 using GenStrings = global::Strings;
@@ -16,11 +17,14 @@ namespace Tafla.Benchmarks.Codecs;
 /// <see cref="TaflaCodec"/>'s builders write. The strings suite's table is <c>strings.tafla</c>'s, in
 /// <c>Generated/Strings/</c>, of 16 string fields, which it counts with a <see cref="TableSizer"/> and
 /// encodes straight into the table with a <see cref="TableWriter"/>, and reads with their getters.
+/// The borrowed writes are a message's <c>SerializeBorrowed()</c>, which writes it into the thread's
+/// <see cref="TableScratch"/> and lends those bytes.
 /// </summary>
 internal readonly struct TaflaGenCodec
     : IRecordCodec,
         IDocumentCodec,
         IDocumentIntoCodec,
+        IBorrowedCodec,
         IListCodec,
         IStructsCodec,
         ISampleCodec,
@@ -29,14 +33,11 @@ internal readonly struct TaflaGenCodec
     public string Name => "tafla-gen";
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public byte[] SerializeRecord(Record record) =>
-        new Gen.RecordFields
-        {
-            X = record.X,
-            Y = record.Y,
-            Id = record.Id,
-            Name = record.Name,
-        }.Serialize();
+    public byte[] SerializeRecord(Record record) => RecordFields(record).Serialize();
+
+    /// <summary>Writes the record into the thread's scratch, and lends its bytes.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public ReadOnlySpan<byte> SerializeRecordBorrowed(Record record) => RecordFields(record).SerializeBorrowed();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Record DeserializeRecord(byte[] bytes)
@@ -48,6 +49,10 @@ internal readonly struct TaflaGenCodec
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public byte[] SerializeDocument(Document document) => DocumentFields(document).Serialize();
+
+    /// <summary>Writes the document into the thread's scratch, and lends its bytes, or into new bytes when it's longer than a scratch's room.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public ReadOnlySpan<byte> SerializeDocumentBorrowed(Document document) => DocumentFields(document).SerializeBorrowed();
 
     /// <summary>Writes the document into the start of <paramref name="bytes"/>, and returns its length.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -162,26 +167,11 @@ internal readonly struct TaflaGenCodec
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public byte[] SerializeStrings(string[] strings) =>
-        new GenStrings.StringsFields
-        {
-            S0 = strings[0],
-            S1 = strings[1],
-            S2 = strings[2],
-            S3 = strings[3],
-            S4 = strings[4],
-            S5 = strings[5],
-            S6 = strings[6],
-            S7 = strings[7],
-            S8 = strings[8],
-            S9 = strings[9],
-            S10 = strings[10],
-            S11 = strings[11],
-            S12 = strings[12],
-            S13 = strings[13],
-            S14 = strings[14],
-            S15 = strings[15],
-        }.Serialize();
+    public byte[] SerializeStrings(string[] strings) => StringsFields(strings).Serialize();
+
+    /// <summary>Writes the strings into the thread's scratch, and lends its bytes, or into new bytes when they may take more than a scratch's room.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public ReadOnlySpan<byte> SerializeStringsBorrowed(string[] strings) => StringsFields(strings).SerializeBorrowed();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public string[] DeserializeStrings(byte[] bytes)
@@ -208,6 +198,38 @@ internal readonly struct TaflaGenCodec
             table.S15,
         ];
     }
+
+    /// <summary>The record's generated fields.</summary>
+    private static Gen.RecordFields RecordFields(Record record) =>
+        new()
+        {
+            X = record.X,
+            Y = record.Y,
+            Id = record.Id,
+            Name = record.Name,
+        };
+
+    /// <summary>The generated fields of the 16 strings.</summary>
+    private static GenStrings.StringsFields StringsFields(string[] strings) =>
+        new()
+        {
+            S0 = strings[0],
+            S1 = strings[1],
+            S2 = strings[2],
+            S3 = strings[3],
+            S4 = strings[4],
+            S5 = strings[5],
+            S6 = strings[6],
+            S7 = strings[7],
+            S8 = strings[8],
+            S9 = strings[9],
+            S10 = strings[10],
+            S11 = strings[11],
+            S12 = strings[12],
+            S13 = strings[13],
+            S14 = strings[14],
+            S15 = strings[15],
+        };
 
     /// <summary>The document's generated fields, which share its columns.</summary>
     private static Gen.DocumentFields DocumentFields(Document document) =>

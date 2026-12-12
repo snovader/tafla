@@ -1,3 +1,5 @@
+using System;
+
 namespace Tafla.Benchmarks.Codecs;
 
 // The workloads' shapes that a codec encodes, each as its library's documentation shows, and as the
@@ -40,6 +42,19 @@ internal interface IDocumentCodec : ICodec
     /// <see cref="Workloads.SumColumn"/>.
     /// </summary>
     double SumA(byte[] bytes);
+}
+
+/// <summary>
+/// Writes the record, the documents and the strings into bytes that the thread keeps, and lends them
+/// until its next such write, as tafla-gen's <c>SerializeBorrowed()</c> does.
+/// </summary>
+internal interface IBorrowedCodec : ICodec
+{
+    ReadOnlySpan<byte> SerializeRecordBorrowed(Record record);
+
+    ReadOnlySpan<byte> SerializeDocumentBorrowed(Document document);
+
+    ReadOnlySpan<byte> SerializeStringsBorrowed(string[] strings);
 }
 
 /// <summary>Writes the documents into bytes that the caller keeps between calls.</summary>

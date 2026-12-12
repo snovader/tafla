@@ -991,6 +991,68 @@ without a string field of its own is written as before. A message that's
 written while another is, on the same thread, such as by the
 `MemoryManager<T>` of a field's memory, rents a scratch of its own.
 
+### C# borrowed bytes
+
+A C# message's fields also declare `SerializeBorrowed()`, which writes the
+message into bytes that the thread keeps, the runtime's `TableScratch`, and
+lends them to the caller as a `ReadOnlySpan<byte>`, for code that sends or
+stores a message at once, such as into a stream or a socket, without
+allocating its bytes. The bytes are valid until the thread's next
+`SerializeBorrowed()` of any message, so a caller that keeps them copies
+them, with `ToArray()`. The code adds up the most bytes that the message can
+take from its fields' lengths alone, its header and offsets, its fields'
+sizes, the padding of its arrays and nested tables, 3 bytes for each UTF-16
+code unit of a string and its count, and each nested table's and vector
+item's internal `ScratchRoom()`, and writes the message forward into the
+scratch, field by field, each string encoded once, straight into the table,
+with no `TableSizer`:
+
+```csharp
+public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+{
+    var room =
+        19L
+        + global::Tafla.TableScratch.Room(Key)
+        + global::Tafla.TableScratch.Room(Name)
+        + 4L * Values.Length;
+    if (room > global::Tafla.TableScratch.MaxRoom)
+    {
+        // A message that may take more room than a scratch has is written into new bytes
+        return Serialize();
+    }
+
+    var table = global::Tafla.TableScratch.Rent(room);
+    var writer = table.CreateWriter(3, Entry.TableLayout);
+    writer.SetString(0, Key);
+    writer.SetString(1, Name);
+    writer.SetUInt32Array(2, Values.Span);
+
+    return table.Finish(in writer, 3, Entry.TableLayout);
+}
+```
+
+A message that's written whole, of fixed fields and a string after them,
+is laid out in the scratch as `Serialize()` lays it out, with its string
+encoded after the fields, and one of fixed fields alone rents its length. A
+thread keeps at most 64 KiB of scratch, `TableScratch.MaxRoom`, so a message
+that may take more, such as one string of more than 21,844 code units, is
+written into new bytes, with `Serialize()`, and lent from them. Either way
+the bytes and the errors are those of `Serialize()`. A message written while
+another is, on the same thread, rents a scratch of its own, and the scratch
+is separate from the strings' `StringScratch`, so `Serialize()` and
+`SerializeInto()` leave the bytes lent as they were. Fields named
+`serialize_borrowed` or, in a table, `scratch_room` are the properties
+`SerializeBorrowed_` and `ScratchRoom_`.
+
+On C#'s suites, on an Apple M2 Pro with .NET 10, `SerializeBorrowed()`
+lent the record of 60 bytes in 10.4 ns, against 17.0 ns for `Serialize()`,
+0.60 of the time, the document of 100 rows in 0.58 to 0.61 of the time, and
+tables of 16 strings in 0.55 to 0.88: 0.55 for strings of 1,024 ASCII
+characters, which `Serialize()` encodes quickly and then copies from its
+`StringScratch` into new bytes, and 0.85 to 0.88
+for strings of characters of 3 bytes, whose encoding takes most of the
+time. It allocates nothing.
+
 ### Items of the caller's types
 
 In Rust, a `<Name>Fields` takes the items of each of its vectors and arrays

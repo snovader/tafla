@@ -79,6 +79,7 @@ public class EnumsTests
             EnumsFields,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Enums(bytes))
         ),

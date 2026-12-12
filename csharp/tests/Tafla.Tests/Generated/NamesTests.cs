@@ -30,9 +30,10 @@ public class NamesTests
             PrintMembers_ = 10,
             Members_ = 11,
             MembersFields_ = 12,
-            Nested = new() { AddTo_ = 13, WriteTo_ = 14, Nested_ = 15 },
+            Nested = new() { AddTo_ = 13, WriteTo_ = 14, ScratchRoom_ = 18, Nested_ = 15 },
             Frame = frame,
             SerializeCounted_ = 16,
+            SerializeBorrowed_ = 17,
             Label = "label",
         };
 
@@ -64,7 +65,9 @@ public class NamesTests
         Assert.Equal(frame, members.Frame);
         Assert.Equal(5, Frame.Size);
         Assert.Equal(16, members.SerializeCounted_);
+        Assert.Equal((17, 18), (members.SerializeBorrowed_, members.Nested.ScratchRoom_));
         Assert.Equal("label", members.Label);
+        Assert.Equal(bytes, fields.SerializeBorrowed().ToArray());
 
         // Its fields' SerializeCounted() writes a string with more room than a scratch has
         var longer = fields with { Label = new string('a', StringScratch.MaxRoom / 3) };

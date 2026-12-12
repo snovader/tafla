@@ -323,6 +323,42 @@ when the table is too long and the sizer throws, is left to the collector.
 The scratch is never shortened, so a thread that writes tables with strings
 keeps up to 64 KiB for them.
 
+Code that writes a table only to send or store it at once can lend it from
+the thread instead of allocating bytes of its own. A `TableScratch` holds a
+whole table: `Rent()` takes the thread's scratch with room for the most
+bytes that the table can take, its header and offsets, its fields' sizes,
+the padding of its arrays and nested tables, and the `Room()` of each
+string, 3 bytes for each UTF-16 code unit and its count; `CreateWriter()`
+returns a writer that writes the fields forward into it, each string encoded
+once, straight into the table; and `Finish()` writes the header, gives the
+scratch back to the thread, and returns the table as a span of it, with no
+sizer and no bytes allocated:
+
+```csharp
+// The layout's header of 8 bytes, 3 offsets of 4 bytes each, and then the fields
+var room = 8 + 3 * sizeof(uint) + sizeof(double) + TableScratch.Room(timeZone) + TableScratch.Room(city);
+var table = TableScratch.Rent(room); // at most TableScratch.MaxRoom
+var writer = table.CreateWriter(3, Layout);
+writer.SetFloat64(0, 59.3293);
+writer.SetString(1, timeZone);
+writer.SetString(2, city);
+ReadOnlySpan<byte> lent = table.Finish(writer, 3, Layout); // valid until the thread's next table
+```
+
+It's for the code that tafla-gen generates, whose messages'
+`SerializeBorrowed()` writes them this way, and writes a message that may
+take more than 64 KiB, `TableScratch.MaxRoom`, into new bytes with
+`Serialize()`. The table is the thread's: it's valid until the thread
+finishes another table in its scratch, so a caller that keeps it copies it,
+with `ToArray()`. A table written while another is, on the same thread,
+rents a scratch of its own, as a `StringScratch` does, and the scratch is
+separate from the `StringScratch`, so a table written into new bytes leaves
+the last one lent as it was. A field that ends past the room that the
+scratch was rented with throws a `BuildException` of kind `NotAsSized`, and
+`Finish()` throws one of kind `TooLong` for a table too long for its offset
+type, as a sizer does. A thread that writes tables so keeps up to 64 KiB for
+them, apart from the strings' scratch.
+
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
 table's bytes undefined, though every write stays within the writer's bytes.
@@ -423,6 +459,8 @@ throw the argument exceptions of .NET's own APIs:
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
 | `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
+| `TableScratch.Room()`, `Rent()`                 | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `TableScratch.MaxRoom` |
+| `TableScratch.CreateWriter()`, `Finish()`       | As `new TableSizer()` and its writer, and `BuildException` for a table too long for its offset type. The writer throws a `BuildException` of kind `NotAsSized` for a field that ends past the scratch's room |
 
 ## Conversions
 
@@ -603,6 +641,11 @@ The tests in `tests/Tafla.Tests` are:
   fields among them, with room below, at and above a scratch's, and is
   rejected as a sizer that counts its strings rejects it; a scratch rented
   while another is holds its own strings.
+- `TableScratchTests`: a table written forward into a `TableScratch` holds
+  the bytes that the builder writes, for the descriptions' tables, with
+  strings that fill a scratch, and is rejected as a sizer rejects it, as too
+  long for its offset type or with a field past its room; a table lent by
+  one scratch stays as it was while the thread writes others.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what
@@ -618,7 +661,11 @@ The tests in `tests/Tafla.Tests` are:
   `SerializeInto()` writes after counting them, and throws what it throws:
   for strings of any code units, with room either side of a scratch's, in
   messages too long for their offset types, and in messages written while
-  another is and on two threads at once.
+  another is and on two threads at once. `BorrowedTests` checks that
+  `SerializeBorrowed()` lends the bytes that `Serialize()` writes, and
+  throws what it throws, with room below, at and above a scratch's, and that
+  the bytes lent stay as they were while the thread writes others into new
+  bytes, and `GeneratedMessageTests` checks it for every example message.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.
@@ -704,7 +751,7 @@ earlier runs grew, uploading what fails.
 tafla-gen's `csharp` target generates a file of C# from a schema, whose
 readers read its messages and tables through a `TableReader`, and whose
 fields write them with a `TableSizer` and a `TableWriter`, a message's own
-strings through a `StringScratch`, as
+strings through a `StringScratch`, or lend them from a `TableScratch`, as
 [its README](../rust/gen/README.md) describes. The code that it generates
 from the example schemas at the root of the repository is its golden output,
 which `rust/gen/tests/golden.rs` keeps as it generates it: regenerate it with

@@ -114,6 +114,7 @@ public class PresenceTests
             Records,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Record(bytes), Record.VersionOf(bytes))
         ),
@@ -122,6 +123,7 @@ public class PresenceTests
             Records.Select(FirstVersionOf),
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new RecordV1(bytes))
         ),
@@ -130,6 +132,7 @@ public class PresenceTests
             Samples,
             fields => Message(DefaultLayout, Of(fields.Key), Of(fields.Count)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Sample(bytes))
         ),
@@ -138,6 +141,7 @@ public class PresenceTests
             UInt32s.Select(key => new SampleV1Fields { Key = key }),
             fields => Message(DefaultLayout, Of(fields.Key)),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Message(DefaultLayout, Of(new SampleV1(bytes).Key))
         ),
@@ -146,6 +150,7 @@ public class PresenceTests
             Measureds,
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Measured(bytes), Measured.VersionOf(bytes))
         ),
@@ -154,6 +159,7 @@ public class PresenceTests
             Measureds.Select(FirstVersionOf),
             Describe,
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new MeasuredV1(bytes))
         ),

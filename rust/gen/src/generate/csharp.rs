@@ -6,7 +6,10 @@
 //! `Serialize()` encodes its own strings once, into the thread's
 //! `StringScratch`, which gives the sizer their lengths, and copies them
 //! into the table, and returns its fields' `SerializeCounted()` for strings
-//! that may take more room than a scratch has. Structs are `readonly
+//! that may take more room than a scratch has. Its `SerializeBorrowed()`
+//! writes it forward into the thread's `TableScratch`, with room for the most
+//! bytes that it can take, and lends those bytes, or returns `Serialize()`
+//! for a message that may take more than a scratch's room. Structs are `readonly
 //! record struct`s, read from and written into spans of their bytes with
 //! `BinaryPrimitives`. Enums are C# `enum`s of their integer types, which
 //! hold any integer of the type, as a field of an enum does, so that a field
@@ -49,6 +52,10 @@ const INDENT: &str = "    ";
 /// positions an `int` holds, as spans of bytes count them
 const MAX_LAID_OUT: usize = i32::MAX as usize;
 
+/// The most room that the runtime's `TableScratch` has, its `MaxRoom`: a
+/// message of fixed fields longer than that is never written into one
+const SCRATCH_MAX_ROOM: usize = 64 * 1024;
+
 /// The standard library's little-endian reads and writes of scalars
 const BINARY_PRIMITIVES: &str = "global::System.Buffers.Binary.BinaryPrimitives";
 
@@ -68,16 +75,16 @@ const STYLE: Style = Style {
 /// with or hide, so fields named after them take a `_` after their name:
 /// those of `object`, the private `PrintMembers()` of a record, a message's
 /// `FormatVersion`, `FirstVersion`, `VersionOf()` and `TableLayout`, the
-/// `Serialize()`, `SerializeInto()` and `SerializeCounted()` of its fields, the `AddTo()` and
-/// `WriteTo()` with which a table's fields are written in its parent, or
-/// `PutTo()`, with which a table of fields of fixed sizes is written whole,
+/// `Serialize()`, `SerializeInto()`, `SerializeBorrowed()` and `SerializeCounted()` of its
+/// fields, the `AddTo()` and `WriteTo()` with which a table's fields are written in its parent,
+/// and its `ScratchRoom()`, or `PutTo()`, with which a table of fields of fixed sizes is written whole,
 /// and a struct's `Size`, `Alignment`, `Write()` and `SerializeArray()`. A
 /// field named after its own definition or its definition's fields takes one
 /// too, since C# reserves a type's name for its constructors. `reserved.rs`
 /// keeps declarations from taking the names of these members, which their
 /// own types would declare. The `Has<Field>` properties, whose names depend
 /// on the schema, take the `_` themselves, as `presence_member()` names them.
-const MEMBERS: [&str; 22] = [
+const MEMBERS: [&str; 24] = [
     "AddTo",
     "Alignment",
     "Equals",
@@ -91,7 +98,9 @@ const MEMBERS: [&str; 22] = [
     "PutTo",
     "ReferenceEquals",
     "Serialize",
+    "ScratchRoom",
     "SerializeArray",
+    "SerializeBorrowed",
     "SerializeCounted",
     "SerializeInto",
     "Size",
@@ -779,7 +788,9 @@ impl Generator<'_> {
         let strings = EncodedStrings::of(definition);
         if strings.is_empty() {
             match &whole {
-                Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
+                Some(whole) => {
+                    self.serialize_whole(writer, definition, layout, whole, WholeInto::New);
+                }
                 None => self.serialize_body(writer, definition, false),
             }
         } else {
@@ -817,10 +828,234 @@ impl Generator<'_> {
         writer.indent();
         self.serialize_body(writer, definition, true);
         writer.close("}");
+        writer.blank();
+
+        self.serialize_borrowed(writer, definition, layout, whole.as_ref(), constant);
 
         if !strings.is_empty() {
             writer.blank();
             self.serialize_counted(writer, definition, layout, whole.as_ref(), constant);
+        }
+    }
+
+    /// A message's `SerializeBorrowed()`, which writes it into the thread's
+    /// `TableScratch`, rented with the most bytes that the message can take,
+    /// and returns the scratch's bytes: forward, field by field, with each
+    /// string encoded once, straight into the table, without a sizer, or at
+    /// positions that the generator works out, as `Serialize()` writes a
+    /// message whole. A message that may take more than a scratch has is
+    /// written by `Serialize()`, into new bytes.
+    fn serialize_borrowed(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        layout: Layout,
+        whole: Option<&WholeMessage>,
+        constant: bool,
+    ) {
+        let name = &definition.name;
+        let scratch = self.runtime_type("TableScratch");
+        let fields = definition.fields.len();
+
+        summary(
+            writer,
+            &[
+                format!(
+                    "Writes {} {} with every field into bytes that the thread keeps, and lends them:",
+                    indefinite_article(name),
+                    cref(name)
+                ),
+                "they're valid until the thread's next <c>SerializeBorrowed()</c> of any message, so copy them,".to_owned(),
+                "with <c>ToArray()</c>, to keep them.".to_owned(),
+            ],
+        );
+        writer.line("/// <remarks>");
+        for line in [
+            "They're the bytes that <see cref=\"Serialize\"/> writes into new bytes for the caller, written".to_owned(),
+            format!(
+                "into the thread's {} without counting the strings or allocating. A message",
+                cref(&scratch)
+            ),
+            format!("that may take more than <see cref=\"{scratch}.MaxRoom\"/> bytes, by the lengths of"),
+            "its strings and arrays, is written by <see cref=\"Serialize\"/>, into new bytes of its own.".to_owned(),
+        ] {
+            writer.line(format!("/// {line}"));
+        }
+        writer.line("/// </remarks>");
+        if !constant {
+            writer.line(format!(
+                "/// <exception cref=\"{}\">The message is longer than its offset type, {}, addresses.</exception>",
+                self.runtime_type("BuildException"),
+                layout.offset_type.name()
+            ));
+        }
+        open_block(
+            writer,
+            "public global::System.ReadOnlySpan<byte> SerializeBorrowed()",
+        );
+
+        let width = layout.offset_type.size();
+        let (fixed, terms) = match whole {
+            Some(whole) => match &whole.string {
+                // The string's room holds its count
+                Some(string) => (
+                    whole.length - width,
+                    vec![format!("{scratch}.Room({string})")],
+                ),
+                None => (whole.length, Vec::new()),
+            },
+            None => self.rooms(definition, layout.header_size() + fields * width, width),
+        };
+        let loops = whole.is_none() && self.has_room_loops(definition);
+        let room = if terms.is_empty() && !loops {
+            if fixed > SCRATCH_MAX_ROOM {
+                writer.line("return Serialize();");
+                writer.close("}");
+                return;
+            }
+            fixed.to_string()
+        } else {
+            let mut sum_terms = vec![format!("{fixed}L")];
+            sum_terms.extend(terms);
+            sum(writer, "var room = ", &sum_terms);
+            if loops {
+                self.room_loops(writer, definition);
+                writer.blank();
+            }
+            open_block(writer, format!("if (room > {scratch}.MaxRoom)"));
+            writer.line(
+                "// A message that may take more room than a scratch has is written into new bytes",
+            );
+            writer.line("return Serialize();");
+            writer.close("}");
+            writer.blank();
+            "room".to_owned()
+        };
+
+        writer.line(format!("var table = {scratch}.Rent({room});"));
+        if let Some(whole) = whole {
+            self.serialize_whole(writer, definition, layout, whole, WholeInto::Scratch);
+        } else {
+            writer.line(format!(
+                "var writer = table.CreateWriter({fields}, {name}.TableLayout);"
+            ));
+            self.writes(writer, definition, &[]);
+            writer.blank();
+            writer.line(format!(
+                "return table.Finish(in writer, {fields}, {name}.TableLayout);"
+            ));
+        }
+        writer.close("}");
+    }
+
+    /// The most bytes that a table's fields take in a `TableScratch`, after
+    /// its `offsets` bytes of header and offsets, in offsets of `width`
+    /// bytes: the bytes of fields of fixed sizes, and the most padding of its
+    /// arrays and nested tables, which it returns as a number, and the terms
+    /// of the fields whose sizes vary, each a `long`. An optional field's
+    /// fixed bytes are counted whether it's present or not. The items of
+    /// vectors of tables of varying sizes are added by
+    /// [`Self::room_loops`].
+    fn rooms(&self, definition: &Definition, offsets: usize, width: usize) -> (usize, Vec<String>) {
+        let scratch = self.runtime_type("TableScratch");
+        let mut fixed = offsets;
+        let mut terms = Vec::new();
+        for field in &definition.fields {
+            let property = member(&field.name, &definition.name);
+            let value = if field.optional {
+                present(field.field_type, &property)
+            } else {
+                property.clone()
+            };
+            let term = match field.field_type {
+                FieldType::Scalar(scalar) => {
+                    fixed += usize::from(scalar.size());
+                    None
+                }
+                FieldType::Struct(index) => {
+                    fixed += self.struct_size(index);
+                    None
+                }
+                FieldType::String => Some(format!("{scratch}.Room({value})")),
+                FieldType::StringVector => Some(format!("{scratch}.Room({value}.Span)")),
+                // A count, and the elements, padded to a multiple of their
+                // size, or of the structs' alignment
+                FieldType::Array(scalar) => {
+                    let size = usize::from(scalar.size());
+                    fixed += width + size - 1;
+                    Some(times(size, &format!("{value}.Length")))
+                }
+                FieldType::StructArray(index) => {
+                    let size = self.struct_size(index);
+                    let alignment = self.schema.definition(index).struct_layout().alignment;
+                    fixed += width + usize::from(alignment) - 1;
+                    Some(times(size, &format!("{value}.Length")))
+                }
+                FieldType::Table(index) => {
+                    fixed += usize::from(self.schema.table_alignment(index)) - 1;
+                    match self.fixed.table(index) {
+                        Some(size) => {
+                            fixed += size;
+                            None
+                        }
+                        None => Some(format!("{value}.ScratchRoom()")),
+                    }
+                }
+                // A count and the end of each item, and items of a fixed
+                // size, which aren't padded
+                FieldType::Vector(index) => {
+                    fixed += width;
+                    let size = width + self.fixed.table(index).unwrap_or(0);
+                    Some(times(size, &format!("{value}.Length")))
+                }
+            };
+            if let Some(term) = term {
+                terms.push(if field.optional {
+                    format!("({property} is null ? 0 : {term})")
+                } else {
+                    term
+                });
+            }
+        }
+
+        (fixed, terms)
+    }
+
+    /// Whether a table has vectors of tables whose sizes vary, whose items'
+    /// rooms [`Self::room_loops`] adds
+    fn has_room_loops(&self, definition: &Definition) -> bool {
+        definition.fields.iter().any(|field| {
+            matches!(field.field_type, FieldType::Vector(index) if self.fixed.table(index).is_none())
+        })
+    }
+
+    /// The loops that add the rooms of the items of a table's vectors of
+    /// tables whose sizes vary to its `room`
+    fn room_loops(&self, writer: &mut CodeWriter, definition: &Definition) {
+        for field in &definition.fields {
+            let FieldType::Vector(index) = field.field_type else {
+                continue;
+            };
+            if self.fixed.table(index).is_some() {
+                continue;
+            }
+
+            let property = member(&field.name, &definition.name);
+            let value = if field.optional {
+                open_block(writer, format!("if ({property} is not null)"));
+                present(field.field_type, &property)
+            } else {
+                property
+            };
+            open_block(
+                writer,
+                format!("foreach (ref readonly var item in {value}.Span)"),
+            );
+            writer.line("room += item.ScratchRoom();");
+            writer.close("}");
+            if field.optional {
+                writer.close("}");
+            }
         }
     }
 
@@ -868,7 +1103,7 @@ impl Generator<'_> {
         writer.line("{");
         writer.indent();
         match whole {
-            Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
+            Some(whole) => self.serialize_whole(writer, definition, layout, whole, WholeInto::New),
             None => self.serialize_body(writer, definition, false),
         }
         writer.close("}");
@@ -914,17 +1149,18 @@ impl Generator<'_> {
         })
     }
 
-    /// A message's `Serialize()` that writes it whole, each field and its
-    /// offset at a position that the generator works out, into the bytes that
-    /// the runtime's `TableWriter.CreateTableBytes()` returns with the header,
-    /// without a sizer and a writer
+    /// A message's method that writes it whole, each field and its offset at
+    /// a position that the generator works out, without a sizer and a
+    /// writer: its `Serialize()`, into the bytes that the runtime's
+    /// `TableWriter.CreateTableBytes()` returns with the header, or its
+    /// `SerializeBorrowed()`, into the thread's `TableScratch`
     fn serialize_whole(
         &self,
         writer: &mut CodeWriter,
         definition: &Definition,
         layout: Layout,
         whole: &WholeMessage,
-        encoded: bool,
+        into: WholeInto,
     ) {
         let name = &definition.name;
         let width = layout.offset_type.size();
@@ -935,39 +1171,7 @@ impl Generator<'_> {
         };
         let header = layout.header_size();
 
-        let mut length = whole.length.to_string();
-        if let Some(string) = &whole.string {
-            if encoded {
-                // The string's count and its UTF-8, which the scratch holds
-                // as the table does, after the fields before it
-                writer.line(format!(
-                    "var end = strings.Encode(0, {string}, {});",
-                    self.offset_type(layout)
-                ));
-                length = format!("{} + (long)end", whole.length - width);
-            } else {
-                writer.line(format!(
-                    "var length = {}.Utf8Length({string});",
-                    self.runtime_type("TableSizer")
-                ));
-                length = format!("{length} + length");
-            }
-        }
-        let mut arguments = vec![
-            text(definition.fields.len().to_string()),
-            text(format!("{name}.TableLayout")),
-        ];
-        arguments.push(text(length));
-        writer.statement(
-            &STYLE,
-            "var table = ",
-            &call(
-                format!("{}.CreateTableBytes", self.runtime_type("TableWriter")),
-                arguments,
-            ),
-            ";",
-        );
-        writer.line("global::System.Span<byte> bytes = table;");
+        self.whole_bytes(writer, definition, layout, whole, into);
         writer.blank();
 
         for (index, (_, _, position)) in whole.fields.iter().enumerate() {
@@ -992,32 +1196,119 @@ impl Generator<'_> {
                 FieldType::Table(_) => {
                     writer.line(format!("{property}.PutTo({});", bytes_from(at)));
                 }
-                FieldType::String if encoded => {
-                    writer.line(format!(
-                        "strings.Encoded(0, end).CopyTo({});",
-                        bytes_from(at)
-                    ));
-                    writer.line("strings.Return();");
-                }
-                FieldType::String => {
-                    let count = match layout.offset_type {
-                        OffsetType::Uint8 => "(byte)length",
-                        OffsetType::Uint16 => "(ushort)length",
-                        OffsetType::Uint32 => "(uint)length",
-                    };
-                    writer.line(scalar_write(slot, at, count));
-                    writer.line(format!(
-                        "global::System.Text.Encoding.UTF8.GetBytes({property}, bytes[{}..]);",
-                        at + width
-                    ));
-                }
+                FieldType::String => self.whole_string(writer, layout, property, at, into),
                 _ => {
                     unreachable!("a message written whole holds fields of fixed sizes and a string")
                 }
             }
         }
         writer.blank();
-        writer.line("return table;");
+        if into == WholeInto::Scratch {
+            // The string, encoded straight into the scratch, ends the table
+            let length = if whole.string.is_some() {
+                "end".to_owned()
+            } else {
+                whole.length.to_string()
+            };
+            writer.line(format!(
+                "return table.Finish({}, {name}.TableLayout, {length});",
+                definition.fields.len()
+            ));
+        } else {
+            writer.line("return table;");
+        }
+    }
+
+    /// The locals `table` and `bytes` of a message's method that writes it
+    /// whole `into` bytes: new bytes with its header, of its length with
+    /// that of its string, which it counts or a scratch encoded, or the
+    /// thread's `TableScratch`, rented already, whose header it writes last
+    fn whole_bytes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        layout: Layout,
+        whole: &WholeMessage,
+        into: WholeInto,
+    ) {
+        if into == WholeInto::Scratch {
+            writer.line("global::System.Span<byte> bytes = table.Bytes;");
+            return;
+        }
+
+        let mut length = whole.length.to_string();
+        if let Some(string) = &whole.string {
+            if into == WholeInto::Encoded {
+                // The string's count and its UTF-8, which the scratch holds
+                // as the table does, after the fields before it
+                writer.line(format!(
+                    "var end = strings.Encode(0, {string}, {});",
+                    self.offset_type(layout)
+                ));
+                length = format!("{} + (long)end", whole.length - layout.offset_type.size());
+            } else {
+                writer.line(format!(
+                    "var length = {}.Utf8Length({string});",
+                    self.runtime_type("TableSizer")
+                ));
+                length = format!("{length} + length");
+            }
+        }
+        let arguments = vec![
+            text(definition.fields.len().to_string()),
+            text(format!("{}.TableLayout", definition.name)),
+            text(length),
+        ];
+        writer.statement(
+            &STYLE,
+            "var table = ",
+            &call(
+                format!("{}.CreateTableBytes", self.runtime_type("TableWriter")),
+                arguments,
+            ),
+            ";",
+        );
+        writer.line("global::System.Span<byte> bytes = table;");
+    }
+
+    /// The writes of the string `property` that ends a message written whole
+    /// `into` bytes, at position `at`: its count, which `whole_bytes()`
+    /// counted, and its UTF-8, encoded into the table, or copied from the
+    /// `StringScratch` that encoded them, or both encoded straight into the
+    /// thread's `TableScratch`
+    fn whole_string(
+        &self,
+        writer: &mut CodeWriter,
+        layout: Layout,
+        property: &str,
+        at: usize,
+        into: WholeInto,
+    ) {
+        match into {
+            WholeInto::New => {
+                let (slot, count) = match layout.offset_type {
+                    OffsetType::Uint8 => (Scalar::Uint8, "(byte)length"),
+                    OffsetType::Uint16 => (Scalar::Uint16, "(ushort)length"),
+                    OffsetType::Uint32 => (Scalar::Uint32, "(uint)length"),
+                };
+                writer.line(scalar_write(slot, at, count));
+                writer.line(format!(
+                    "global::System.Text.Encoding.UTF8.GetBytes({property}, bytes[{}..]);",
+                    at + layout.offset_type.size()
+                ));
+            }
+            WholeInto::Encoded => {
+                writer.line(format!(
+                    "strings.Encoded(0, end).CopyTo({});",
+                    bytes_from(at)
+                ));
+                writer.line("strings.Return();");
+            }
+            WholeInto::Scratch => writer.line(format!(
+                "var end = table.Encode({at}, {property}, {});",
+                self.offset_type(layout)
+            )),
+        }
     }
 
     /// The body of the `Serialize()` of a message with `strings` of its own,
@@ -1060,7 +1351,7 @@ impl Generator<'_> {
         );
         writer.line(format!("var strings = {scratch}.Rent(room);"));
         if let Some(whole) = whole {
-            self.serialize_whole(writer, definition, layout, whole, true);
+            self.serialize_whole(writer, definition, layout, whole, WholeInto::Encoded);
         } else {
             self.encodes(writer, definition, layout, strings);
             writer.blank();
@@ -1211,6 +1502,40 @@ impl Generator<'_> {
         writer.line(format!("var parent = writer.StartTable({fields});"));
         self.writes(writer, definition, &[]);
         writer.line("writer.EndTable(parent);");
+        writer.close("}");
+        writer.blank();
+
+        self.scratch_room(writer, definition);
+    }
+
+    /// A table's `ScratchRoom()`, the most bytes that it takes in its parent's
+    /// `TableScratch`, for the `SerializeBorrowed()` of a message that holds
+    /// it, as `AddTo()` adds its bytes to its parent's sizer
+    fn scratch_room(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        summary(
+            writer,
+            &[format!(
+                "Returns the most bytes that {} {} takes in its parent's {}, after the field or vector that holds it.",
+                indefinite_article(name),
+                cref(name),
+                cref(&self.runtime_type("TableScratch"))
+            )],
+        );
+
+        let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
+        let (fixed, mut terms) = self.rooms(definition, offsets, NESTED_OFFSET_SIZE);
+        terms.insert(0, format!("{fixed}L"));
+        if !self.has_room_loops(definition) {
+            expression_body(writer, "internal long ScratchRoom()", &terms.join(" + "));
+            return;
+        }
+
+        open_block(writer, "internal long ScratchRoom()");
+        sum(writer, "var room = ", &terms);
+        self.room_loops(writer, definition);
+        writer.blank();
+        writer.line("return room;");
         writer.close("}");
     }
 
@@ -1809,6 +2134,20 @@ struct WholeMessage<'a> {
     string: Option<String>,
 }
 
+/// The bytes that a message's method writes it whole into
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WholeInto {
+    /// New bytes, of the length of the string that it counts, for its
+    /// `Serialize()` and `SerializeCounted()`
+    New,
+    /// New bytes, of the length of the string that a `StringScratch`
+    /// encoded, which it copies, for its `Serialize()`
+    Encoded,
+    /// The thread's `TableScratch`, which has room for the string, encoded
+    /// straight into it, for its `SerializeBorrowed()`
+    Scratch,
+}
+
 /// A run of a message's string fields that follow one another, which its
 /// `Serialize()` encodes into a scratch one after another, as they lie in the
 /// table, and writes with one copy. An optional string is a run of its own,
@@ -2271,6 +2610,16 @@ fn sum(writer: &mut CodeWriter, target: &str, terms: &[String]) {
 }
 
 /// The bytes of a struct from `offset`, as a span
+/// `count` items of `size` bytes, in a `long`, of which a byte each is
+/// `count` itself, which a sum that starts with a `long` makes one
+fn times(size: usize, count: &str) -> String {
+    if size == 1 {
+        count.to_owned()
+    } else {
+        format!("{size}L * {count}")
+    }
+}
+
 fn bytes_from(offset: usize) -> String {
     if offset == 0 {
         "bytes".to_owned()
@@ -2677,7 +3026,8 @@ mod tests {
 
         // The strings are counted where a scratch has no room for them, by
         // SerializeCounted(), which the JIT doesn't inline, by SerializeInto()
-        // and by the nested table
+        // and by the nested table, and encoded straight into the table by
+        // SerializeBorrowed()
         let counted = "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private byte[] SerializeCounted()
     {
@@ -2686,9 +3036,95 @@ mod tests {
 ";
         assert!(code.contains(counted), "{code}");
         assert_eq!(code.matches("sizer.AddString(Key);").count(), 2, "{code}");
-        assert_eq!(code.matches("writer.SetString(1, Name);").count(), 2);
+        assert_eq!(code.matches("writer.SetString(1, Name);").count(), 3);
         assert_eq!(code.matches("sizer.AddString(Label);").count(), 1);
         assert_eq!(code.matches("StringScratch.Rent").count(), 1);
+    }
+
+    /// A message's `SerializeBorrowed()` rents the thread's table scratch with
+    /// the most bytes that it can take, the rooms of its strings, the
+    /// lengths of its arrays and its nested tables' `ScratchRoom()`, those of
+    /// a vector's items in a loop, writes it into the scratch with a writer,
+    /// encoding each string there, and writes a message that may take more
+    /// into new bytes, with `Serialize()`
+    #[test]
+    fn test_serialize_borrowed_writes_a_message_into_the_threads_scratch() {
+        let source = "message Entry {\n    key: string;\n    note: string?;\n    values: [float64];\n    inner: Inner;\n    items: [Inner]?;\n}\n\ntable Inner {\n    name: string;\n    ids: [uint16];\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "entries", "header", &Options::default())[0].contents;
+
+        // 5 offsets of 4 bytes, the array's count and padding, the nested
+        // table's padding and the vector's count
+        let room = "    public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+    {
+        var room =
+            36L
+            + global::Tafla.TableScratch.Room(Key)
+            + (Note is null ? 0 : global::Tafla.TableScratch.Room(Note))
+            + 8L * Values.Length
+            + Inner.ScratchRoom()
+            + (Items is null ? 0 : 4L * Items.GetValueOrDefault().Length);
+        if (Items is not null)
+        {
+            foreach (ref readonly var item in Items.GetValueOrDefault().Span)
+            {
+                room += item.ScratchRoom();
+            }
+        }
+
+        if (room > global::Tafla.TableScratch.MaxRoom)
+        {
+            // A message that may take more room than a scratch has is written into new bytes
+            return Serialize();
+        }
+
+        var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(5, Entry.TableLayout);
+        writer.SetString(0, Key);
+";
+        let finish = "        return table.Finish(in writer, 5, Entry.TableLayout);
+    }
+";
+        let nested = "    internal long ScratchRoom() => 13L + global::Tafla.TableScratch.Room(Name) + 2L * Ids.Length;\n";
+        for expected in [room, finish, nested] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+    }
+
+    /// A message written whole is written into the scratch at the same
+    /// positions, its string encoded straight into it, and one of fixed
+    /// fields alone rents a constant room
+    #[test]
+    fn test_serialize_borrowed_writes_a_message_whole_into_the_threads_scratch() {
+        let source = "message Tag (offset_type: uint8) {\n    id: uint32;\n    name: string;\n}\n\nmessage Point (offset_type: uint16) {\n    x: float32;\n    y: float32;\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "tags", "header", &Options::default())[0].contents;
+
+        let tag = "        var room = 6L + global::Tafla.TableScratch.Room(Name);
+        if (room > global::Tafla.TableScratch.MaxRoom)
+        {
+            // A message that may take more room than a scratch has is written into new bytes
+            return Serialize();
+        }
+
+        var table = global::Tafla.TableScratch.Rent(room);
+        global::System.Span<byte> bytes = table.Bytes;
+
+        bytes[0] = 2;
+        bytes[1] = 6;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[2..], Id);
+        var end = table.Encode(6, Name, global::Tafla.OffsetType.UInt8);
+
+        return table.Finish(2, Tag.TableLayout, end);
+";
+        let point = "    public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+    {
+        var table = global::Tafla.TableScratch.Rent(12);
+";
+        for expected in [tag, point] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        assert!(code.contains("        return table.Finish(2, Point.TableLayout, 12);\n"));
     }
 
     /// A message of fixed fields and a string after them is written whole,

@@ -32,9 +32,10 @@ public abstract class GeneratedMessage
 
 /// <summary>
 /// The description of a message's fields, the bytes that its <c>Serialize()</c> writes, and its
-/// <c>SerializeInto()</c> of the fields.
+/// <c>SerializeBorrowed()</c> and <c>SerializeInto()</c> of the fields, the first of which returns a
+/// copy of the bytes that it lends.
 /// </summary>
-public sealed record Written(Table Description, byte[] Bytes, Func<byte[], int> SerializeInto)
+public sealed record Written(Table Description, byte[] Bytes, Func<byte[]> SerializeBorrowed, Func<byte[], int> SerializeInto)
 {
     public override string ToString() => Description.ToString();
 }
@@ -45,20 +46,24 @@ public sealed class GeneratedMessage<TFields>(
     Gen<TFields> fields,
     Func<TFields, Table> describe,
     Func<TFields, byte[]> serialize,
+    Func<TFields, byte[]> serializeBorrowed,
     Func<TFields, byte[], int> serializeInto,
     Func<ReadOnlySpan<byte>, Table> read
 ) : GeneratedMessage(name)
 {
     public override Gen<Written> Samples =>
-        fields.Select(value => new Written(describe(value), serialize(value), bytes => serializeInto(value, bytes)));
+        fields.Select(value =>
+            new Written(describe(value), serialize(value), () => serializeBorrowed(value), bytes => serializeInto(value, bytes))
+        );
 
     public override Table Read(ReadOnlySpan<byte> bytes) => read(bytes);
 }
 
 /// <summary>
 /// Properties of every message of the example schemas' generated code: it writes what
-/// <see cref="TableBuilder"/> writes of the same fields, reads them back, writes into the caller's bytes
-/// as into new ones, and reads corrupted and arbitrary bytes as values or a <see cref="DecodeException"/>.
+/// <see cref="TableBuilder"/> writes of the same fields, reads them back, lends the same bytes from the
+/// thread's scratch and writes them into the caller's bytes as into new ones, and reads corrupted and
+/// arbitrary bytes as values or a <see cref="DecodeException"/>.
 /// </summary>
 public class GeneratedMessageTests
 {
@@ -98,6 +103,15 @@ public class GeneratedMessageTests
             Assert.Equal(written.Description, message.Read(Bytes.AtByteOffset(written.Bytes, byteOffset).Span));
         });
     }
+
+    /// <summary>
+    /// The thread's scratch is written by each message in turn, so each lends the bytes that it writes
+    /// into new bytes, whatever the message before it lent
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void IsWrittenBorrowedAsIntoNewBytes(string name) =>
+        Named(name).Samples.Check(written => Assert.Equal(written.Bytes, written.SerializeBorrowed()));
 
     [Theory]
     [MemberData(nameof(Names))]

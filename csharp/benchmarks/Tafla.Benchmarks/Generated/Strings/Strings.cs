@@ -195,6 +195,66 @@ public readonly record struct StringsFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Strings"/> with every field into bytes that the thread keeps, and lends them:
+    /// they're valid until the thread's next <c>SerializeBorrowed()</c> of any message, so copy them,
+    /// with <c>ToArray()</c>, to keep them.
+    /// </summary>
+    /// <remarks>
+    /// They're the bytes that <see cref="Serialize"/> writes into new bytes for the caller, written
+    /// into the thread's <see cref="global::Tafla.TableScratch"/> without counting the strings or allocating. A message
+    /// that may take more than <see cref="global::Tafla.TableScratch.MaxRoom"/> bytes, by the lengths of
+    /// its strings and arrays, is written by <see cref="Serialize"/>, into new bytes of its own.
+    /// </remarks>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+    {
+        var room =
+            64L
+            + global::Tafla.TableScratch.Room(S0)
+            + global::Tafla.TableScratch.Room(S1)
+            + global::Tafla.TableScratch.Room(S2)
+            + global::Tafla.TableScratch.Room(S3)
+            + global::Tafla.TableScratch.Room(S4)
+            + global::Tafla.TableScratch.Room(S5)
+            + global::Tafla.TableScratch.Room(S6)
+            + global::Tafla.TableScratch.Room(S7)
+            + global::Tafla.TableScratch.Room(S8)
+            + global::Tafla.TableScratch.Room(S9)
+            + global::Tafla.TableScratch.Room(S10)
+            + global::Tafla.TableScratch.Room(S11)
+            + global::Tafla.TableScratch.Room(S12)
+            + global::Tafla.TableScratch.Room(S13)
+            + global::Tafla.TableScratch.Room(S14)
+            + global::Tafla.TableScratch.Room(S15);
+        if (room > global::Tafla.TableScratch.MaxRoom)
+        {
+            // A message that may take more room than a scratch has is written into new bytes
+            return Serialize();
+        }
+
+        var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(16, Strings.TableLayout);
+        writer.SetString(0, S0);
+        writer.SetString(1, S1);
+        writer.SetString(2, S2);
+        writer.SetString(3, S3);
+        writer.SetString(4, S4);
+        writer.SetString(5, S5);
+        writer.SetString(6, S6);
+        writer.SetString(7, S7);
+        writer.SetString(8, S8);
+        writer.SetString(9, S9);
+        writer.SetString(10, S10);
+        writer.SetString(11, S11);
+        writer.SetString(12, S12);
+        writer.SetString(13, S13);
+        writer.SetString(14, S14);
+        writer.SetString(15, S15);
+
+        return table.Finish(in writer, 16, Strings.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Strings"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.

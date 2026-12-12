@@ -62,6 +62,34 @@ public readonly record struct StringListFields
 
         return writer.ByteLength;
     }
+
+    /// <summary>
+    /// Writes a <see cref="StringList"/> with every field into bytes that the thread keeps, and lends them:
+    /// they're valid until the thread's next <c>SerializeBorrowed()</c> of any message, so copy them,
+    /// with <c>ToArray()</c>, to keep them.
+    /// </summary>
+    /// <remarks>
+    /// They're the bytes that <see cref="Serialize"/> writes into new bytes for the caller, written
+    /// into the thread's <see cref="global::Tafla.TableScratch"/> without counting the strings or allocating. A message
+    /// that may take more than <see cref="global::Tafla.TableScratch.MaxRoom"/> bytes, by the lengths of
+    /// its strings and arrays, is written by <see cref="Serialize"/>, into new bytes of its own.
+    /// </remarks>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+    {
+        var room = 4L + global::Tafla.TableScratch.Room(Items.Span);
+        if (room > global::Tafla.TableScratch.MaxRoom)
+        {
+            // A message that may take more room than a scratch has is written into new bytes
+            return Serialize();
+        }
+
+        var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(1, StringList.TableLayout);
+        writer.SetStringVector(0, Items.Span);
+
+        return table.Finish(in writer, 1, StringList.TableLayout);
+    }
 }
 
 /// <summary>A list of strings, as a vector of tables of one string each</summary>
@@ -139,6 +167,45 @@ public readonly record struct NameListFields
 
         return writer.ByteLength;
     }
+
+    /// <summary>
+    /// Writes a <see cref="NameList"/> with every field into bytes that the thread keeps, and lends them:
+    /// they're valid until the thread's next <c>SerializeBorrowed()</c> of any message, so copy them,
+    /// with <c>ToArray()</c>, to keep them.
+    /// </summary>
+    /// <remarks>
+    /// They're the bytes that <see cref="Serialize"/> writes into new bytes for the caller, written
+    /// into the thread's <see cref="global::Tafla.TableScratch"/> without counting the strings or allocating. A message
+    /// that may take more than <see cref="global::Tafla.TableScratch.MaxRoom"/> bytes, by the lengths of
+    /// its strings and arrays, is written by <see cref="Serialize"/>, into new bytes of its own.
+    /// </remarks>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public global::System.ReadOnlySpan<byte> SerializeBorrowed()
+    {
+        var room = 8L + 4L * Items.Length;
+        foreach (ref readonly var item in Items.Span)
+        {
+            room += item.ScratchRoom();
+        }
+
+        if (room > global::Tafla.TableScratch.MaxRoom)
+        {
+            // A message that may take more room than a scratch has is written into new bytes
+            return Serialize();
+        }
+
+        var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(1, NameList.TableLayout);
+        var items0 = Items.Span;
+        var vector0 = writer.SetVector(0, items0.Length);
+        for (var item = 0; item < items0.Length; item++)
+        {
+            items0[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector0, item);
+        }
+
+        return table.Finish(in writer, 1, NameList.TableLayout);
+    }
 }
 
 public readonly ref struct Name
@@ -175,6 +242,9 @@ public readonly record struct NameFields
         writer.SetString(0, Value);
         writer.EndTable(parent);
     }
+
+    /// <summary>Returns the most bytes that a <see cref="Name"/> takes in its parent's <see cref="global::Tafla.TableScratch"/>, after the field or vector that holds it.</summary>
+    internal long ScratchRoom() => 4L + global::Tafla.TableScratch.Room(Value);
 }
 
 /// <summary>A vector of <see cref="Name"/>s, which reads each item when it's asked for.</summary>

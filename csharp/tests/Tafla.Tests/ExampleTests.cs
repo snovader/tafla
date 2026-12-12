@@ -105,6 +105,29 @@ public class ExampleTests
         Assert.Equal(city, new TableReader(encoded, Layout).GetString(new TableReader(encoded, Layout).RootOffset(2)));
     }
 
+    [Fact]
+    public void LendsATableFromTheThreadsScratchAsTheReadmeShows()
+    {
+        string timeZone = "Europe/Stockholm";
+        string city = "Stockholm";
+
+        // The layout's header of 8 bytes, 3 offsets of 4 bytes each, and then the fields
+        var room = 8 + 3 * sizeof(uint) + sizeof(double) + TableScratch.Room(timeZone) + TableScratch.Room(city);
+        var table = TableScratch.Rent(room); // at most TableScratch.MaxRoom
+        var writer = table.CreateWriter(3, Layout);
+        writer.SetFloat64(0, 59.3293);
+        writer.SetString(1, timeZone);
+        writer.SetString(2, city);
+        ReadOnlySpan<byte> lent = table.Finish(writer, 3, Layout); // valid until the thread's next table
+
+        var builder = new TableBuilder(3, Layout);
+        builder.SetFloat64(59.3293);
+        builder.SetString(timeZone);
+        builder.SetString(city);
+
+        Assert.Equal(builder.ToArray(), lent.ToArray());
+    }
+
     /// <summary>Writes the example's table with a sizer and a writer, as the README shows.</summary>
     private static byte[] Written()
     {

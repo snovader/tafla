@@ -35,6 +35,7 @@ public class LayoutsTests
             (id, name, values) => new Uint8OffsetsFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -49,6 +50,7 @@ public class LayoutsTests
             (id, name, values) => new Uint8OffsetsSizedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -63,6 +65,7 @@ public class LayoutsTests
             (id, name, values) => new Uint8OffsetsVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -77,6 +80,7 @@ public class LayoutsTests
             (id, name, values) => new Uint8OffsetsSizedVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -91,6 +95,7 @@ public class LayoutsTests
             (id, name, values) => new Uint16OffsetsFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -105,6 +110,7 @@ public class LayoutsTests
             (id, name, values) => new Uint16OffsetsSizedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -119,6 +125,7 @@ public class LayoutsTests
             (id, name, values) => new Uint16OffsetsVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -133,6 +140,7 @@ public class LayoutsTests
             (id, name, values) => new Uint16OffsetsSizedVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -147,6 +155,7 @@ public class LayoutsTests
             (id, name, values) => new Uint32OffsetsFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -161,6 +170,7 @@ public class LayoutsTests
             (id, name, values) => new Uint32OffsetsSizedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -175,6 +185,7 @@ public class LayoutsTests
             (id, name, values) => new Uint32OffsetsVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -189,6 +200,7 @@ public class LayoutsTests
             (id, name, values) => new Uint32OffsetsSizedVersionedFields { Id = id, Name = name, Values = values },
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
+            fields => fields.SerializeBorrowed().ToArray(),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -285,6 +297,7 @@ public class LayoutsTests
         Func<uint, string, ReadOnlyMemory<ushort>, TFields> create,
         Func<TFields, (uint Id, string Name, ReadOnlyMemory<ushort> Values)> values,
         Func<TFields, byte[]> serialize,
+        Func<TFields, byte[]> serializeBorrowed,
         Func<TFields, byte[], int> serializeInto,
         Func<ReadOnlySpan<byte>, Table> read
     )
@@ -298,7 +311,7 @@ public class LayoutsTests
             return LayoutsTests.Describe(layout, version, id, text, elements.Span);
         }
 
-        return new GeneratedMessage<TFields>(name, fields, Describe, serialize, serializeInto, read);
+        return new GeneratedMessage<TFields>(name, fields, Describe, serialize, serializeBorrowed, serializeInto, read);
     }
 
     private static Table Describe(Layout layout, uint version, uint id, string name, ReadOnlySpan<ushort> values) =>

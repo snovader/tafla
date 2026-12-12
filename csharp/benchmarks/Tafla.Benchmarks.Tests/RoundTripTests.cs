@@ -21,6 +21,25 @@ public class RoundTripTests
         Assert.True(codec.DeserializeRecord(codec.SerializeRecord(record)).Same(record));
     }
 
+    /// <summary>
+    /// tafla-gen lends the record and the documents from the thread's scratch, as it writes them into
+    /// new bytes, and writes the document of 100,000 rows, which may take more than a scratch's room,
+    /// into new bytes
+    /// </summary>
+    [Fact]
+    public void TaflaGenLendsTheBytesThatItWritesIntoNewBytes()
+    {
+        var codec = default(TaflaGenCodec);
+        var record = Workloads.TheRecord;
+        Assert.Equal(codec.SerializeRecord(record), codec.SerializeRecordBorrowed(record).ToArray());
+
+        foreach (var rows in Workloads.DocumentRows)
+        {
+            var document = Workloads.NewDocument(rows);
+            Assert.Equal(codec.SerializeDocument(document), codec.SerializeDocumentBorrowed(document).ToArray());
+        }
+    }
+
     [Theory]
     [MemberData(nameof(CodecNames))]
     public void ReadsBackTheDocuments(string name)

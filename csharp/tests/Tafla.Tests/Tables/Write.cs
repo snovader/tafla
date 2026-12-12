@@ -90,6 +90,21 @@ public static class Write
     }
 
     /// <summary>
+    /// Writes the table forward into the thread's <see cref="TableScratch"/>, without a sizer, as the
+    /// code that tafla-gen generates writes a message for its <c>SerializeBorrowed()</c>, and returns a
+    /// copy of it. The scratch is rented with all the room that one has, so the table mustn't take more.
+    /// </summary>
+    public static byte[] WrittenInScratch(this Table table)
+    {
+        var layout = table.Layout.ToTableLayout(table.Version);
+        var scratch = TableScratch.Rent(TableScratch.MaxRoom);
+        var writer = scratch.CreateWriter(table.Fields.Count, layout);
+        SetFields(ref writer, table, index => index);
+
+        return scratch.Finish(in writer, table.Fields.Count, layout).ToArray();
+    }
+
+    /// <summary>
     /// The table's fields in order: each run of adjacent strings, from its first field's index, with
     /// their number, and every other field with its index and 0.
     /// </summary>

@@ -10,7 +10,9 @@ namespace Tafla;
 /// Writes a table forward, field by field, into new bytes of exactly its length, which a
 /// <see cref="TableSizer"/> counted, or into the start of bytes that the caller gives
 /// <see cref="TableSizer.CreateWriter(byte[])"/>. It comes from the sizer, and takes the fields that
-/// the sizer added, in the same order, each with its index in its table.
+/// the sizer added, in the same order, each with its index in its table. A writer of a thread's
+/// <see cref="TableScratch"/>, from <see cref="TableScratch.CreateWriter"/>, writes the fields within
+/// the scratch's room instead, without a sizer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -70,16 +72,37 @@ public struct TableWriter
     /// checked them and the header
     /// </summary>
     internal TableWriter(byte[] bytes, int length, int fields, TableLayout layout)
+        : this(bytes, layout, length, position: layout.HeaderSize + fields * layout.OffsetSize)
+    {
+        WriteHeader(bytes, length, layout);
+    }
+
+    /// <summary>
+    /// A writer of a table of <paramref name="length"/> bytes in <paramref name="layout"/> into the start
+    /// of <paramref name="bytes"/>, whose first field goes at <paramref name="position"/>, after the
+    /// header and the offsets
+    /// </summary>
+    private TableWriter(byte[] bytes, TableLayout layout, int length, int position)
     {
         _bytes = bytes;
         _length = length;
         _offsetType = layout.OffsetType;
         _headerSize = layout.HeaderSize;
         _slots = _headerSize;
-        _position = _headerSize + fields * layout.OffsetSize;
-
-        WriteHeader(bytes, length, layout);
+        _position = position;
     }
+
+    /// <summary>
+    /// Returns a writer of a table whose header and offsets, <paramref name="header"/> bytes in
+    /// <paramref name="layout"/>, start <paramref name="bytes"/>, into which it writes the fields forward
+    /// within their first <paramref name="room"/> bytes, leaving the header to
+    /// <see cref="TableScratch.Finish(int, TableLayout, int)"/>
+    /// </summary>
+    internal static TableWriter Forward(byte[] bytes, int room, int header, TableLayout layout) =>
+        new(bytes, layout, room, position: header);
+
+    /// <summary>Where the next field goes, which is the table's length once every field is written</summary>
+    internal readonly int Position => _position;
 
     /// <summary>
     /// Returns new bytes for a table of <paramref name="fields"/> fields in <paramref name="layout"/>,
@@ -118,7 +141,7 @@ public struct TableWriter
     }
 
     /// <summary>Writes the header of a table of <paramref name="length"/> bytes in <paramref name="layout"/>: its length when it's sized, and then its version when it's versioned</summary>
-    private static void WriteHeader(byte[] bytes, int length, TableLayout layout)
+    internal static void WriteHeader(byte[]? bytes, int length, TableLayout layout)
     {
         var slot = 0;
         if (layout.Sized)
@@ -664,7 +687,7 @@ public struct TableWriter
     private readonly void WriteSlot(int position, uint value) => WriteSlot(_bytes, position, value, _offsetType);
 
     /// <summary>Writes a slot of <paramref name="offsetType"/> at <paramref name="position"/> in <paramref name="bytes"/></summary>
-    private static void WriteSlot(byte[]? bytes, int position, uint value, OffsetType offsetType)
+    internal static void WriteSlot(byte[]? bytes, int position, uint value, OffsetType offsetType)
     {
         switch (offsetType)
         {

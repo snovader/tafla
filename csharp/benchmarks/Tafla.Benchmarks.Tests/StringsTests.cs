@@ -87,6 +87,17 @@ public class StringsTests
         }
     }
 
+    /// <summary>tafla-gen lends the bytes of each shape from the thread's scratch, as it writes them into new bytes</summary>
+    [Fact]
+    public void TaflaGenLendsTheBytesThatItWritesIntoNewBytes()
+    {
+        foreach (var shape in StringShapes.All)
+        {
+            var expected = default(TaflaGenCodec).SerializeStrings(shape.Strings);
+            Assert.Equal(expected, default(TaflaGenCodec).SerializeStringsBorrowed(shape.Strings).ToArray());
+        }
+    }
+
     /// <summary>
     /// tafla-gen encodes the 16 strings once, into the thread's scratch, and copies them into the table
     /// at once, and counts strings that may take more room than a scratch has. Strings of different
@@ -126,6 +137,7 @@ public class StringsTests
         var written = default(TaflaGenCodec).SerializeStrings(strings);
 
         Assert.Equal(default(TaflaCodec).SerializeStrings(strings), written);
+        Assert.Equal(written, default(TaflaGenCodec).SerializeStringsBorrowed(strings).ToArray());
         Assert.Equal(strings[5], default(TaflaGenCodec).DeserializeStrings(written)[5]);
     }
 
