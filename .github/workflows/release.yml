@@ -368,6 +368,8 @@ jobs:
           path: ${{ runner.temp }}/npm/
           if-no-files-found: error
 
+  # Publishes the tarball that npm-build packed, with a trusted publisher or,
+  # for the first release, an NPM_TOKEN secret
   npm-publish:
     name: npm (publish)
     needs: [plan, checks-typescript, npm-build]
@@ -381,28 +383,18 @@ jobs:
       contents: read
       # Trusted publishing and provenance
       id-token: write
-    defaults:
-      run:
-        working-directory: typescript/core
     steps:
+      # The actions that publish
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
 
-      - name: Prepare dependencies
-        uses: ./.github/actions/prepare-node-dependencies
-
-      # Yarn exchanges the workflow's OIDC token for one that publishes, as
-      # the package's trusted publisher on npm allows. npm can only trust a
-      # publisher for a package that exists, so an NPM_TOKEN secret, if set,
-      # publishes instead, as the first release needs.
       - name: Publish to npm
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [[ -n "$NPM_TOKEN" ]]; then
-            export YARN_NPM_AUTH_TOKEN="$NPM_TOKEN"
-          fi
-          yarn npm publish --provenance --access public
+        uses: ./.github/actions/publish-npm
+        with:
+          artifact: npm
+          token: ${{ secrets.NPM_TOKEN }}
 
   # Packs @tafla/gen, the npm package that runs the generator's WebAssembly
   # module, with the module that gen-wasm built. The TypeScript workflow checks
@@ -441,9 +433,11 @@ jobs:
           path: ${{ runner.temp }}/npm-gen/
           if-no-files-found: error
 
+  # Publishes the tarball that npm-gen-build packed, as npm-publish publishes
+  # the runtime's
   npm-gen-publish:
     name: npm (publish @tafla/gen)
-    needs: [plan, checks-typescript, checks-rust, gen-wasm, npm-gen-build]
+    needs: [plan, checks-typescript, checks-rust, npm-gen-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -454,34 +448,17 @@ jobs:
       contents: read
       # Trusted publishing and provenance
       id-token: write
-    defaults:
-      run:
-        working-directory: typescript/gen
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
-
-      # Publishing packs the package, with the module that npm-gen-build packed
-      - name: Download the generator's module
-        uses: actions/download-artifact@v8
         with:
-          name: gen-wasm
-          path: ${{ runner.temp }}/gen-wasm
+          sparse-checkout: .github/actions
 
-      - name: Prepare dependencies
-        uses: ./.github/actions/prepare-node-dependencies
-
-      # As the runtime's package is published, with a trusted publisher or,
-      # for the first release, an NPM_TOKEN secret
       - name: Publish to npm
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
-        run: |
-          if [[ -n "$NPM_TOKEN" ]]; then
-            export YARN_NPM_AUTH_TOKEN="$NPM_TOKEN"
-          fi
-          yarn npm publish --provenance --access public
+        uses: ./.github/actions/publish-npm
+        with:
+          artifact: npm-gen
+          token: ${{ secrets.NPM_TOKEN }}
 
   # PyPI
 
