@@ -263,111 +263,229 @@ public readonly record struct RecordFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(9, Record.TableLayout);
-        sizer.AddUInt32();
-        if (Name is not null)
+        var room =
+            (Name is null ? 0 : global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32))
+            + global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            sizer.AddString(Name);
-        }
-        if (Values is not null)
-        {
-            sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
-        }
-        if (Origin is not null)
-        {
-            sizer.AddTable(alignment: 1);
-            Origin.GetValueOrDefault().AddTo(ref sizer);
-        }
-        if (Flag is not null)
-        {
-            sizer.AddUInt8();
-        }
-        if (Entries is not null)
-        {
-            sizer.AddVector(Entries.GetValueOrDefault().Length);
-            foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
-            {
-                item.AddTo(ref sizer);
-            }
-        }
-        if (Total is not null)
-        {
-            sizer.AddInt64();
-        }
-        sizer.AddString(Label);
-        if (Extent is not null)
-        {
-            sizer.AddStruct(size: 8);
-        }
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = Name is null ? 0 : strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+            var end7 = strings.Encode(end1, Label, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        if (Name is null)
-        {
-            writer.SetAbsent(1);
-        }
-        else
-        {
-            writer.SetString(1, Name);
-        }
-        if (Values is null)
-        {
-            writer.SetAbsent(2);
-        }
-        else
-        {
-            writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
-        }
-        if (Origin is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetTable(3, alignment: 1);
-            Origin.GetValueOrDefault().WriteTo(ref writer);
-        }
-        if (Flag is null)
-        {
-            writer.SetAbsent(4);
-        }
-        else
-        {
-            writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
-        }
-        if (Entries is null)
-        {
-            writer.SetAbsent(5);
-        }
-        else
-        {
-            var items5 = Entries.GetValueOrDefault().Span;
-            var vector5 = writer.SetVector(5, items5.Length);
-            for (var item = 0; item < items5.Length; item++)
+            var sizer = new global::Tafla.TableSizer(9, Record.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            if (Values is not null)
             {
-                items5[item].WriteTo(ref writer);
-                writer.SetItemEnd(vector5, item);
+                sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
             }
-        }
-        if (Total is null)
-        {
-            writer.SetAbsent(6);
-        }
-        else
-        {
-            writer.SetInt64(6, Total.GetValueOrDefault());
-        }
-        writer.SetString(7, Label);
-        if (Extent is null)
-        {
-            writer.SetAbsent(8);
-        }
-        else
-        {
-            Extent.GetValueOrDefault().Write(writer.ReserveStruct(8, size: 8));
-        }
+            if (Origin is not null)
+            {
+                sizer.AddTable(alignment: 1);
+                Origin.GetValueOrDefault().AddTo(ref sizer);
+            }
+            if (Flag is not null)
+            {
+                sizer.AddUInt8();
+            }
+            if (Entries is not null)
+            {
+                sizer.AddVector(Entries.GetValueOrDefault().Length);
+                foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
+                {
+                    item.AddTo(ref sizer);
+                }
+            }
+            if (Total is not null)
+            {
+                sizer.AddInt64();
+            }
+            sizer.AddEncodedStrings(end7 - end1);
+            if (Extent is not null)
+            {
+                sizer.AddStruct(size: 8);
+            }
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            if (Name is null)
+            {
+                writer.SetAbsent(1);
+            }
+            else
+            {
+                writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            }
+            if (Values is null)
+            {
+                writer.SetAbsent(2);
+            }
+            else
+            {
+                writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
+            }
+            if (Origin is null)
+            {
+                writer.SetAbsent(3);
+            }
+            else
+            {
+                writer.SetTable(3, alignment: 1);
+                Origin.GetValueOrDefault().WriteTo(ref writer);
+            }
+            if (Flag is null)
+            {
+                writer.SetAbsent(4);
+            }
+            else
+            {
+                writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
+            }
+            if (Entries is null)
+            {
+                writer.SetAbsent(5);
+            }
+            else
+            {
+                var items5 = Entries.GetValueOrDefault().Span;
+                var vector5 = writer.SetVector(5, items5.Length);
+                for (var item = 0; item < items5.Length; item++)
+                {
+                    items5[item].WriteTo(ref writer);
+                    writer.SetItemEnd(vector5, item);
+                }
+            }
+            if (Total is null)
+            {
+                writer.SetAbsent(6);
+            }
+            else
+            {
+                writer.SetInt64(6, Total.GetValueOrDefault());
+            }
+            writer.SetEncodedStrings(7, count: 1, strings.Encoded(end1, end7));
+            if (Extent is null)
+            {
+                writer.SetAbsent(8);
+            }
+            else
+            {
+                Extent.GetValueOrDefault().Write(writer.ReserveStruct(8, size: 8));
+            }
+            strings.Return();
+
+            return writer.Bytes;
+        }
+        else
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(9, Record.TableLayout);
+            sizer.AddUInt32();
+            if (Name is not null)
+            {
+                sizer.AddString(Name);
+            }
+            if (Values is not null)
+            {
+                sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
+            }
+            if (Origin is not null)
+            {
+                sizer.AddTable(alignment: 1);
+                Origin.GetValueOrDefault().AddTo(ref sizer);
+            }
+            if (Flag is not null)
+            {
+                sizer.AddUInt8();
+            }
+            if (Entries is not null)
+            {
+                sizer.AddVector(Entries.GetValueOrDefault().Length);
+                foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
+                {
+                    item.AddTo(ref sizer);
+                }
+            }
+            if (Total is not null)
+            {
+                sizer.AddInt64();
+            }
+            sizer.AddString(Label);
+            if (Extent is not null)
+            {
+                sizer.AddStruct(size: 8);
+            }
+
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            if (Name is null)
+            {
+                writer.SetAbsent(1);
+            }
+            else
+            {
+                writer.SetString(1, Name);
+            }
+            if (Values is null)
+            {
+                writer.SetAbsent(2);
+            }
+            else
+            {
+                writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
+            }
+            if (Origin is null)
+            {
+                writer.SetAbsent(3);
+            }
+            else
+            {
+                writer.SetTable(3, alignment: 1);
+                Origin.GetValueOrDefault().WriteTo(ref writer);
+            }
+            if (Flag is null)
+            {
+                writer.SetAbsent(4);
+            }
+            else
+            {
+                writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
+            }
+            if (Entries is null)
+            {
+                writer.SetAbsent(5);
+            }
+            else
+            {
+                var items5 = Entries.GetValueOrDefault().Span;
+                var vector5 = writer.SetVector(5, items5.Length);
+                for (var item = 0; item < items5.Length; item++)
+                {
+                    items5[item].WriteTo(ref writer);
+                    writer.SetItemEnd(vector5, item);
+                }
+            }
+            if (Total is null)
+            {
+                writer.SetAbsent(6);
+            }
+            else
+            {
+                writer.SetInt64(6, Total.GetValueOrDefault());
+            }
+            writer.SetString(7, Label);
+            if (Extent is null)
+            {
+                writer.SetAbsent(8);
+            }
+            else
+            {
+                Extent.GetValueOrDefault().Write(writer.ReserveStruct(8, size: 8));
+            }
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>
@@ -663,97 +781,198 @@ public readonly record struct RecordV1Fields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(7, RecordV1.TableLayout);
-        sizer.AddUInt32();
-        if (Name is not null)
+        var room = (Name is null ? 0 : global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32));
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            sizer.AddString(Name);
-        }
-        if (Values is not null)
-        {
-            sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
-        }
-        if (Origin is not null)
-        {
-            sizer.AddTable(alignment: 1);
-            sizer.AddTableBytes(1, size: 24);
-        }
-        if (Flag is not null)
-        {
-            sizer.AddUInt8();
-        }
-        if (Entries is not null)
-        {
-            sizer.AddVector(Entries.GetValueOrDefault().Length);
-            foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
-            {
-                item.AddTo(ref sizer);
-            }
-        }
-        if (Total is not null)
-        {
-            sizer.AddInt64();
-        }
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = Name is null ? 0 : strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        if (Name is null)
-        {
-            writer.SetAbsent(1);
-        }
-        else
-        {
-            writer.SetString(1, Name);
-        }
-        if (Values is null)
-        {
-            writer.SetAbsent(2);
-        }
-        else
-        {
-            writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
-        }
-        if (Origin is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetTable(3, alignment: 1);
-            Origin.GetValueOrDefault().PutTo(writer.ReserveTableBytes(24));
-        }
-        if (Flag is null)
-        {
-            writer.SetAbsent(4);
-        }
-        else
-        {
-            writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
-        }
-        if (Entries is null)
-        {
-            writer.SetAbsent(5);
-        }
-        else
-        {
-            var items5 = Entries.GetValueOrDefault().Span;
-            var vector5 = writer.SetVector(5, items5.Length);
-            for (var item = 0; item < items5.Length; item++)
+            var sizer = new global::Tafla.TableSizer(7, RecordV1.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            if (Values is not null)
             {
-                items5[item].WriteTo(ref writer);
-                writer.SetItemEnd(vector5, item);
+                sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
             }
-        }
-        if (Total is null)
-        {
-            writer.SetAbsent(6);
+            if (Origin is not null)
+            {
+                sizer.AddTable(alignment: 1);
+                sizer.AddTableBytes(1, size: 24);
+            }
+            if (Flag is not null)
+            {
+                sizer.AddUInt8();
+            }
+            if (Entries is not null)
+            {
+                sizer.AddVector(Entries.GetValueOrDefault().Length);
+                foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
+                {
+                    item.AddTo(ref sizer);
+                }
+            }
+            if (Total is not null)
+            {
+                sizer.AddInt64();
+            }
+
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            if (Name is null)
+            {
+                writer.SetAbsent(1);
+            }
+            else
+            {
+                writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            }
+            if (Values is null)
+            {
+                writer.SetAbsent(2);
+            }
+            else
+            {
+                writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
+            }
+            if (Origin is null)
+            {
+                writer.SetAbsent(3);
+            }
+            else
+            {
+                writer.SetTable(3, alignment: 1);
+                Origin.GetValueOrDefault().PutTo(writer.ReserveTableBytes(24));
+            }
+            if (Flag is null)
+            {
+                writer.SetAbsent(4);
+            }
+            else
+            {
+                writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
+            }
+            if (Entries is null)
+            {
+                writer.SetAbsent(5);
+            }
+            else
+            {
+                var items5 = Entries.GetValueOrDefault().Span;
+                var vector5 = writer.SetVector(5, items5.Length);
+                for (var item = 0; item < items5.Length; item++)
+                {
+                    items5[item].WriteTo(ref writer);
+                    writer.SetItemEnd(vector5, item);
+                }
+            }
+            if (Total is null)
+            {
+                writer.SetAbsent(6);
+            }
+            else
+            {
+                writer.SetInt64(6, Total.GetValueOrDefault());
+            }
+            strings.Return();
+
+            return writer.Bytes;
         }
         else
         {
-            writer.SetInt64(6, Total.GetValueOrDefault());
-        }
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(7, RecordV1.TableLayout);
+            sizer.AddUInt32();
+            if (Name is not null)
+            {
+                sizer.AddString(Name);
+            }
+            if (Values is not null)
+            {
+                sizer.AddFloat64Array(Values.GetValueOrDefault().Length);
+            }
+            if (Origin is not null)
+            {
+                sizer.AddTable(alignment: 1);
+                sizer.AddTableBytes(1, size: 24);
+            }
+            if (Flag is not null)
+            {
+                sizer.AddUInt8();
+            }
+            if (Entries is not null)
+            {
+                sizer.AddVector(Entries.GetValueOrDefault().Length);
+                foreach (ref readonly var item in Entries.GetValueOrDefault().Span)
+                {
+                    item.AddTo(ref sizer);
+                }
+            }
+            if (Total is not null)
+            {
+                sizer.AddInt64();
+            }
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            if (Name is null)
+            {
+                writer.SetAbsent(1);
+            }
+            else
+            {
+                writer.SetString(1, Name);
+            }
+            if (Values is null)
+            {
+                writer.SetAbsent(2);
+            }
+            else
+            {
+                writer.SetFloat64Array(2, Values.GetValueOrDefault().Span);
+            }
+            if (Origin is null)
+            {
+                writer.SetAbsent(3);
+            }
+            else
+            {
+                writer.SetTable(3, alignment: 1);
+                Origin.GetValueOrDefault().PutTo(writer.ReserveTableBytes(24));
+            }
+            if (Flag is null)
+            {
+                writer.SetAbsent(4);
+            }
+            else
+            {
+                writer.SetUInt8(4, Flag.GetValueOrDefault() ? (byte)1 : (byte)0);
+            }
+            if (Entries is null)
+            {
+                writer.SetAbsent(5);
+            }
+            else
+            {
+                var items5 = Entries.GetValueOrDefault().Span;
+                var vector5 = writer.SetVector(5, items5.Length);
+                for (var item = 0; item < items5.Length; item++)
+                {
+                    items5[item].WriteTo(ref writer);
+                    writer.SetItemEnd(vector5, item);
+                }
+            }
+            if (Total is null)
+            {
+                writer.SetAbsent(6);
+            }
+            else
+            {
+                writer.SetInt64(6, Total.GetValueOrDefault());
+            }
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>
@@ -2666,17 +2885,41 @@ public readonly record struct WideFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Label);
-        sizer.AddUInt32();
+        var room = global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Label, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Label);
-        writer.SetUInt32(2, Count);
+            var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt32();
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt32(2, Count);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+        else
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(3, Wide.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddString(Label);
+            sizer.AddUInt32();
+
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetString(1, Label);
+            writer.SetUInt32(2, Count);
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>

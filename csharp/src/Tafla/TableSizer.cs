@@ -252,6 +252,21 @@ public struct TableSizer
     }
 
     /// <summary>
+    /// Adds string fields that follow one another, which a <see cref="StringScratch"/> encoded, of
+    /// <paramref name="byteLength"/> bytes in all: each string's count and its UTF-8, as
+    /// <see cref="StringScratch.Encode"/> returned their ends. <see cref="TableWriter.SetEncodedStrings"/>
+    /// writes them. It takes the place of an <see cref="AddString"/> for each, which counts the
+    /// string's UTF-8.
+    /// </summary>
+    /// <remarks>It's for the code that tafla-gen generates, which encodes a message's strings once.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="byteLength"/> is negative.</exception>
+    public void AddEncodedStrings(int byteLength)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(byteLength);
+        _position += byteLength;
+    }
+
+    /// <summary>
     /// Adds a vector of strings: its count, the end of each string, and each string's UTF-8, as
     /// <see cref="TableBuilder.SetStringVector"/> counts it, with each lone surrogate as U+FFFD.
     /// </summary>

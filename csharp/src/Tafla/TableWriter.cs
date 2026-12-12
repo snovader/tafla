@@ -361,6 +361,50 @@ public struct TableWriter
     }
 
     /// <summary>
+    /// Writes fields <paramref name="index"/> to <paramref name="index"/> + <paramref name="count"/>
+    /// - 1, strings that follow one another, from <paramref name="strings"/>, which a
+    /// <see cref="StringScratch"/> encoded as they lie in the table, each string's count and then its
+    /// UTF-8: one copy of them all, and then each field's offset, which the count of the string
+    /// before it leads to. The sizer added them with <see cref="TableSizer.AddEncodedStrings"/>.
+    /// </summary>
+    /// <remarks>
+    /// It's for the code that tafla-gen generates, which encodes a message's strings once, and it
+    /// doesn't check the strings: bytes that aren't <paramref name="count"/> strings of the table's
+    /// offset type, such as those of fewer strings, write offsets that lead elsewhere in the table,
+    /// so the table's bytes are undefined, though never outside the writer's bytes.
+    /// </remarks>
+    /// <exception cref="BuildException">The strings end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An offset or a string's count lies outside the bytes.</exception>
+    public void SetEncodedStrings(int index, int count, ReadOnlySpan<byte> strings)
+    {
+        var position = _position;
+        strings.CopyTo(Reserve(0, strings.Length));
+
+        var width = Width;
+        var slot = _slots + index * width;
+        if (_offsetType == OffsetType.UInt32)
+        {
+            // The offset type of most tables, whose slots are written and read without a switch
+            var bytes = _bytes.AsSpan();
+            for (var field = 0; field < count; field++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes[slot..], (uint)(position - _table));
+                slot += sizeof(uint);
+                position += sizeof(uint) + (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes[position..]);
+            }
+
+            return;
+        }
+
+        for (var field = 0; field < count; field++)
+        {
+            WriteSlot(slot, (uint)(position - _table));
+            slot += width;
+            position += width + ReadSlot(position);
+        }
+    }
+
+    /// <summary>
     /// Writes field <paramref name="index"/>, a vector of strings: its count, the end of each string,
     /// counted from the vector's position, and then each string's UTF-8, encoded straight into the
     /// table, one after another, with each lone surrogate as U+FFFD, as
@@ -621,6 +665,12 @@ public struct TableWriter
                 break;
         }
     }
+
+    /// <summary>Reads the count of a <c>uint8</c> or <c>uint16</c> table's string at <paramref name="position"/>, which the writer wrote</summary>
+    private readonly int ReadSlot(int position) =>
+        _offsetType == OffsetType.UInt8
+            ? _bytes.AsSpan(position, sizeof(byte))[0]
+            : BinaryPrimitives.ReadUInt16LittleEndian(_bytes.AsSpan(position, sizeof(ushort)));
 
     private readonly void CheckFilled()
     {

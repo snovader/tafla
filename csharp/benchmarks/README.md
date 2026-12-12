@@ -121,7 +121,9 @@ comparisons use their counterparts:
   fields but its string the schema fixes, it lays out whole, into bytes
   from `TableWriter.CreateTableBytes()`, and the others it counts with a
   `TableSizer` and writes with a `TableWriter`, the vector's items, each a
-  table of fixed size, whole, and the structs straight into the table. It
+  table of fixed size, whole, and the structs straight into the table. The
+  record's and the documents' strings it encodes once, into the thread's
+  `StringScratch`, which gives their lengths, and copies into the table. It
   takes the workloads' types, as the other codecs do, so it creates the
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
@@ -577,9 +579,11 @@ marked `NoInlining`:
   reads each string with `GetString()`.
   **tafla-gen**'s code of `strings.tafla`, a copy of the TypeScript suite's
   schema, in `Tafla.Benchmarks/Generated/Strings/`, writes the same table
-  from its generated fields, which the codec creates in each call, counting
-  the strings' UTF-8 with a `TableSizer` and encoding them straight into
-  the table with a `TableWriter`, and reads each string with its getter.
+  from its generated fields, which the codec creates in each call, encoding
+  the strings once, into the thread's `StringScratch`, one after another as
+  they lie in the table, which a `TableSizer` takes their lengths from and
+  a `TableWriter` copies into the table at once, and reads each string with
+  its getter.
   Both write the same bytes, which `StringsTests` checks.
 - **FlatBuffers** writes a vector of strings, of `schemas/strings.fbs`, each
   with `CreateString()`, with a new builder of 1,024 bytes, and reads it

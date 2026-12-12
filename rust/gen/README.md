@@ -434,13 +434,15 @@ a run of fewer than 128 bytes with `writeAt()`, and a longer one through a
 `DataView` with `writeView()`, which writes each scalar faster but takes
 longer to create, the longest for bytes of up to 64 that V8 keeps on its heap.
 C# writes such a message whole too, into the bytes that the runtime's
-`TableWriter.CreateTableBytes()` returns with its header, after
-`TableSizer.Utf8Length()` counts its string, and a nested table of only
+`TableWriter.CreateTableBytes()` returns with its header, once its string's
+length in UTF-8 is known, and a nested table of only
 those fields with its fields' `PutTo()`, at constant positions in the bytes
 that the runtime's `TableWriter.ReserveTableBytes()` reserves for it, whose
 length its parent's sizer adds with `TableSizer.AddTableBytes()`, for every
 item of a vector of them at once. Its `SerializeInto()` writes field by
-field. Each nested
+field. A C# message's `Serialize()` encodes the message's own strings once,
+as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
+for the table's length and then encoding them. Each nested
 table has an `ALIGNMENT`, which its parent pads it to: the largest alignment
 of its arrays and nested tables. Structs are read and written whole, and
 arrays of
@@ -904,6 +906,65 @@ message into the start of bytes that the caller owns, through the runtime's
 `TableSizer.CreateWriter(bytes)`, and returns its length, as Java's
 `serializeInto()` does. Bytes shorter than the message throw an
 `ArgumentException` before any of them is written.
+
+### C# strings
+
+A table's length depends on the length of its strings in UTF-8, which .NET
+knows only by counting it or by encoding it. A C# message's `Serialize()`
+encodes the message's own strings once, into scratch bytes that the runtime's
+`StringScratch` keeps for each thread, which gives their lengths, allocates
+the table at its exact length, writes every other field straight into it,
+and copies the strings in. Strings of adjacent fields lie in the scratch as
+they do in the table, each after its count, so one copy writes all of them,
+and an optional string that's null takes no bytes there either:
+
+```csharp
+var room =
+    global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
+    + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+if (room <= global::Tafla.StringScratch.MaxRoom)
+{
+    // The strings are encoded once, into the thread's scratch, and copied into the table
+    var strings = global::Tafla.StringScratch.Rent(room);
+    var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
+    end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
+
+    var sizer = new global::Tafla.TableSizer(3, Entry.TableLayout);
+    sizer.AddEncodedStrings(end0);
+    sizer.AddUInt32Array(Values.Length);
+
+    var writer = sizer.CreateWriter();
+    writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
+    writer.SetUInt32Array(2, Values.Span);
+    strings.Return();
+
+    return writer.Bytes;
+}
+else
+{
+    // Strings that may take more room than a scratch has are counted, and then encoded
+    // ...
+}
+```
+
+The strings' room in the scratch is the most that their UTF-8 can take, 3
+bytes for each UTF-16 code unit, and their counts, which the code adds up
+from their lengths without reading them. A thread keeps at most 64 KiB of
+scratch, `StringScratch.MaxRoom`, so a message whose strings may take more,
+such as one string of more than 21,844 code units, is counted with a
+`TableSizer` and then encoded into the table by its `TableWriter`, as
+`SerializeInto()` writes every message, and as `Serialize()` wrote every
+message before. Either way the bytes and the errors are the same: a null
+string throws an `ArgumentNullException`, and a message too long for its
+offset type a `BuildException` that names its length, before the table is
+allocated.
+
+Only a message's own string fields are encoded this way. The strings of its
+nested tables and of its vectors' items, and its vectors of strings, are
+counted by the sizer and encoded into the table by the writer, and a message
+without a string field of its own is written as before. A message that's
+written while another is, on the same thread, such as by the
+`MemoryManager<T>` of a field's memory, rents a scratch of its own.
 
 ### Items of the caller's types
 
