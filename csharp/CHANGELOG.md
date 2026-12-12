@@ -89,6 +89,19 @@ commits, for code built from its source before the release.
   whose `ToArray()` and enumerator read every string, in order. Each string
   is decoded as `GetString()` decodes a string, and checked as UTF-8 on its
   own, so an end that splits a character fails both strings around it.
+- `StringScratch`, `TableSizer.AddEncodedStrings()` and
+  `TableWriter.SetEncodedStrings()`, with which code that knows a table's
+  fields, such as tafla-gen's, encodes the table's strings once, rather than
+  counting their UTF-8 with `AddString()` and then encoding it with
+  `SetString()`. `StringScratch.Rent()` takes the scratch bytes that each
+  thread keeps, of up to 64 KiB, `StringScratch.MaxRoom`, `Encode()` writes
+  each string there as it lies in the table, its count and its UTF-8, which
+  gives the sizer its length, and the writer copies the strings of adjacent
+  fields into the table at once. `Return()` gives the scratch back, so a
+  table written while another is, on the same thread, rents one of its own.
+  The bytes are those that `SetString()` writes. tafla-gen's code wrote
+  tables of 16 strings of up to 1,025 characters in 0.50 to 0.83 of the
+  time that it took to count them first, on an Apple M2 Pro with .NET 10.
 
 ### Changed
 

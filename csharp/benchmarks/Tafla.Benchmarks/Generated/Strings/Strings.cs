@@ -92,43 +92,94 @@ public readonly record struct StringsFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
-        sizer.AddString(S0);
-        sizer.AddString(S1);
-        sizer.AddString(S2);
-        sizer.AddString(S3);
-        sizer.AddString(S4);
-        sizer.AddString(S5);
-        sizer.AddString(S6);
-        sizer.AddString(S7);
-        sizer.AddString(S8);
-        sizer.AddString(S9);
-        sizer.AddString(S10);
-        sizer.AddString(S11);
-        sizer.AddString(S12);
-        sizer.AddString(S13);
-        sizer.AddString(S14);
-        sizer.AddString(S15);
+        var room =
+            global::Tafla.StringScratch.Room(S0, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S1, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S2, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S3, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S4, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S5, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S6, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S7, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S8, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S9, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S10, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S11, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S12, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S13, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S14, global::Tafla.OffsetType.UInt32)
+            + global::Tafla.StringScratch.Room(S15, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end0 = strings.Encode(0, S0, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S1, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S2, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S3, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S4, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S5, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S6, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S7, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S8, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S9, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S10, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S11, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S12, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S13, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S14, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S15, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetString(0, S0);
-        writer.SetString(1, S1);
-        writer.SetString(2, S2);
-        writer.SetString(3, S3);
-        writer.SetString(4, S4);
-        writer.SetString(5, S5);
-        writer.SetString(6, S6);
-        writer.SetString(7, S7);
-        writer.SetString(8, S8);
-        writer.SetString(9, S9);
-        writer.SetString(10, S10);
-        writer.SetString(11, S11);
-        writer.SetString(12, S12);
-        writer.SetString(13, S13);
-        writer.SetString(14, S14);
-        writer.SetString(15, S15);
+            var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
+            sizer.AddEncodedStrings(end0);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetEncodedStrings(0, count: 16, strings.Encoded(0, end0));
+            strings.Return();
+
+            return writer.Bytes;
+        }
+        else
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
+            sizer.AddString(S0);
+            sizer.AddString(S1);
+            sizer.AddString(S2);
+            sizer.AddString(S3);
+            sizer.AddString(S4);
+            sizer.AddString(S5);
+            sizer.AddString(S6);
+            sizer.AddString(S7);
+            sizer.AddString(S8);
+            sizer.AddString(S9);
+            sizer.AddString(S10);
+            sizer.AddString(S11);
+            sizer.AddString(S12);
+            sizer.AddString(S13);
+            sizer.AddString(S14);
+            sizer.AddString(S15);
+
+            var writer = sizer.CreateWriter();
+            writer.SetString(0, S0);
+            writer.SetString(1, S1);
+            writer.SetString(2, S2);
+            writer.SetString(3, S3);
+            writer.SetString(4, S4);
+            writer.SetString(5, S5);
+            writer.SetString(6, S6);
+            writer.SetString(7, S7);
+            writer.SetString(8, S8);
+            writer.SetString(9, S9);
+            writer.SetString(10, S10);
+            writer.SetString(11, S11);
+            writer.SetString(12, S12);
+            writer.SetString(13, S13);
+            writer.SetString(14, S14);
+            writer.SetString(15, S15);
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>

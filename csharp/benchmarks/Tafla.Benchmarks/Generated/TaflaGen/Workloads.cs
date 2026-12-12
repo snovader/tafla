@@ -44,21 +44,46 @@ public readonly record struct RecordFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var length = global::Tafla.TableSizer.Utf8Length(Name);
-        var table = global::Tafla.TableWriter.CreateTableBytes(4, Record.TableLayout, 44 + length);
-        global::System.Span<byte> bytes = table;
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+            var table = global::Tafla.TableWriter.CreateTableBytes(4, Record.TableLayout, 40 + (long)end);
+            global::System.Span<byte> bytes = table;
 
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 40);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], (uint)length);
-        global::System.Text.Encoding.UTF8.GetBytes(Name, bytes[44..]);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 40);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
+            strings.Encoded(0, end).CopyTo(bytes[40..]);
+            strings.Return();
 
-        return table;
+            return table;
+        }
+        else
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var length = global::Tafla.TableSizer.Utf8Length(Name);
+            var table = global::Tafla.TableWriter.CreateTableBytes(4, Record.TableLayout, 44 + length);
+            global::System.Span<byte> bytes = table;
+
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 40);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], (uint)length);
+            global::System.Text.Encoding.UTF8.GetBytes(Name, bytes[44..]);
+
+            return table;
+        }
     }
 
     /// <summary>
@@ -146,21 +171,49 @@ public readonly record struct DocumentFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
-        sizer.AddFloat64();
-        sizer.AddFloat64();
-        sizer.AddString(Name);
-        sizer.AddTable(alignment: 4);
-        Columns.AddTo(ref sizer);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end2 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
-        writer.SetString(2, Name);
-        writer.SetTable(3, alignment: 4);
-        Columns.WriteTo(ref writer);
+            var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
+            sizer.AddFloat64();
+            sizer.AddFloat64();
+            sizer.AddEncodedStrings(end2);
+            sizer.AddTable(alignment: 4);
+            Columns.AddTo(ref sizer);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetFloat64(0, X);
+            writer.SetFloat64(1, Y);
+            writer.SetEncodedStrings(2, count: 1, strings.Encoded(0, end2));
+            writer.SetTable(3, alignment: 4);
+            Columns.WriteTo(ref writer);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+        else
+        {
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
+            sizer.AddFloat64();
+            sizer.AddFloat64();
+            sizer.AddString(Name);
+            sizer.AddTable(alignment: 4);
+            Columns.AddTo(ref sizer);
+
+            var writer = sizer.CreateWriter();
+            writer.SetFloat64(0, X);
+            writer.SetFloat64(1, Y);
+            writer.SetString(2, Name);
+            writer.SetTable(3, alignment: 4);
+            Columns.WriteTo(ref writer);
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>

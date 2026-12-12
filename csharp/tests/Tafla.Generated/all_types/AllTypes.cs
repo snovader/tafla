@@ -464,29 +464,65 @@ public readonly record struct NestedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Nested.TableLayout);
-        sizer.AddString(Label);
-        sizer.AddTable(alignment: 8);
-        Outer.AddTo(ref sizer);
-        sizer.AddVector(Trees.Length);
-        foreach (ref readonly var item in Trees.Span)
+        var room = global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            item.AddTo(ref sizer);
-        }
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end0 = strings.Encode(0, Label, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetString(0, Label);
-        writer.SetTable(1, alignment: 8);
-        Outer.WriteTo(ref writer);
-        var items2 = Trees.Span;
-        var vector2 = writer.SetVector(2, items2.Length);
-        for (var item = 0; item < items2.Length; item++)
+            var sizer = new global::Tafla.TableSizer(3, Nested.TableLayout);
+            sizer.AddEncodedStrings(end0);
+            sizer.AddTable(alignment: 8);
+            Outer.AddTo(ref sizer);
+            sizer.AddVector(Trees.Length);
+            foreach (ref readonly var item in Trees.Span)
+            {
+                item.AddTo(ref sizer);
+            }
+
+            var writer = sizer.CreateWriter();
+            writer.SetEncodedStrings(0, count: 1, strings.Encoded(0, end0));
+            writer.SetTable(1, alignment: 8);
+            Outer.WriteTo(ref writer);
+            var items2 = Trees.Span;
+            var vector2 = writer.SetVector(2, items2.Length);
+            for (var item = 0; item < items2.Length; item++)
+            {
+                items2[item].WriteTo(ref writer);
+                writer.SetItemEnd(vector2, item);
+            }
+            strings.Return();
+
+            return writer.Bytes;
+        }
+        else
         {
-            items2[item].WriteTo(ref writer);
-            writer.SetItemEnd(vector2, item);
-        }
+            // Strings that may take more room than a scratch has are counted, and then encoded
+            var sizer = new global::Tafla.TableSizer(3, Nested.TableLayout);
+            sizer.AddString(Label);
+            sizer.AddTable(alignment: 8);
+            Outer.AddTo(ref sizer);
+            sizer.AddVector(Trees.Length);
+            foreach (ref readonly var item in Trees.Span)
+            {
+                item.AddTo(ref sizer);
+            }
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetString(0, Label);
+            writer.SetTable(1, alignment: 8);
+            Outer.WriteTo(ref writer);
+            var items2 = Trees.Span;
+            var vector2 = writer.SetVector(2, items2.Length);
+            for (var item = 0; item < items2.Length; item++)
+            {
+                items2[item].WriteTo(ref writer);
+                writer.SetItemEnd(vector2, item);
+            }
+
+            return writer.Bytes;
+        }
     }
 
     /// <summary>
