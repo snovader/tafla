@@ -25,19 +25,30 @@ function checkRoundTrips(codecs: Codec[]): void {
     }
 }
 
-/** Checks that tafla-gen's code writes the same tables as `TableBuilder` */
+/**
+ * Checks that tafla-gen's code writes the same tables as `TableBuilder`, and
+ * lends them from the table scratch
+ */
 function checkSameTables(): void {
     for (const { name, strings } of SHAPES) {
         const built = tafla.serialize(strings);
         const generated = taflaGen.serialize(strings);
-        const same =
-            built.length === generated.length &&
-            built.every((byte, i) => byte === generated[i]);
+        const lent = taflaGen.serializeBorrowed?.(strings);
 
-        if (!same) {
+        if (!sameBytes(built, generated)) {
             throw new Error(`tafla-gen didn't write TableBuilder's ${name}`);
         }
+        if (lent == null || !sameBytes(built, lent)) {
+            throw new Error(`tafla-gen didn't lend TableBuilder's ${name}`);
+        }
     }
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+    return (
+        left.length === right.length &&
+        left.every((byte, i) => byte === right[i])
+    );
 }
 
 function groups(codecs: Codec[]): Group[] {
@@ -58,8 +69,36 @@ function groups(codecs: Codec[]): Group[] {
                     run: () => codec.deserialize(bytes)
                 };
             })
-        }
+        },
+        ...borrowedGroups(codecs, name, strings)
     ]);
+}
+
+/**
+ * Writes into bytes that the library keeps, with each codec that can, beside
+ * its write into new bytes, which the ratio compares with, and that write's
+ * A/A copy
+ */
+function borrowedGroups(
+    codecs: Codec[],
+    name: string,
+    strings: string[]
+): Group[] {
+    return codecs.flatMap(codec => {
+        const { serializeBorrowed } = codec;
+        if (serializeBorrowed == null) {
+            return [];
+        }
+
+        const variants = [
+            { name: codec.name, run: () => codec.serialize(strings) },
+            {
+                name: `${codec.name} borrowed`,
+                run: () => serializeBorrowed(strings)
+            }
+        ];
+        return [{ name: `16 × ${name}: borrowed`, variants, aa: true }];
+    });
 }
 
 function printSizes(codecs: Codec[], print: (line: string) => void): void {

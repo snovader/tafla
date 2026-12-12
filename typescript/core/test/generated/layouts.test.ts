@@ -17,7 +17,7 @@ import {
 } from '../conformance/description.ts';
 import { buildTable } from '../conformance/tables.ts';
 import { array, message, scalar, string } from './descriptions.ts';
-import { expectValuesOrDecodeError } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes } from './expectations.ts';
 import * as javascript from './layouts/javascript/layouts.js';
 import * as typescript from './layouts/typescript/layouts.ts';
 import type { Uint8OffsetsFields } from './layouts/typescript/layouts.ts';
@@ -150,6 +150,7 @@ describe.each(LAYOUTS)('%s', (_, layouts) => {
                 );
 
                 expect(written).toStrictEqual(byHand);
+                expect(outcomeOf(() => lentBytes(layouts[name], fields))).toStrictEqual(byHand);
             }
         );
 

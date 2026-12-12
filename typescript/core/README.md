@@ -105,6 +105,21 @@ with it:
   as before. A take lasts until the next, so a serializer copies its strings out
   before it runs any code of its caller's, such as a getter of its fields, or
   asks `holdsScratchStrings()` after it.
+- `takeTableScratch()` and `lendTableScratch()` take and give back the table
+  scratch, other bytes that the package keeps between calls, into which a
+  generated `serializeBorrowed()` writes a whole message, and from which it
+  lends the table to its caller until the next `serializeBorrowed()`.
+  `TableWriter.forward(bytes, fields, layout)` writes a table forward into them,
+  without a sizer, after checking its fields and header as the sizer's
+  constructor checks them, and the writer's `finish(layout)` checks the table's
+  length as the sizer does, writes its header and returns the table.
+  `stringVectorRoom()` gives the most bytes that a vector of strings takes. The
+  scratch starts at 4 KiB and keeps up to 64 KiB, `MAX_TABLE_SCRATCH_BYTES`:
+  `takeTableScratch()` returns `undefined` for a room above that, and the
+  message is written into new bytes. A take that isn't given back yet, as while
+  a getter of a message's fields writes another message, makes the next take
+  allocate bytes of its own. `lendTableScratch()` throws a `RangeError` for a
+  table longer than the room that was taken for it.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar

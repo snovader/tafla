@@ -5,9 +5,11 @@ import {
     encodeScratchString,
     encodeScratchUtf8,
     holdsScratchStrings,
+    lendTableScratch,
     readFloat32,
     readFloat64,
     takeStringScratch,
+    takeTableScratch,
     utf8Length,
     viewOf,
     writeFloat32,
@@ -881,6 +883,37 @@ export class Tiny {
         return table;
     }
 
+    /**
+     * Writes a `Tiny` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {TinyFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const bytes = takeTableScratch(6);
+        if (bytes === undefined) {
+            return Tiny.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(2, Tiny.#LAYOUT, 6, bytes);
+
+        table[1] = 3;
+        table[2] = 5;
+
+        writeUint16(table, 3, fields.id);
+        writeUint8(table, 5, fields.kind);
+
+        return lendTableScratch(bytes, 6, table);
+    }
+
     /** @returns {number} */
     id() {
         return this._reader.getUint16(this._reader.rootOffset(0));
@@ -1048,6 +1081,47 @@ export class Tagged {
         return table;
     }
 
+    /**
+     * Writes a `Tagged` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {TaggedFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const string2 = fields.label;
+        const room = 22 + 3 * string2.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Tagged.serialize(fields);
+        }
+        const length2 = writeUtf8(bytes, 18, string2);
+
+        const table = TableWriter.tableBytes(
+            3,
+            Tagged.#LAYOUT,
+            18 + length2,
+            bytes
+        );
+
+        table[2] = 5;
+        table[3] = 9;
+        table[4] = 17;
+
+        writeUint32(table, 5, fields.id);
+        Vec2.writeAt(table, 9, fields.position);
+        table[17] = length2;
+
+        return lendTableScratch(bytes, room, table);
+    }
+
     /** @returns {number} */
     id() {
         return this._reader.getUint32(this._reader.rootOffset(0));
@@ -1144,6 +1218,35 @@ export class Header {
         writer.setUint8Array(2, fields.values);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Header` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {HeaderFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const room = 11 + fields.values.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Header.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 3, Header.#LAYOUT);
+        writer.setUint8(0, fields.kind);
+        writer.setUint16(1, fields.length);
+        writer.setUint8Array(2, fields.values);
+
+        return lendTableScratch(bytes, room, writer.finish(Header.#LAYOUT));
     }
 
     /** @returns {number} */
@@ -1274,6 +1377,39 @@ export class Pixel {
         return table;
     }
 
+    /**
+     * Writes a `Pixel` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {PixelFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const bytes = takeTableScratch(20);
+        if (bytes === undefined) {
+            return Pixel.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(2, Pixel.#LAYOUT, 20, bytes);
+
+        table[4] = 8;
+        table[5] = 0;
+        table[6] = 16;
+        table[7] = 0;
+
+        Vec2.writeAt(table, 8, fields.position);
+        writeUint32(table, 16, fields.color);
+
+        return lendTableScratch(bytes, 20, table);
+    }
+
     /** @returns {Vec2} */
     position() {
         return new Vec2(this._reader.bytes(), this._reader.rootOffset(0));
@@ -1363,6 +1499,35 @@ export class Strip {
         writer.setUint16Array(2, fields.values);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Strip` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {StripFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const room = 25 + 2 * fields.values.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Strip.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 3, Strip.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        writer.setStruct(1, Vec2.serialize(fields.origin));
+        writer.setUint16Array(2, fields.values);
+
+        return lendTableScratch(bytes, room, writer.finish(Strip.#LAYOUT));
     }
 
     /** @returns {number} */
@@ -1495,6 +1660,48 @@ export class Box {
         Range.writeAt(table, 32, fields.range);
 
         return table;
+    }
+
+    /**
+     * Writes a `Box` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {BoxFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const bytes = takeTableScratch(48);
+        if (bytes === undefined) {
+            return Box.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(3, Box.#LAYOUT, 48, bytes);
+
+        table[4] = 16;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 24;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+        table[12] = 32;
+        table[13] = 0;
+        table[14] = 0;
+        table[15] = 0;
+
+        Vec2.writeAt(table, 16, fields.min);
+        Vec2.writeAt(table, 24, fields.max);
+        Range.writeAt(table, 32, fields.range);
+
+        return lendTableScratch(bytes, 48, table);
     }
 
     /** @returns {Vec2} */
@@ -1654,6 +1861,38 @@ export class Track {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `Track` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {TrackFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const room = 85 + 4 * fields.points.length + 3 * fields.name.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Track.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 5, Track.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        writer.setStruct(1, Vec2.serialize(fields.origin));
+        writer.setTable(2, Frame.ALIGNMENT);
+        Frame.write(writer, fields.frame);
+        writer.setFloat32Array(3, fields.points);
+        writer.setString(4, fields.name);
+
+        return lendTableScratch(bytes, room, writer.finish(Track.#LAYOUT));
+    }
+
     /** @returns {number} */
     id() {
         return this._reader.getUint32(this._reader.rootOffset(0));
@@ -1805,6 +2044,49 @@ export class Label {
         table[7] = length0 >>> 24;
 
         return table;
+    }
+
+    /**
+     * Writes a `Label` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {LabelFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const string0 = fields.text;
+        const room = 12 + 3 * string0.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Label.serialize(fields);
+        }
+        const length0 = writeUtf8(bytes, 8, string0);
+
+        const table = TableWriter.tableBytes(
+            1,
+            Label.#LAYOUT,
+            8 + length0,
+            bytes
+        );
+
+        table[0] = 4;
+        table[1] = 0;
+        table[2] = 0;
+        table[3] = 0;
+
+        table[4] = length0;
+        table[5] = length0 >>> 8;
+        table[6] = length0 >>> 16;
+        table[7] = length0 >>> 24;
+
+        return lendTableScratch(bytes, room, table);
     }
 
     /** @returns {string} */
@@ -1965,6 +2247,43 @@ export class Span {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `Span` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {SpanFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const room = 82 + 3 * fields.name.length + 20 * fields.ranges.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Span.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 4, Span.#LAYOUT);
+        writer.setString(0, fields.name);
+        writer.setTable(1, Range.ALIGNMENT);
+        Range.write(writer, fields.range);
+        writer.setTable(2, Frame.ALIGNMENT);
+        Frame.write(writer, fields.frame);
+        const items3 = writer.reserveTableVector(
+            3,
+            fields.ranges.length,
+            Range.SIZE
+        );
+        Range.writeItemsAt(writer.target(), items3, fields.ranges);
+
+        return lendTableScratch(bytes, room, writer.finish(Span.#LAYOUT));
+    }
+
     /** @returns {string} */
     name() {
         return this._reader.getString(this._reader.rootOffset(0));
@@ -2067,6 +2386,34 @@ export class Overflow {
         writer.setStruct(1, Block.serialize(fields.block));
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes an `Overflow` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     *
+     * @param {OverflowFields} fields
+     * @returns {Uint8Array}
+     */
+    static serializeBorrowed(fields) {
+        const room = 263;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Overflow.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 2, Overflow.#LAYOUT);
+        writer.setUint8(0, fields.id);
+        writer.setStruct(1, Block.serialize(fields.block));
+
+        return lendTableScratch(bytes, room, writer.finish(Overflow.#LAYOUT));
     }
 
     /** @returns {number} */

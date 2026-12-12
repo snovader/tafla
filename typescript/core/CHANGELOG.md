@@ -28,6 +28,20 @@ repository's first commits, for code built from its source before the release.
   writes tables of 16 strings of 8 to 32 characters in 0.50–0.80 times the time,
   of 33 to 1,024 in 0.59–0.95, and the comparison's record in 0.90–0.98, in Node
   24, 26 and 27. `TableBuilder` and hand-written code write as before.
+- The table scratch, other bytes that the runtime keeps between calls, into
+  which the code that tafla-gen generates writes a whole message, for its
+  `serializeBorrowed()`, and lends the table to the caller until the next:
+  `takeTableScratch()`, `lendTableScratch()`, `stringVectorRoom()` and
+  `MAX_TABLE_SCRATCH_BYTES`, with `TableWriter.forward()`, which writes a table
+  forward into bytes with room for the most that it can take, without a sizer,
+  and the writer's `finish()`, which checks its length and writes its header.
+  They're for the generated code, and may change with the generator. The scratch
+  starts at 4 KiB and keeps up to 64 KiB; a message that may take more is
+  written into new bytes. A take that isn't given back yet makes the next
+  allocate bytes of its own. The string scratch and `serialize()` leave the
+  bytes lent as they were. Generated code lends the document of 100 rows in
+  0.56–0.66 of the time that `serialize()` takes, tables of 16 strings in
+  0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node 24, 26 and 27.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s

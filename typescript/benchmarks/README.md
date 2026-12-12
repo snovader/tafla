@@ -80,6 +80,15 @@ table, rather than into new bytes, and msgpackr's `pack()` is timed again beside
 it, since it reuses its `Packr`'s buffer in every call, the serialize row's too.
 The other libraries write each message into a buffer of its own.
 
+**record: borrowed** and **document of 100 rows: borrowed** time tafla-gen's
+`serializeBorrowed()`, which writes the message forward into the runtime's table
+scratch, with no sizer, and lends the bytes until the next
+`serializeBorrowed()`, beside its `serialize()` into new bytes, which the ratio
+compares with, and benk's A/A copy of it. The suite checks before timing that
+the bytes lent are those of `serialize()`. The document of 100,000 rows may take
+more than the scratch's 64 KiB, so `serializeBorrowed()` writes it into new
+bytes, with `serialize()`, and it has no group.
+
 tafla is timed twice, and both write the same bytes:
 
 - **tafla** writes each table with a `TableBuilder` by hand, recording its
@@ -420,6 +429,43 @@ Bytes allocated on V8's heap per call, with Node 26.13.0:
   661 ns against 755 ns with `readFloat32()` by hand, and 621 ns against 706 ns
   with Node 27.
 
+#### tafla-gen's borrowed writes
+
+The borrowed groups of the comparison and of the strings suite, each run in four
+processes per version of Node, on an Apple M2 Pro, on 2026-12-12, with
+`--no-heap`. The times are the fastest of the four processes with Node 26.13.0,
+in ns per call, and the ratios of `serializeBorrowed()` to `serialize()` range
+over the processes with Node 24.15.0, 26.13.0 and 27.0.0-alpha. The A/A copies
+were within 0.96 to 1.04:
+
+```sh
+yarn bench:compare --filter ': borrowed$' --no-heap
+yarn bench:strings --filter ': borrowed$' --no-heap
+```
+
+| Benchmark                 | serialize() |   A/A | serializeBorrowed() |   Node 24 |   Node 26 |   Node 27 |
+| ------------------------- | ----------: | ----: | ------------------: | --------: | --------: | --------: |
+| record                    |        75.6 |  75.7 |                68.6 | 0.91–0.93 | 0.91–0.97 | 0.94–0.96 |
+| document of 100 rows      |         415 |   413 |                 269 |      0.60 | 0.59–0.66 | 0.56–0.61 |
+| 16 × empty                |         342 |   342 |                 193 | 0.63–0.65 | 0.56–0.58 | 0.54–0.73 |
+| 16 × 8 chars of ASCII     |         500 |   501 |                 338 | 0.73–0.74 | 0.67–0.68 | 0.63–0.72 |
+| 16 × 8 chars of 3 bytes   |         745 |   745 |                 578 | 0.81–0.82 | 0.77–0.79 | 0.76–0.81 |
+| 16 × 32 chars of ASCII    |         949 |   952 |                 773 | 0.83–0.86 | 0.81–0.82 | 0.78–0.85 |
+| 16 × 32 chars of 3 bytes  |       1,876 | 1,894 |               1,674 |      0.90 | 0.87–0.89 | 0.88–0.90 |
+| 16 × 64 chars of ASCII    |         848 |   850 |                 613 | 0.79–0.81 | 0.71–0.74 | 0.74–0.81 |
+| 16 × 256 chars of ASCII   |       1,010 | 1,014 |                 698 | 0.72–0.75 | 0.66–0.70 | 0.67–0.73 |
+| 16 × 256 chars of 3 bytes |       3,526 | 3,531 |               2,659 | 0.92–0.93 | 0.71–0.75 | 0.74–0.77 |
+| 16 × 1,024 chars of ASCII |       1,968 | 1,997 |                 994 | 0.51–0.52 | 0.48–0.50 | 0.49–0.53 |
+
+The other shapes of the strings suite took 0.75 to 0.91. The borrowed write
+saves the allocation of the table's bytes, the zeroing of those outside V8's
+heap, and the copy of the strings from the string scratch into them, so it saves
+most on long ASCII strings, whose encoding is quick, and least on characters of
+3 bytes, whose encoding takes most of the time. The record of 60 bytes saves
+least, 0.91 to 0.97: V8 allocates its new bytes on its heap, without zeroing
+memory outside it, and the view of the scratch that `serializeBorrowed()`
+returns, from `subarray()`, is an object to allocate too.
+
 ## Strings
 
 `yarn bench:strings` compares how tafla and the comparison's libraries write and
@@ -448,11 +494,14 @@ code, generated from `strings/strings.tafla` into `strings/generated/tafla/`,
 encodes the strings once, into the runtime's string scratch, as one run, adds
 the run's length to a `TableSizer`, copies the run into the bytes of its
 `TableWriter`, with each string's offset, and reads the table with its getters.
-Both write the same bytes, which the suite checks. The other libraries write
-what they'd write for an array of strings: FlatBuffers a vector of strings, with
-code written by hand in the shape that flatc generates, protobufjs a repeated
-string, and msgpackr an array. Before timing, every codec must read back every
-string.
+Both write the same bytes, which the suite checks. Each shape's **borrowed**
+group times tafla-gen's `serializeBorrowed()`, which writes the table forward
+into the runtime's table scratch, each string encoded straight into the table,
+and lends the bytes, beside its `serialize()` and benk's A/A copy of it, as the
+comparison's borrowed groups do. The other libraries write what they'd write for
+an array of strings: FlatBuffers a vector of strings, with code written by hand
+in the shape that flatc generates, protobufjs a repeated string, and msgpackr an
+array. Before timing, every codec must read back every string.
 
 benk times the groups as it times the comparison. In the results below, the 16
 empty strings took 0.47 to 0.64 times the time of tafla's tables of 8 characters

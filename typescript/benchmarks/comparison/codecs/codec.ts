@@ -8,6 +8,12 @@ import type {
 
 export interface Workload<I, O> {
     serialize(input: I): Uint8Array;
+    /**
+     * Writes into bytes that the library keeps, and lends them until its
+     * next such write, where the library can, as tafla-gen's
+     * `serializeBorrowed()` does
+     */
+    serializeBorrowed?: (input: I) => Uint8Array;
     /** Reads every field, with columns as typed arrays */
     deserialize(bytes: Uint8Array): O;
 }

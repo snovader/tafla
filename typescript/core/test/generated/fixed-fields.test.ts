@@ -13,6 +13,7 @@ import {
     vector,
     DEFAULT_LAYOUT
 } from './descriptions.ts';
+import { lentBytes } from './expectations.ts';
 import * as javascript from './fixed_fields/javascript/fixed-fields.js';
 import * as typescript from './fixed_fields/typescript/fixed-fields.ts';
 import type {
@@ -129,6 +130,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 ).bytes();
 
                 expect(fixed.Tiny.serialize({ id, kind })).toStrictEqual(byHand);
+                expect(lentBytes(fixed.Tiny, { id, kind })).toStrictEqual(byHand);
             }
         );
 
@@ -141,6 +143,9 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 expect(
                     classOf(() => fixed.Tagged.serialize({ id, position, label }))
                 ).toStrictEqual(byHand);
+                expect(
+                    classOf(() => lentBytes(fixed.Tagged, { id, position, label }))
+                ).toStrictEqual(byHand);
             }
         );
 
@@ -151,6 +156,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                     message(PIXEL, [describeVec2(position), scalar('uint32', color)], 2)
                 ).bytes();
                 expect(fixed.Pixel.serialize({ position, color })).toStrictEqual(pixel);
+                expect(lentBytes(fixed.Pixel, { position, color })).toStrictEqual(pixel);
 
                 const described = [
                     describeVec2(position),
@@ -159,6 +165,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 ];
                 const box = buildTable(message(BOX, described, 1)).bytes();
                 expect(fixed.Box.serialize({ min: position, max, range })).toStrictEqual(box);
+                expect(lentBytes(fixed.Box, { min: position, max, range })).toStrictEqual(box);
             }
         );
 
@@ -181,6 +188,9 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 expect(fixed.Header.serialize({ kind, length, values: bytes })).toStrictEqual(
                     header
                 );
+                expect(lentBytes(fixed.Header, { kind, length, values: bytes })).toStrictEqual(
+                    header
+                );
 
                 const described = [
                     scalar('uint32', length),
@@ -189,6 +199,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 ];
                 const strip = buildTable(message(STRIP, described)).bytes();
                 expect(fixed.Strip.serialize({ id: length, origin, values })).toStrictEqual(strip);
+                expect(lentBytes(fixed.Strip, { id: length, origin, values })).toStrictEqual(strip);
             }
         );
 
@@ -215,6 +226,9 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 expect(fixed.Track.serialize({ id, origin, frame, points, name })).toStrictEqual(
                     track
                 );
+                expect(lentBytes(fixed.Track, { id, origin, frame, points, name })).toStrictEqual(
+                    track
+                );
 
                 const span = buildTable(
                     message(DEFAULT_LAYOUT, [
@@ -225,6 +239,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                     ])
                 ).bytes();
                 expect(fixed.Span.serialize({ name, range, frame, ranges })).toStrictEqual(span);
+                expect(lentBytes(fixed.Span, { name, range, frame, ranges })).toStrictEqual(span);
             }
         );
 
@@ -234,6 +249,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 const byHand = buildTable(message(DEFAULT_LAYOUT, [string(text)])).bytes();
 
                 expect(fixed.Label.serialize({ text })).toStrictEqual(byHand);
+                expect(lentBytes(fixed.Label, { text })).toStrictEqual(byHand);
             }
         );
     });
@@ -346,6 +362,11 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                     fixed.Tagged.serialize({ id: 1, position: ORIGIN, label: 'a'.repeat(238) })
                 )
             ).toBe("RangeError: The table's fields make it 256 bytes, too long for uint8 offsets");
+            expect(
+                outcomeOf(() =>
+                    lentBytes(fixed.Tagged, { id: 1, position: ORIGIN, label: 'a'.repeat(238) })
+                )
+            ).toBe("RangeError: The table's fields make it 256 bytes, too long for uint8 offsets");
         });
 
         it('should write Overflow, whose fixed fields alone are too long for uint8 offsets, field by field and throw as TableBuilder does', () => {
@@ -362,6 +383,9 @@ describe.each(TARGETS)('%s', (_, fixed) => {
 
             // The offsets, the id and then the block's 256 bytes
             expect(outcomeOf(() => fixed.Overflow.serialize({ id: 1, block: BLOCK }))).toBe(
+                "RangeError: The table's fields make it 259 bytes, too long for uint8 offsets"
+            );
+            expect(outcomeOf(() => lentBytes(fixed.Overflow, { id: 1, block: BLOCK }))).toBe(
                 "RangeError: The table's fields make it 259 bytes, too long for uint8 offsets"
             );
             expect(byHand).toBe('RangeError');

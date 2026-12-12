@@ -29,7 +29,7 @@ import {
     SCALARS_FIELDS,
     STRUCTS_FIELDS
 } from './all-types-tables.ts';
-import { expectValuesOrDecodeError, withPlainArrays } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes, withPlainArrays } from './expectations.ts';
 
 /** An index outside a view of `length` items, from the view's length */
 const OUTSIDE_INDICES: fc.Arbitrary<(length: number) => number> = fc.oneof(
@@ -138,6 +138,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeScalars(fields)).bytes();
 
                 expect(allTypes.Scalars.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Scalars, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -147,6 +148,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeArrays(fields)).bytes();
 
                 expect(allTypes.Arrays.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Arrays, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -156,6 +158,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeNested(fields)).bytes();
 
                 expect(allTypes.Nested.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Nested, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -165,6 +168,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeReserved(fields)).bytes();
 
                 expect(allTypes.Reserved.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Reserved, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -174,6 +178,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeStructs(fields)).bytes();
 
                 expect(allTypes.Structs.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Structs, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -183,8 +188,29 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeStructs(fields)).bytes();
 
                 expect(allTypes.Structs.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Structs, fields)).toStrictEqual(byHand);
             }
         );
+
+        // Its room counts the most padding before each nested table, 7 bytes
+        // for one of float64s, and 3 bytes for each code unit of a string. A
+        // character of 3 bytes takes all 3, so some of these lengths pad each
+        // table by 7 bytes, and leave only the room's 4 spare bytes unused.
+        it('should lend a Nested whose tables take the most padding, as serialize() writes it', () => {
+            for (let label = 0; label < 8; label++) {
+                for (let name = 0; name < 8; name++) {
+                    const fields = {
+                        label: '€'.repeat(label),
+                        outer: { count: 1, inner: { name: '€'.repeat(name), values: [1.5] } },
+                        trees: []
+                    };
+
+                    expect(lentBytes(allTypes.Nested, fields)).toStrictEqual(
+                        allTypes.Nested.serialize(fields)
+                    );
+                }
+            }
+        });
     });
 
     describe('decode errors', () => {

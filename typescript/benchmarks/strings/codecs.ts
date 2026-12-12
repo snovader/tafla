@@ -12,6 +12,11 @@ import { COUNT } from './shapes.ts';
 export interface Codec {
     name: string;
     serialize(strings: string[]): Uint8Array;
+    /**
+     * Writes into bytes that the library keeps, and lends them until its
+     * next such write, where the library can
+     */
+    serializeBorrowed?: (strings: string[]) => Uint8Array;
     /** Reads every string, in order */
     deserialize(bytes: Uint8Array): string[];
 }
@@ -46,12 +51,36 @@ export const tafla: Codec = {
  * The same table, written by the code that tafla-gen generates from
  * `strings.tafla`, which counts it with a `TableSizer` and writes it with a
  * `TableWriter`. It creates the generated fields in each call, as the
- * protobufjs codec creates its message, and reads each with its getter.
+ * protobufjs codec creates its message, and reads each with its getter. Its
+ * borrowed write is `serializeBorrowed()`, which writes the table forward
+ * into the runtime's table scratch and lends those bytes.
  */
 export const taflaGen: Codec = {
     name: 'tafla-gen',
     serialize(s) {
         return Strings.serialize({
+            s0: s[0],
+            s1: s[1],
+            s2: s[2],
+            s3: s[3],
+            s4: s[4],
+            s5: s[5],
+            s6: s[6],
+            s7: s[7],
+            s8: s[8],
+            s9: s[9],
+            s10: s[10],
+            s11: s[11],
+            s12: s[12],
+            s13: s[13],
+            s14: s[14],
+            s15: s[15]
+        });
+    },
+    // The fields as serialize() creates them, in a literal of its own, so
+    // that serialize()'s code is main's
+    serializeBorrowed(s) {
+        return Strings.serializeBorrowed({
             s0: s[0],
             s1: s[1],
             s2: s[2],

@@ -506,6 +506,33 @@ export class TableWriter {
     }
 
     /**
+     * Returns a writer of a table of `fields` fields in `layout` that writes
+     * forward into the start of `bytes`, which have room for the most bytes
+     * that the table can take, without a sizer: each string is encoded
+     * once, straight into the table. `finish()` then writes the header, once
+     * the table's length is known, and returns the table.
+     *
+     * It's for the code that tafla-gen generates, which writes a message
+     * into the table scratch, whose room it adds up from the fields'
+     * lengths. It may change with the generator.
+     *
+     * @throws {RangeError} As `TableSizer`'s constructor throws: if `fields`
+     * isn't a non-negative integer, or the header alone is longer than the
+     * layout addresses.
+     */
+    static forward(
+        bytes: Uint8Array,
+        fields: number,
+        layout: TableLayout
+    ): TableWriter {
+        headerLength(fields, layout);
+
+        // The header that the constructor writes, of the bytes' length, is
+        // written again by finish()
+        return newTableWriter(bytes, fields, layout);
+    }
+
+    /**
      * Writes the header of a table of `fields` fields into `bytes`, which
      * must be as long as the table, as `TableSizer.writer()` makes them. They
      * needn't be zero: the writer writes every byte of the table, padding
@@ -550,6 +577,27 @@ export class TableWriter {
         }
 
         return this._bytes;
+    }
+
+    /**
+     * Ends a table that a writer from `forward()` wrote: writes the header of
+     * `layout`, the layout that the writer was created with, for the
+     * table's length, which is where its last field ended, and returns the
+     * view of the bytes that holds the table.
+     *
+     * @throws {RangeError} As `TableSizer.writer()` throws: if the table is
+     * too long for the layout's offset type.
+     */
+    finish(layout: TableLayout): Uint8Array {
+        const length = this._position;
+        assertAddressable(length, layout);
+
+        const table = this._bytes.subarray(0, length);
+        if (this._headerSize !== 0) {
+            writeHeader(table, layout);
+        }
+
+        return table;
     }
 
     /**

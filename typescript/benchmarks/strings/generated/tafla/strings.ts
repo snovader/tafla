@@ -3,10 +3,13 @@
 import {
     copyScratchStrings,
     encodeScratchString,
+    lendTableScratch,
     takeStringScratch,
+    takeTableScratch,
     TableLayout,
     TableReader,
-    TableSizer
+    TableSizer,
+    TableWriter
 } from 'tafla';
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
@@ -260,6 +263,62 @@ export class Strings {
         writer.setString(15, fields.s15);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Strings` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: StringsFields): Uint8Array {
+        const room =
+            132 +
+            3 * fields.s0.length +
+            3 * fields.s1.length +
+            3 * fields.s2.length +
+            3 * fields.s3.length +
+            3 * fields.s4.length +
+            3 * fields.s5.length +
+            3 * fields.s6.length +
+            3 * fields.s7.length +
+            3 * fields.s8.length +
+            3 * fields.s9.length +
+            3 * fields.s10.length +
+            3 * fields.s11.length +
+            3 * fields.s12.length +
+            3 * fields.s13.length +
+            3 * fields.s14.length +
+            3 * fields.s15.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Strings.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 16, Strings.#LAYOUT);
+        writer.setString(0, fields.s0);
+        writer.setString(1, fields.s1);
+        writer.setString(2, fields.s2);
+        writer.setString(3, fields.s3);
+        writer.setString(4, fields.s4);
+        writer.setString(5, fields.s5);
+        writer.setString(6, fields.s6);
+        writer.setString(7, fields.s7);
+        writer.setString(8, fields.s8);
+        writer.setString(9, fields.s9);
+        writer.setString(10, fields.s10);
+        writer.setString(11, fields.s11);
+        writer.setString(12, fields.s12);
+        writer.setString(13, fields.s13);
+        writer.setString(14, fields.s14);
+        writer.setString(15, fields.s15);
+
+        return lendTableScratch(bytes, room, writer.finish(Strings.#LAYOUT));
     }
 
     s0(): string {

@@ -19,13 +19,18 @@ import type { Codec } from './codec.ts';
  * The workloads' inputs are flat, so the document and the vector are written
  * from fields in the generated shape, which `serialize()` creates in each
  * call, as the protobufjs codec creates its messages. Reading them creates
- * the workloads' outputs from the generated readers.
+ * the workloads' outputs from the generated readers. The borrowed writes are
+ * a message's `serializeBorrowed()`, which writes it into the runtime's table
+ * scratch and lends those bytes.
  */
 export const taflaGen: Codec = {
     name: 'tafla-gen',
     record: {
         serialize(input) {
             return Record.serialize(input);
+        },
+        serializeBorrowed(input) {
+            return Record.serializeBorrowed(input);
         },
         deserialize(bytes) {
             // The record's fields are the workload's
@@ -35,6 +40,14 @@ export const taflaGen: Codec = {
     document: {
         serialize({ x, y, name, base, keys, a, b }) {
             return Document.serialize({
+                x,
+                y,
+                name,
+                columns: { base, keys, a, b }
+            });
+        },
+        serializeBorrowed({ x, y, name, base, keys, a, b }) {
+            return Document.serializeBorrowed({
                 x,
                 y,
                 name,

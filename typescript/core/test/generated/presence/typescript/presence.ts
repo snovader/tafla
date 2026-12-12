@@ -4,8 +4,11 @@ import {
     copyScratchStrings,
     encodeScratchString,
     holdsScratchStrings,
+    lendTableScratch,
     readFloat32,
+    stringVectorRoom,
     takeStringScratch,
+    takeTableScratch,
     writeFloat32,
     writeFloat64,
     writeInt32,
@@ -78,6 +81,14 @@ export class Point {
             writer.setString(3, fields.label);
         }
         writer.endTable(parent);
+    }
+
+    /**
+     * The most bytes that a `Point` takes in its parent's table scratch,
+     * after the field or vector that holds it
+     */
+    static room(fields: PointFields): number {
+        return 44 + (fields.label == null ? 0 : 3 * fields.label.length);
     }
 
     x(): number {
@@ -193,6 +204,14 @@ export class Entry {
         }
         writer.setFloat32(2, fields.weight);
         writer.endTable(parent);
+    }
+
+    /**
+     * The most bytes that an `Entry` takes in its parent's table scratch,
+     * after the field or vector that holds it
+     */
+    static room(fields: EntryFields): number {
+        return 22 + (fields.note == null ? 0 : 3 * fields.note.length);
     }
 
     key(): number {
@@ -691,6 +710,82 @@ export class Record {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `Record` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: RecordFields): Uint8Array {
+        let room =
+            92 +
+            (fields.name == null ? 0 : 3 * fields.name.length) +
+            (fields.values == null ? 0 : 8 * fields.values.length) +
+            (fields.origin == null ? 0 : Point.room(fields.origin)) +
+            (fields.entries == null ? 0 : 4 * fields.entries.length) +
+            3 * fields.label.length;
+        if (fields.entries != null) {
+            for (const item of fields.entries) {
+                room += Entry.room(item);
+            }
+        }
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Record.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 9, Record.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        if (fields.name == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.name);
+        }
+        if (fields.values == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat64Array(2, fields.values);
+        }
+        if (fields.origin == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setTable(3, Point.ALIGNMENT);
+            Point.write(writer, fields.origin);
+        }
+        if (fields.flag == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setUint8(4, fields.flag ? 1 : 0);
+        }
+        if (fields.entries == null) {
+            writer.setAbsent(5);
+        } else {
+            const vector5 = writer.setVector(5, fields.entries.length);
+            for (let i = 0; i < fields.entries.length; i++) {
+                Entry.write(writer, fields.entries[i]);
+                writer.setItemEnd(vector5, i);
+            }
+        }
+        if (fields.total == null) {
+            writer.setAbsent(6);
+        } else {
+            writer.setInt64(6, fields.total);
+        }
+        writer.setString(7, fields.label);
+        if (fields.extent == null) {
+            writer.setAbsent(8);
+        } else {
+            writer.setStruct(8, Extent.serialize(fields.extent));
+        }
+
+        return lendTableScratch(bytes, room, writer.finish(Record.#LAYOUT));
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -948,6 +1043,14 @@ export class EntryV1 {
             writer.setString(1, fields.note);
         }
         writer.endTable(parent);
+    }
+
+    /**
+     * The most bytes that an `EntryV1` takes in its parent's table scratch,
+     * after the field or vector that holds it
+     */
+    static room(fields: EntryV1Fields): number {
+        return 14 + (fields.note == null ? 0 : 3 * fields.note.length);
     }
 
     key(): number {
@@ -1289,6 +1392,74 @@ export class RecordV1 {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `RecordV1` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: RecordV1Fields): Uint8Array {
+        let room =
+            96 +
+            (fields.name == null ? 0 : 3 * fields.name.length) +
+            (fields.values == null ? 0 : 8 * fields.values.length) +
+            (fields.entries == null ? 0 : 4 * fields.entries.length);
+        if (fields.entries != null) {
+            for (const item of fields.entries) {
+                room += EntryV1.room(item);
+            }
+        }
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return RecordV1.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 7, RecordV1.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        if (fields.name == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.name);
+        }
+        if (fields.values == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat64Array(2, fields.values);
+        }
+        if (fields.origin == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setTable(3, PointV1.ALIGNMENT);
+            PointV1.write(writer, fields.origin);
+        }
+        if (fields.flag == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setUint8(4, fields.flag ? 1 : 0);
+        }
+        if (fields.entries == null) {
+            writer.setAbsent(5);
+        } else {
+            const vector5 = writer.setVector(5, fields.entries.length);
+            for (let i = 0; i < fields.entries.length; i++) {
+                EntryV1.write(writer, fields.entries[i]);
+                writer.setItemEnd(vector5, i);
+            }
+        }
+        if (fields.total == null) {
+            writer.setAbsent(6);
+        } else {
+            writer.setInt64(6, fields.total);
+        }
+
+        return lendTableScratch(bytes, room, writer.finish(RecordV1.#LAYOUT));
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -1422,6 +1593,40 @@ export class Sample {
         return table;
     }
 
+    /**
+     * Writes a `Sample` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: SampleFields): Uint8Array {
+        const bytes = takeTableScratch(14);
+        if (bytes === undefined) {
+            return Sample.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(2, Sample.#LAYOUT, 14, bytes);
+
+        table[0] = 8;
+        table[1] = 0;
+        table[2] = 0;
+        table[3] = 0;
+        table[4] = 12;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+
+        writeUint32(table, 8, fields.key);
+        writeUint16(table, 12, fields.count);
+
+        return lendTableScratch(bytes, 14, table);
+    }
+
     key(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -1500,6 +1705,35 @@ export class SampleV1 {
         writeUint32(table, 4, fields.key);
 
         return table;
+    }
+
+    /**
+     * Writes a `SampleV1` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: SampleV1Fields): Uint8Array {
+        const bytes = takeTableScratch(8);
+        if (bytes === undefined) {
+            return SampleV1.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(1, SampleV1.#LAYOUT, 8, bytes);
+
+        table[0] = 4;
+        table[1] = 0;
+        table[2] = 0;
+        table[3] = 0;
+
+        writeUint32(table, 4, fields.key);
+
+        return lendTableScratch(bytes, 8, table);
     }
 
     key(): number {
@@ -1601,6 +1835,41 @@ export class Graded {
         writer.setUint8(3, fields.floor);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Graded` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: GradedFields): Uint8Array {
+        const room = 27 + (fields.levels == null ? 0 : fields.levels.length);
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Graded.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 4, Graded.#LAYOUT);
+        writer.setUint8(0, fields.grade);
+        if (fields.level == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setUint8(1, fields.level);
+        }
+        if (fields.levels == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setUint8Array(2, fields.levels);
+        }
+        writer.setUint8(3, fields.floor);
+
+        return lendTableScratch(bytes, room, writer.finish(Graded.#LAYOUT));
     }
 
     grade(): number {
@@ -1725,6 +1994,18 @@ export class Detail {
             writer.setFloat16(3, fields.ratio);
         }
         writer.endTable(parent);
+    }
+
+    /**
+     * The most bytes that a `Detail` takes in its parent's table scratch,
+     * after the field or vector that holds it
+     */
+    static room(fields: DetailFields): number {
+        return (
+            23 +
+            (fields.names == null ? 0 : stringVectorRoom(fields.names, 4)) +
+            (fields.flags == null ? 0 : fields.flags.length)
+        );
     }
 
     count(): number {
@@ -1971,6 +2252,64 @@ export class Measured {
         writer.setFloat16(7, fields.scale);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Measured` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: MeasuredFields): Uint8Array {
+        const room =
+            61 +
+            (fields.ratios == null ? 0 : 2 * fields.ratios.length) +
+            (fields.flags == null ? 0 : fields.flags.length) +
+            (fields.names == null ? 0 : stringVectorRoom(fields.names, 4)) +
+            (fields.detail == null ? 0 : Detail.room(fields.detail)) +
+            stringVectorRoom(fields.tags, 4);
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Measured.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 8, Measured.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, Detail.ALIGNMENT);
+            Detail.write(writer, fields.detail);
+        }
+        writer.setStringVector(6, fields.tags);
+        writer.setFloat16(7, fields.scale);
+
+        return lendTableScratch(bytes, room, writer.finish(Measured.#LAYOUT));
     }
 
     id(): number {
@@ -2312,6 +2651,60 @@ export class MeasuredV1 {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `MeasuredV1` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: MeasuredV1Fields): Uint8Array {
+        const room =
+            56 +
+            (fields.ratios == null ? 0 : 2 * fields.ratios.length) +
+            (fields.flags == null ? 0 : fields.flags.length) +
+            (fields.names == null ? 0 : stringVectorRoom(fields.names, 4));
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return MeasuredV1.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, MeasuredV1.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        if (fields.ratio == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setFloat16(1, fields.ratio);
+        }
+        if (fields.ratios == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setFloat16Array(2, fields.ratios);
+        }
+        if (fields.flags == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setBoolArray(3, fields.flags);
+        }
+        if (fields.names == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.names);
+        }
+        if (fields.detail == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setTable(5, DetailV1.ALIGNMENT);
+            DetailV1.write(writer, fields.detail);
+        }
+
+        return lendTableScratch(bytes, room, writer.finish(MeasuredV1.#LAYOUT));
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -2503,6 +2896,32 @@ export class Wide {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `Wide` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: WideFields): Uint8Array {
+        const room = 32 + 3 * fields.label.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Wide.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 3, Wide.#LAYOUT);
+        writer.setUint32(0, fields.id);
+        writer.setString(1, fields.label);
+        writer.setUint32(2, fields.count);
+
+        return lendTableScratch(bytes, room, writer.finish(Wide.#LAYOUT));
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -2607,6 +3026,35 @@ export class WideV1 {
         writeUint32(table, 8, fields.id);
 
         return table;
+    }
+
+    /**
+     * Writes a `WideV1` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: WideV1Fields): Uint8Array {
+        const bytes = takeTableScratch(12);
+        if (bytes === undefined) {
+            return WideV1.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(1, WideV1.#LAYOUT, 12, bytes);
+
+        table[4] = 8;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+
+        writeUint32(table, 8, fields.id);
+
+        return lendTableScratch(bytes, 12, table);
     }
 
     id(): number {
@@ -2725,6 +3173,40 @@ export class Interval {
         return table;
     }
 
+    /**
+     * Writes an `Interval` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: IntervalFields): Uint8Array {
+        const bytes = takeTableScratch(20);
+        if (bytes === undefined) {
+            return Interval.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(2, Interval.#LAYOUT, 20, bytes);
+
+        table[4] = 12;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 16;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return lendTableScratch(bytes, 20, table);
+    }
+
     start(): number {
         return this._reader.getInt32(this._reader.rootOffset(0));
     }
@@ -2829,6 +3311,40 @@ export class IntervalV1 {
         writeInt32(table, 16, fields.stop);
 
         return table;
+    }
+
+    /**
+     * Writes an `IntervalV1` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: IntervalV1Fields): Uint8Array {
+        const bytes = takeTableScratch(20);
+        if (bytes === undefined) {
+            return IntervalV1.serialize(fields);
+        }
+
+        const table = TableWriter.tableBytes(2, IntervalV1.#LAYOUT, 20, bytes);
+
+        table[4] = 12;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 16;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+
+        writeInt32(table, 12, fields.start);
+        writeInt32(table, 16, fields.stop);
+
+        return lendTableScratch(bytes, 20, table);
     }
 
     start(): number {

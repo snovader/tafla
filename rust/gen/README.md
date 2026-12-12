@@ -928,6 +928,75 @@ message into the start of bytes that the caller owns, through the runtime's
 `serializeInto()` does. Bytes shorter than the message throw an
 `ArgumentException` before any of them is written.
 
+### TypeScript borrowed bytes
+
+A TypeScript or JavaScript message also has a static
+`serializeBorrowed(fields)`, which writes the message into bytes that the
+runtime keeps, its table scratch, and lends them to the caller, for code that
+sends or stores a message at once, such as with a socket's `write()` before
+the next message, without allocating its bytes. The view is valid until the
+next `serializeBorrowed()` of any message, which writes over it, so a caller
+that keeps the bytes, uses them after an `await`, or gives them to an API that
+keeps them, such as a stream's `write()`, copies them with `slice()`, and
+never transfers the view's `buffer`. The code adds up the most bytes that the
+message can take from its fields' lengths alone, its header and offsets, its
+fields' sizes, the padding of its arrays and nested tables, 3 bytes for each
+UTF-16 code unit of a string and its count, and each nested table's and vector
+item's static `room()`, with 4 bytes to spare. It then writes the message
+forward into the scratch, field by field, with the runtime's
+`TableWriter.forward()`, each string encoded once, straight into the table,
+with no `TableSizer`:
+
+```ts
+static serializeBorrowed(fields: NamesFields): Uint8Array {
+    const room =
+        36 +
+        3 * fields.given.length +
+        3 * fields.family.length +
+        (fields.title == null ? 0 : 3 * fields.title.length);
+    const bytes = takeTableScratch(room);
+    if (bytes === undefined) {
+        return Names.serialize(fields);
+    }
+
+    const writer = TableWriter.forward(bytes, 4, Names.#LAYOUT);
+    writer.setString(0, fields.given);
+    writer.setString(1, fields.family);
+    writer.setUint32(2, fields.id);
+    if (fields.title == null) {
+        writer.setAbsent(3);
+    } else {
+        writer.setString(3, fields.title);
+    }
+
+    return lendTableScratch(bytes, room, writer.finish(Names.#LAYOUT));
+}
+```
+
+A message that's written whole, of fixed fields and a string after them, is
+laid out in the scratch as `serializeInto()` lays it out, with its string
+encoded after the fields, and one of fixed fields alone takes its length. The
+runtime keeps at most 64 KiB of scratch, `MAX_TABLE_SCRATCH_BYTES`, so a
+message that may take more, such as one whose strings hold more than about
+21,800 code units, is written into new bytes, with `serialize()`. Either way
+the bytes and the errors are those of `serialize()`, and `lendTableScratch()`
+throws a `RangeError` for a table longer than its room. A message written by a
+getter of another's fields, while the other is written, takes scratch bytes of
+its own, and the table scratch is separate from the string scratch, so
+`serialize()` and `serializeInto()` leave the bytes lent as they were. The
+fields are read once for the room and again to write them, so their getters
+run twice. A static method doesn't clash with a field's getter, so no field
+name takes a `_` for it.
+
+On TypeScript's comparison and strings suites, on an Apple M2 Pro with Node
+24, 26 and 27, `serializeBorrowed()` lent the document of 100 rows in 0.56 to
+0.66 of the time that `serialize()` took, 269 ns against 415 ns with Node 26,
+and tables of 16 strings in 0.48 to 0.93: 0.48 to 0.53 for strings of 1,024
+ASCII characters, which `serialize()` encodes quickly into the string scratch
+and then copies into new bytes, and 0.87 to 0.93 for strings of 32 or 256
+characters of 3 bytes, whose encoding takes most of the time. The record of 60
+bytes, which V8 allocates on its heap, took 0.91 to 0.97.
+
 ### C# strings
 
 A table's length depends on the length of its strings in UTF-8, which .NET

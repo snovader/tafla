@@ -35,6 +35,12 @@ export {
 } from './utils.ts';
 export { utf8Length } from './encoding.ts';
 export {
+    lendTableScratch,
+    stringVectorRoom,
+    takeTableScratch,
+    MAX_TABLE_SCRATCH_BYTES
+} from './table-scratch.ts';
+export {
     copyScratchStrings,
     encodeScratchString,
     encodeScratchUtf8,

@@ -10,7 +10,7 @@ import {
 } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
 import { buildTable } from '../conformance/tables.ts';
-import { expectValuesOrDecodeError, withPlainArrays } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes, withPlainArrays } from './expectations.ts';
 import {
     describeDocument,
     describeItemList,
@@ -74,6 +74,7 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 const byHand = buildTable(describePoint(fields)).bytes();
 
                 expect(shapes.Point.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(shapes.Point, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -83,6 +84,7 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 const byHand = buildTable(describeDocument(fields)).bytes();
 
                 expect(shapes.Document.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(shapes.Document, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -92,6 +94,7 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 const byHand = buildTable(describeItemList(fields)).bytes();
 
                 expect(shapes.ItemList.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(shapes.ItemList, fields)).toStrictEqual(byHand);
             }
         );
 
@@ -101,6 +104,7 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 const byHand = buildTable(describeItemList(fields)).bytes();
 
                 expect(shapes.ItemList.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(shapes.ItemList, fields)).toStrictEqual(byHand);
             }
         );
     });

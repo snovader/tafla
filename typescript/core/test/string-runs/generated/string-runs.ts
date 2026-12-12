@@ -5,7 +5,9 @@ import {
     encodeScratchString,
     encodeScratchUtf8,
     holdsScratchStrings,
+    lendTableScratch,
     takeStringScratch,
+    takeTableScratch,
     utf8Length,
     writeFloat64,
     writeUint32,
@@ -162,6 +164,46 @@ export class Runs {
         writer.setFloat64Array(5, fields.values);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Runs` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: RunsFields): Uint8Array {
+        const room =
+            62 +
+            3 * fields.first.length +
+            (fields.second == null ? 0 : 3 * fields.second.length) +
+            3 * fields.third.length +
+            4 * fields.keys.length +
+            3 * fields.last.length +
+            8 * fields.values.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Runs.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, Runs.#LAYOUT);
+        writer.setString(0, fields.first);
+        if (fields.second == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.second);
+        }
+        writer.setString(2, fields.third);
+        writer.setUint32Array(3, fields.keys);
+        writer.setString(4, fields.last);
+        writer.setFloat64Array(5, fields.values);
+
+        return lendTableScratch(bytes, room, writer.finish(Runs.#LAYOUT));
     }
 
     first(): string {
@@ -341,6 +383,46 @@ export class NarrowRuns {
         writer.setFloat64Array(5, fields.values);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `NarrowRuns` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: NarrowRunsFields): Uint8Array {
+        const room =
+            27 +
+            3 * fields.first.length +
+            (fields.second == null ? 0 : 3 * fields.second.length) +
+            3 * fields.third.length +
+            4 * fields.keys.length +
+            3 * fields.last.length +
+            8 * fields.values.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return NarrowRuns.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, NarrowRuns.#LAYOUT);
+        writer.setString(0, fields.first);
+        if (fields.second == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.second);
+        }
+        writer.setString(2, fields.third);
+        writer.setUint32Array(3, fields.keys);
+        writer.setString(4, fields.last);
+        writer.setFloat64Array(5, fields.values);
+
+        return lendTableScratch(bytes, room, writer.finish(NarrowRuns.#LAYOUT));
     }
 
     first(): string {
@@ -549,6 +631,46 @@ export class ShortRuns {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `ShortRuns` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: ShortRunsFields): Uint8Array {
+        const room =
+            40 +
+            3 * fields.first.length +
+            (fields.second == null ? 0 : 3 * fields.second.length) +
+            3 * fields.third.length +
+            4 * fields.keys.length +
+            3 * fields.last.length +
+            8 * fields.values.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return ShortRuns.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, ShortRuns.#LAYOUT);
+        writer.setString(0, fields.first);
+        if (fields.second == null) {
+            writer.setAbsent(1);
+        } else {
+            writer.setString(1, fields.second);
+        }
+        writer.setString(2, fields.third);
+        writer.setUint32Array(3, fields.keys);
+        writer.setString(4, fields.last);
+        writer.setFloat64Array(5, fields.values);
+
+        return lendTableScratch(bytes, room, writer.finish(ShortRuns.#LAYOUT));
+    }
+
     first(): string {
         return this._reader.getString(this._reader.rootOffset(0));
     }
@@ -711,6 +833,41 @@ export class Names {
         return writer.bytes();
     }
 
+    /**
+     * Writes a `Names` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: NamesFields): Uint8Array {
+        const room =
+            36 +
+            3 * fields.given.length +
+            3 * fields.family.length +
+            (fields.title == null ? 0 : 3 * fields.title.length);
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Names.serialize(fields);
+        }
+
+        const writer = TableWriter.forward(bytes, 4, Names.#LAYOUT);
+        writer.setString(0, fields.given);
+        writer.setString(1, fields.family);
+        writer.setUint32(2, fields.id);
+        if (fields.title == null) {
+            writer.setAbsent(3);
+        } else {
+            writer.setString(3, fields.title);
+        }
+
+        return lendTableScratch(bytes, room, writer.finish(Names.#LAYOUT));
+    }
+
     given(): string {
         return this._reader.getString(this._reader.rootOffset(0));
     }
@@ -849,6 +1006,56 @@ export class Labeled {
         return table;
     }
 
+    /**
+     * Writes a `Labeled` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: LabeledFields): Uint8Array {
+        const string2 = fields.label;
+        const room = 32 + 3 * string2.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return Labeled.serialize(fields);
+        }
+        const length2 = writeUtf8(bytes, 28, string2);
+
+        const table = TableWriter.tableBytes(
+            3,
+            Labeled.#LAYOUT,
+            28 + length2,
+            bytes
+        );
+
+        table[0] = 12;
+        table[1] = 0;
+        table[2] = 0;
+        table[3] = 0;
+        table[4] = 16;
+        table[5] = 0;
+        table[6] = 0;
+        table[7] = 0;
+        table[8] = 24;
+        table[9] = 0;
+        table[10] = 0;
+        table[11] = 0;
+
+        writeUint32(table, 12, fields.id);
+        writeFloat64(table, 16, fields.weight);
+        table[24] = length2;
+        table[25] = length2 >>> 8;
+        table[26] = length2 >>> 16;
+        table[27] = length2 >>> 24;
+
+        return lendTableScratch(bytes, room, table);
+    }
+
     id(): number {
         return this._reader.getUint32(this._reader.rootOffset(0));
     }
@@ -979,6 +1186,44 @@ export class NarrowLabeled {
         table[15] = length2;
 
         return table;
+    }
+
+    /**
+     * Writes a `NarrowLabeled` with every field into bytes that the module keeps,
+     * and lends them: the view is valid until the next
+     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields once for their lengths
+     * and again to write them, so their getters run twice
+     */
+    static serializeBorrowed(fields: NarrowLabeledFields): Uint8Array {
+        const string2 = fields.label;
+        const room = 20 + 3 * string2.length;
+        const bytes = takeTableScratch(room);
+        if (bytes === undefined) {
+            return NarrowLabeled.serialize(fields);
+        }
+        const length2 = writeUtf8(bytes, 16, string2);
+
+        const table = TableWriter.tableBytes(
+            3,
+            NarrowLabeled.#LAYOUT,
+            16 + length2,
+            bytes
+        );
+
+        table[0] = 3;
+        table[1] = 7;
+        table[2] = 15;
+
+        writeUint32(table, 3, fields.id);
+        writeFloat64(table, 7, fields.weight);
+        table[15] = length2;
+
+        return lendTableScratch(bytes, room, table);
     }
 
     id(): number {

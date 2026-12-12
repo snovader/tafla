@@ -1,4 +1,5 @@
 import { bench, type Group } from '@snovader/benk';
+import { MAX_TABLE_SCRATCH_BYTES } from 'tafla';
 import { printer } from '../print.ts';
 import type { Codec, Workload } from './codecs/codec.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';
@@ -73,6 +74,15 @@ function suiteGroups(
             codecs,
             `document of ${DOCUMENT_ROWS[DOCUMENT_ROWS.length - 1]} rows: serialize into reused bytes`,
             documents[documents.length - 1]
+        ),
+        ...borrowedGroups(codecs, 'record', c => c.record, RECORD),
+        ...documents.flatMap((input, i) =>
+            borrowedGroups(
+                codecs,
+                `document of ${DOCUMENT_ROWS[i]} rows`,
+                c => c.document,
+                input
+            )
         ),
         ...workloadGroups(
             codecs,
@@ -149,6 +159,40 @@ function reusedBytesGroup(
     });
 
     return { name, variants };
+}
+
+/**
+ * Writes into bytes that the library keeps, with each codec that can, beside
+ * its write into new bytes, which the ratio compares with, and that write's
+ * A/A copy. An input that may take more than the table scratch's 64 KiB has
+ * no group, since tafla-gen writes it into new bytes either way, and keeps
+ * none of them between calls, as `serialize()`'s variant does.
+ */
+function borrowedGroups<I, O>(
+    codecs: Codec[],
+    name: string,
+    select: (codec: Codec) => Workload<I, O>,
+    input: I
+): Group[] {
+    return codecs.flatMap(codec => {
+        const workload = select(codec);
+        const { serializeBorrowed } = workload;
+        if (serializeBorrowed == null) {
+            return [];
+        }
+        if (workload.serialize(input).length > MAX_TABLE_SCRATCH_BYTES) {
+            return [];
+        }
+
+        const variants = [
+            { name: codec.name, run: () => workload.serialize(input) },
+            {
+                name: `${codec.name} borrowed`,
+                run: () => serializeBorrowed(input)
+            }
+        ];
+        return [{ name: `${name}: borrowed`, variants, aa: true }];
+    });
 }
 
 /**
@@ -274,6 +318,7 @@ function checkRoundTrips(
             codec.record.deserialize(codec.record.serialize(RECORD)),
             RECORD
         );
+        assertBorrowed(codec.name, 'record', codec.record, RECORD);
 
         for (const document of documents) {
             for (const input of [document, documentNumbers(document)]) {
@@ -282,6 +327,7 @@ function checkRoundTrips(
                 );
                 assertDocument(codec.name, input, output);
             }
+            assertBorrowed(codec.name, 'document', codec.document, document);
 
             const { serializeInto } = codec.document;
             if (serializeInto != null) {
@@ -339,6 +385,31 @@ function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
                 `${access.name} didn't sum the items: ${sums.join(', ')}`
             );
         }
+    }
+}
+
+/**
+ * Checks that a codec that lends bytes lends those that it writes into new
+ * bytes
+ */
+function assertBorrowed<I, O>(
+    codec: string,
+    name: string,
+    workload: Workload<I, O>,
+    input: I
+): void {
+    if (workload.serializeBorrowed == null) {
+        return;
+    }
+
+    const expected = workload.serialize(input);
+    const lent = workload.serializeBorrowed(input);
+    const same =
+        lent.length === expected.length &&
+        lent.every((byte, i) => byte === expected[i]);
+
+    if (!same) {
+        throw new Error(`${codec} didn't lend the bytes of the ${name}`);
     }
 }
 

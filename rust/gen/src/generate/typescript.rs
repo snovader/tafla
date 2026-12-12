@@ -5,7 +5,10 @@
 //! generator works out: nested tables of them whole, and messages of them,
 //! and a string after them, without a sizer and a writer. A message's
 //! `serialize()` encodes its strings once, into the runtime's string scratch,
-//! which gives the table's length without counting their UTF-8 first.
+//! which gives the table's length without counting their UTF-8 first. Its
+//! `serializeBorrowed()` writes it forward, without a sizer, into the
+//! runtime's table scratch, with room for the most bytes that its fields can
+//! take, and lends those bytes until the next `serializeBorrowed()`.
 
 use super::fixed::FixedSizes;
 use super::prose::article;
@@ -46,6 +49,18 @@ const MEMBERS: [&str; 9] = [
     "toString",
     "valueOf",
 ];
+
+/// The most room that the runtime's table scratch has, 64 KiB, which a
+/// message of fields of fixed sizes is written into new bytes above
+const MAX_TABLE_SCRATCH: usize = 0x1_0000;
+
+/// The most bytes of UTF-8 that a UTF-16 code unit takes, a string's room in
+/// the table scratch for each
+const MAX_UNIT_BYTES: usize = 3;
+
+/// The most bytes of UTF-8 of a character, a surrogate pair's, which a
+/// message's room in the table scratch has spare
+const MAX_CHARACTER_BYTES: usize = 4;
 
 /// The longest nested table that the generated code writes whole, the
 /// longest that `uint32` offsets address
@@ -465,7 +480,10 @@ impl Reads {
 }
 
 impl Generator<'_> {
-    fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
+    /// The runtime's classes that the code uses, each with whether it's only
+    /// a type here, in the order that they're imported. `has_sized` tells
+    /// whether a message is written field by field, with a sizer.
+    fn runtime_classes(&self, has_sized: bool) -> Vec<(&'static str, bool)> {
         let kinds = |predicate: fn(&Kind) -> bool| {
             self.schema
                 .definitions
@@ -475,7 +493,6 @@ impl Generator<'_> {
         let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
         let has_nested = kinds(|kind| matches!(kind, Kind::Table));
         let has_table = has_message || has_nested;
-        let has_struct = kinds(|kind| matches!(kind, Kind::Struct(_)));
         let versioned = kinds(|kind| {
             matches!(
                 kind,
@@ -486,11 +503,45 @@ impl Generator<'_> {
             )
         });
 
-        // Messages written field by field make sizers, messages written
-        // whole make bytes with TableWriter's static functions, and tables
-        // take sizers and writers
+        let mut classes = Vec::new();
+        if versioned {
+            classes.push(("DecodeError", false));
+        }
+        if self.has_string_vectors() {
+            classes.push(("StringVector", false));
+        }
+        if kinds(|kind| matches!(kind, Kind::Struct(_))) {
+            classes.push(("StructWriter", false));
+        }
+        if has_message {
+            classes.push(("TableLayout", false));
+        }
+        if has_table {
+            classes.push(("TableReader", !has_message));
+        }
+        if has_sized || has_nested {
+            classes.push(("TableSizer", !has_sized));
+        }
+        if has_table {
+            classes.push(("TableWriter", !has_message));
+        }
+
+        classes
+    }
+
+    fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
+        let kinds = |predicate: fn(&Kind) -> bool| {
+            self.schema
+                .definitions
+                .iter()
+                .any(|definition| predicate(&definition.kind))
+        };
+        let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
+
+        // Messages written field by field make sizers, every message makes
+        // bytes with TableWriter's static functions or a forward writer, and
+        // tables take sizers and writers
         let wholes = self.whole_messages();
-        let has_whole = wholes.iter().any(Option::is_some);
         let has_sized = self
             .schema
             .definitions
@@ -504,12 +555,23 @@ impl Generator<'_> {
 
         // The names are listed in the order that the TypeScript project's
         // oxlint configuration checks: functions, then classes, then types,
-        // each in natural order, such as `writeUint8` before `writeUint16`
+        // each in natural order, such as `writeUint8` before `writeUint16`.
+        // Every message has a serializeBorrowed(), which writes it into the
+        // table scratch.
         let mut values = self.scratch_functions(&wholes);
         let has_scratch = !values.is_empty();
+        if has_message {
+            values.push("lendTableScratch".to_owned());
+        }
         values.extend(self.read_functions());
+        if self.has_string_vectors() {
+            values.push("stringVectorRoom".to_owned());
+        }
         if has_scratch {
             values.push("takeStringScratch".to_owned());
+        }
+        if has_message {
+            values.push("takeTableScratch".to_owned());
         }
         if has_whole_string {
             values.push("utf8Length".to_owned());
@@ -522,32 +584,10 @@ impl Generator<'_> {
             values.push("writeUtf8".to_owned());
         }
 
-        // (class, whether it's only a type here)
-        let mut classes = Vec::new();
-        if versioned {
-            classes.push(("DecodeError", false));
-        }
-        if self.has_string_vectors() {
-            classes.push(("StringVector", false));
-        }
-        if has_struct {
-            classes.push(("StructWriter", false));
-        }
-        if has_message {
-            classes.push(("TableLayout", false));
-        }
-        if has_table {
-            classes.push(("TableReader", !has_message));
-        }
-        if has_sized || has_nested {
-            classes.push(("TableSizer", !has_sized));
-        }
-        if has_whole || has_nested {
-            classes.push(("TableWriter", !has_whole));
-        }
-
-        let (types, classes): (Vec<_>, Vec<_>) =
-            classes.into_iter().partition(|&(_, type_only)| type_only);
+        let (types, classes): (Vec<_>, Vec<_>) = self
+            .runtime_classes(has_sized)
+            .into_iter()
+            .partition(|&(_, type_only)| type_only);
         values.extend(classes.into_iter().map(|(name, _)| name.to_owned()));
         let mut types: Vec<&str> = types.into_iter().map(|(name, _)| name).collect();
         // TypeScript imports types with the values, and JavaScript in JSDoc
@@ -732,6 +772,8 @@ impl Generator<'_> {
             writer.blank();
         }
         self.serializer(writer, definition, layout, Output::Into);
+        writer.blank();
+        self.borrowed_serializer(writer, definition, layout);
 
         self.getters(writer, definition, true);
         if self.reads.whole[index] {
@@ -1049,6 +1091,355 @@ impl Generator<'_> {
         writer.line("return table;");
     }
 
+    /// A message's `serializeBorrowed()`, which writes it into the runtime's
+    /// table scratch, with room for the most bytes that it can take, and
+    /// lends the table: a message written whole at the positions that
+    /// `serializeInto()` writes it, its string encoded first for its length,
+    /// and any other forward, field by field, with a `TableWriter.forward()`,
+    /// each string encoded straight into the table. A message that may take
+    /// more than the scratch has room for is written into new bytes, by
+    /// `serialize()`.
+    fn borrowed_serializer(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        layout: Layout,
+    ) {
+        let name = &definition.name;
+        let fields = definition.fields.len();
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "Writes {} with every field into bytes that the module keeps,",
+                    article(name)
+                ),
+                "and lends them: the view is valid until the next".to_owned(),
+                "`serializeBorrowed()` of any message, which writes over it. Copy it,".to_owned(),
+                "with `slice()`, to keep it, to use it after an `await`, or to give it".to_owned(),
+                "to an API that keeps it, such as a stream's `write()`, and never".to_owned(),
+                "transfer its `buffer`, which holds earlier messages' bytes too. A".to_owned(),
+                "message that may take more than 64 KiB is written into new bytes, as".to_owned(),
+                "`serialize()` writes it. It reads the fields once for their lengths".to_owned(),
+                "and again to write them, so their getters run twice".to_owned(),
+            ],
+            &[
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {Uint8Array}".to_owned(),
+            ],
+        );
+        self.signature(
+            writer,
+            "static serializeBorrowed",
+            &[("fields", format!("{name}Fields"))],
+            "Uint8Array",
+        );
+
+        if let Some(whole) = self.whole_message(definition, layout) {
+            self.whole_message_borrowed_writes(writer, definition, &whole);
+            writer.close("}");
+            return;
+        }
+
+        let width = layout.offset_type.size();
+        let (fixed, mut terms) =
+            self.rooms(definition, layout.header_size() + fields * width, width);
+        // Room for a character more than the strings take, with which Node's
+        // Buffer knows that it wrote the last string whole
+        terms.insert(0, (fixed + MAX_CHARACTER_BYTES).to_string());
+        let loops = self.has_room_loops(definition);
+        sum_statement(
+            writer,
+            if loops {
+                "let room = "
+            } else {
+                "const room = "
+            },
+            &terms,
+        );
+        self.room_loops(writer, definition);
+        writer.line("const bytes = takeTableScratch(room);");
+        writer.open("if (bytes === undefined) {");
+        writer.line(format!("return {name}.serialize(fields);"));
+        writer.close("}");
+        writer.blank();
+
+        let forward = call(
+            "TableWriter.forward",
+            vec![
+                text("bytes"),
+                text(fields.to_string()),
+                text(format!("{name}.#LAYOUT")),
+            ],
+        );
+        writer.statement(&STYLE, "const writer = ", &forward, ";");
+        self.writes(writer, definition);
+        writer.blank();
+        let lend = call(
+            "lendTableScratch",
+            vec![
+                text("bytes"),
+                text("room"),
+                text(format!("writer.finish({name}.#LAYOUT)")),
+            ],
+        );
+        writer.statement(&STYLE, "return ", &lend, ";");
+        writer.close("}");
+    }
+
+    /// The body of the `serializeBorrowed()` of a message that's written
+    /// whole: its string, if it has one, is encoded first, at its position
+    /// in the scratch, which gives the table's length, and the other bytes
+    /// are written as `serializeInto()` writes them, since the scratch's
+    /// aren't zero. A message too long for the scratch is written by
+    /// `serialize()`.
+    fn whole_message_borrowed_writes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        whole: &WholeMessage,
+    ) {
+        let name = &definition.name;
+        let last = definition.fields.len() - 1;
+        // Named after the field's index, since its name may be a reserved
+        // word
+        let string = format!("string{last}");
+        let length = format!("length{last}");
+        let room = if whole.string {
+            writer.line(format!(
+                "const {string} = fields.{};",
+                identifier(&definition.fields[last].name)
+            ));
+            let room = whole.length + MAX_CHARACTER_BYTES;
+            writer.line(format!("const room = {room} + 3 * {string}.length;"));
+            "room".to_owned()
+        } else if whole.length <= MAX_TABLE_SCRATCH {
+            whole.length.to_string()
+        } else {
+            // A message of fields of fixed sizes that's too long for the scratch
+            writer.line(format!("return {name}.serialize(fields);"));
+            return;
+        };
+        writer.line(format!("const bytes = takeTableScratch({room});"));
+        writer.open("if (bytes === undefined) {");
+        writer.line(format!("return {name}.serialize(fields);"));
+        writer.close("}");
+
+        let mut table_length = whole.length.to_string();
+        if whole.string {
+            writer.statement(
+                &STYLE,
+                &format!("const {length} = "),
+                &call(
+                    "writeUtf8",
+                    vec![text("bytes"), text(whole.length.to_string()), text(&string)],
+                ),
+                ";",
+            );
+            table_length = format!("{table_length} + {length}");
+        }
+        writer.blank();
+
+        let table = call(
+            "TableWriter.tableBytes",
+            vec![
+                text(definition.fields.len().to_string()),
+                text(format!("{name}.#LAYOUT")),
+                text(table_length),
+                text("bytes"),
+            ],
+        );
+        writer.statement(&STYLE, "const table = ", &table, ";");
+        writer.blank();
+
+        for (index, &position) in whole.positions.iter().enumerate() {
+            let slot = whole.header + index * whole.width;
+            slot_stores(
+                writer,
+                "table",
+                None,
+                slot,
+                whole.width,
+                &Slot::Constant(position),
+                Output::Into,
+            );
+        }
+        writer.blank();
+        for (field, &position) in definition.fields.iter().zip(&whole.positions) {
+            if field.field_type == FieldType::String {
+                slot_stores(
+                    writer,
+                    "table",
+                    None,
+                    position,
+                    whole.width,
+                    &Slot::Local(&length),
+                    Output::Into,
+                );
+            } else {
+                let write = self.fixed_write(field, "table", text(position.to_string()));
+                writer.statement(&STYLE, "", &write, ";");
+            }
+        }
+
+        writer.blank();
+        writer.statement(
+            &STYLE,
+            "return ",
+            &call(
+                "lendTableScratch",
+                vec![text("bytes"), text(room), text("table")],
+            ),
+            ";",
+        );
+    }
+
+    /// The most bytes that a table's fields take in the table scratch, after
+    /// its `offsets` bytes of header and offsets, in offsets of `width`
+    /// bytes: the bytes of fields of fixed sizes, each string's count, and
+    /// the most padding of its arrays and nested tables, which it returns as
+    /// a number, and the terms of the fields whose sizes vary. An optional
+    /// field's fixed bytes are counted whether it's present or not. The
+    /// items of vectors of tables of varying sizes are added by
+    /// [`Generator::room_loops`].
+    fn rooms(&self, definition: &Definition, offsets: usize, width: usize) -> (usize, Vec<String>) {
+        let mut fixed = offsets;
+        let mut terms = Vec::new();
+        for field in &definition.fields {
+            let value = format!("fields.{}", identifier(&field.name));
+            let term = match field.field_type {
+                FieldType::Scalar(scalar) => {
+                    fixed += usize::from(scalar.size());
+                    None
+                }
+                FieldType::Struct(_) => {
+                    fixed += self.fixed.field(self.schema, field.field_type).unwrap_or(0);
+                    None
+                }
+                FieldType::String => {
+                    fixed += width;
+                    Some(format!("{MAX_UNIT_BYTES} * {value}.length"))
+                }
+                FieldType::StringVector => Some(format!("stringVectorRoom({value}, {width})")),
+                // A count, and the elements, padded to a multiple of their
+                // size, or of the structs' alignment
+                FieldType::Array(scalar) => {
+                    let size = usize::from(scalar.size());
+                    fixed += width + size - 1;
+                    Some(times(size, &format!("{value}.length")))
+                }
+                FieldType::StructArray(index) => {
+                    let structure = self.schema.definition(index);
+                    let size = structure.struct_layout().size;
+                    let alignment = usize::from(structure.struct_layout().alignment);
+                    fixed += width + alignment - 1;
+                    Some(times(size, &format!("{value}.length")))
+                }
+                FieldType::Table(index) => {
+                    fixed += usize::from(self.schema.table_alignment(index)) - 1;
+                    if let Some(size) = self.fixed.table(index) {
+                        fixed += size;
+                        None
+                    } else {
+                        let table = &self.schema.definition(index).name;
+                        Some(format!("{table}.room({value})"))
+                    }
+                }
+                // A count and the end of each item, and items of a fixed
+                // size, which aren't padded
+                FieldType::Vector(index) => {
+                    fixed += width;
+                    let size = width + self.fixed.table(index).unwrap_or(0);
+                    Some(times(size, &format!("{value}.length")))
+                }
+            };
+            if let Some(term) = term {
+                terms.push(if field.optional {
+                    format!("({value} == null ? 0 : {term})")
+                } else {
+                    term
+                });
+            }
+        }
+
+        (fixed, terms)
+    }
+
+    /// Whether a table has vectors of tables whose sizes vary, whose items'
+    /// rooms [`Generator::room_loops`] adds
+    fn has_room_loops(&self, definition: &Definition) -> bool {
+        definition.fields.iter().any(|field| {
+            matches!(field.field_type, FieldType::Vector(index) if self.fixed.table(index).is_none())
+        })
+    }
+
+    /// The loops that add the rooms of the items of a table's vectors of
+    /// tables whose sizes vary to its `room`
+    fn room_loops(&self, writer: &mut CodeWriter, definition: &Definition) {
+        for field in &definition.fields {
+            let FieldType::Vector(index) = field.field_type else {
+                continue;
+            };
+            if self.fixed.table(index).is_some() {
+                continue;
+            }
+
+            let value = format!("fields.{}", identifier(&field.name));
+            if field.optional {
+                writer.open(format!("if ({value} != null) {{"));
+            }
+            writer.open(format!("for (const item of {value}) {{"));
+            writer.line(format!(
+                "room += {}.room(item);",
+                self.schema.definition(index).name
+            ));
+            writer.close("}");
+            if field.optional {
+                writer.close("}");
+            }
+        }
+    }
+
+    /// A nested table's static `room()`, the most bytes that it takes in its
+    /// parent's table scratch, after the field or vector that holds it, which
+    /// a message's `serializeBorrowed()` adds to its own
+    fn room(&self, writer: &mut CodeWriter, definition: &Definition) {
+        let name = &definition.name;
+        self.doc(
+            writer,
+            &[
+                format!(
+                    "The most bytes that {} takes in its parent's table scratch,",
+                    article(name)
+                ),
+                "after the field or vector that holds it".to_owned(),
+            ],
+            &[
+                format!("@param {{{name}Fields}} fields"),
+                "@returns {number}".to_owned(),
+            ],
+        );
+        self.signature(
+            writer,
+            "static room",
+            &[("fields", format!("{name}Fields"))],
+            "number",
+        );
+
+        let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
+        let (fixed, mut terms) = self.rooms(definition, offsets, NESTED_OFFSET_SIZE);
+        terms.insert(0, fixed.to_string());
+        if self.has_room_loops(definition) {
+            sum_statement(writer, "let room = ", &terms);
+            self.room_loops(writer, definition);
+            writer.blank();
+            writer.line("return room;");
+        } else {
+            return_sum(writer, &terms);
+        }
+        writer.close("}");
+    }
+
     /// How the generated code writes each message whole, by each
     /// definition's index, and `None` for every other definition
     fn whole_messages(&self) -> Vec<Option<WholeMessage>> {
@@ -1305,6 +1696,8 @@ impl Generator<'_> {
             self.whole_table(writer, index);
         } else {
             self.nested_size_and_write(writer, definition);
+            writer.blank();
+            self.room(writer, definition);
         }
         self.getters(writer, definition, false);
         if whole {
@@ -3349,6 +3742,35 @@ fn sum_statement(writer: &mut CodeWriter, prefix: &str, operands: &[String]) {
     writer.dedent();
 }
 
+/// Writes a statement that returns the sum of `operands`, in a method's
+/// body, which is indented twice, broken as oxfmt breaks it: in parentheses
+/// when it's too long for a line, since a line break after `return` would
+/// end the statement, and then at each operand
+fn return_sum(writer: &mut CodeWriter, operands: &[String]) {
+    let sum = operands.join(" + ");
+    if fits(2, &format!("return {sum};")) {
+        writer.line(format!("return {sum};"));
+        return;
+    }
+
+    writer.line("return (");
+    writer.indent();
+    if fits(3, &sum) {
+        writer.line(sum);
+    } else {
+        let last = operands.len() - 1;
+        for (index, operand) in operands.iter().enumerate() {
+            writer.line(if index < last {
+                format!("{operand} +")
+            } else {
+                operand.clone()
+            });
+        }
+    }
+    writer.dedent();
+    writer.line(");");
+}
+
 /// The checks before the read of a field that may be missing, which
 /// return `missing` when the table doesn't hold it, as `presence`
 /// describes them. A nested table's reader finds an absent field's
@@ -3766,5 +4188,14 @@ const fn typed_array(scalar: Scalar) -> &'static str {
         Scalar::Float16 => "Float16Array",
         Scalar::Float32 => "Float32Array",
         Scalar::Float64 => "Float64Array",
+    }
+}
+
+/// `count` items of `size` bytes, as an expression
+fn times(size: usize, count: &str) -> String {
+    if size == 1 {
+        count.to_owned()
+    } else {
+        format!("{size} * {count}")
     }
 }

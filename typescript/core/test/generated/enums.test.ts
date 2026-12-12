@@ -20,7 +20,7 @@ import {
     MARK_FIELDS,
     MARK_SIZE
 } from './enums-tables.ts';
-import { expectValuesOrDecodeError } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes } from './expectations.ts';
 
 // The enums of schemas/all_types.tafla: names for some of the integers of a
 // type, which the generated code stores as that type, so a field of an enum
@@ -106,6 +106,7 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
                 const byHand = buildTable(describeEnums(fields)).bytes();
 
                 expect(allTypes.Enums.serialize(fields)).toStrictEqual(byHand);
+                expect(lentBytes(allTypes.Enums, fields)).toStrictEqual(byHand);
             }
         );
     });

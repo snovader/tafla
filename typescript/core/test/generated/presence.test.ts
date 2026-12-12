@@ -10,7 +10,7 @@ import {
     STRINGS
 } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
-import { expectValuesOrDecodeError } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes } from './expectations.ts';
 import * as javascript from './presence/javascript/presence.js';
 import * as typescript from './presence/typescript/presence.ts';
 
@@ -406,12 +406,13 @@ describe.each(PRESENCE)('%s', (_, presence) => {
         );
 
         it.prop([RECORD_FIELDS])(
-            'should write into reused bytes what it writes into new ones, absent fields included',
+            'should write into reused bytes and into the table scratch what it writes into new ones, absent fields included',
             fields => {
                 const written = presence.Record.serialize(fields);
                 const reused = new Uint8Array(written.length + 8).fill(0xff);
 
                 expect(presence.Record.serializeInto(fields, reused)).toStrictEqual(written);
+                expect(lentBytes(presence.Record, fields)).toStrictEqual(written);
             }
         );
 
@@ -431,6 +432,15 @@ describe.each(PRESENCE)('%s', (_, presence) => {
 
             expect(written).toStrictEqual(builder.bytes());
         });
+
+        it.prop([MEASURED_FIELDS])(
+            'should write a Measured, with its float16s, arrays of float16s and of bools and vectors of strings, into the table scratch as into new bytes',
+            fields => {
+                expect(lentBytes(presence.Measured, fields)).toStrictEqual(
+                    presence.Measured.serialize(fields)
+                );
+            }
+        );
 
         it.prop([MEASURED_FIELDS, SLICES])(
             'should read back the float16s, arrays of float16s and of bools and vectors of strings of a Measured, and undefined or the default for each absent one, wherever its bytes lie',

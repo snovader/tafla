@@ -19,7 +19,7 @@ import type {
     NarrowStringVectorsFields,
     StringVectorsFields
 } from './all_types/typescript/all-types.ts';
-import { expectValuesOrDecodeError } from './expectations.ts';
+import { expectValuesOrDecodeError, lentBytes } from './expectations.ts';
 
 // The vectors of strings of schemas/all_types.tafla, whose getters return a
 // StringVector and whose fields() and writers take arrays of strings
@@ -119,9 +119,10 @@ describe.each(ALL_TYPES)('%s', (_, allTypes) => {
     );
 
     it.prop([STRING_VECTORS_FIELDS])('should write the bytes of TableBuilder', fields => {
-        expect(allTypes.StringVectors.serialize(fields)).toStrictEqual(
-            buildTable(describeStringVectors(fields)).bytes()
-        );
+        const byHand = buildTable(describeStringVectors(fields)).bytes();
+
+        expect(allTypes.StringVectors.serialize(fields)).toStrictEqual(byHand);
+        expect(lentBytes(allTypes.StringVectors, fields)).toStrictEqual(byHand);
     });
 
     it.prop([ENTRY_FIELDS])('should read back an Entry and its labels with fields()', fields => {

@@ -14,6 +14,18 @@ export function expectValuesOrDecodeError(read: () => unknown): void {
 }
 
 /**
+ * The bytes that a message's `serializeBorrowed()` lends, copied, as a
+ * caller that keeps them copies them, since the next borrowed write of any
+ * message writes over them
+ */
+export function lentBytes<Fields>(
+    message: { serializeBorrowed(fields: Fields): Uint8Array },
+    fields: Fields
+): Uint8Array {
+    return message.serializeBorrowed(fields).slice();
+}
+
+/**
  * A value with each typed array in it copied to a plain array, to compare what
  * `fields()` reads, whose arrays are typed, with fields written from plain
  * arrays

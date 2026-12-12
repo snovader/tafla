@@ -342,6 +342,26 @@ export function writeTable(
 }
 
 /**
+ * Writes a table forward into `bytes`, which have room for it, with the
+ * `TableWriter` of `TableWriter.forward()`, as the code that tafla-gen
+ * generates writes a message into the table scratch, without a sizer, and
+ * returns the view of them that `finish()` returns. Its nested tables must be
+ * in place, as {@link nestedInPlace} makes them.
+ */
+export function writeTableForward(
+    table: TableDescription,
+    bytes: Uint8Array
+): Uint8Array {
+    const layout = writtenLayoutOf(table);
+    const writer = TableWriter.forward(bytes, table.fields.length, layout);
+    for (const [index, field] of table.fields.entries()) {
+        writeField(writer, index, field);
+    }
+
+    return writer.finish(layout);
+}
+
+/**
  * Writes a table with a `TableWriter`, as {@link writeTable} does, into
  * `bytes` rather than the sizer's
  */
