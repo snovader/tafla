@@ -162,53 +162,53 @@ public readonly record struct MembersFields
     public byte[] Serialize()
     {
         var room = global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end = strings.Encode(0, Label, global::Tafla.OffsetType.UInt32);
+            var table = global::Tafla.TableWriter.CreateTableBytes(16, Members.TableLayout, 101 + (long)end);
+            global::System.Span<byte> bytes = table;
+
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 68);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 69);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 70);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 71);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 72);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 73);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 74);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 75);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 76);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 77);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 78);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 79);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 80);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 81);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 96);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 101);
+            bytes[68] = FormatVersion_;
+            bytes[69] = VersionOf_;
+            bytes[70] = TableLayout_;
+            bytes[71] = Serialize_;
+            bytes[72] = SerializeInto_;
+            bytes[73] = SerializeCounted_;
+            bytes[74] = Equals_;
+            bytes[75] = GetHashCode_;
+            bytes[76] = ToString_;
+            bytes[77] = GetType_;
+            bytes[78] = PrintMembers_;
+            bytes[79] = Members_;
+            bytes[80] = MembersFields_;
+            Nested.PutTo(bytes[81..]);
+            Frame.Write(bytes[96..]);
+            strings.Encoded(0, end).CopyTo(bytes[101..]);
+            strings.Return();
+
+            return table;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end = strings.Encode(0, Label, global::Tafla.OffsetType.UInt32);
-        var table = global::Tafla.TableWriter.CreateTableBytes(16, Members.TableLayout, 101 + (long)end);
-        global::System.Span<byte> bytes = table;
-
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 68);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 69);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 70);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 71);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 72);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 73);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 74);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 75);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 76);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 77);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 78);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 79);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 80);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 81);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 96);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 101);
-        bytes[68] = FormatVersion_;
-        bytes[69] = VersionOf_;
-        bytes[70] = TableLayout_;
-        bytes[71] = Serialize_;
-        bytes[72] = SerializeInto_;
-        bytes[73] = SerializeCounted_;
-        bytes[74] = Equals_;
-        bytes[75] = GetHashCode_;
-        bytes[76] = ToString_;
-        bytes[77] = GetType_;
-        bytes[78] = PrintMembers_;
-        bytes[79] = Members_;
-        bytes[80] = MembersFields_;
-        Nested.PutTo(bytes[81..]);
-        Frame.Write(bytes[96..]);
-        strings.Encoded(0, end).CopyTo(bytes[101..]);
-        strings.Return();
-
-        return table;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -1472,35 +1472,35 @@ public readonly record struct EnumsFields
     public byte[] Serialize()
     {
         var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+            var table = global::Tafla.TableWriter.CreateTableBytes(7, Enums.TableLayout, 53 + (long)end);
+            global::System.Span<byte> bytes = table;
+
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 28);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 29);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 31);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 33);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 49);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 53);
+            bytes[28] = (byte)Shade;
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[29..], (ushort)Color);
+            bytes[31] = unchecked((byte)Lean);
+            bytes[32] = (byte)Member;
+            Hue.PutTo(bytes[33..]);
+            Tint.Write(bytes[49..]);
+            strings.Encoded(0, end).CopyTo(bytes[53..]);
+            strings.Return();
+
+            return table;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
-        var table = global::Tafla.TableWriter.CreateTableBytes(7, Enums.TableLayout, 53 + (long)end);
-        global::System.Span<byte> bytes = table;
-
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 28);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 29);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 31);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 33);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 49);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 53);
-        bytes[28] = (byte)Shade;
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[29..], (ushort)Color);
-        bytes[31] = unchecked((byte)Lean);
-        bytes[32] = (byte)Member;
-        Hue.PutTo(bytes[33..]);
-        Tint.Write(bytes[49..]);
-        strings.Encoded(0, end).CopyTo(bytes[53..]);
-        strings.Return();
-
-        return table;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>

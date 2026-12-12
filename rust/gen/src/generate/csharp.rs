@@ -1054,14 +1054,7 @@ impl Generator<'_> {
             .collect();
         sum(writer, "var room = ", &rooms);
 
-        open_block(writer, format!("if (room > {scratch}.MaxRoom)"));
-        writer.line(
-            "// Strings that may take more room than a scratch has are counted, and then encoded",
-        );
-        writer.line("return SerializeCounted();");
-        writer.close("}");
-        writer.blank();
-
+        open_block(writer, format!("if (room <= {scratch}.MaxRoom)"));
         writer.line(
             "// The strings are encoded once, into the thread's scratch, and copied into the table",
         );
@@ -1073,6 +1066,13 @@ impl Generator<'_> {
             writer.blank();
             self.serialize_sized(writer, definition, false, strings);
         }
+        writer.close("}");
+        writer.blank();
+
+        writer.line(
+            "// Strings that may take more room than a scratch has are counted, and then encoded",
+        );
+        writer.line("return SerializeCounted();");
     }
 
     /// The calls that encode a message's `strings` into the scratch, one
@@ -2637,38 +2637,39 @@ mod tests {
             global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
             + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32)
             + (Note is null ? 0 : global::Tafla.StringScratch.Room(Note, global::Tafla.OffsetType.UInt32));
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
-        }
 ";
-        let encodes = "        var strings = global::Tafla.StringScratch.Rent(room);
-        var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
-        var end3 = Note is null ? end0 : strings.Encode(end0, Note, global::Tafla.OffsetType.UInt32);
+        let encodes = "            var strings = global::Tafla.StringScratch.Rent(room);
+            var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
+            var end3 = Note is null ? end0 : strings.Encode(end0, Note, global::Tafla.OffsetType.UInt32);
 ";
-        let sizes = "        sizer.AddEncodedStrings(end0);
-        sizer.AddUInt32();
-        sizer.AddEncodedStrings(end3 - end0);
-        sizer.AddUInt8Array(Values.Length);
+        let sizes = "            sizer.AddEncodedStrings(end0);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end3 - end0);
+            sizer.AddUInt8Array(Values.Length);
 ";
-        let writes = "        writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
-        writer.SetUInt32(2, Count);
-        if (Note is null)
-        {
-            writer.SetAbsent(3);
-        }
-        else
-        {
-            writer.SetEncodedStrings(3, count: 1, strings.Encoded(end0, end3));
-        }
-        writer.SetUInt8Array(4, Values.Span);
-        writer.SetTable(5, alignment: 1);
-        Inner.WriteTo(ref writer);
-        strings.Return();
+        let writes = "            writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
+            writer.SetUInt32(2, Count);
+            if (Note is null)
+            {
+                writer.SetAbsent(3);
+            }
+            else
+            {
+                writer.SetEncodedStrings(3, count: 1, strings.Encoded(end0, end3));
+            }
+            writer.SetUInt8Array(4, Values.Span);
+            writer.SetTable(5, alignment: 1);
+            Inner.WriteTo(ref writer);
+            strings.Return();
 
-        return writer.Bytes;
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
 ";
         for expected in [room, encodes, sizes, writes] {
             assert!(code.contains(expected), "{expected}\n{code}");
@@ -2699,18 +2700,22 @@ mod tests {
         let schema = crate::parse(source).unwrap();
         let code = &generate(&schema, "tags", "header", &Options::default())[0].contents;
 
-        let whole = "        var strings = global::Tafla.StringScratch.Rent(room);
-        var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
-        var table = global::Tafla.TableWriter.CreateTableBytes(2, Tag.TableLayout, 8 + (long)end);
-        global::System.Span<byte> bytes = table;
+        let whole = "            var strings = global::Tafla.StringScratch.Rent(room);
+            var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
+            var table = global::Tafla.TableWriter.CreateTableBytes(2, Tag.TableLayout, 8 + (long)end);
+            global::System.Span<byte> bytes = table;
 
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 4);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 8);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], Id);
-        strings.Encoded(0, end).CopyTo(bytes[8..]);
-        strings.Return();
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes, 4);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[2..], 8);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], Id);
+            strings.Encoded(0, end).CopyTo(bytes[8..]);
+            strings.Return();
 
-        return table;
+            return table;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
 ";
         assert!(code.contains(whole), "{code}");
 

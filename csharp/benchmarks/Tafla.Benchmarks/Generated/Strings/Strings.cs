@@ -109,39 +109,39 @@ public readonly record struct StringsFields
             + global::Tafla.StringScratch.Room(S13, global::Tafla.OffsetType.UInt32)
             + global::Tafla.StringScratch.Room(S14, global::Tafla.OffsetType.UInt32)
             + global::Tafla.StringScratch.Room(S15, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end0 = strings.Encode(0, S0, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S1, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S2, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S3, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S4, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S5, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S6, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S7, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S8, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S9, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S10, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S11, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S12, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S13, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S14, global::Tafla.OffsetType.UInt32);
+            end0 = strings.Encode(end0, S15, global::Tafla.OffsetType.UInt32);
+
+            var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
+            sizer.AddEncodedStrings(end0);
+
+            var writer = sizer.CreateWriter();
+            writer.SetEncodedStrings(0, count: 16, strings.Encoded(0, end0));
+            strings.Return();
+
+            return writer.Bytes;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end0 = strings.Encode(0, S0, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S1, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S2, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S3, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S4, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S5, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S6, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S7, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S8, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S9, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S10, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S11, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S12, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S13, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S14, global::Tafla.OffsetType.UInt32);
-        end0 = strings.Encode(end0, S15, global::Tafla.OffsetType.UInt32);
-
-        var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
-        sizer.AddEncodedStrings(end0);
-
-        var writer = sizer.CreateWriter();
-        writer.SetEncodedStrings(0, count: 16, strings.Encoded(0, end0));
-        strings.Return();
-
-        return writer.Bytes;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>

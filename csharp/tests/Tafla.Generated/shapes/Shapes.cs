@@ -67,29 +67,29 @@ public readonly record struct PointFields
     public byte[] Serialize()
     {
         var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+            var table = global::Tafla.TableWriter.CreateTableBytes(4, Point.TableLayout, 40 + (long)end);
+            global::System.Span<byte> bytes = table;
+
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 40);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
+            strings.Encoded(0, end).CopyTo(bytes[40..]);
+            strings.Return();
+
+            return table;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
-        var table = global::Tafla.TableWriter.CreateTableBytes(4, Point.TableLayout, 40 + (long)end);
-        global::System.Span<byte> bytes = table;
-
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 16);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 24);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 32);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 40);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[16..], X);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(bytes[24..], Y);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[32..], Id);
-        strings.Encoded(0, end).CopyTo(bytes[40..]);
-        strings.Return();
-
-        return table;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -204,32 +204,32 @@ public readonly record struct DocumentFields
     public byte[] Serialize()
     {
         var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end2 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+
+            var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
+            sizer.AddFloat64();
+            sizer.AddFloat64();
+            sizer.AddEncodedStrings(end2);
+            sizer.AddTable(alignment: 4);
+            Columns.AddTo(ref sizer);
+
+            var writer = sizer.CreateWriter();
+            writer.SetFloat64(0, X);
+            writer.SetFloat64(1, Y);
+            writer.SetEncodedStrings(2, count: 1, strings.Encoded(0, end2));
+            writer.SetTable(3, alignment: 4);
+            Columns.WriteTo(ref writer);
+            strings.Return();
+
+            return writer.Bytes;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end2 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
-
-        var sizer = new global::Tafla.TableSizer(4, Document.TableLayout);
-        sizer.AddFloat64();
-        sizer.AddFloat64();
-        sizer.AddEncodedStrings(end2);
-        sizer.AddTable(alignment: 4);
-        Columns.AddTo(ref sizer);
-
-        var writer = sizer.CreateWriter();
-        writer.SetFloat64(0, X);
-        writer.SetFloat64(1, Y);
-        writer.SetEncodedStrings(2, count: 1, strings.Encoded(0, end2));
-        writer.SetTable(3, alignment: 4);
-        Columns.WriteTo(ref writer);
-        strings.Return();
-
-        return writer.Bytes;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -639,30 +639,30 @@ public readonly record struct TaskFields
     public byte[] Serialize()
     {
         var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
-        if (room > global::Tafla.StringScratch.MaxRoom)
+        if (room <= global::Tafla.StringScratch.MaxRoom)
         {
-            // Strings that may take more room than a scratch has are counted, and then encoded
-            return SerializeCounted();
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end3 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
+
+            var sizer = new global::Tafla.TableSizer(4, Task.TableLayout);
+            sizer.AddInt8();
+            sizer.AddUInt16Array(History.Length);
+            sizer.AddStruct(size: 7);
+            sizer.AddEncodedStrings(end3);
+
+            var writer = sizer.CreateWriter();
+            writer.SetInt8(0, (sbyte)Priority);
+            writer.SetUInt16Array(1, History.Span);
+            Step.Write(writer.ReserveStruct(2, size: 7));
+            writer.SetEncodedStrings(3, count: 1, strings.Encoded(0, end3));
+            strings.Return();
+
+            return writer.Bytes;
         }
 
-        // The strings are encoded once, into the thread's scratch, and copied into the table
-        var strings = global::Tafla.StringScratch.Rent(room);
-        var end3 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
-
-        var sizer = new global::Tafla.TableSizer(4, Task.TableLayout);
-        sizer.AddInt8();
-        sizer.AddUInt16Array(History.Length);
-        sizer.AddStruct(size: 7);
-        sizer.AddEncodedStrings(end3);
-
-        var writer = sizer.CreateWriter();
-        writer.SetInt8(0, (sbyte)Priority);
-        writer.SetUInt16Array(1, History.Span);
-        Step.Write(writer.ReserveStruct(2, size: 7));
-        writer.SetEncodedStrings(3, count: 1, strings.Encoded(0, end3));
-        strings.Return();
-
-        return writer.Bytes;
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
