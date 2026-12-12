@@ -34,3 +34,10 @@ export {
     writeUtf8
 } from './utils.ts';
 export { utf8Length } from './encoding.ts';
+export {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch
+} from './string-scratch.ts';

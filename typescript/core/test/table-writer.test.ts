@@ -1,6 +1,17 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableBuilder, TableLayout, TableReader, TableSizer, TableWriter } from 'tafla';
+import {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableSizer,
+    TableWriter
+} from 'tafla';
 import { growing } from './array-likes.ts';
 import {
     fitsItsLayout,
@@ -28,6 +39,7 @@ import {
     readTable,
     structAlignment,
     writeTable,
+    writeTableFromScratch,
     writeTableInto,
     writeTableReserving,
     writeTableThrough,
@@ -1156,5 +1168,149 @@ describe('fields that generated code writes into the room reserved for them', ()
         expect([...writer.bytes()]).toStrictEqual([
             4, 0, 0, 0, 2, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
         ]);
+    });
+});
+
+describe('strings that generated code encodes into the string scratch', () => {
+    /** A string of any units, lone surrogates too, short or long */
+    const scratchStrings = fc.oneof(
+        fc.string({ unit: fc.constantFrom('a', 'é', '€', '😀', '\ud800', '\udc00') }),
+        LONG_STRINGS
+    );
+
+    /** Tables of strings in runs, among fields that pad the arrays after them */
+    const stringTables = fc
+        .tuple(
+            fc.constantFrom(...OFFSET_TYPES),
+            fc.array(
+                fc.oneof(
+                    {
+                        weight: 3,
+                        arbitrary: scratchStrings.map(value => ({ type: 'string', value }))
+                    },
+                    { weight: 1, arbitrary: FIELDS }
+                ) as fc.Arbitrary<FieldDescription>,
+                { maxLength: 8 }
+            )
+        )
+        .map(([offsetType, fields]): TableDescription =>
+            nestedInPlace({ layout: { sized: false, versioned: false, offsetType }, fields })
+        );
+
+    it.prop([inPlaceTables()])(
+        'should write the bytes of a sizer that counts each string, or throw as it does',
+        table => {
+            expect(outcomeOf(() => writeTableFromScratch(table))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
+
+    it.prop([stringTables])(
+        'should write the bytes of TableBuilder for runs of any strings, or throw as it does for a table too long for its offsets',
+        table => {
+            expect(outcomeOf(() => writeTableFromScratch(table))).toStrictEqual(
+                outcomeOf(() => buildTable(table).bytes())
+            );
+        }
+    );
+
+    it.each(Object.entries(SHORTFALL_STRINGS))(
+        'should encode a %s string that encodeInto() stops short of whole',
+        (_, string) => {
+            const table: TableDescription = {
+                layout: { sized: false, versioned: false, offsetType: 'uint32' },
+                fields: [
+                    { type: 'string', value: string },
+                    { type: 'string', value: string }
+                ]
+            };
+
+            expect(writeTableFromScratch(table)).toStrictEqual(buildTable(table).bytes());
+        }
+    );
+
+    it('should take the scratch for strings that need up to 64 KiB of room, 3 bytes a code unit and a character more, and no longer', () => {
+        // 3 bytes for each of 21,840 units, 12 of counts and 4 more are 64 KiB
+        expect(takeStringScratch(21_840, 12)).toBeGreaterThan(0);
+        expect(takeStringScratch(21_840, 13)).toBe(0);
+        expect(takeStringScratch(21_841, 12)).toBe(0);
+        expect(takeStringScratch(Number.NaN, 0)).toBe(0);
+    });
+
+    it('should hold a take’s strings until the scratch is taken again', () => {
+        const first = takeStringScratch(1, 4);
+        expect(holdsScratchStrings(first)).toBe(true);
+
+        // Strings that may not fit don't take it
+        expect(takeStringScratch(1_000_000, 4)).toBe(0);
+        expect(holdsScratchStrings(first)).toBe(true);
+
+        const second = takeStringScratch(1, 4);
+        expect(holdsScratchStrings(first)).toBe(false);
+        expect(holdsScratchStrings(second)).toBe(true);
+    });
+
+    it('should encode a string as its count and its UTF-8, and copy a run to a position', () => {
+        takeStringScratch(3, 3);
+        const first = encodeScratchString(0, 'a€', 2);
+        const end = encodeScratchString(first, '\ud800', 1);
+        const target = new Uint8Array(12).fill(0xaa);
+        copyScratchStrings(0, end, target, 1);
+
+        expect(first).toBe(6);
+        expect(end).toBe(10);
+        // U+FFFD for the lone surrogate
+        expect([...target]).toStrictEqual([
+            0xaa, 4, 0, 0x61, 0xe2, 0x82, 0xac, 3, 0xef, 0xbf, 0xbd, 0xaa
+        ]);
+    });
+
+    it('should copy runs of every length to 300 bytes, from any position', () => {
+        takeStringScratch(400, 8);
+        const string = Array.from({ length: 300 }, (_, i) =>
+            String.fromCharCode(0x21 + (i % 90))
+        ).join('');
+        const end = encodeScratchString(0, string, 4);
+        const expected = new TextEncoder().encode(string);
+
+        for (let length = 0; length <= 300; length++) {
+            const start = end - length;
+            const target = new Uint8Array(length + 2).fill(0xaa);
+            copyScratchStrings(start, end, target, 1);
+
+            expect(target.subarray(1, 1 + length)).toStrictEqual(expected.subarray(300 - length));
+            expect([target[0], target[length + 1]]).toStrictEqual([0xaa, 0xaa]);
+        }
+    });
+
+    it('should throw RangeError for a run that does not fit, without moving', () => {
+        const sizer = new TableSizer(2);
+        expect(sizer.addStringRun(5)).toBe(8);
+        sizer.addUint8();
+        const writer = sizer.writer();
+
+        expect(() => writer.reserveStringRun(7)).toThrow(
+            new RangeError("The fields need 15 bytes, more than the table's 14")
+        );
+        expect(writer.reserveStringRun(5)).toBe(8);
+        writer.setUint8(1, 3);
+        expect(writer.bytes()).toHaveLength(14);
+    });
+
+    it("should encode a string's UTF-8 alone as it does after its count", () => {
+        for (const string of Object.values(SHORTFALL_STRINGS)) {
+            takeStringScratch(2 * string.length, 4);
+            const end = encodeScratchString(0, string, 4);
+            const length = encodeScratchUtf8(end, string);
+
+            const counted = new Uint8Array(end);
+            copyScratchStrings(0, end, counted, 0);
+            const alone = new Uint8Array(length);
+            copyScratchStrings(end, end + length, alone, 0);
+
+            expect(alone).toStrictEqual(counted.subarray(4));
+            expect(new DataView(counted.buffer).getUint32(0, true)).toBe(length);
+        }
     });
 });

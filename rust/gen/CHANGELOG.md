@@ -234,6 +234,22 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
+  message with string fields of its own encodes those strings once, into the
+  runtime's string scratch, which gives the table's length, and copies them
+  into the table, the strings of fields that follow one another in one copy,
+  rather than counting each string's UTF-8 and then encoding it. The bytes and
+  the errors are the same. Strings that may need more than the 64 KiB that the
+  scratch keeps, at 3 bytes for each UTF-16 code unit, are counted and encoded
+  as before, by a private `#serializeSized()`, which also writes a message
+  whose field's getter serialized another message while the table was sized.
+  It reads the fields again, so their getters run once more than before.
+  `serializeInto()`, `byteLength()`, the strings of nested tables and of
+  vectors, and messages without strings of their own are generated as before.
+  Tables of 16 strings of 8 to 32 characters are written in 0.50–0.80 times
+  the time, of 33 to 1,024 in 0.59–0.95, and of 16 empty strings in
+  0.77–0.99, in Node 24, 26 and 27. The code needs the runtime that has the
+  string scratch.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.

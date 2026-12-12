@@ -70,6 +70,10 @@ jobs:
               # tests/csharp_schemas.rs checks
               - "csharp/tests/names.tafla"
               - "csharp/tests/names/**"
+              # The TypeScript tests' schema of runs of strings and its
+              # generated code, which tests/benchmarks.rs checks
+              - "typescript/core/test/string-runs/string-runs.tafla"
+              - "typescript/core/test/string-runs/generated/**"
               # The other comparison suites' schemas and generated code
               - "cpp/benchmarks/workloads.tafla"
               - "cpp/benchmarks/generated/tafla/**"

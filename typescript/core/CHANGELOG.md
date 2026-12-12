@@ -14,6 +14,20 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- The string scratch, bytes that the runtime keeps between calls, into which the
+  code that tafla-gen generates encodes a message's strings once, so that a
+  table's length follows from its strings as they're encoded, rather than from a
+  count of each one's UTF-8 before it's encoded: `takeStringScratch()`,
+  `encodeScratchString()`, `encodeScratchUtf8()`, `holdsScratchStrings()` and
+  `copyScratchStrings()`, with `TableSizer.addStringRun()` and
+  `TableWriter.reserveStringRun()`, which add and move past a run of strings
+  that follow one another, encoded as they lie in the table. They're for the
+  generated code, and may change with the generator. The scratch starts at 4 KiB
+  and keeps up to 64 KiB, with room for 3 bytes for each UTF-16 code unit:
+  strings that may need more are counted and encoded as before. Generated code
+  writes tables of 16 strings of 8 to 32 characters in 0.50–0.80 times the time,
+  of 33 to 1,024 in 0.59–0.95, and the comparison's record in 0.90–0.98, in Node
+  24, 26 and 27. `TableBuilder` and hand-written code write as before.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s
