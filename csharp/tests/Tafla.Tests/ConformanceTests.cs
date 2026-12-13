@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Tafla.Tests.Tables;
@@ -126,7 +127,11 @@ public class ConformanceTests
         var reader = new TableReader(outer.ToArray());
         var table = reader.RootOffset(0);
         Assert.Equal(conversion.Bytes, reader.GetStruct(reader.FieldOffset(table, 0), 2).ToArray());
-        Assert.Equal(conversion.Bytes, MemoryMarshal.AsBytes(reader.GetFloat16Array(reader.FieldOffset(table, 1))).ToArray());
+
+        // The array reads in the host's byte order, so it's compared by its element's bits
+        ushort[] bits = [BinaryPrimitives.ReadUInt16LittleEndian(conversion.Bytes)];
+        var read = reader.GetFloat16Array(reader.FieldOffset(table, 1));
+        Assert.Equal(bits, MemoryMarshal.Cast<Half, ushort>(read).ToArray());
     }
 
     /// <summary>Reads each conversion's bytes as the float16 that its value rounds to, by their bits</summary>
