@@ -26,9 +26,7 @@ public final class Uint16OffsetsSizedVersioned {
 
         long version = reader.getVersion();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of Uint16OffsetsSizedVersioned, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 

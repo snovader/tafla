@@ -29,9 +29,7 @@ public final class MeasuredV1 {
 
         long version = reader.getVersion();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of MeasuredV1, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 

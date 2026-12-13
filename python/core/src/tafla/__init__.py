@@ -279,10 +279,15 @@ Validation is always on:
   the conformance suite names it: ``out-of-range``, with the read's
   ``position`` and ``byte_length`` and the bytes ``available``,
   ``invalid-utf8``, with the ``position`` of the string's length, or of a
-  string of a vector of strings, and ``item-ends-before-start``, with the
-  item's ``position`` and ``end``. An error that the code that tafla-gen
-  generates builds from a message alone, for a version it doesn't read, has
-  no kind.
+  string of a vector of strings, ``item-ends-before-start``, with the
+  item's ``position`` and ``end``, ``unsupported-version``, with the
+  header's ``version`` and the version that the reader reads, ``supported``,
+  and ``version-outside-range``, with the header's ``version`` and the
+  ``first`` and ``last`` versions that the reader reads. ``TableReader``
+  doesn't compare versions: the code that tafla-gen generates raises the
+  last two, built by ``DecodeError.unsupported_version()`` and
+  ``DecodeError.version_outside_range()``. An error built from a message
+  alone has no kind.
 - Checks can't tell a value that was corrupted within range from a real one,
   such as an offset that points at another field. A format that needs that
   guarantee can add a checksum.

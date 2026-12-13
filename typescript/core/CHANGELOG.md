@@ -52,9 +52,13 @@ repository's first commits, for code built from its source before the release.
   and the conformance suite name them: `'out-of-range'` with the read's
   `position`, `byteLength` and the bytes `available`, `'invalid-utf8'` with the
   string's `position`, and `'item-ends-before-start'` with the item's `position`
-  and `end`, of the `DecodeErrorDetail` type. `DecodeError`'s constructor takes
-  a detail, and builds the message from it, or a message, as the code that
-  tafla-gen generates passes, which leaves `detail` undefined.
+  and `end`, `'unsupported-version'` with the header's `version` and the
+  reader's `supported` one, and `'version-outside-range'` with the header's
+  `version` and the reader's `first` and `last`, of the `DecodeErrorDetail`
+  type. `DecodeError`'s constructor takes a detail, and builds the message from
+  it, or a message, which leaves `detail` undefined. The code that tafla-gen
+  generates throws the version kinds for a table of a version that its reader
+  doesn't read.
 - `BuildError`, which extends `RangeError`, and its `detail` of the
   `BuildErrorDetail` type, for a table that can't be written in its layout:
   `'version-too-large'`, `'header-too-long'`, `'too-many-fields'`, `'too-long'`,

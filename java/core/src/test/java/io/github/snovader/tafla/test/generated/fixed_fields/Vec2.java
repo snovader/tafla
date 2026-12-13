@@ -27,14 +27,7 @@ public record Vec2(float x, float y) {
      */
     public static Vec2 read(byte[] bytes, int offset) {
         if (offset < 0 || offset > bytes.length - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    bytes.length
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
         return new Vec2((float) FLOAT32.get(bytes, offset), (float) FLOAT32.get(bytes, offset + 4));
@@ -47,14 +40,7 @@ public record Vec2(float x, float y) {
      */
     public static Vec2 read(ByteBuffer view, int offset) {
         if (offset < 0 || offset > view.limit() - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    view.limit()
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, view.limit());
         }
 
         return readUnchecked(view, offset);

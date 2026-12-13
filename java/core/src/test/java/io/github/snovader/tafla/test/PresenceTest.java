@@ -152,7 +152,11 @@ public class PresenceTest {
         if (version >= Record.FIRST_VERSION && version <= Record.FORMAT_VERSION) {
             assertDoesNotThrow(() -> new Record(bytes));
         } else {
-            assertThrows(DecodeException.class, () -> new Record(bytes));
+            var error = assertThrows(DecodeException.class, () -> new Record(bytes));
+            assertEquals(DecodeException.Kind.VERSION_OUTSIDE_RANGE, error.kind());
+            assertEquals(version, error.version());
+            assertEquals(Record.FIRST_VERSION, error.first());
+            assertEquals(Record.FORMAT_VERSION, error.last());
         }
         assertEquals(version, Record.versionOf(bytes));
     }

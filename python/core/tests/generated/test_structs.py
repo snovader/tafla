@@ -21,7 +21,7 @@ from hypothesis.strategies import (
     tuples,
 )
 
-from tafla import DecodeError
+from tafla import DecodeError, DecodeErrorKind
 from tests.generated import SETTINGS
 from tests.generated.descriptions import struct_bytes
 from tests.generated.expectations import (
@@ -119,8 +119,11 @@ class TestEveryStruct(unittest.TestCase):
             # at the start of data shorter than a struct
             offset = max(len(data) + missing - struct_type.SIZE, 0)
 
-            with self.assertRaises(DecodeError):
+            with self.assertRaises(DecodeError) as raised:
                 struct_type.read(data, offset)
+            assert_out_of_range(
+                self, raised.exception, offset, struct_type.SIZE, len(data)
+            )
 
         for_every_struct(
             self,
@@ -177,8 +180,20 @@ class TestEveryStruct(unittest.TestCase):
             self.assertEqual(data, b"".join(item.serialize() for item in items))
             read = struct_type.read_array(data)
             assert_same_structs(self, read, items, _describe(struct_type))
-            with self.assertRaises(DecodeError):
-                struct_type.read_array(data + part)
+            # The bytes end within the struct after the whole ones
+            reads = [struct_type.read_array]
+            if hasattr(struct_type, "read_array_values"):
+                reads.append(struct_type.read_array_values)
+            for read_array in reads:
+                with self.assertRaises(DecodeError) as raised:
+                    read_array(data + part)
+                assert_out_of_range(
+                    self,
+                    raised.exception,
+                    len(data),
+                    struct_type.SIZE,
+                    len(data) + len(part),
+                )
 
         for_every_struct(
             self,
@@ -278,3 +293,19 @@ def _object_of(struct_type: Any, value: Any) -> SimpleNamespace:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def assert_out_of_range(
+    test: unittest.TestCase,
+    error: DecodeError,
+    position: int,
+    byte_length: int,
+    available: int,
+) -> None:
+    """Asserts that ``error`` is of a read of ``byte_length`` bytes at
+    ``position`` that leaves the ``available`` bytes"""
+    test.assertEqual(error.kind, DecodeErrorKind.OUT_OF_RANGE)
+    test.assertEqual(
+        (error.position, error.byte_length, error.available),
+        (position, byte_length, available),
+    )

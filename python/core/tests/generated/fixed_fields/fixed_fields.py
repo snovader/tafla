@@ -62,8 +62,9 @@ class Vec2:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Vec2s don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -125,8 +126,9 @@ class Vec2:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Vec2s don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -257,8 +259,9 @@ class Quad:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Quads don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -337,8 +340,9 @@ class Quad:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Quads don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -550,8 +554,9 @@ class Block:
                 for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Blocks don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1053,8 +1058,8 @@ class Tagged:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Tagged, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1271,8 +1276,8 @@ class Pixel:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Pixel, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1476,8 +1481,8 @@ class Box:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Box, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod

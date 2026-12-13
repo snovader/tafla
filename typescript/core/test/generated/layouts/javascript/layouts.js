@@ -299,9 +299,11 @@ export class Uint8OffsetsVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint8OffsetsVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint8OffsetsVersioned.FORMAT_VERSION} of Uint8OffsetsVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint8OffsetsVersioned.FORMAT_VERSION
+            });
         }
     }
 
@@ -470,9 +472,11 @@ export class Uint8OffsetsSizedVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint8OffsetsSizedVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint8OffsetsSizedVersioned.FORMAT_VERSION} of Uint8OffsetsSizedVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint8OffsetsSizedVersioned.FORMAT_VERSION
+            });
         }
     }
 
@@ -905,9 +909,11 @@ export class Uint16OffsetsVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint16OffsetsVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint16OffsetsVersioned.FORMAT_VERSION} of Uint16OffsetsVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint16OffsetsVersioned.FORMAT_VERSION
+            });
         }
     }
 
@@ -1077,9 +1083,11 @@ export class Uint16OffsetsSizedVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint16OffsetsSizedVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint16OffsetsSizedVersioned.FORMAT_VERSION} of Uint16OffsetsSizedVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint16OffsetsSizedVersioned.FORMAT_VERSION
+            });
         }
     }
 
@@ -1516,9 +1524,11 @@ export class Uint32OffsetsVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint32OffsetsVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint32OffsetsVersioned.FORMAT_VERSION} of Uint32OffsetsVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint32OffsetsVersioned.FORMAT_VERSION
+            });
         }
     }
 
@@ -1689,9 +1699,11 @@ export class Uint32OffsetsSizedVersioned {
 
         const version = this._reader.getVersion();
         if (version !== Uint32OffsetsSizedVersioned.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Uint32OffsetsSizedVersioned.FORMAT_VERSION} of Uint32OffsetsSizedVersioned, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Uint32OffsetsSizedVersioned.FORMAT_VERSION
+            });
         }
     }
 

@@ -21,6 +21,18 @@ class DecodeErrorKind(StrEnum):
     before its start: ``position`` is where it starts, and ``end`` where its
     end says that it ends"""
 
+    UNSUPPORTED_VERSION = "unsupported-version"
+    """A header that carries format ``version``, which a reader of version
+    ``supported`` can't read. ``TableReader`` doesn't compare versions: a
+    reader raises it when ``TableReader.get_version()`` isn't its own."""
+
+    VERSION_OUTSIDE_RANGE = "version-outside-range"
+    """A header that carries format ``version``, which a reader of the
+    versions from ``first`` to ``last`` can't read: a reader of a format
+    whose later versions append fields, as tafla-gen generates for a message
+    with a ``since`` attribute, which reads the tables of its earlier
+    versions too"""
+
 
 class DecodeError(ValueError):
     """Raised when bytes can't be read as the table, array, string or value
@@ -30,8 +42,7 @@ class DecodeError(ValueError):
 
     ``kind`` says what failed, and the attributes that its documentation names
     describe it; the others are ``None``. An error built from a message
-    alone, as the code that tafla-gen generates raises for a version that it
-    doesn't read, has no kind.
+    alone has no kind.
 
     Checks can't tell a value that was corrupted within range from a real one,
     such as an offset that points at another field. Formats that need that
@@ -49,6 +60,10 @@ class DecodeError(ValueError):
         byte_length: int | None = None,
         available: int | None = None,
         end: int | None = None,
+        version: int | None = None,
+        supported: int | None = None,
+        first: int | None = None,
+        last: int | None = None,
     ) -> None:
         super().__init__(message)
         self.__kind = kind
@@ -56,6 +71,10 @@ class DecodeError(ValueError):
         self.__byte_length = byte_length
         self.__available = available
         self.__end = end
+        self.__version = version
+        self.__supported = supported
+        self.__first = first
+        self.__last = last
 
     @property
     def kind(self) -> DecodeErrorKind | None:
@@ -81,6 +100,30 @@ class DecodeError(ValueError):
     def end(self) -> int | None:
         """Where a vector item that ends before it starts ends"""
         return self.__end
+
+    @property
+    def version(self) -> int | None:
+        """The format version that the header carries, which the reader
+        doesn't read"""
+        return self.__version
+
+    @property
+    def supported(self) -> int | None:
+        """The format version that the reader reads, for
+        ``UNSUPPORTED_VERSION``"""
+        return self.__supported
+
+    @property
+    def first(self) -> int | None:
+        """The first format version that the reader reads, for
+        ``VERSION_OUTSIDE_RANGE``"""
+        return self.__first
+
+    @property
+    def last(self) -> int | None:
+        """The last format version that the reader reads, for
+        ``VERSION_OUTSIDE_RANGE``"""
+        return self.__last
 
     @classmethod
     def out_of_range(cls, position: int, byte_length: int, available: int) -> Self:
@@ -120,6 +163,34 @@ class DecodeError(ValueError):
             kind=DecodeErrorKind.ITEM_ENDS_BEFORE_START,
             position=position,
             end=end,
+        )
+
+    @classmethod
+    def unsupported_version(cls, *, version: int, supported: int) -> Self:
+        """Returns the error of a header that carries format ``version``,
+        which a reader of version ``supported`` can't read, for a reader to
+        raise when ``TableReader.get_version()`` isn't its own"""
+        return cls(
+            f"Unsupported format version {version}; "
+            f"the reader reads version {supported}",
+            kind=DecodeErrorKind.UNSUPPORTED_VERSION,
+            version=version,
+            supported=supported,
+        )
+
+    @classmethod
+    def version_outside_range(cls, *, version: int, first: int, last: int) -> Self:
+        """Returns the error of a header that carries format ``version``,
+        which a reader of the versions from ``first`` to ``last`` can't read,
+        for a reader to raise when ``TableReader.get_version()`` isn't one of
+        them"""
+        return cls(
+            f"Unsupported format version {version}; "
+            f"the reader reads versions {first} to {last}",
+            kind=DecodeErrorKind.VERSION_OUTSIDE_RANGE,
+            version=version,
+            first=first,
+            last=last,
         )
 
 

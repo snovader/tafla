@@ -35,6 +35,19 @@ public class DecodeException extends RuntimeException {
         INVALID_UTF8,
         /** A vector item or string that starts at {@link #position()} and ends before it, at {@link #end()} */
         ITEM_ENDS_BEFORE_START,
+        /**
+         * A header that carries format {@link #version()}, which a reader of version
+         * {@link #supported()} can't read. {@link TableReader} doesn't compare versions: a reader
+         * throws it when {@link TableReader#getVersion()} isn't its own.
+         */
+        UNSUPPORTED_VERSION,
+        /**
+         * A header that carries format {@link #version()}, which a reader of the versions from
+         * {@link #first()} to {@link #last()} can't read: a reader of a format whose later
+         * versions append fields, as tafla-gen generates for a message with a {@code since}
+         * attribute, which reads the tables of its earlier versions too
+         */
+        VERSION_OUTSIDE_RANGE,
     }
 
     private final @Nullable Kind kind;
@@ -42,11 +55,12 @@ public class DecodeException extends RuntimeException {
     private final long byteLength;
     private final int available;
     private final long end;
+    private final long version;
+    private final long supported;
+    private final long first;
+    private final long last;
 
-    /**
-     * An error of no kind, with {@code message}, whose {@link #kind()} is {@code null}, as the code
-     * that tafla-gen generates throws for a version it doesn't read
-     */
+    /** An error of no kind, with {@code message}, whose {@link #kind()} is {@code null} */
     public DecodeException(String message) {
         this(null, message, 0, 0, 0, 0, null);
     }
@@ -76,6 +90,56 @@ public class DecodeException extends RuntimeException {
         this.byteLength = byteLength;
         this.available = available;
         this.end = end;
+        this.version = 0;
+        this.supported = 0;
+        this.first = 0;
+        this.last = 0;
+    }
+
+    private DecodeException(Kind kind, String message, long version, long supported, long first, long last) {
+        super(message);
+
+        this.kind = kind;
+        this.position = 0;
+        this.byteLength = 0;
+        this.available = 0;
+        this.end = 0;
+        this.version = version;
+        this.supported = supported;
+        this.first = first;
+        this.last = last;
+    }
+
+    /**
+     * {@return the error of a header that carries format {@code version}, which a reader of version
+     * {@code supported} can't read}, for a reader to throw when {@link TableReader#getVersion()}
+     * isn't its own
+     */
+    public static DecodeException unsupportedVersion(long version, long supported) {
+        return new DecodeException(
+            Kind.UNSUPPORTED_VERSION,
+            String.format("Unsupported format version %d; the reader reads version %d", version, supported),
+            version,
+            supported,
+            0,
+            0
+        );
+    }
+
+    /**
+     * {@return the error of a header that carries format {@code version}, which a reader of the
+     * versions from {@code first} to {@code last} can't read}, for a reader to throw when
+     * {@link TableReader#getVersion()} isn't one of them
+     */
+    public static DecodeException versionOutsideRange(long version, long first, long last) {
+        return new DecodeException(
+            Kind.VERSION_OUTSIDE_RANGE,
+            String.format("Unsupported format version %d; the reader reads versions %d to %d", version, first, last),
+            version,
+            0,
+            first,
+            last
+        );
     }
 
     /**
@@ -138,10 +202,7 @@ public class DecodeException extends RuntimeException {
         );
     }
 
-    /**
-     * {@return what failed}, or {@code null} for an error built from a message alone, as the code
-     * that tafla-gen generates throws for a version it doesn't read
-     */
+    /** {@return what failed}, or {@code null} for an error built from a message alone */
     public @Nullable Kind kind() {
         return kind;
     }
@@ -169,5 +230,28 @@ public class DecodeException extends RuntimeException {
     /** {@return where the item's end says that it ends}, for {@link Kind#ITEM_ENDS_BEFORE_START} */
     public long end() {
         return end;
+    }
+
+    /**
+     * {@return the format version that the header carries}, for {@link Kind#UNSUPPORTED_VERSION}
+     * and {@link Kind#VERSION_OUTSIDE_RANGE}
+     */
+    public long version() {
+        return version;
+    }
+
+    /** {@return the format version that the reader reads}, for {@link Kind#UNSUPPORTED_VERSION} */
+    public long supported() {
+        return supported;
+    }
+
+    /** {@return the first format version that the reader reads}, for {@link Kind#VERSION_OUTSIDE_RANGE} */
+    public long first() {
+        return first;
+    }
+
+    /** {@return the last format version that the reader reads}, for {@link Kind#VERSION_OUTSIDE_RANGE} */
+    public long last() {
+        return last;
     }
 }
