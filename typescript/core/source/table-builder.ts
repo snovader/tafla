@@ -1,4 +1,5 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import { BuildError } from './errors.ts';
 import {
     assertAlignment,
     assertCount,
@@ -170,8 +171,9 @@ export class TableBuilder {
      * @param fields - The number of fields that the table will hold.
      * @param layout - The table's header and offset type, which its readers
      * must use too, with the version to write to the header when it has one.
-     * @throws {RangeError} If `fields` isn't a non-negative integer, or the
-     * header alone is longer than the layout addresses.
+     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
         this._layout = layout;
@@ -188,8 +190,9 @@ export class TableBuilder {
      * Writes the table, once, and returns a `TableReader` that reads it; later
      * calls return the same reader.
      *
-     * @throws {RangeError} If fewer fields were set than the table holds, or
-     * the fields no longer fit the table or fill it.
+     * @throws {BuildError} If fewer fields were set than the table holds, or
+     * the fields no longer fill the table.
+     * @throws {RangeError} If the fields no longer fit the table.
      */
     finalize(): TableReader {
         const written = this._written ?? this.#write();
@@ -207,8 +210,9 @@ export class TableBuilder {
      * Writes the table, once, as `finalize()` does, and returns its bytes,
      * which `finalize()` then returns a reader of
      *
-     * @throws {RangeError} If fewer fields were set than the table holds, or
-     * the fields no longer fit the table or fill it.
+     * @throws {BuildError} If fewer fields were set than the table holds, or
+     * the fields no longer fill the table.
+     * @throws {RangeError} If the fields no longer fit the table.
      */
     bytes(): Uint8Array {
         const written = this._written ?? this.#write();
@@ -472,8 +476,10 @@ export class TableBuilder {
      * `alignment` from the start of the table, which is the size of the
      * structs' largest scalar.
      *
-     * @throws {RangeError} If `size` isn't a positive integer, `bytes` aren't
-     * a whole number of structs, or `alignment` isn't 1, 2, 4 or 8.
+     * @throws {RangeError} If `size` isn't a non-negative integer, or
+     * `alignment` isn't 1, 2, 4 or 8.
+     * @throws {BuildError} If `bytes` aren't a whole number of structs, or
+     * `size` is 0.
      */
     setStructArray(
         bytes: Uint8Array,
@@ -510,8 +516,8 @@ export class TableBuilder {
      * alignment of its arrays and nested tables, or 1 if it has neither. For bytes, the default of 4 suits tables of 8-, 16-
      * and 32-bit elements; pass 8 for a table with 64-bit arrays.
      *
-     * @throws {RangeError} If the builder has fields left to set, or
-     * `alignment` isn't 1, 2, 4 or 8.
+     * @throws {BuildError} If the builder has fields left to set.
+     * @throws {RangeError} If `alignment` isn't 1, 2, 4 or 8.
      */
     setTable(
         table: TableBuilder | Uint8Array,
@@ -541,7 +547,7 @@ export class TableBuilder {
      * their typed arrays are read as copies when they don't happen to be
      * aligned.
      *
-     * @throws {RangeError} If a builder has fields left to set.
+     * @throws {BuildError} If a builder has fields left to set.
      */
     setVector(vector: ReadonlyArray<TableBuilder | Uint8Array>): void {
         let byteLength = vectorBytes(vector.length, this._size);
@@ -579,9 +585,10 @@ export class TableBuilder {
      * `setVector()` doesn't pad them.
      *
      * @throws {RangeError} If `count` or `fields` isn't a non-negative
-     * integer, the vector's count and item ends and its items' offsets make
-     * the table too long, before any item is recorded, `fill` leaves fields
-     * of an item unset, or as the other setters throw.
+     * integer.
+     * @throws {BuildError} If the vector's count and item ends and its items'
+     * offsets make the table too long, before any item is recorded, `fill`
+     * leaves fields of an item unset, or as the other setters throw.
      * @throws What `fill` throws. Either way, the builder is left as it was.
      */
     setVectorInPlace(
@@ -824,9 +831,7 @@ export class TableBuilder {
     /** @throws {RangeError} If the table being counted has fields left to set. */
     #assertSet(): void {
         if (this._count !== this._fields) {
-            throw new RangeError(
-                `Only ${this._count} of the table's ${this._fields} fields were set`
-            );
+            throw incomplete(this._count, this._fields);
         }
     }
 
@@ -834,7 +839,7 @@ export class TableBuilder {
      * Checks that a field can be added, as `#addField()` does, before
      * recording a table in place
      *
-     * @throws {RangeError} If the table already holds all its fields.
+     * @throws {BuildError} If the table already holds all its fields.
      * @throws {TypeError} If the table is already written.
      */
     #assertRoom(): void {
@@ -855,7 +860,7 @@ export class TableBuilder {
      * offset and length is shorter than the table, so the table's length is
      * the one value to check.
      *
-     * @throws {RangeError} If the table already holds all its fields, or the
+     * @throws {BuildError} If the table already holds all its fields, or the
      * field would make it longer than the layout addresses.
      * @throws {TypeError} If the table is already written.
      */
@@ -1145,18 +1150,18 @@ function writeField(
 // The errors are built outside #addField, which stays small enough to inline
 // into every setter
 
-function tooManyFields(fields: number): RangeError {
-    return new RangeError(
-        `Can't add field ${fields + 1} to a table of ${fields}`
-    );
+function tooManyFields(fields: number): BuildError {
+    return new BuildError({ kind: 'too-many-fields', fields });
 }
 
 function tooLong(
     index: number,
     length: number,
     offsetType: OffsetType
-): RangeError {
-    return new RangeError(
-        `Field ${index + 1} makes the table ${length} bytes, too long for ${offsetType} offsets`
-    );
+): BuildError {
+    return new BuildError({ kind: 'too-long', index, length, offsetType });
+}
+
+function incomplete(set: number, fields: number): BuildError {
+    return new BuildError({ kind: 'incomplete', set, fields });
 }

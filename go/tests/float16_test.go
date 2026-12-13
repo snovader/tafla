@@ -160,43 +160,6 @@ func TestRoundsAFloat32ToTheNearestFloat16TiesToEven(t *testing.T) {
 	})
 }
 
-func TestRoundsTheLimitsOfEachClassOfFloat16(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		value float32
-		bits  tafla.Float16
-	}{
-		{"0", 0, 0x0000},
-		{"-0", float32(math.Copysign(0, -1)), 0x8000},
-		{"1", 1, 0x3c00},
-		{"the largest float16", 65504, 0x7bff},
-		{"just below halfway past it", math.Nextafter32(65520, 0), 0x7bff},
-		{"halfway past it", 65520, 0x7c00},
-		{"halfway past it, negative", -65520, 0xfc00},
-		{"the largest float32", math.MaxFloat32, 0x7c00},
-		{"infinity", float32(math.Inf(1)), 0x7c00},
-		{"-infinity", float32(math.Inf(-1)), 0xfc00},
-		{"the smallest normal float16", 0x1p-14, 0x0400},
-		{"the largest subnormal float16", 0x3ffp-24, 0x03ff},
-		{"halfway between them", 0x7ffp-25, 0x0400},
-		{"the smallest subnormal float16", 0x1p-24, 0x0001},
-		{"a tie between subnormals, down to the even one", 0x5p-25, 0x0002},
-		{"a tie between subnormals, up to the even one", 0x3p-25, 0x0002},
-		{"half the smallest subnormal", 0x1p-25, 0x0000},
-		{"just past half of it", math.Nextafter32(0x1p-25, 1), 0x0001},
-		{"half of it, negative", -0x1p-25, 0x8000},
-		{"the smallest float32", math.SmallestNonzeroFloat32, 0x0000},
-		{"a tie, down to the even one", 1 + 0x1p-11, 0x3c00},
-		{"a tie, up to the even one", 1 + 0x3p-11, 0x3c02},
-		{"2,049, a tie down", 2049, 0x6800},
-		{"2,051, a tie up", 2051, 0x6802},
-	} {
-		if rounded := tafla.Float16FromFloat32(test.value); rounded != test.bits {
-			t.Errorf("%s: rounded %v to %#04x rather than %#04x", test.name, test.value, rounded, test.bits)
-		}
-	}
-}
-
 func TestRoundsANaNToTheQuietNaNOfItsSignWithoutItsPayload(t *testing.T) {
 	for _, test := range []struct {
 		bits     uint32

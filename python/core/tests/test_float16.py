@@ -21,7 +21,8 @@ from tafla import (
     float16_bits,
 )
 from tests.byte_order import big_endian_host
-from tests.tables import float16_bytes_of, float16_view
+from tests.suite import SUITES
+from tests.tables import float16_bytes_of, float16_view, from_json
 
 # A float64 of each sign with a NaN's payload in its top bits, which struct's
 # format e keeps, and in its bottom bits, which it drops, quiet and signaling
@@ -38,28 +39,23 @@ NANS = [
     for sign in (0, 1 << 63)
 ]
 
-# Values at the limits of the conversion, with the bits that they round to
+# The float16 conversions of the conformance suite, whose values are exact
+# as float32s, and values at the limits of a float64, which Python's setters
+# round straight from: the largest, and the smallest subnormal. Each has the
+# bits that it rounds to.
 LIMITS: list[tuple[float, int]] = [
-    (0.0, 0x0000),
-    (-0.0, 0x8000),
-    (float("inf"), 0x7C00),
-    (float("-inf"), 0xFC00),
-    (65504.0, 0x7BFF),
-    (65519.99609375, 0x7BFF),
-    (65520.0, 0x7C00),
-    (-65520.0, 0xFC00),
-    (1e300, 0x7C00),
-    (2.0**-14, 0x0400),
-    (1023 * 2.0**-24, 0x03FF),
-    (1023.5 * 2.0**-24, 0x0400),
-    (2.0**-24, 0x0001),
-    (1.5 * 2.0**-24, 0x0002),
-    (2.5 * 2.0**-24, 0x0002),
-    (2.0**-25, 0x0000),
-    (-(2.0**-25), 0x8000),
+    *(
+        (
+            from_json("float16", case["value"]),
+            int.from_bytes(bytes(case["bytes"]), "little"),
+        )
+        for case in SUITES["conformance"].cases["conversions"]
+        if case["type"] == "float16"
+    ),
+    (1.7976931348623157e308, 0x7C00),
+    (-1.7976931348623157e308, 0xFC00),
     (5e-324, 0x0000),
-    (1 + 2.0**-11, 0x3C00),
-    (1 + 3 * 2.0**-11, 0x3C02),
+    (-5e-324, 0x8000),
 ]
 
 # Writes a value, or a list of one, as a float16 in a table of one field,

@@ -1,5 +1,4 @@
 use std::ffi::c_int;
-use std::fmt::Display;
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 
@@ -13,7 +12,7 @@ use pyo3::{IntoPyObjectExt, ffi};
 
 use crate::fixed_fields::{Description, FixedFields, Format, Plan};
 use crate::layout::{Layout, Shape, shape_of};
-use crate::python::{Int, objects, utf8, with_buffer, with_bytes};
+use crate::python::{Int, build_error_from, objects, utf8, with_buffer, with_bytes};
 use crate::values::{self, Kind};
 use crate::{elements, little_endian_host};
 
@@ -317,7 +316,7 @@ struct SlotFailure;
 /// ``BufferError`` only once they have, so for values that can't be
 /// written they raise what the calls that they replace would.
 ///
-/// A table too long for the layout's ``offset_type`` raises ``ValueError``,
+/// A table too long for the layout's ``offset_type`` raises ``BuildError``,
 /// from the setter whose offset or count doesn't fit, from ``start_table()``
 /// for slots that don't, or from ``bytes()``. A scalar setter that raised
 /// wrote nothing, but another setter that raised may have written part of
@@ -382,11 +381,14 @@ impl TableWriter {
     /// for its offset type, which an offset, count or item end then doesn't
     /// fit in
     #[cold]
-    fn too_long(&self, length: impl Display) -> PyErr {
-        PyValueError::new_err(format!(
-            "The table's fields make it {length} bytes, too long for {} offsets",
-            self.shape.offset_type
-        ))
+    fn too_long(&self, length: &Int<'_>) -> PyErr {
+        // SAFETY: the thread is attached in every method
+        let py = unsafe { Python::assume_attached() };
+        build_error_from(py, "too_long", |keywords| {
+            keywords.set_item("index", py.None())?;
+            keywords.set_item("length", length.to_object_in(py)?)?;
+            keywords.set_item("offset_type", self.shape.offset_type.name())
+        })
     }
 
     /// Writes `value` in the slot at `position`, as `struct` packs it into
@@ -489,7 +491,7 @@ impl TableWriter {
         let cause = self.struct_error(py, position, value);
         let max = Int::from(self.shape.max_length());
         let raised = match max.lt(value.clone()) {
-            Ok(true) => self.too_long(self.len()),
+            Ok(true) => self.too_long(&Int::from(self.len())),
             Ok(false) => match value.describe() {
                 Ok(described) => PyValueError::new_err(format!(
                     "Can't write {described} in a slot outside the table: {}",
@@ -510,7 +512,7 @@ impl TableWriter {
     fn scalar_error(&self, value: &Bound<'_, PyAny>, offset: &Int<'_>, cause: PyErr) -> PyErr {
         let py = value.py();
         let error = match Int::from(self.shape.max_length()).lt(offset.clone()) {
-            Ok(true) => self.too_long(self.len()),
+            Ok(true) => self.too_long(&Int::from(self.len())),
             Ok(false) => match value.repr() {
                 Ok(repr) => PyValueError::new_err(format!(
                     "Can't write {repr} at {}: {}",
@@ -611,7 +613,7 @@ impl TableWriter {
         }
 
         let length = byte_length.add(self.len() + size)?;
-        let error = self.too_long(length.display()?);
+        let error = self.too_long(&length);
         // SAFETY: the thread is attached in every method
         let py = unsafe { Python::assume_attached() };
         error.set_cause(py, Some(self.count_error(py, count)));
@@ -767,7 +769,7 @@ impl TableWriter {
     /// bytes of slots: a tuple's item, of zeros by their number up to 64,
     /// which a negative number indexes from its end, and `bytes(slots)`
     /// beyond, unless they're longer than the offset type addresses, which
-    /// raises `ValueError`, as the table that they start is too long. Only a
+    /// raises `BuildError`, as the table that they start is too long. Only a
     /// count of fields outside the contract, which is never negative, takes
     /// another than `slots`, so that the writers' bytes and errors agree.
     #[inline]
@@ -787,7 +789,7 @@ impl TableWriter {
         const BEYOND: &str = "cannot fit 'int' into an index-sized integer";
 
         if Int::from(self.shape.max_length()).lt(slots.clone())? {
-            return Err(self.too_long(slots.add(self.len())?.display()?));
+            return Err(self.too_long(&slots.add(self.len())?));
         }
 
         // Within the offset type, only a negative number passes an isize
@@ -854,7 +856,7 @@ impl TableWriter {
         // The ends grow to the last, which is the vector's length, and the
         // count is less than the first, so the last fits if any end does
         if count > 0 && length > self.shape.max_length() {
-            let error = self.too_long(Int::from(self.len()).add(length)?.display()?);
+            let error = self.too_long(&Int::from(self.len()).add(length)?);
             error.set_cause(py, Some(self.count_error(py, &Int::from(length))));
             return Err(error);
         }
@@ -1269,10 +1271,12 @@ fn header_length(shape: Shape, fields: &Int<'_>) -> PyResult<usize> {
 
     let length = fields.mul(shape.size())?.add(shape.header_size())?;
     if Int::from(shape.max_length()).lt(length.clone())? {
-        return Err(PyValueError::new_err(format!(
-            "A header of {} fields doesn't fit in {name} offsets",
-            fields.display()?
-        )));
+        // SAFETY: the thread is attached in every method
+        let py = unsafe { Python::assume_attached() };
+        return Err(build_error_from(py, "header_too_long", |keywords| {
+            keywords.set_item("fields", fields.to_object_in(py)?)?;
+            keywords.set_item("offset_type", name)
+        }));
     }
 
     // A negative number of fields, as bytearray() rejects it
@@ -1351,7 +1355,7 @@ impl TableWriter {
     /// header and offset type, which its readers must use too, with the
     /// version to write to the header when it has one.
     ///
-    /// Raises ``ValueError`` if the header alone is longer than the layout
+    /// Raises ``BuildError`` if the header alone is longer than the layout
     /// addresses.
     #[new]
     #[pyo3(signature = (fields, layout = None))]
@@ -1433,7 +1437,7 @@ impl TableWriter {
     /// ``BufferError``, as a ``bytearray``'s does. ``memoryview(writer)``
     /// returns the same view.
     ///
-    /// Raises ``ValueError`` if the table is longer than its layout addresses.
+    /// Raises ``BuildError`` if the table is longer than its layout addresses.
     fn bytes<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         // Exports the bytes through __getbuffer__, which finishes the header
         unsafe {
@@ -1453,7 +1457,7 @@ impl TableWriter {
         let mut writer = slf.try_borrow_mut()?;
         let len = writer.len();
         if len > writer.shape.max_length() {
-            return Err(writer.too_long(len));
+            return Err(writer.too_long(&Int::from(len)));
         }
         // Only a negative number of fields leaves no room for the length,
         // and struct raises its error
@@ -1491,7 +1495,7 @@ impl TableWriter {
     /// fields, after its parent's ``set_table()`` or ``set_vector()``, and
     /// returns the parent's start, which ``end_table()`` takes back.
     ///
-    /// Raises ``ValueError`` if the table's slots alone are longer than the
+    /// Raises ``BuildError`` if the table's slots alone are longer than the
     /// layout addresses, as the constructor raises for the root's header,
     /// rather than allocating them.
     fn start_table<'py>(
@@ -1748,8 +1752,9 @@ impl TableWriter {
     /// one after another, padded so that they start at a multiple of
     /// ``alignment`` from the start of the table.
     ///
-    /// Raises ``ValueError`` if ``size`` is less than 1, ``data`` isn't a
-    /// whole number of structs, or ``alignment`` isn't 1, 2, 4 or 8.
+    /// Raises ``BuildError`` if ``size`` is less than 1 or ``data`` isn't a
+    /// whole number of structs, and ``ValueError`` if ``alignment`` isn't 1,
+    /// 2, 4 or 8.
     fn set_struct_array(
         &mut self,
         py: Python<'_>,

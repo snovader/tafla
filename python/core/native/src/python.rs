@@ -7,7 +7,7 @@ use std::ffi::c_int;
 use pyo3::exceptions::{PyBufferError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyString, PyType};
+use pyo3::types::{PyDict, PyString, PyType};
 use pyo3::{IntoPyObjectExt, ffi};
 
 use crate::values::Kind;
@@ -202,6 +202,8 @@ pub struct Objects {
     pub decode_error: Py<PyType>,
     /// `DecodeError.out_of_range`
     pub out_of_range: Py<PyAny>,
+    /// `tafla.errors.BuildError`
+    pub build_error: Py<PyType>,
     /// `tafla.errors.describe_int`
     pub describe_int: Py<PyAny>,
     /// `tafla.elements.as_elements`, which converts what isn't a buffer of
@@ -259,6 +261,7 @@ pub fn objects(py: Python<'_>) -> PyResult<&Objects> {
     OBJECTS.get_or_try_init(py, || {
         let errors = py.import("tafla.errors")?;
         let decode_error = errors.getattr("DecodeError")?.cast_into::<PyType>()?;
+        let build_error = errors.getattr("BuildError")?.cast_into::<PyType>()?;
         let structs = py.import("tafla.structs")?;
         let elements = py.import("tafla.elements")?;
         let array = py.import("array")?.getattr("array")?;
@@ -276,6 +279,7 @@ pub fn objects(py: Python<'_>) -> PyResult<&Objects> {
         Ok::<_, PyErr>(Objects {
             out_of_range: decode_error.getattr("out_of_range")?.unbind(),
             decode_error: decode_error.unbind(),
+            build_error: build_error.unbind(),
             describe_int: errors.getattr("describe_int")?.unbind(),
             as_elements: elements.getattr("as_elements")?.unbind(),
             as_float16_elements: elements.getattr("as_float16_elements")?.unbind(),
@@ -322,6 +326,68 @@ pub fn out_of_range(
     build().unwrap_or_else(|error| error)
 }
 
+/// The error that the factory `factory` of the pure-Python runtime's
+/// `class` builds from the keyword arguments that `arguments` sets, so that
+/// both runtimes raise the same error, message included
+#[cold]
+fn error_from<'py>(
+    py: Python<'py>,
+    class: fn(&Objects) -> &Py<PyType>,
+    factory: &str,
+    arguments: impl FnOnce(&Bound<'py, PyDict>) -> PyResult<()>,
+) -> PyErr {
+    let build = || -> PyResult<PyErr> {
+        let keywords = PyDict::new(py);
+        arguments(&keywords)?;
+        let class = class(objects(py)?).bind(py);
+        let error = class.getattr(factory)?.call((), Some(&keywords))?;
+        Ok(PyErr::from_value(error))
+    };
+
+    build().unwrap_or_else(|error| error)
+}
+
+/// The `DecodeError` that the factory `factory` of `DecodeError` builds
+/// from the keyword arguments that `arguments` sets
+#[cold]
+pub fn decode_error_from<'py>(
+    py: Python<'py>,
+    factory: &str,
+    arguments: impl FnOnce(&Bound<'py, PyDict>) -> PyResult<()>,
+) -> PyErr {
+    error_from(py, |objects| &objects.decode_error, factory, arguments)
+}
+
+/// The `BuildError` that the factory `factory` of `BuildError` builds from
+/// the keyword arguments that `arguments` sets
+#[cold]
+pub fn build_error_from<'py>(
+    py: Python<'py>,
+    factory: &str,
+    arguments: impl FnOnce(&Bound<'py, PyDict>) -> PyResult<()>,
+) -> PyErr {
+    error_from(py, |objects| &objects.build_error, factory, arguments)
+}
+
+/// The `DecodeError` of a string that isn't valid UTF-8, whose length lies
+/// at `position`, or of a string of a vector of strings that starts there
+#[cold]
+pub fn invalid_utf8(py: Python<'_>, position: &Int<'_>) -> PyErr {
+    decode_error_from(py, "invalid_utf8", |keywords| {
+        keywords.set_item("position", position.to_object_in(py)?)
+    })
+}
+
+/// The `DecodeError` of a vector item that starts at `position` and ends
+/// before it, at `end`
+#[cold]
+pub fn item_ends_before_start(py: Python<'_>, position: &Int<'_>, end: &Int<'_>) -> PyErr {
+    decode_error_from(py, "item_ends_before_start", |keywords| {
+        keywords.set_item("position", position.to_object_in(py)?)?;
+        keywords.set_item("end", end.to_object_in(py)?)
+    })
+}
+
 /// The `DecodeError` of a core read that failed
 #[cold]
 pub fn core_error(py: Python<'_>, error: &tafla::DecodeError) -> PyErr {
@@ -336,6 +402,12 @@ pub fn core_error(py: Python<'_>, error: &tafla::DecodeError) -> PyErr {
             &Int::Small(byte_length.into()),
             available,
         ),
+        tafla::DecodeError::InvalidUtf8 { position, .. } => invalid_utf8(py, &Int::from(position)),
+        tafla::DecodeError::ItemEndsBeforeStart { start, end } => {
+            item_ends_before_start(py, &Int::from(start), &Int::from(end))
+        }
+        // Versions, which the classes don't check, and which the code that
+        // tafla-gen generates raises errors of from their messages
         _ => decode_error(py, error.to_string()),
     }
 }

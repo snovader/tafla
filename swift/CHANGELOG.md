@@ -70,6 +70,10 @@ The first release.
   can't write.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `DecodeError` of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its `BuildError` of each of the
+  suite's rejections does too, and the largest table next to each builds.
 - SwiftPM resolves the package from the repository's URL,
   `https://github.com/snovader/tafla.git`, and its releases from tags such as
   `0.1.0`.

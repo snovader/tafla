@@ -725,6 +725,18 @@ class TestImplementations(unittest.TestCase):
                 description = (300, ["b"], False)
                 self.assert_same_writes(arguments, 1, None, description, calls)
 
+    def test_raise_the_same_build_error_for_a_vector_count_of_any_size(
+        self,
+    ) -> None:
+        """Regression: ``BuildError.too_long()`` converted the length of a
+        count past ``sys.get_int_max_str_digits()`` to decimal, which raised
+        ``ValueError`` in place of the build error"""
+        arguments = {"sized": False, "versioned": False, "offset_type": "uint8"}
+        for count in [2**63, 2**100, 2**15000]:
+            with self.subTest(count=count):
+                calls = [("set_vector", (0, count))]
+                self.assert_same_writes(arguments, 1, None, (1, [], False), calls)
+
     def test_raise_the_same_error_for_a_value_whose_index_raises_what_struct_raises(
         self,
     ) -> None:

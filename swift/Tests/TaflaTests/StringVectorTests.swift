@@ -58,104 +58,6 @@ struct StringVectorTests {
         }
     }
 
-    // A vector of uint8 offsets, whose count says more strings than the
-    // bytes hold ends for, fails before any string is read
-    @Test func rejectsACountPastTheBytes() throws {
-        try withSpan(of: [5, 1]) { bytes throws in
-            let reader = TableReader(bytes, layout: TableLayout(offsetType: .uint8))
-            #expect(throws: DecodeError.outOfRange(position: 1, byteLength: 5, available: 2)) {
-                _ = try reader.stringVector(at: 0)
-            }
-        }
-    }
-
-    // A string that ends before the string before it fails, and so does
-    // reading every string, though the strings before it read
-    @Test func rejectsAStringThatEndsBeforeItStarts() throws {
-        try withSpan(of: [2, 4, 3, 0x61]) { bytes throws in
-            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
-
-            #expect(try view[0] == "a")
-            #expect(throws: DecodeError.itemEndsBeforeStart(start: 4, end: 3)) {
-                _ = try view[1]
-            }
-            #expect(throws: DecodeError.itemEndsBeforeStart(start: 4, end: 3)) {
-                _ = try Array(view)
-            }
-        }
-    }
-
-    @Test func rejectsAStringThatEndsPastTheBytes() throws {
-        try withSpan(of: [2, 4, 9, 0x61]) { bytes throws in
-            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
-
-            #expect(try view[0] == "a")
-            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 4)) {
-                _ = try view[1]
-            }
-            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 4)) {
-                _ = try Array(view)
-            }
-        }
-    }
-
-    // The second string, between "a" and "b", reads as invalid UTF-8 at its
-    // first byte, and reading every string fails at it, though the strings
-    // around it read
-    @Test(
-        arguments: [
-            [0x80],  // A continuation byte first
-            [0xc0, 0x80],  // An overlong encoding of U+0000
-            [0xe0, 0x9f, 0xbf],  // An overlong encoding of U+07FF
-            [0xed, 0xa0, 0x80],  // The surrogate U+D800
-            [0xf4, 0x90, 0x80, 0x80],  // U+110000, past the last code point
-            [0xe2, 0x82],  // A sequence cut short
-            [0x61, 0xff],  // A byte that UTF-8 never holds
-        ] as [[UInt8]])
-    func rejectsAStringThatIsntValidUTF8(_ utf8: [UInt8]) throws {
-        // The count, the three ends, and the strings from 4 on
-        let ends = [5, 5 + utf8.count, 6 + utf8.count].map(UInt8.init)
-        let vector = [3] + ends + [0x61] + utf8 + [0x62]
-
-        try withSpan(of: vector) { bytes throws in
-            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
-
-            #expect(try view[0] == "a")
-            #expect(throws: DecodeError.invalidUTF8(position: 5)) {
-                _ = try view[1]
-            }
-            #expect(try view[2] == "b")
-            #expect(throws: DecodeError.invalidUTF8(position: 5)) {
-                _ = try Array(view)
-            }
-        }
-    }
-
-    // Each string is checked on its own, so an end within "é" leaves a lead
-    // byte without its continuation and a continuation without its lead,
-    // though the two together are valid UTF-8
-    @Test func rejectsBothStringsAroundAnEndThatSplitsACharacter() throws {
-        try withSpan(of: [2, 4, 5, 0xc3, 0xa9]) { bytes throws in
-            let reader = TableReader(bytes, layout: TableLayout(offsetType: .uint8))
-            let view = try reader.stringVector(at: 0)
-
-            #expect(throws: DecodeError.invalidUTF8(position: 3)) {
-                _ = try view[0]
-            }
-            #expect(throws: DecodeError.invalidUTF8(position: 4)) {
-                _ = try view[1]
-            }
-            #expect(throws: DecodeError.invalidUTF8(position: 3)) {
-                _ = try Array(view)
-            }
-        }
-
-        try withSpan(of: [1, 4, 0xc3, 0xa9]) { bytes throws in
-            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
-            #expect(try Array(view) == ["é"])
-        }
-    }
-
     // String 1 starts where string 0 ends, at 0, which isn't checked to lie
     // after the ends, as a vector item's start isn't, so it reads the count
     // and the first end as its bytes, while string 0 ends before it starts
@@ -187,33 +89,6 @@ struct StringVectorTests {
                 try vector.indices.map { try vector.item(at: $0).withUnsafeBytes(Array.init) }
                     == strings.map { Array($0.utf8) })
         }
-    }
-
-    // The offset, the count and an end take 3 bytes of a table of uint8
-    // offsets, which leaves 252 for a string, and a second string takes its
-    // end and its bytes, the 2 of "é"
-    @Test func rejectsAVectorThatMakesTheTableTooLong() throws {
-        let fits = [String(repeating: "a", count: 252)]
-        let tooLong = [String(repeating: "a", count: 250), "é"]
-        let layout = TableLayout(offsetType: .uint8)
-
-        var builder = try TableBuilder(fields: 1, layout: layout)
-        #expect(throws: BuildError.tooLong(index: 0, length: 256, offsetType: .uint8)) {
-            try builder.setStringVector(tooLong)
-        }
-        try builder.setStringVector(fits)
-        let bytes = try builder.bytes()
-        #expect(bytes.count == 255)
-
-        var sizer = try TableSizer(fields: 1, layout: layout)
-        sizer.addStringVector(tooLong)
-        #expect(throws: BuildError.tooLong(index: 0, length: 256, offsetType: .uint8)) {
-            try sizer.byteLength
-        }
-
-        var fitting = try TableSizer(fields: 1, layout: layout)
-        fitting.addStringVector(fits)
-        #expect(try fitting.bytes { writer in writer.setStringVector(0, fits) } == bytes)
     }
 
     // Recorded in place, a vector of strings writes what it writes in a

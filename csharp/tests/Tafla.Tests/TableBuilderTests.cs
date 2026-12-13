@@ -627,43 +627,47 @@ public class TableBuilderTests
         other.SetTable(builder);
     }
 
+    /// <summary>The conformance suite's rejections give each error's kind and numbers, and these its messages</summary>
     [Fact]
-    public void RejectsAFieldBeyondTheCount()
+    public void DescribesBuildErrors()
     {
-        var builder = new TableBuilder(1);
-        builder.SetUInt8(1);
-        var expected = builder.ToArray();
+        static string MessageOf(Action build) => Assert.Throws<BuildException>(build).Message;
 
-        var error = Assert.Throws<BuildException>(() => builder.SetUInt8(2));
-        Assert.Equal((BuildErrorKind.TooManyFields, 1), (error.Kind, error.Fields));
-        Assert.Equal("Can't add field 2 to a table of 1", error.Message);
-        Assert.Equal(expected, builder.ToArray());
-    }
-
-    [Fact]
-    public void RejectsWritingBeforeEveryFieldIsSet()
-    {
-        for (var set = 0; set < 3; set++)
+        Assert.Equal("Version 256 doesn't fit in a uint8 slot", MessageOf(() => _ = new TableBuilder(0, new TableLayout { Version = 256, OffsetType = OffsetType.UInt8 })));
+        Assert.Equal("A header of 256 fields doesn't fit in uint8 offsets", MessageOf(() => _ = new TableBuilder(256, new TableLayout { OffsetType = OffsetType.UInt8 })));
+        Assert.Equal("Can't add field 1 to a table of 0", MessageOf(() => new TableBuilder(0).SetUInt8(1)));
+        Assert.Equal("Field 1 makes the table 256 bytes, too long for uint8 offsets", MessageOf(() => new TableBuilder(1, new TableLayout { OffsetType = OffsetType.UInt8 }).SetUInt8Array(new byte[254])));
+        Assert.Equal("Only 2 of the table's 3 fields were set", MessageOf(() =>
         {
-            var builder = new TableBuilder(set + 1);
-            for (var field = 0; field < set; field++)
-            {
-                builder.SetInt32(field);
-            }
-
-            var error = Assert.Throws<BuildException>(builder.ToArray);
-            Assert.Equal((BuildErrorKind.Incomplete, set, set + 1), (error.Kind, error.FieldsSet, error.Fields));
-            Assert.Equal($"Only {set} of the table's {set + 1} fields were set", error.Message);
-        }
+            var builder = new TableBuilder(3);
+            builder.SetUInt8(1);
+            builder.SetUInt8(2);
+            builder.ToArray();
+        }));
+        Assert.Equal("7 bytes aren't a whole number of 2-byte structs", MessageOf(() => new TableBuilder(1).SetStructArray(new byte[7], 2, 2)));
     }
 
-    /// <summary>A nested builder must have every field set, and the parent is left as it was otherwise</summary>
+    /// <summary>
+    /// A field that a builder rejects leaves it as it was, whatever the error: a field past the count,
+    /// bytes that aren't whole structs, and a nested builder that isn't complete, or is the builder
+    /// itself, which isn't complete while it's set
+    /// </summary>
     [Fact]
-    public void RejectsAnIncompleteNestedBuilder()
+    public void ARejectedFieldLeavesTheBuilderAsItWas()
     {
+        var full = new TableBuilder(1);
+        full.SetUInt8(1);
+        var expected = full.ToArray();
+        Assert.Equal(BuildErrorKind.TooManyFields, Assert.Throws<BuildException>(() => full.SetUInt8(2)).Kind);
+        Assert.Equal(expected, full.ToArray());
+
+        var structs = new TableBuilder(1);
+        Assert.Equal(BuildErrorKind.NotWholeStructs, Assert.Throws<BuildException>(() => structs.SetStructArray(new byte[7], 2, 2)).Kind);
+        structs.SetStructArray(new byte[6], 3, 1);
+        Assert.Equal(new byte[] { 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, structs.ToArray());
+
         var incomplete = new TableBuilder(2);
         incomplete.SetUInt8(1);
-
         var complete = new TableBuilder(0);
         var builder = new TableBuilder(1);
 
@@ -676,45 +680,18 @@ public class TableBuilderTests
         Assert.Equal(new byte[] { 4, 0, 0, 0, 2, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0 }, builder.ToArray());
     }
 
+    /// <summary>Counts are ints, which the suite's counts can't be: the largest is a header too long</summary>
     [Fact]
-    public void RejectsBytesThatArentWholeStructs()
+    public void RejectsAHeaderOfTheLargestIntFields()
     {
-        var builder = new TableBuilder(1);
-
-        var error = Assert.Throws<BuildException>(() => builder.SetStructArray(new byte[7], 2, 2));
-        Assert.Equal((BuildErrorKind.NotWholeStructs, 7L, 2), (error.Kind, error.Length, error.StructSize));
-        Assert.Equal("7 bytes aren't a whole number of 2-byte structs", error.Message);
-
-        builder.SetStructArray(new byte[6], 3, 1);
-        Assert.Equal(new byte[] { 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, builder.ToArray());
-    }
-
-    [Theory]
-    [InlineData(OffsetType.UInt8, false, false, 255)]
-    [InlineData(OffsetType.UInt8, true, true, 253)]
-    [InlineData(OffsetType.UInt16, false, false, 32767)]
-    [InlineData(OffsetType.UInt16, true, false, 32766)]
-    public void RejectsAHeaderTooLong(OffsetType offsetType, bool sized, bool versioned, int most)
-    {
-        var layout = new TableLayout { Sized = sized, Version = versioned ? 1 : null, OffsetType = offsetType };
-        TableBuilder Start(int fields) => new(fields, layout);
-
-        var builder = Start(most);
-        for (var field = 0; field < most; field++)
-        {
-            builder.SetTable(ReadOnlySpan<byte>.Empty, 1);
-        }
-
-        Assert.Equal(layout.HeaderSize + most * layout.OffsetSize, builder.ToArray().Length);
-
-        var error = Assert.Throws<BuildException>(() => Start(most + 1));
-        Assert.Equal((BuildErrorKind.HeaderTooLong, most + 1, offsetType), (error.Kind, error.Fields, error.OffsetType));
-        Assert.Throws<BuildException>(() => Start(int.MaxValue));
+        var error = Assert.Throws<BuildException>(() => new TableBuilder(int.MaxValue));
+        Assert.Equal((BuildErrorKind.HeaderTooLong, int.MaxValue, OffsetType.UInt32), (error.Kind, error.Fields, error.OffsetType));
     }
 
     /// <summary>
-    /// A table can't be longer than a .NET array, which a test can't allocate, but a vector that nests
-    /// bytes of 64 MiB 32 times is that long without allocating more
+    /// A table can't be longer than a .NET array, though uint32 offsets address 4 GiB. A test can't
+    /// allocate one, but a vector that nests bytes of 64 MiB 32 times is that long without allocating
+    /// more.
     /// </summary>
     [Fact]
     public void RejectsATableOfUInt32OffsetsLongerThanAnArrayBeforeWritingIt()
@@ -726,22 +703,6 @@ public class TableBuilderTests
         Assert.Equal((BuildErrorKind.TooLong, 4 + 33 * 4 + (32L << 26), OffsetType.UInt32), (error.Kind, error.Length, error.OffsetType));
     }
 
-    [Theory]
-    [InlineData(OffsetType.UInt8, 255u)]
-    [InlineData(OffsetType.UInt16, 65535u)]
-    public void RejectsAVersionTooLargeForItsSlot(OffsetType offsetType, uint largest)
-    {
-        var layout = new TableLayout { Version = 0, OffsetType = offsetType };
-
-        // A reader reads a table of any version, whatever its layout's
-        var reader = new TableReader(new TableBuilder(0, layout with { Version = largest }).ToArray(), layout);
-        Assert.Equal(largest, reader.GetVersion());
-
-        var error = Assert.Throws<BuildException>(() => new TableBuilder(0, layout with { Version = largest + 1 }));
-        Assert.Equal((BuildErrorKind.VersionTooLarge, largest + 1, offsetType), (error.Kind, error.Version, error.OffsetType));
-        Assert.Equal($"Version {largest + 1} doesn't fit in a {offsetType.Name} slot", error.Message);
-    }
-
     /// <summary>Mistakes of the code that calls the builder, which no values cause, throw argument exceptions</summary>
     [Fact]
     public void ThrowsArgumentExceptionsForMistakesOfTheCaller()
@@ -751,7 +712,7 @@ public class TableBuilderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new TableBuilder(-1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new byte[4], 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetTable(new TableBuilder(0), 16));
-        Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], 0, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], -1, 1));
         Assert.Throws<ArgumentOutOfRangeException>(() => builder.SetStructArray(new byte[4], 4, 0));
         Assert.Throws<ArgumentNullException>(() => builder.SetString(null!));
         Assert.Throws<ArgumentNullException>(() => builder.SetStringVector("a", null!));

@@ -75,7 +75,7 @@ public class AbsentFieldsTest {
         var builder = new TableBuilder(1);
         builder.setAbsent();
 
-        assertThrows(IllegalStateException.class, builder::setAbsent);
+        assertThrows(BuildException.class, builder::setAbsent);
         assertArrayEquals(new byte[4], builder.bytes());
         assertThrows(IllegalStateException.class, builder::setAbsent);
     }

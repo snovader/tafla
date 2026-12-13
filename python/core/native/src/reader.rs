@@ -9,7 +9,8 @@ use crate::fixed_fields::{FixedFields, Plan};
 use crate::layout::{Layout, Shape, shape_of};
 use crate::little_endian_host;
 use crate::python::{
-    Int, contiguous_error, core_error, decode_error, objects, out_of_range, small, with_buffer,
+    Int, contiguous_error, core_error, invalid_utf8, item_ends_before_start, objects, out_of_range,
+    small, with_buffer,
 };
 use crate::values;
 
@@ -318,7 +319,7 @@ fn decode_utf8<'py>(py: Python<'py>, bytes: &[u8], start: usize) -> PyResult<Bou
 #[cold]
 fn string_error(py: Python<'_>, start: usize) -> PyErr {
     let cause = PyErr::fetch(py);
-    let error = decode_error(py, format!("The string at {start} isn't valid UTF-8"));
+    let error = invalid_utf8(py, &Int::from(start));
     error.set_cause(py, Some(cause));
     error
 }
@@ -337,14 +338,7 @@ fn item_error(
         let from = position.add(start.clone())?;
         if end.lt(start.clone())? {
             let to = position.add(end.clone())?;
-            return Ok(decode_error(
-                py,
-                format!(
-                    "The vector item at {} ends before it starts, at {}",
-                    from.display()?,
-                    to.display()?
-                ),
-            ));
+            return Ok(item_ends_before_start(py, &from, &to));
         }
         Ok(out_of_range(py, &from, &end.sub(start.clone())?, available))
     };
@@ -727,7 +721,7 @@ impl TableReader {
         };
         if string.is_null() {
             let cause = PyErr::fetch(py);
-            let error = decode_error(py, format!("The string at {at} isn't valid UTF-8"));
+            let error = invalid_utf8(py, &Int::from(at));
             error.set_cause(py, Some(cause));
             return Err(error);
         }

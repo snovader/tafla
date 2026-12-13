@@ -56,7 +56,7 @@ struct ConformanceTests {
 
     // Reads the root fields before the invalid case's field, which must hold
     // their described values, and then the field, which must fail with a
-    // decode error
+    // decode error, and with its error when the case describes one
     @Test func readsInvalidTablesUpToTheFieldThatFails() throws {
         #expect(suite.invalid.count > 0)
 
@@ -122,6 +122,40 @@ struct ConformanceTests {
         }
     }
 
+    // Performs every read of bytes that aren't a table's, which must return
+    // its value or fail with its error
+    @Test func readsReturnTheirValuesOrErrors() throws {
+        #expect(suite.reads.count > 0)
+
+        for read in suite.reads {
+            let expected: Result<ReadValue, DecodeError> =
+                if let error = read.error { .failure(error) } else { .success(try expectedValue(of: read)) }
+            let performed = try withSpan(of: read.bytes) { bytes in try perform(read, bytes) }
+            #expect(performed == expected, "\(read.name)")
+        }
+    }
+
+    // Builds every rejection up to its step, which must fail with its error,
+    // and its neighbour, which must succeed, and when it has a length, finish
+    // as that many bytes
+    @Test func buildersRejectEachRejectionAndBuildItsNeighbour() throws {
+        #expect(suite.rejections.count > 0)
+
+        for rejection in suite.rejections {
+            #expect(throws: rejection.error, "\(rejection.name)") {
+                _ = try rejection.table.build(to: rejection.fails, finish: false)
+            }
+
+            if let neighbour = rejection.neighbour {
+                let built = Result { () throws(BuildError) in
+                    try neighbour.build(to: rejection.fails, finish: rejection.neighbourLength != nil)
+                }
+                #expect(
+                    built.map { $0?.count } == .success(rejection.neighbourLength), "\(rejection.name)'s neighbour")
+            }
+        }
+    }
+
     // What a vector of strings adds to the format is how its items are read,
     // so a vector's items are its strings' UTF-8
     @Test func aVectorOfStringsHoldsAVectorOfItemsThatAreEachStringsUTF8() throws {
@@ -156,8 +190,90 @@ private func readUpToTheFieldThatFails(_ invalid: ChangedCase, of suite: Suite) 
             #expect(try readRootField(reader, index, expected) == expected, "\(invalid.name)/\(index)")
         }
 
-        #expect(throws: DecodeError.self, "\(invalid.name)/\(invalid.field)") {
-            try readRootField(reader, invalid.field, table.fields[invalid.field])
+        let field = table.fields[invalid.field]
+        if let error = invalid.error {
+            #expect(throws: error, "\(invalid.name)/\(invalid.field)") {
+                try readRootField(reader, invalid.field, field)
+            }
+        } else {
+            #expect(throws: DecodeError.self, "\(invalid.name)/\(invalid.field)") {
+                try readRootField(reader, invalid.field, field)
+            }
         }
     }
+}
+
+/// The value that a read returns, as its description gives it
+private func expectedValue(of read: SuiteRead) throws -> ReadValue {
+    guard let value = read.value else {
+        throw ParseError(description: "\(read.name) has no value or error")
+    }
+
+    switch read.read {
+    case "field-offset": return .position(try value.int)
+    case "struct", "struct[]": return .bytes(try value.array.map { UInt8(try $0.int) })
+    case "vector" where read.index != nil: return .bytes(try value.array.map { UInt8(try $0.int) })
+    case "vector": return .count(try value.int)
+    case "string[]" where read.index != nil: return .field(.string(try value.string))
+    default: return .field(try parseField(.object(["type": .string(read.read), "value": value]), name: read.name))
+    }
+}
+
+/// Performs a read, and returns what it returns, or its decode error
+private func perform(_ read: SuiteRead, _ bytes: RawSpan) throws -> Result<ReadValue, DecodeError> {
+    let reader = TableReader(bytes, layout: read.layout)
+    let position = read.position
+
+    do {
+        switch read.read {
+        case "field-offset":
+            return .success(.position(try reader.fieldOffset(read.index!, inTableAt: position)))
+        case "struct":
+            return .success(.bytes(try reader.struct(at: position, size: read.size!).withUnsafeBytes(Array.init)))
+        case "struct[]":
+            return .success(.bytes(try reader.structArray(at: position, size: read.size!).withUnsafeBytes(Array.init)))
+        case "vector":
+            let vector = try reader.vector(at: position)
+            guard let index = read.index else {
+                return .success(.count(vector.count))
+            }
+            if let error = try checkItem(vector, index, within: bytes) {
+                return .failure(error)
+            }
+            return .success(.bytes(try vector.item(at: index).withUnsafeBytes(Array.init)))
+        case "string[]" where read.index != nil:
+            return .success(.field(.string(try readString(reader, at: position, read.index!))))
+        default:
+            return .success(.field(try readField(reader, at: position, placeholder(of: read))))
+        }
+    } catch let error as DecodeError {
+        return .failure(error)
+    }
+}
+
+/// Reads string `index` of a vector of strings, whose bounds must be those
+/// of the vector's item `index`: the string fails as the item does, and
+/// otherwise is the item's bytes, or fails as invalid UTF-8
+private func readString(_ reader: TableReader, at position: Int, _ index: Int) throws -> String {
+    let string = Result { () throws(DecodeError) in try reader.stringVector(at: position)[index] }
+    let vector = try reader.vector(at: position)
+    let item = Result { () throws(DecodeError) in try vector.item(at: index).withUnsafeBytes(Array.init) }
+
+    switch (string, item) {
+    case (.success(let string), .success(let utf8)) where Array(string.utf8) == utf8: break
+    case (.failure(.invalidUTF8), .success): break
+    case (.failure(let error), .failure(let itemError)) where error == itemError: break
+    default: throw Mismatch(.disagreement, "String \(index) reads as \(string), and its item as \(item)")
+    }
+
+    return try string.get()
+}
+
+/// A field of the read's type, which reading a field of a table reads as,
+/// with its value, or any value for a read that fails
+private func placeholder(of read: SuiteRead) throws -> Field {
+    let value: JSON =
+        read.value
+        ?? (read.read.hasSuffix("[]") ? .array([]) : read.read == "string" ? .string("") : .number(0))
+    return try parseField(.object(["type": .string(read.read), "value": value]), name: read.name)
 }

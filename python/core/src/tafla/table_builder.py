@@ -3,6 +3,7 @@ from typing import Any, TypeIs
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .elements import byte_view, str_vector_error, struct_count
+from .errors import BuildError
 from .implementation import TableLayout, TableReader, TableWriter
 from .layout import MAX_LENGTHS, header_length, padding_to
 from .types import ElementSize, OffsetSize
@@ -74,8 +75,8 @@ class TableBuilder:
     nested from their builders are written by the same writer, straight into
     this one. ``set_table_in_place()`` and ``set_vector_in_place()`` record a
     nested table, or each item of a vector, among this builder's own fields
-    instead, without a builder of its own. A setter raises ``ValueError``, and
-    leaves the builder as it was, when its field would make the table longer
+    instead, without a builder of its own. A setter raises ``BuildError``, a
+    ``ValueError``, and leaves the builder as it was, when its field would make the table longer
     than the layout's ``offset_type`` addresses: 255 bytes, 64 KiB or 4 GiB.
     Structs, and tables and vector items given as bytes, must be C-contiguous
     buffers: a setter given one that isn't, such as a slice with a step,
@@ -113,7 +114,7 @@ class TableBuilder:
         with the version to write to the header when it has one. Readers can
         check it with ``TableReader.get_version()`` before reading any field.
 
-        Raises ``ValueError`` if the header alone is longer than the layout
+        Raises ``BuildError`` if the header alone is longer than the layout
         addresses.
         """
         size = layout.offset_size()
@@ -134,10 +135,10 @@ class TableBuilder:
         """Writes the table, once, and returns a ``TableReader`` that reads
         it; later calls return the same reader.
 
-        Raises ``ValueError`` if fewer fields were set than the table holds, or
-        if an array, struct or table given as a buffer changed its length since
-        it was set so that the table's changed. A failed write leaves the
-        builder unfinalized, with its fields set.
+        Raises ``BuildError`` if fewer fields were set than the table holds,
+        and ``ValueError`` if an array, struct or table given as a buffer
+        changed its length since it was set so that the table's changed. A
+        failed write leaves the builder unfinalized, with its fields set.
 
         Tables nested too deep to write by recursion raise ``RecursionError``,
         which the builder can't tell from one that a buffer given to it
@@ -377,7 +378,7 @@ class TableBuilder:
         of ``alignment`` from the start of the table, which is the size of the
         structs' largest scalar.
 
-        Raises ``ValueError`` if ``size`` is less than 1, or ``data`` isn't a
+        Raises ``BuildError`` if ``size`` is less than 1, or ``data`` isn't a
         whole number of structs.
         """
         byte_length = byte_view(data).nbytes
@@ -413,7 +414,7 @@ class TableBuilder:
         the default of 4 suits tables of 8-, 16- and 32-bit elements; pass 8
         for a table with 64-bit arrays.
 
-        Raises ``ValueError`` if the builder has fields left to set.
+        Raises ``BuildError`` if the builder has fields left to set.
         """
         if isinstance(table, TableBuilder):
             byte_length = TableBuilder.__length_of(table)
@@ -437,7 +438,7 @@ class TableBuilder:
         those finalized already and those whose layout has a header or another
         ``offset_type``, which are finalized and copied. Items aren't padded.
 
-        Raises ``ValueError`` if a builder has fields left to set.
+        Raises ``BuildError`` if a builder has fields left to set.
         """
         # Each item is counted here, rather than by __length_of(), and bytes
         # by their length, rather than by a view of them: in CPython 3.14,
@@ -499,8 +500,8 @@ class TableBuilder:
         ``RecursionError`` at Python's recursion limit, about 500 levels deep
         under CPython's default. Once recorded, they're written at any depth.
 
-        Raises ``ValueError`` if ``fill`` leaves fields of the table unset, or
-        wrote the builder, or as the setters do, and passes on what ``fill``
+        Raises ``BuildError`` if ``fill`` leaves fields of the table unset,
+        ``ValueError`` if it wrote the builder, or as the setters do, and passes on what ``fill``
         raises, leaving the builder as it was either way.
         """
         if self.__written is not None:
@@ -564,9 +565,9 @@ class TableBuilder:
         turn, in items or in their fields, recurse through ``fill`` as
         ``set_table_in_place()`` describes, and are written at any depth.
 
-        Raises ``ValueError`` if the vector's count makes the table too long,
-        before any item is recorded, if ``fill`` leaves an item's fields
-        unset or wrote the builder, if iterating ``values`` gives more or
+        Raises ``BuildError`` if the vector's count makes the table too long,
+        before any item is recorded, or if ``fill`` leaves an item's fields
+        unset, ``ValueError`` if it wrote the builder or if iterating ``values`` gives more or
         fewer than their ``len()``, or as the setters do, and passes on what
         ``fill`` raises, leaving the builder as it was either way.
         """
@@ -669,7 +670,7 @@ class TableBuilder:
         builder as it was. Every offset and length is shorter than the table,
         so the table's length is the one value to check.
 
-        Raises ``ValueError`` if the table already holds all its fields, or the
+        Raises ``BuildError`` if the table already holds all its fields, or the
         field would make it longer than the layout addresses. Raises
         ``TypeError`` if the table is already written.
         """
@@ -688,10 +689,9 @@ class TableBuilder:
         records.append((write, alignment, value))
         self.__offset = length
 
-    def __length_error(self, index: int, length: int) -> ValueError:
-        return ValueError(
-            f"Field {index + 1} makes the table {length} bytes, "
-            f"too long for {self.__layout.offset_type()} offsets"
+    def __length_error(self, index: int, length: int) -> BuildError:
+        return BuildError.too_long(
+            index=index, length=length, offset_type=self.__layout.offset_type()
         )
 
     def __assert_complete(self) -> None:
@@ -1041,12 +1041,12 @@ def _finalized_error() -> TypeError:
     return TypeError("The table was already finalized")
 
 
-def _field_count_error(fields: int) -> ValueError:
-    return ValueError(f"Can't add field {fields + 1} to a table of {fields}")
+def _field_count_error(fields: int) -> BuildError:
+    return BuildError.too_many_fields(fields=fields)
 
 
-def _unset_fields_error(set_fields: int, fields: int, whose: str) -> ValueError:
-    return ValueError(f"Only {set_fields} of {whose} {fields} fields were set")
+def _unset_fields_error(set_fields: int, fields: int, whose: str) -> BuildError:
+    return BuildError.incomplete(fields_set=set_fields, fields=fields, whose=whose)
 
 
 def _count_error(count: int) -> ValueError:

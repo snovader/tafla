@@ -75,6 +75,11 @@ commits, for code built from its source before the release.
   structs that tafla-gen generates, fails as the runtime's reads do.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `DecodeException` of each invalid table of the conformance
+  suite has the kind and numbers that the suite describes, and so do those
+  of its reads at the limits of each getter's bytes. Its `BuildException` of
+  each of the suite's rejections does too, and the largest table next to
+  each builds.
 - `TableBuilder.SetAbsent()`, `TableBuilder.Item.SetAbsent()` and
   `TableWriter.SetAbsent()`, which leave a field out of a table with the
   offset 0 and no value, for a format that lets it be absent, as
@@ -105,6 +110,13 @@ commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder.SetStructArray()` and `TableWriter.SetStructArray()` throw a
+  `BuildException` of the kind `NotWholeStructs` for structs of 0 bytes, as
+  for bytes that aren't a whole number of structs, and as every
+  implementation does, rather than an `ArgumentOutOfRangeException`. A
+  negative size still throws an `ArgumentOutOfRangeException`, as does a
+  size of 0 given to `TableSizer.AddStructArray()` or
+  `TableWriter.ReserveStructArray()`, which take a count.
 - `TableReader.GetString()` decodes a string of up to 1,024 bytes without
   counting its characters first: up to 128 bytes in one pass into characters
   on the stack, and a longer one, if it's ASCII, widened into the string by

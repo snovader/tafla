@@ -3,6 +3,7 @@ package io.github.snovader.tafla.test;
 import io.github.snovader.tafla.*;
 import jakarta.json.*;
 import net.jqwik.api.*;
+import org.jspecify.annotations.*;
 
 import java.io.*;
 import java.nio.charset.*;
@@ -100,6 +101,14 @@ public class ConformanceTest {
         }
     }
 
+    /** A read or a rejection of the main suite, which shows as its name when a property fails */
+    record Described(JsonObject description) {
+        @Override
+        public String toString() {
+            return description.getString("name");
+        }
+    }
+
     /** {@return the cases of a kind, of every suite} */
     private static List<Case> cases(String kind) {
         return SUITES.stream().flatMap(suite -> suite.cases(kind).stream()).toList();
@@ -145,6 +154,21 @@ public class ConformanceTest {
         return Arbitraries.of(cases("invalid"));
     }
 
+    @Provide
+    Arbitrary<Described> reads() {
+        return Arbitraries.of(described("reads"));
+    }
+
+    @Provide
+    Arbitrary<Described> rejections() {
+        return Arbitraries.of(described("rejections"));
+    }
+
+    /** {@return the descriptions of the main suite's section}, such as its reads */
+    private static List<Described> described(String section) {
+        return SUITE.json().getJsonArray(section).stream().map(value -> new Described(value.asJsonObject())).toList();
+    }
+
     /**
      * Each value read back as described, each absent field's offset 0, and a table that describes
      * the fields that a later revision appends without them
@@ -172,6 +196,10 @@ public class ConformanceTest {
         assertEquals(table, DescriptionReader.strict(equivalentCase.bytes(), table.layout()).readTable(table));
     }
 
+    /**
+     * The fields before the case's field read as described, and the field throws a
+     * {@code DecodeException}, of the case's error's kind and numbers when it has one
+     */
     @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
     void should_read_invalid_tables_up_to_the_field_that_throws(@ForAll("invalidCases") Case invalidCase) {
         var table = tableOf(validCaseOf(invalidCase));
@@ -183,7 +211,65 @@ public class ConformanceTest {
             assertEquals(fields.get(index), reader.readRootField(index, fields.get(index)), "field " + index);
         }
 
-        assertThrows(DecodeException.class, () -> reader.readRootField(field, fields.get(field)));
+        var exception = assertThrows(DecodeException.class, () -> reader.readRootField(field, fields.get(field)));
+        if (invalidCase.description().get("error") instanceof JsonObject error) {
+            assertEquals(error, Rejections.describe(exception));
+        }
+    }
+
+    /**
+     * Each read of bytes that aren't a table's returns its value, as the suite describes values, or
+     * throws a {@code DecodeException} of its error's kind and numbers
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
+    void should_return_the_value_or_throw_the_error_of_every_read(@ForAll("reads") Described read) {
+        var description = read.description();
+        var expected = description.get("error") instanceof JsonObject error
+            ? outcome(null, error)
+            : outcome(description.get("value"), null);
+
+        assertEquals(expected, Reads.outcomeOf(() -> Reads.perform(description)));
+    }
+
+    /**
+     * Each rejection's table throws a {@code BuildException} of its error's kind and numbers at its
+     * step, and its neighbour builds to that step, and when it has a length, writes that many bytes.
+     * A Java array holds a table of up to 2^31 - 9 bytes, so a neighbour without a length may be
+     * longer than one, which its builder rejects as too long.
+     */
+    @Property(generation = GenerationMode.EXHAUSTIVE, shrinking = ShrinkingMode.OFF)
+    void should_reject_every_rejection_and_build_its_neighbour(@ForAll("rejections") Described rejection) {
+        var description = rejection.description();
+        var step = Rejections.readStep(description.getJsonObject("fails"));
+        var table = Rejections.readTable(description.getJsonObject("table"));
+
+        var exception = assertThrows(BuildException.class, () -> Rejections.buildTo(table, step, false));
+        assertEquals(description.getJsonObject("error"), Rejections.describe(exception));
+
+        if (description.get("neighbour") instanceof JsonObject neighbour) {
+            var neighbourTable = Rejections.readTable(neighbour.getJsonObject("table"));
+            if (neighbour.get("length") instanceof JsonNumber length) {
+                var bytes = Rejections.buildTo(neighbourTable, step, true).orElseThrow();
+                assertEquals(length.longValueExact(), bytes.length);
+            } else {
+                try {
+                    Rejections.buildTo(neighbourTable, step, false);
+                } catch (BuildException tooLong) {
+                    assertEquals(BuildException.Kind.TOO_LONG, tooLong.kind(), tooLong::getMessage);
+                    assertTrue(tooLong.length() > Integer.MAX_VALUE - 8, tooLong::getMessage);
+                }
+            }
+        }
+    }
+
+    /** {@return a read's or a value's outcome as the suite describes it}: its value, or its error */
+    static JsonObject outcome(@Nullable JsonValue value, @Nullable JsonObject error) {
+        var json = Json.createObjectBuilder();
+        if (error != null) {
+            return json.add("error", error).build();
+        }
+
+        return json.add("value", Objects.requireNonNull(value)).build();
     }
 
     /**

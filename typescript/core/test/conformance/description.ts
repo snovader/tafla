@@ -171,7 +171,41 @@ export interface InvalidCase {
     case: string;
     corruption: Corruption;
     field: number;
+    /**
+     * The decode error that reading `field` fails with, absent where it
+     * depends on the host, as README.md describes
+     */
+    error?: DecodeErrorDescription;
 }
+
+/**
+ * A decode error, of a kind that every implementation reports with these
+ * numbers, in its own words
+ */
+export type DecodeErrorDescription =
+    | {
+          kind: 'out-of-range';
+          /** Where the read starts */
+          position: number;
+          /** How many bytes it reads, which can exceed 2^32 */
+          byteLength: number;
+          /** The length of the bytes */
+          available: number;
+      }
+    | {
+          kind: 'invalid-utf8';
+          /**
+           * Where the string's length lies, or where a string of a vector
+           * of strings starts
+           */
+          position: number;
+      }
+    | {
+          kind: 'item-ends-before-start';
+          /** Where the vector item or string starts */
+          position: number;
+          end: number;
+      };
 
 /** Returns a copy of `bytes` with the corruption applied */
 export function corrupt(bytes: Uint8Array, corruption: Corruption): Uint8Array {
@@ -214,11 +248,137 @@ export interface Conversion {
     bytes: number[];
 }
 
+/** What a read reads: a value of a field's type, or a nested field's offset */
+export type ReadType =
+    | ScalarType
+    | ArrayType
+    | 'bool[]'
+    | 'string'
+    | 'string[]'
+    | 'struct'
+    | 'struct[]'
+    | 'vector'
+    | 'field-offset';
+
+/**
+ * A read of bytes that aren't a table's, at a position that the case gives,
+ * which returns `value` or fails with `error`
+ */
+export interface Read {
+    name: string;
+    description: string;
+    bytes: number[];
+    layout: LayoutDescription;
+    read: ReadType;
+    position: number;
+    /**
+     * The item of a vector, the string of a vector of strings, or the field
+     * of a `field-offset`
+     */
+    index?: number;
+    /** The size of a struct, or of each struct of an array */
+    size?: number;
+    /**
+     * A scalar or an array as a field holds it, a string, the strings of a
+     * vector of strings, the bytes of a struct or of an array of structs, or
+     * a position. A vector has none: its reads fail.
+     */
+    value?: JsonNumber | JsonNumber[] | boolean[] | string | string[];
+    error?: DecodeErrorDescription;
+}
+
+/** `length` copies of `fill`, described rather than written out */
+export interface Fill<T> {
+    fill: T;
+    length: number;
+}
+
+/**
+ * A table that a rejection builds: a table description with the number of
+ * fields that its builder is made for, when that isn't how many it sets, and
+ * with fields that may hold fills
+ */
+export interface RejectionTable {
+    layout: LayoutDescription;
+    version?: number;
+    /** The number of fields of the builder, when it isn't `fields.length` */
+    count?: number;
+    fields: RejectionField[];
+}
+
+export interface RejectionItem {
+    from: 'builder' | 'bytes';
+    table: RejectionTable;
+}
+
+/**
+ * A field of a rejection: any field of a description, an array of `length`
+ * copies of a value, a vector of strings of which some are a character
+ * `length` times, an array of structs as its bytes, a nested table of a
+ * rejection, or a vector of `length` copies of an item, nested from one
+ * builder or bytes
+ */
+export type RejectionField =
+    | FieldDescription
+    | { type: ArrayType; value: Fill<JsonNumber> }
+    | { type: 'string[]'; value: Array<string | Fill<string>> }
+    | { type: 'struct[]'; size: number; alignment: Alignment; bytes: number[] }
+    | {
+          type: 'table';
+          from: 'builder' | 'bytes';
+          alignment?: Alignment;
+          table: RejectionTable;
+      }
+    | { type: 'vector'; items: RejectionItem[] | Fill<RejectionItem> };
+
+/** Where building a table fails: making its builder, a setter, or finishing */
+export type BuildStep =
+    | { at: 'constructor' }
+    | { at: 'field'; field: number }
+    | { at: 'finish' };
+
+/**
+ * A build error, of a kind that every implementation reports with these
+ * numbers, in its own words
+ */
+export type BuildErrorDescription =
+    | { kind: 'version-too-large'; version: number; offsetType: OffsetType }
+    | { kind: 'header-too-long'; fields: number; offsetType: OffsetType }
+    | { kind: 'too-many-fields'; fields: number }
+    | {
+          kind: 'too-long';
+          index: number;
+          length: number;
+          offsetType: OffsetType;
+      }
+    | { kind: 'incomplete'; set: number; fields: number }
+    | { kind: 'not-whole-structs'; length: number; size: number };
+
+/**
+ * A table that a builder rejects at `fails`, with `error`, and the
+ * neighbouring table that it builds
+ */
+export interface Rejection {
+    name: string;
+    description: string;
+    table: RejectionTable;
+    fails: BuildStep;
+    error: BuildErrorDescription;
+    /**
+     * The nearest table that builds, the largest where the rejected one is
+     * too large. It's built up to the step at which the rejected table
+     * fails, and finished into `length` bytes where a length is given.
+     */
+    neighbour?: { table: RejectionTable; length?: number };
+}
+
 export interface Suite {
     valid: ValidCase[];
     equivalent: EquivalentCase[];
     invalid: InvalidCase[];
     conversions: Conversion[];
+    reads: Read[];
+    rejections: Rejection[];
 }
 
 /**

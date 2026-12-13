@@ -76,7 +76,7 @@ public final class TableReader {
      *     {@code int}. An offset to elsewhere outside them throws from the read at its position.
      */
     public int rootOffset(int index) {
-        return toPosition(getUnsigned(headerSize + (long) index * offsetSize));
+        return toPosition(0, getUnsigned(headerSize + (long) index * offsetSize));
     }
 
     /**
@@ -90,7 +90,7 @@ public final class TableReader {
      */
     public int fieldOffset(int tablePosition, int index) {
         var offset = getUnsigned(tablePosition + (long) index * offsetSize);
-        return toPosition(tablePosition + offset);
+        return toPosition(tablePosition, offset);
     }
 
     // The scalar getters read the bytes through Elements' VarHandles, which check the range, as the
@@ -434,7 +434,7 @@ public final class TableReader {
         try {
             return Utf8.decode(bytes, position + offsetSize, length);
         } catch (CharacterCodingException ex) {
-            throw new DecodeException(String.format("The string at %d isn't valid UTF-8", position), ex);
+            throw DecodeException.invalidUtf8(position, ex);
         }
     }
 
@@ -639,7 +639,7 @@ public final class TableReader {
         try {
             return Utf8.decode(bytes, offset, length);
         } catch (CharacterCodingException ex) {
-            throw new DecodeException(String.format("The string at %d isn't valid UTF-8", offset), ex);
+            throw DecodeException.invalidUtf8(offset, ex);
         }
     }
 
@@ -667,13 +667,7 @@ public final class TableReader {
      */
     private int itemOffset(int position, long start, long end) {
         if (start > end) {
-            throw new DecodeException(
-                String.format(
-                    "The vector item at %d ends before it starts, at %d",
-                    position + start,
-                    position + end
-                )
-            );
+            throw DecodeException.itemEndsBeforeStart(position + start, position + end);
         }
 
         if (position + end > bytes.length) {
@@ -710,22 +704,18 @@ public final class TableReader {
     }
 
     /**
-     * Converts an offset to a position, which the read at it checks against the bytes, as in
-     * TypeScript. Checking it against them here as well made resolving the field offsets of 100
-     * nested tables 15% slower.
+     * Converts an offset from the table at {@code table} to a position, which the read at it checks
+     * against the bytes, as in TypeScript. Checking it against them here as well made resolving the
+     * field offsets of 100 nested tables 15% slower. A position past the largest {@code int} lies
+     * past any bytes, and throws as a read of the offset's bytes from the table would.
      */
-    private int toPosition(long offset) {
-        if (offset > Integer.MAX_VALUE) {
-            throw new DecodeException(
-                String.format(
-                    "Offset %d points outside the supplied buffer of %d bytes",
-                    offset,
-                    bytes.length
-                )
-            );
+    private int toPosition(int table, long offset) {
+        var position = table + offset;
+        if (position > Integer.MAX_VALUE) {
+            throw DecodeException.offsetPastInt(table, offset, bytes.length);
         }
 
-        return (int) offset;
+        return (int) position;
     }
 
     private DecodeException outOfRange(int position, int byteLength, IndexOutOfBoundsException cause) {
