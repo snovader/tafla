@@ -121,7 +121,7 @@ class TestEveryStruct(unittest.TestCase):
 
             with self.assertRaises(DecodeError) as raised:
                 struct_type.read(data, offset)
-            assert_out_of_range(
+            _assert_out_of_range(
                 self, raised.exception, offset, struct_type.SIZE, len(data)
             )
 
@@ -187,7 +187,7 @@ class TestEveryStruct(unittest.TestCase):
             for read_array in reads:
                 with self.assertRaises(DecodeError) as raised:
                     read_array(data + part)
-                assert_out_of_range(
+                _assert_out_of_range(
                     self,
                     raised.exception,
                     len(data),
@@ -291,11 +291,7 @@ def _object_of(struct_type: Any, value: Any) -> SimpleNamespace:
     return SimpleNamespace(**attributes)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-def assert_out_of_range(
+def _assert_out_of_range(
     test: unittest.TestCase,
     error: DecodeError,
     position: int,
@@ -309,3 +305,7 @@ def assert_out_of_range(
         (error.position, error.byte_length, error.available),
         (position, byte_length, available),
     )
+
+
+if __name__ == "__main__":
+    unittest.main()
