@@ -197,9 +197,9 @@ const SWIFT: &[&str] = &[
 /// `FirstVersion` of one that reads earlier versions, `To`, whose array's
 /// view, `ToArray`, declares `ToArray()`, and `Enumerator`, which each view of
 /// a vector or an array of structs nests, and which would hide a declaration
-/// of that name within it. The `SerializeInto()`, `SerializeBorrowed()` and
-/// `SerializeCounted()` of a message's fields would hide its reader within
-/// them, whose `TableLayout` they name. C# names the runtime and the standard
+/// of that name within it. The `SerializeInto()`, `SerializeBorrowed()`,
+/// `SerializeTo()` and `SerializeCounted()` of a message's fields would hide
+/// its reader within them, whose `TableLayout` they name. C# names the runtime and the standard
 /// library in full, from `global::`, so nothing else would clash.
 const CSHARP: &[&str] = &[
     "Enumerator",
@@ -213,6 +213,7 @@ const CSHARP: &[&str] = &[
     "SerializeBorrowed",
     "SerializeCounted",
     "SerializeInto",
+    "SerializeTo",
     "Size",
     "To",
     "ToString",

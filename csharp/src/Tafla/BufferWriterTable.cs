@@ -191,6 +191,10 @@ public readonly struct BufferWriterTable
     /// code that lays out a table itself.
     /// </summary>
     /// <returns>Where the string ends, from the table's start.</returns>
+    /// <exception cref="BuildException">
+    /// The string ends past the table's room, of kind <see cref="BuildErrorKind.NotAsSized"/>, which
+    /// wrote <paramref name="position"/> bytes of the room.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The count lies outside the table's room.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType) =>

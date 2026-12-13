@@ -1104,7 +1104,7 @@ than an array holds, `BufferWriterTable.MaxRoom`, is written into new bytes
 with `Serialize()` and copied into the buffer writer. The bytes and the
 errors are those of `Serialize()`, and a message that's rejected leaves the
 buffer writer as it was. Fields named `serialize_to` are the property
-`SerializeTo_`.
+`SerializeTo_`, and no declaration may be named `SerializeTo`.
 
 On an Apple M2 Pro with .NET 10, C#'s suites wrote the record into an
 `ArrayBufferWriter<byte>` in 0.75 of the time that `Serialize()` took, and

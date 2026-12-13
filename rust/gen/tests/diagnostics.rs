@@ -246,6 +246,7 @@ fn declarations_cant_take_the_name_of_a_member_of_the_generated_csharp() {
         "SerializeInto",
         "SerializeBorrowed",
         "SerializeCounted",
+        "SerializeTo",
     ] {
         let source = format!("struct {name} {{ x: uint8; }}");
         let diagnostics = parse(&source).unwrap_err();

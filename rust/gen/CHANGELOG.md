@@ -258,7 +258,8 @@ first commits, for code built from its source before the release.
   The bytes and the errors are those of `Serialize()`, a message that's
   rejected leaves the buffer writer as it was, as does a buffer writer
   that can't give the room, which throws an `ArgumentException`, and fields named
-  `serialize_to` are the property `SerializeTo_`. C#'s suites, on an Apple
+  `serialize_to` are the property `SerializeTo_`. The checker keeps
+  declarations from taking the name `SerializeTo`. C#'s suites, on an Apple
   M2 Pro with .NET 10, wrote the record into an `ArrayBufferWriter<byte>`
   in 0.75 of the time that `Serialize()` took, the document of 100
   rows in 0.64 to 0.69, the document of 100,000 rows in 0.21 to 0.45,

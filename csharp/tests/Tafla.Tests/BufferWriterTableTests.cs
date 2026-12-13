@@ -117,6 +117,20 @@ public class BufferWriterTableTests
         Assert.Equal([9, 9, 9, .. builder.ToArray()], bufferWriter.WrittenSpan.ToArray());
     }
 
+    /// <summary>A string that ends past the room is rejected rather than cut short, with the table's lengths</summary>
+    [Fact]
+    public void AStringEncodedPastTheRoomThrowsNotAsSized()
+    {
+        var bufferWriter = new ArrayBufferWriter<byte>();
+        bufferWriter.Write<byte>([1, 2, 3]);
+        var table = BufferWriterTable.Get(bufferWriter, 12);
+
+        var error = Assert.Throws<BuildException>(() => table.Encode(4, "tafla", OffsetType.UInt32));
+
+        Assert.Equal((BuildErrorKind.NotAsSized, 4, 12L), (error.Kind, error.Written, error.Length));
+        Assert.Equal([1, 2, 3], bufferWriter.WrittenSpan.ToArray());
+    }
+
     [Fact]
     public void ALengthOutsideTheRoomThrowsArgumentOutOfRangeException()
     {
