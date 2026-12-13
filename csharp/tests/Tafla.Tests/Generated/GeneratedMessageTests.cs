@@ -1,3 +1,4 @@
+using System.Buffers;
 using CsCheck;
 using Tafla.Tests.Tables;
 
@@ -32,10 +33,16 @@ public abstract class GeneratedMessage
 
 /// <summary>
 /// The description of a message's fields, the bytes that its <c>Serialize()</c> writes, and its
-/// <c>SerializeBorrowed()</c> and <c>SerializeInto()</c> of the fields, the first of which returns a
-/// copy of the bytes that it lends.
+/// <c>SerializeBorrowed()</c>, <c>SerializeTo()</c> and <c>SerializeInto()</c> of the fields, the first
+/// of which returns a copy of the bytes that it lends.
 /// </summary>
-public sealed record Written(Table Description, byte[] Bytes, Func<byte[]> SerializeBorrowed, Func<byte[], int> SerializeInto)
+public sealed record Written(
+    Table Description,
+    byte[] Bytes,
+    Func<byte[]> SerializeBorrowed,
+    Func<IBufferWriter<byte>, int> SerializeTo,
+    Func<byte[], int> SerializeInto
+)
 {
     public override string ToString() => Description.ToString();
 }
@@ -47,13 +54,20 @@ public sealed class GeneratedMessage<TFields>(
     Func<TFields, Table> describe,
     Func<TFields, byte[]> serialize,
     Func<TFields, byte[]> serializeBorrowed,
+    Func<TFields, IBufferWriter<byte>, int> serializeTo,
     Func<TFields, byte[], int> serializeInto,
     Func<ReadOnlySpan<byte>, Table> read
 ) : GeneratedMessage(name)
 {
     public override Gen<Written> Samples =>
         fields.Select(value =>
-            new Written(describe(value), serialize(value), () => serializeBorrowed(value), bytes => serializeInto(value, bytes))
+            new Written(
+                describe(value),
+                serialize(value),
+                () => serializeBorrowed(value),
+                bufferWriter => serializeTo(value, bufferWriter),
+                bytes => serializeInto(value, bytes)
+            )
         );
 
     public override Table Read(ReadOnlySpan<byte> bytes) => read(bytes);
@@ -62,7 +76,7 @@ public sealed class GeneratedMessage<TFields>(
 /// <summary>
 /// Properties of every message of the example schemas' generated code: it writes what
 /// <see cref="TableBuilder"/> writes of the same fields, reads them back, lends the same bytes from the
-/// thread's scratch and writes them into the caller's bytes as into new ones, and reads corrupted and
+/// thread's scratch and writes them into a caller's buffer writer and bytes as into new ones, and reads corrupted and
 /// arbitrary bytes as values or a <see cref="DecodeException"/>.
 /// </summary>
 public class GeneratedMessageTests
@@ -112,6 +126,41 @@ public class GeneratedMessageTests
     [MemberData(nameof(Names))]
     public void IsWrittenBorrowedAsIntoNewBytes(string name) =>
         Named(name).Samples.Check(written => Assert.Equal(written.Bytes, written.SerializeBorrowed()));
+
+    /// <summary>
+    /// A buffer writer that holds bytes already gives memory after them, at any byte offset in its
+    /// array, which the message is aligned from, and the bytes before it are left as they were
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void IsWrittenIntoABufferWriterAfterItsBytesAsIntoNewBytes(string name) =>
+        Gen.Select(Named(name).Samples, Gen.Byte.Array[0, 15]).Check(sample =>
+        {
+            var (written, before) = sample;
+            var bufferWriter = new ArrayBufferWriter<byte>();
+            bufferWriter.Write<byte>(before);
+
+            var length = written.SerializeTo(bufferWriter);
+
+            Assert.Equal(written.Bytes.Length, length);
+            Assert.Equal([.. before, .. written.Bytes], bufferWriter.WrittenSpan.ToArray());
+        });
+
+    /// <summary>Memory that isn't an array's, such as native memory, holds the message as an array's does</summary>
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void IsWrittenIntoABufferWriterOfMemoryThatIsntAnArraysAsIntoNewBytes(string name) =>
+        Gen.Select(Named(name).Samples, Gen.Byte.Array[0, 15]).Check(sample =>
+        {
+            var (written, before) = sample;
+            var bufferWriter = new OpaqueBufferWriter();
+            bufferWriter.Write<byte>(before);
+
+            var length = written.SerializeTo(bufferWriter);
+
+            Assert.Equal(written.Bytes.Length, length);
+            Assert.Equal([.. before, .. written.Bytes], bufferWriter.Written.ToArray());
+        });
 
     [Theory]
     [MemberData(nameof(Names))]

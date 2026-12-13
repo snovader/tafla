@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using Tafla.Benchmarks.Codecs;
 
@@ -95,6 +96,10 @@ public class StringsTests
         {
             var expected = default(TaflaGenCodec).SerializeStrings(shape.Strings);
             Assert.Equal(expected, default(TaflaGenCodec).SerializeStringsBorrowed(shape.Strings).ToArray());
+
+            var bufferWriter = new ArrayBufferWriter<byte>();
+            Assert.Equal(expected.Length, default(TaflaGenCodec).SerializeStringsTo(shape.Strings, bufferWriter));
+            Assert.Equal(expected, bufferWriter.WrittenSpan.ToArray());
         }
     }
 

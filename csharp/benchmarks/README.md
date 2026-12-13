@@ -125,7 +125,8 @@ comparisons use their counterparts:
   record's and the documents' strings it encodes once, into the thread's
   `StringScratch`, which gives their lengths, and copies into the table.
   The borrowed table times its `SerializeBorrowed()`, which writes them
-  into the thread's `TableScratch` and lends the bytes. It
+  into the thread's `TableScratch` and lends the bytes, and its
+  `SerializeTo()`, which writes them into an `ArrayBufferWriter<byte>`. It
   takes the workloads' types, as the other codecs do, so it creates the
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
@@ -565,6 +566,52 @@ saves the allocation of the table's bytes and the copy of its strings
 from the `StringScratch` into them, so it saves most on long
 ASCII strings, whose encoding is quick, and least on characters of 3 bytes,
 whose encoding takes most of the time.
+
+The same table times tafla-gen's `SerializeTo()`, which writes the message
+forward into an `ArrayBufferWriter<byte>` that the benchmark keeps and
+resets before each call, as the buffer writer that a caller writes several
+messages into. The call checks before timing that the bytes written are
+those of `Serialize()`, and then lets the buffer writer go, so that it
+grows again in its own rounds: kept from the checks, the 1.2 MB that it
+grew to for the document of 100,000 rows made other codecs' writes of that
+document 1.1 to 1.3 times as slow. That document takes more than a
+scratch's room, but not an array's, so it has a row with `SerializeTo()`
+alone.
+
+```sh
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run ': borrowed$'
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings --run ': borrowed$'
+```
+
+The fastest of four processes in ns per call, on an Apple M2 Pro with .NET
+10.0, on 2026-12-13, and the range of the ratio to `Serialize()` over the
+processes. The A/A pairs agreed within 3%, and `SerializeTo()` allocated
+nothing:
+
+| Benchmark                         | Serialize() | A/A    | SerializeTo() | Ratio     |
+| --------------------------------- | ----------: | -----: | ------------: | --------: |
+| record                            |        17.6 |   17.6 |          13.4 | 0.75–0.76 |
+| document of 100 rows              |         114 |    115 |          75.5 | 0.64–0.69 |
+| document of 100,000 rows          |      36,861 | 36,495 |        15,998 | 0.21–0.45 |
+| 16 × empty                        |         121 |    120 |          98.0 | 0.81–0.82 |
+| 16 × 8 chars of ASCII             |         138 |    138 |           112 | 0.81      |
+| 16 × 32 chars of ASCII            |         186 |    187 |           146 | 0.76–0.79 |
+| 16 × 8 chars of 3 bytes           |         263 |    262 |           227 | 0.86–0.87 |
+| 16 × 128 chars of ASCII           |         308 |    307 |           204 | 0.65–0.67 |
+| 16 × 256 chars of 3 bytes         |       3,943 |  3,946 |         3,460 | 0.86–0.88 |
+| 16 × 1,024 chars of ASCII         |       1,284 |  1,288 |           728 | 0.56–0.57 |
+
+In the same rounds, `SerializeTo()` took 0.97 to 1.12 times the time of
+`SerializeBorrowed()` on the document of 100 rows and the strings, the
+most for ASCII of 32 to 129 characters, and 1.27 times on the record: the
+buffer writer's interface calls, `GetMemory()` and `Advance()`, and the
+check of its memory add about 3 ns to a call. The other shapes of the
+strings suite took 0.54 to 0.89 of `Serialize()`'s time.
+`Serialize()` of the document of 100,000 rows took 37 µs in two of the
+processes and 76 to 79 µs in the other two, as the collector treats the
+1.2 MB that each call allocates on the large object heap, so its ratio
+ranges from 0.21 to 0.45, while `SerializeTo()` took 16.0 to 17.0 µs in
+every process.
 
 ## Strings
 

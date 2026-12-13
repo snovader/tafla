@@ -53,6 +53,7 @@ public class StringVectorsTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.StringVectors(bytes))
         ),
@@ -62,6 +63,7 @@ public class StringVectorsTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.NarrowStringVectors(bytes))
         ),

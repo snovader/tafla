@@ -80,6 +80,7 @@ public class ShapesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Point(bytes))
         ),
@@ -89,6 +90,7 @@ public class ShapesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Document(bytes))
         ),
@@ -98,6 +100,7 @@ public class ShapesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new ItemList(bytes))
         ),
@@ -107,6 +110,7 @@ public class ShapesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new Shapes.Task(bytes))
         ),

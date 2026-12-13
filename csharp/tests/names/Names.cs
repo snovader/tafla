@@ -103,25 +103,27 @@ public readonly ref struct Members
 
     public byte SerializeBorrowed_ => _reader.GetUInt8(_reader.RootOffset(6));
 
-    public byte Equals_ => _reader.GetUInt8(_reader.RootOffset(7));
+    public byte SerializeTo_ => _reader.GetUInt8(_reader.RootOffset(7));
 
-    public byte GetHashCode_ => _reader.GetUInt8(_reader.RootOffset(8));
+    public byte Equals_ => _reader.GetUInt8(_reader.RootOffset(8));
 
-    public byte ToString_ => _reader.GetUInt8(_reader.RootOffset(9));
+    public byte GetHashCode_ => _reader.GetUInt8(_reader.RootOffset(9));
 
-    public byte GetType_ => _reader.GetUInt8(_reader.RootOffset(10));
+    public byte ToString_ => _reader.GetUInt8(_reader.RootOffset(10));
 
-    public byte PrintMembers_ => _reader.GetUInt8(_reader.RootOffset(11));
+    public byte GetType_ => _reader.GetUInt8(_reader.RootOffset(11));
 
-    public byte Members_ => _reader.GetUInt8(_reader.RootOffset(12));
+    public byte PrintMembers_ => _reader.GetUInt8(_reader.RootOffset(12));
 
-    public byte MembersFields_ => _reader.GetUInt8(_reader.RootOffset(13));
+    public byte Members_ => _reader.GetUInt8(_reader.RootOffset(13));
 
-    public Nested Nested => new(_reader, _reader.RootOffset(14));
+    public byte MembersFields_ => _reader.GetUInt8(_reader.RootOffset(14));
 
-    public Frame Frame => new(_reader.GetStruct(_reader.RootOffset(15), 5));
+    public Nested Nested => new(_reader, _reader.RootOffset(15));
 
-    public string Label => _reader.GetString(_reader.RootOffset(16));
+    public Frame Frame => new(_reader.GetStruct(_reader.RootOffset(16), 5));
+
+    public string Label => _reader.GetString(_reader.RootOffset(17));
 }
 
 /// <summary>The fields of a <see cref="Members"/>, to write.</summary>
@@ -140,6 +142,8 @@ public readonly record struct MembersFields
     public required byte SerializeCounted_ { get; init; }
 
     public required byte SerializeBorrowed_ { get; init; }
+
+    public required byte SerializeTo_ { get; init; }
 
     public required byte Equals_ { get; init; }
 
@@ -171,43 +175,45 @@ public readonly record struct MembersFields
             // The strings are encoded once, into the thread's scratch, and copied into the table
             var strings = global::Tafla.StringScratch.Rent(room);
             var end = strings.Encode(0, Label, global::Tafla.OffsetType.UInt32);
-            var table = global::Tafla.TableWriter.CreateTableBytes(17, Members.TableLayout, 111 + (long)end);
+            var table = global::Tafla.TableWriter.CreateTableBytes(18, Members.TableLayout, 116 + (long)end);
             global::System.Span<byte> bytes = table;
 
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 72);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 73);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 74);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 75);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 76);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 77);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 78);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 79);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 80);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 81);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 82);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 83);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 84);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 85);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 86);
-            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 106);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 76);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 77);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 78);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 79);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 80);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 81);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 82);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 83);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 84);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 85);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 86);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 87);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 88);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 89);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 90);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 91);
             global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[68..], 111);
-            bytes[72] = FormatVersion_;
-            bytes[73] = VersionOf_;
-            bytes[74] = TableLayout_;
-            bytes[75] = Serialize_;
-            bytes[76] = SerializeInto_;
-            bytes[77] = SerializeCounted_;
-            bytes[78] = SerializeBorrowed_;
-            bytes[79] = Equals_;
-            bytes[80] = GetHashCode_;
-            bytes[81] = ToString_;
-            bytes[82] = GetType_;
-            bytes[83] = PrintMembers_;
-            bytes[84] = Members_;
-            bytes[85] = MembersFields_;
-            Nested.PutTo(bytes[86..]);
-            Frame.Write(bytes[106..]);
-            strings.Encoded(0, end).CopyTo(bytes[111..]);
+            global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[72..], 116);
+            bytes[76] = FormatVersion_;
+            bytes[77] = VersionOf_;
+            bytes[78] = TableLayout_;
+            bytes[79] = Serialize_;
+            bytes[80] = SerializeInto_;
+            bytes[81] = SerializeCounted_;
+            bytes[82] = SerializeBorrowed_;
+            bytes[83] = SerializeTo_;
+            bytes[84] = Equals_;
+            bytes[85] = GetHashCode_;
+            bytes[86] = ToString_;
+            bytes[87] = GetType_;
+            bytes[88] = PrintMembers_;
+            bytes[89] = Members_;
+            bytes[90] = MembersFields_;
+            Nested.PutTo(bytes[91..]);
+            Frame.Write(bytes[111..]);
+            strings.Encoded(0, end).CopyTo(bytes[116..]);
             strings.Return();
 
             return table;
@@ -228,7 +234,8 @@ public readonly record struct MembersFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeInto(byte[] bytes)
     {
-        var sizer = new global::Tafla.TableSizer(17, Members.TableLayout);
+        var sizer = new global::Tafla.TableSizer(18, Members.TableLayout);
+        sizer.AddUInt8();
         sizer.AddUInt8();
         sizer.AddUInt8();
         sizer.AddUInt8();
@@ -256,17 +263,18 @@ public readonly record struct MembersFields
         writer.SetUInt8(4, SerializeInto_);
         writer.SetUInt8(5, SerializeCounted_);
         writer.SetUInt8(6, SerializeBorrowed_);
-        writer.SetUInt8(7, Equals_);
-        writer.SetUInt8(8, GetHashCode_);
-        writer.SetUInt8(9, ToString_);
-        writer.SetUInt8(10, GetType_);
-        writer.SetUInt8(11, PrintMembers_);
-        writer.SetUInt8(12, Members_);
-        writer.SetUInt8(13, MembersFields_);
-        writer.SetTable(14, alignment: 1);
+        writer.SetUInt8(7, SerializeTo_);
+        writer.SetUInt8(8, Equals_);
+        writer.SetUInt8(9, GetHashCode_);
+        writer.SetUInt8(10, ToString_);
+        writer.SetUInt8(11, GetType_);
+        writer.SetUInt8(12, PrintMembers_);
+        writer.SetUInt8(13, Members_);
+        writer.SetUInt8(14, MembersFields_);
+        writer.SetTable(15, alignment: 1);
         Nested.PutTo(writer.ReserveTableBytes(20));
-        Frame.Write(writer.ReserveStruct(15, size: 5));
-        writer.SetString(16, Label);
+        Frame.Write(writer.ReserveStruct(16, size: 5));
+        writer.SetString(17, Label);
 
         return writer.ByteLength;
     }
@@ -285,7 +293,7 @@ public readonly record struct MembersFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public global::System.ReadOnlySpan<byte> SerializeBorrowed()
     {
-        var room = 111L + global::Tafla.TableScratch.Room(Label);
+        var room = 116L + global::Tafla.TableScratch.Room(Label);
         if (room > global::Tafla.TableScratch.MaxRoom)
         {
             // A message that may take more room than a scratch has is written into new bytes
@@ -295,42 +303,109 @@ public readonly record struct MembersFields
         var table = global::Tafla.TableScratch.Rent(room);
         global::System.Span<byte> bytes = table.Bytes;
 
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 72);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 73);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 74);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 75);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 76);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 77);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 78);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 79);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 80);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 81);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 82);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 83);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 84);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 85);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 86);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 106);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 76);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 77);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 79);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 80);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 81);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 83);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 84);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 85);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 86);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 87);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 88);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 89);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 90);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 91);
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[68..], 111);
-        bytes[72] = FormatVersion_;
-        bytes[73] = VersionOf_;
-        bytes[74] = TableLayout_;
-        bytes[75] = Serialize_;
-        bytes[76] = SerializeInto_;
-        bytes[77] = SerializeCounted_;
-        bytes[78] = SerializeBorrowed_;
-        bytes[79] = Equals_;
-        bytes[80] = GetHashCode_;
-        bytes[81] = ToString_;
-        bytes[82] = GetType_;
-        bytes[83] = PrintMembers_;
-        bytes[84] = Members_;
-        bytes[85] = MembersFields_;
-        Nested.PutTo(bytes[86..]);
-        Frame.Write(bytes[106..]);
-        var end = table.Encode(111, Label, global::Tafla.OffsetType.UInt32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[72..], 116);
+        bytes[76] = FormatVersion_;
+        bytes[77] = VersionOf_;
+        bytes[78] = TableLayout_;
+        bytes[79] = Serialize_;
+        bytes[80] = SerializeInto_;
+        bytes[81] = SerializeCounted_;
+        bytes[82] = SerializeBorrowed_;
+        bytes[83] = SerializeTo_;
+        bytes[84] = Equals_;
+        bytes[85] = GetHashCode_;
+        bytes[86] = ToString_;
+        bytes[87] = GetType_;
+        bytes[88] = PrintMembers_;
+        bytes[89] = Members_;
+        bytes[90] = MembersFields_;
+        Nested.PutTo(bytes[91..]);
+        Frame.Write(bytes[111..]);
+        var end = table.Encode(116, Label, global::Tafla.OffsetType.UInt32);
 
-        return table.Finish(17, Members.TableLayout, end);
+        return table.Finish(18, Members.TableLayout, end);
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Members"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 116L + global::Tafla.TableScratch.Room(Label);
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        global::System.Span<byte> bytes = table.Bytes;
+
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 76);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 77);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 79);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 80);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 81);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 83);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 84);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 85);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 86);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 87);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 88);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 89);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 90);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 91);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[68..], 111);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[72..], 116);
+        bytes[76] = FormatVersion_;
+        bytes[77] = VersionOf_;
+        bytes[78] = TableLayout_;
+        bytes[79] = Serialize_;
+        bytes[80] = SerializeInto_;
+        bytes[81] = SerializeCounted_;
+        bytes[82] = SerializeBorrowed_;
+        bytes[83] = SerializeTo_;
+        bytes[84] = Equals_;
+        bytes[85] = GetHashCode_;
+        bytes[86] = ToString_;
+        bytes[87] = GetType_;
+        bytes[88] = PrintMembers_;
+        bytes[89] = Members_;
+        bytes[90] = MembersFields_;
+        Nested.PutTo(bytes[91..]);
+        Frame.Write(bytes[111..]);
+        var end = table.Encode(116, Label, global::Tafla.OffsetType.UInt32);
+
+        return table.Finish(18, Members.TableLayout, end);
     }
 
     /// <summary>
@@ -343,44 +418,46 @@ public readonly record struct MembersFields
     private byte[] SerializeCounted()
     {
         var length = global::Tafla.TableSizer.Utf8Length(Label);
-        var table = global::Tafla.TableWriter.CreateTableBytes(17, Members.TableLayout, 115 + length);
+        var table = global::Tafla.TableWriter.CreateTableBytes(18, Members.TableLayout, 120 + length);
         global::System.Span<byte> bytes = table;
 
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 72);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 73);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 74);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 75);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 76);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 77);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 78);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 79);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 80);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 81);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 82);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 83);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 84);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 85);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 86);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 106);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 76);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 77);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 78);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 79);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 80);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 81);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[28..], 82);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[32..], 83);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[36..], 84);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[40..], 85);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[44..], 86);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[48..], 87);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[52..], 88);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[56..], 89);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[60..], 90);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[64..], 91);
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[68..], 111);
-        bytes[72] = FormatVersion_;
-        bytes[73] = VersionOf_;
-        bytes[74] = TableLayout_;
-        bytes[75] = Serialize_;
-        bytes[76] = SerializeInto_;
-        bytes[77] = SerializeCounted_;
-        bytes[78] = SerializeBorrowed_;
-        bytes[79] = Equals_;
-        bytes[80] = GetHashCode_;
-        bytes[81] = ToString_;
-        bytes[82] = GetType_;
-        bytes[83] = PrintMembers_;
-        bytes[84] = Members_;
-        bytes[85] = MembersFields_;
-        Nested.PutTo(bytes[86..]);
-        Frame.Write(bytes[106..]);
-        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[111..], (uint)length);
-        global::System.Text.Encoding.UTF8.GetBytes(Label, bytes[115..]);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[72..], 116);
+        bytes[76] = FormatVersion_;
+        bytes[77] = VersionOf_;
+        bytes[78] = TableLayout_;
+        bytes[79] = Serialize_;
+        bytes[80] = SerializeInto_;
+        bytes[81] = SerializeCounted_;
+        bytes[82] = SerializeBorrowed_;
+        bytes[83] = SerializeTo_;
+        bytes[84] = Equals_;
+        bytes[85] = GetHashCode_;
+        bytes[86] = ToString_;
+        bytes[87] = GetType_;
+        bytes[88] = PrintMembers_;
+        bytes[89] = Members_;
+        bytes[90] = MembersFields_;
+        Nested.PutTo(bytes[91..]);
+        Frame.Write(bytes[111..]);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[116..], (uint)length);
+        global::System.Text.Encoding.UTF8.GetBytes(Label, bytes[120..]);
 
         return table;
     }
@@ -767,6 +844,92 @@ public readonly record struct ViewsFields
         }
 
         var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(10, Views.TableLayout);
+        var structs0 = Count.Span;
+        var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 1, alignment: 1);
+        for (var index = 0; index < structs0.Length; index++)
+        {
+            structs0[index].Write(bytes0.Slice(index * 1, 1));
+        }
+        var structs1 = Current.Span;
+        var bytes1 = writer.ReserveStructArray(1, structs1.Length, size: 1, alignment: 1);
+        for (var index = 0; index < structs1.Length; index++)
+        {
+            structs1[index].Write(bytes1.Slice(index * 1, 1));
+        }
+        var items2 = MoveNext.Span;
+        var vector2 = writer.SetVector(2, items2.Length);
+        for (var item = 0; item < items2.Length; item++)
+        {
+            items2[item].PutTo(writer.ReserveTableBytes(5));
+            writer.SetItemEnd(vector2, item);
+        }
+        var items3 = Item.Span;
+        var vector3 = writer.SetVector(3, items3.Length);
+        for (var item = 0; item < items3.Length; item++)
+        {
+            items3[item].PutTo(writer.ReserveTableBytes(5));
+            writer.SetItemEnd(vector3, item);
+        }
+        var structs4 = ToArray.Span;
+        var bytes4 = writer.ReserveStructArray(4, structs4.Length, size: 1, alignment: 1);
+        for (var index = 0; index < structs4.Length; index++)
+        {
+            structs4[index].Write(bytes4.Slice(index * 1, 1));
+        }
+        var items5 = GetEnumerator.Span;
+        var vector5 = writer.SetVector(5, items5.Length);
+        for (var item = 0; item < items5.Length; item++)
+        {
+            items5[item].PutTo(writer.ReserveTableBytes(5));
+            writer.SetItemEnd(vector5, item);
+        }
+        writer.SetUInt8(6, Point);
+        Origin.Write(writer.ReserveStruct(7, size: 4));
+        var items8 = Range.Span;
+        var vector8 = writer.SetVector(8, items8.Length);
+        for (var item = 0; item < items8.Length; item++)
+        {
+            items8[item].PutTo(writer.ReserveTableBytes(5));
+            writer.SetItemEnd(vector8, item);
+        }
+        writer.SetTable(9, alignment: 1);
+        First.PutTo(writer.ReserveTableBytes(5));
+
+        return table.Finish(in writer, 10, Views.TableLayout);
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Views"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room =
+            78L
+            + Count.Length
+            + Current.Length
+            + 9L * MoveNext.Length
+            + 9L * Item.Length
+            + ToArray.Length
+            + 9L * GetEnumerator.Length
+            + 9L * Range.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(10, Views.TableLayout);
         var structs0 = Count.Span;
         var bytes0 = writer.ReserveStructArray(0, structs0.Length, size: 1, alignment: 1);
@@ -1722,6 +1885,49 @@ public readonly record struct EnumsFields
         }
 
         var table = global::Tafla.TableScratch.Rent(room);
+        global::System.Span<byte> bytes = table.Bytes;
+
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 28);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[4..], 29);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[8..], 31);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[12..], 32);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[16..], 33);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[20..], 49);
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes[24..], 53);
+        bytes[28] = (byte)Shade;
+        global::System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes[29..], (ushort)Color);
+        bytes[31] = unchecked((byte)Lean);
+        bytes[32] = (byte)Member;
+        Hue.PutTo(bytes[33..]);
+        Tint.Write(bytes[49..]);
+        var end = table.Encode(53, Name, global::Tafla.OffsetType.UInt32);
+
+        return table.Finish(7, Enums.TableLayout, end);
+    }
+
+    /// <summary>
+    /// Writes an <see cref="Enums"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 53L + global::Tafla.TableScratch.Room(Name);
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         global::System.Span<byte> bytes = table.Bytes;
 
         global::System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bytes, 28);

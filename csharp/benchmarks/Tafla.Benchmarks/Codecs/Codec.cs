@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 
 namespace Tafla.Benchmarks.Codecs;
 
@@ -55,6 +56,19 @@ internal interface IBorrowedCodec : ICodec
     ReadOnlySpan<byte> SerializeDocumentBorrowed(Document document);
 
     ReadOnlySpan<byte> SerializeStringsBorrowed(string[] strings);
+}
+
+/// <summary>
+/// Writes the record, the documents and the strings into the memory of a caller's buffer writer, and
+/// advances it past them, as tafla-gen's <c>SerializeTo()</c> does.
+/// </summary>
+internal interface IBufferWriterCodec : ICodec
+{
+    int SerializeRecordTo(Record record, IBufferWriter<byte> bufferWriter);
+
+    int SerializeDocumentTo(Document document, IBufferWriter<byte> bufferWriter);
+
+    int SerializeStringsTo(string[] strings, IBufferWriter<byte> bufferWriter);
 }
 
 /// <summary>Writes the documents into bytes that the caller keeps between calls.</summary>

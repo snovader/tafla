@@ -18,6 +18,7 @@ message Members (version: 1) {
     serialize_into: uint8;
     serialize_counted: uint8;
     serialize_borrowed: uint8;
+    serialize_to: uint8;
     equals: uint8;
     get_hash_code: uint8;
     to_string: uint8;

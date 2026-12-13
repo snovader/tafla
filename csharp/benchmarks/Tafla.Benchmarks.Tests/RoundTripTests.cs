@@ -1,3 +1,4 @@
+using System.Buffers;
 using Tafla.Benchmarks.Codecs;
 
 namespace Tafla.Benchmarks.Tests;
@@ -38,6 +39,29 @@ public class RoundTripTests
             var document = Workloads.NewDocument(rows);
             Assert.Equal(codec.SerializeDocument(document), codec.SerializeDocumentBorrowed(document).ToArray());
         }
+    }
+
+    /// <summary>
+    /// tafla-gen writes the record and the documents into a buffer writer's memory as it writes them
+    /// into new bytes, the document of 100,000 rows too, after what the buffer writer holds
+    /// </summary>
+    [Fact]
+    public void TaflaGenWritesIntoABufferWriterTheBytesThatItWritesIntoNewBytes()
+    {
+        var codec = default(TaflaGenCodec);
+        var bufferWriter = new ArrayBufferWriter<byte>();
+        var record = Workloads.TheRecord;
+        List<byte> expected = [.. codec.SerializeRecord(record)];
+        Assert.Equal(expected.Count, codec.SerializeRecordTo(record, bufferWriter));
+
+        foreach (var rows in Workloads.DocumentRows)
+        {
+            var document = codec.SerializeDocument(Workloads.NewDocument(rows));
+            Assert.Equal(document.Length, codec.SerializeDocumentTo(Workloads.NewDocument(rows), bufferWriter));
+            expected.AddRange(document);
+        }
+
+        Assert.Equal(expected, bufferWriter.WrittenSpan.ToArray());
     }
 
     [Theory]

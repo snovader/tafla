@@ -32,7 +32,7 @@ public class BorrowedTests
         .Select(units => new string(units));
 
     /// <summary>A record's fields, each optional one null as often as not, with strings of any code units</summary>
-    private static readonly Gen<RecordFields> Records = Gen.Select(
+    internal static readonly Gen<RecordFields> Records = Gen.Select(
         PresenceTests.Records,
         Gen.Bool,
         CodeUnits,
@@ -326,7 +326,7 @@ public class BorrowedTests
     }
 
     /// <summary>A message of the vector of strings <paramref name="tags"/>, whose other vectors are empty</summary>
-    private static AllTypes.StringVectorsFields Vectors(params string[] tags) =>
+    internal static AllTypes.StringVectorsFields Vectors(params string[] tags) =>
         new()
         {
             Id = 7,
@@ -340,7 +340,7 @@ public class BorrowedTests
     /// <see cref="BuildException"/>, the same kind, field, length and offset type, and returns the
     /// second's
     /// </summary>
-    private static TException AssertThrowsAlike<TException>(Action owned, Action borrowed)
+    internal static TException AssertThrowsAlike<TException>(Action owned, Action borrowed)
         where TException : Exception
     {
         var expected = Assert.Throws<TException>(owned);

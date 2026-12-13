@@ -359,6 +359,32 @@ scratch was rented with throws a `BuildException` of kind `NotAsSized`, and
 type, as a sizer does, and gives the scratch back. A thread that writes tables so keeps up to 64 KiB for
 them, apart from the strings' scratch.
 
+A `BufferWriterTable` is written the same way into the memory of a caller's
+`IBufferWriter<byte>`, such as an `ArrayBufferWriter<byte>` or a
+`PipeWriter`, whose bytes are the caller's: `BufferWriterTable.Get()` asks
+the buffer writer for memory of the table's room, without advancing it, and
+`Finish()` writes the header, advances the buffer writer past the table, and
+returns its length:
+
+```csharp
+var table = BufferWriterTable.Get(bufferWriter, room); // at most BufferWriterTable.MaxRoom
+var writer = table.CreateWriter(3, Layout);
+writer.SetFloat64(0, 59.3293);
+writer.SetString(1, timeZone);
+writer.SetString(2, city);
+int length = table.Finish(writer, 3, Layout);
+```
+
+The room may be up to `BufferWriterTable.MaxRoom`, the most bytes of an
+array, rather than 64 KiB. It's the most that the table can take, so a
+table of ASCII strings asks for about 3 times its length, which a buffer
+writer that grows, as an `ArrayBufferWriter<byte>` does, grows by once. A
+field that throws, or a table too long for its offset type, leaves the
+buffer writer as it was, and nothing else may write into it while the table
+is written. Memory that isn't an array's, such as native memory, is written
+into an array of `ArrayPool<byte>.Shared`, from which the table is copied.
+tafla-gen's `SerializeTo()` writes messages this way.
+
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
 table's bytes undefined, though every write stays within the writer's bytes.

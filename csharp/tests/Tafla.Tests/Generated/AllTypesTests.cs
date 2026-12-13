@@ -164,6 +164,7 @@ public class AllTypesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Scalars(bytes))
         ),
@@ -173,6 +174,7 @@ public class AllTypesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Arrays(bytes))
         ),
@@ -182,6 +184,7 @@ public class AllTypesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Nested(bytes))
         ),
@@ -191,6 +194,7 @@ public class AllTypesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Reserved(bytes))
         ),
@@ -200,6 +204,7 @@ public class AllTypesTests
             Describe,
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Describe(new AllTypes.Structs(bytes))
         ),

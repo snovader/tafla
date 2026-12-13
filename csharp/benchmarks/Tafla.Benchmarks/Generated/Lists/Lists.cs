@@ -90,6 +90,35 @@ public readonly record struct StringListFields
 
         return table.Finish(in writer, 1, StringList.TableLayout);
     }
+
+    /// <summary>
+    /// Writes a <see cref="StringList"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 4L + global::Tafla.TableScratch.Room(Items.Span);
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(1, StringList.TableLayout);
+        writer.SetStringVector(0, Items.Span);
+
+        return table.Finish(in writer, 1, StringList.TableLayout);
+    }
 }
 
 /// <summary>A list of strings, as a vector of tables of one string each</summary>
@@ -195,6 +224,46 @@ public readonly record struct NameListFields
         }
 
         var table = global::Tafla.TableScratch.Rent(room);
+        var writer = table.CreateWriter(1, NameList.TableLayout);
+        var items0 = Items.Span;
+        var vector0 = writer.SetVector(0, items0.Length);
+        for (var item = 0; item < items0.Length; item++)
+        {
+            items0[item].WriteTo(ref writer);
+            writer.SetItemEnd(vector0, item);
+        }
+
+        return table.Finish(in writer, 1, NameList.TableLayout);
+    }
+
+    /// <summary>
+    /// Writes a <see cref="NameList"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 8L + 4L * Items.Length;
+        foreach (ref readonly var item in Items.Span)
+        {
+            room += item.ScratchRoom();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
         var writer = table.CreateWriter(1, NameList.TableLayout);
         var items0 = Items.Span;
         var vector0 = writer.SetVector(0, items0.Length);

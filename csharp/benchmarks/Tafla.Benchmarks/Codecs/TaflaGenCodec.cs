@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Gen = global::Workloads;
 using GenStrings = global::Strings;
@@ -18,13 +19,15 @@ namespace Tafla.Benchmarks.Codecs;
 /// <c>Generated/Strings/</c>, of 16 string fields, which it counts with a <see cref="TableSizer"/> and
 /// encodes straight into the table with a <see cref="TableWriter"/>, and reads with their getters.
 /// The borrowed writes are a message's <c>SerializeBorrowed()</c>, which writes it into the thread's
-/// <see cref="TableScratch"/> and lends those bytes.
+/// <see cref="TableScratch"/> and lends those bytes, and the writes into a buffer writer its
+/// <c>SerializeTo()</c>, which writes it into the buffer writer's memory with a <see cref="BufferWriterTable"/>.
 /// </summary>
 internal readonly struct TaflaGenCodec
     : IRecordCodec,
         IDocumentCodec,
         IDocumentIntoCodec,
         IBorrowedCodec,
+        IBufferWriterCodec,
         IListCodec,
         IStructsCodec,
         ISampleCodec,
@@ -38,6 +41,10 @@ internal readonly struct TaflaGenCodec
     /// <summary>Writes the record into the thread's scratch, and lends its bytes.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public ReadOnlySpan<byte> SerializeRecordBorrowed(Record record) => RecordFields(record).SerializeBorrowed();
+
+    /// <summary>Writes the record into the buffer writer's memory, and advances it past the record.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int SerializeRecordTo(Record record, IBufferWriter<byte> bufferWriter) => RecordFields(record).SerializeTo(bufferWriter);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Record DeserializeRecord(byte[] bytes)
@@ -53,6 +60,11 @@ internal readonly struct TaflaGenCodec
     /// <summary>Writes the document into the thread's scratch, and lends its bytes, or into new bytes when it's longer than a scratch's room.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public ReadOnlySpan<byte> SerializeDocumentBorrowed(Document document) => DocumentFields(document).SerializeBorrowed();
+
+    /// <summary>Writes the document into the buffer writer's memory, however long it is, and advances it past the document.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int SerializeDocumentTo(Document document, IBufferWriter<byte> bufferWriter) =>
+        DocumentFields(document).SerializeTo(bufferWriter);
 
     /// <summary>Writes the document into the start of <paramref name="bytes"/>, and returns its length.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -172,6 +184,10 @@ internal readonly struct TaflaGenCodec
     /// <summary>Writes the strings into the thread's scratch, and lends its bytes, or into new bytes when they may take more than a scratch's room.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public ReadOnlySpan<byte> SerializeStringsBorrowed(string[] strings) => StringsFields(strings).SerializeBorrowed();
+
+    /// <summary>Writes the strings into the buffer writer's memory, and advances it past them.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int SerializeStringsTo(string[] strings, IBufferWriter<byte> bufferWriter) => StringsFields(strings).SerializeTo(bufferWriter);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public string[] DeserializeStrings(byte[] bytes)

@@ -28,7 +28,8 @@ internal static class Comparison
 
     /// <summary>
     /// The report's table of tafla-gen's writes into bytes that the thread keeps, with
-    /// <c>SerializeBorrowed()</c>, beside its writes into new bytes, with <c>Serialize()</c>, and their A/A pair
+    /// <c>SerializeBorrowed()</c>, and into the memory of a buffer writer, with <c>SerializeTo()</c>,
+    /// beside its writes into new bytes, with <c>Serialize()</c>, and their A/A pair
     /// </summary>
     public const string Borrowed = "borrowed";
 
@@ -110,6 +111,7 @@ internal static class Comparison
         [
             .. Loops.WithCopy(new SerializeRecord<TaflaGenCodec>(record)),
             Loops.Of<SerializeRecordBorrowed<TaflaGenCodec>, Original>(new(record, default(TaflaGenCodec).SerializeRecord(record))),
+            Loops.Of<SerializeRecordTo<TaflaGenCodec>, Original>(new(record, new(), default(TaflaGenCodec).SerializeRecord(record))),
         ];
 
         return
@@ -168,10 +170,7 @@ internal static class Comparison
             new(Codecs, $"{rows}: deserialize", deserialize),
             new(Codecs, $"{rows}: sum a column per element", sumA),
         ];
-        if (taflaGen.Length <= TableScratch.MaxRoom)
-        {
-            benchmarks.Add(SerializeBorrowed(rows, document, taflaGen));
-        }
+        benchmarks.Add(SerializeBorrowed(rows, document, taflaGen));
 
         if (document.A.Length == ReusedRows)
         {
@@ -182,21 +181,23 @@ internal static class Comparison
     }
 
     /// <summary>
-    /// Writes the document into the thread's scratch, by tafla-gen's <c>SerializeBorrowed()</c>, beside
-    /// its <c>Serialize()</c> into new bytes. A document that may take more than a scratch's room, as the
-    /// document of 100,000 rows does, is written into new bytes by both, and has no such benchmark: the
-    /// call of <c>Serialize()</c> keeps its bytes until the next, and the borrowed call doesn't, which
-    /// changes how the collector treats bytes on the large object heap.
+    /// Writes the document into the thread's scratch, by tafla-gen's <c>SerializeBorrowed()</c>, and into
+    /// a buffer writer's memory, by its <c>SerializeTo()</c>, beside its <c>Serialize()</c> into new
+    /// bytes. A document that may take more than a scratch's room, as the document of 100,000 rows does,
+    /// is written into new bytes by <c>SerializeBorrowed()</c>, and has no borrowed variant: the call of
+    /// <c>Serialize()</c> keeps its bytes until the next, and the borrowed call doesn't, which changes how
+    /// the collector treats bytes on the large object heap. A buffer writer has no such cap.
     /// </summary>
     private static Benchmark SerializeBorrowed(string rows, Document document, byte[] expected)
     {
-        Variant[] serialize =
-        [
-            .. Loops.WithCopy(new SerializeDocument<TaflaGenCodec>(document)),
-            Loops.Of<SerializeDocumentBorrowed<TaflaGenCodec>, Original>(new(document, expected)),
-        ];
+        List<Variant> serialize = [.. Loops.WithCopy(new SerializeDocument<TaflaGenCodec>(document))];
+        if (expected.Length <= TableScratch.MaxRoom)
+        {
+            serialize.Add(Loops.Of<SerializeDocumentBorrowed<TaflaGenCodec>, Original>(new(document, expected)));
+        }
 
-        return new(Borrowed, $"{rows}: borrowed", serialize);
+        serialize.Add(Loops.Of<SerializeDocumentTo<TaflaGenCodec>, Original>(new(document, new(), expected)));
+        return new(Borrowed, $"{rows}: borrowed", [.. serialize]);
     }
 
     /// <summary>

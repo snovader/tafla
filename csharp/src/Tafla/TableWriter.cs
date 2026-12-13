@@ -54,13 +54,16 @@ public struct TableWriter
 
     private readonly OffsetType _offsetType;
 
+    /// <summary>The root's start in the bytes: 0, but for a table written forward into bytes that hold others before it</summary>
+    private readonly int _start;
+
     /// <summary>The length of the root's header slots, which its offsets follow</summary>
     private readonly int _headerSize;
 
     /// <summary>Where the next field goes</summary>
     private int _position;
 
-    /// <summary>The start of the table being written, which its offsets count from: 0 for the root</summary>
+    /// <summary>The start of the table being written, which its offsets count from: the root's start, for the root</summary>
     private int _table;
 
     /// <summary>The position of that table's first offset</summary>
@@ -72,37 +75,40 @@ public struct TableWriter
     /// checked them and the header
     /// </summary>
     internal TableWriter(byte[] bytes, int length, int fields, TableLayout layout)
-        : this(bytes, layout, length, position: layout.HeaderSize + fields * layout.OffsetSize)
+        : this(bytes, layout, start: 0, length, header: layout.HeaderSize + fields * layout.OffsetSize)
     {
-        WriteHeader(bytes, length, layout);
+        WriteHeader(bytes, 0, length, layout);
     }
 
     /// <summary>
-    /// A writer of a table of <paramref name="length"/> bytes in <paramref name="layout"/> into the start
-    /// of <paramref name="bytes"/>, whose first field goes at <paramref name="position"/>, after the
-    /// header and the offsets
+    /// A writer of a table of <paramref name="length"/> bytes in <paramref name="layout"/> into
+    /// <paramref name="bytes"/> from <paramref name="start"/>, whose first field goes
+    /// <paramref name="header"/> bytes after it, after the header and the offsets
     /// </summary>
-    private TableWriter(byte[] bytes, TableLayout layout, int length, int position)
+    private TableWriter(byte[] bytes, TableLayout layout, int start, int length, int header)
     {
         _bytes = bytes;
-        _length = length;
+        _start = start;
+        _length = start + length;
         _offsetType = layout.OffsetType;
+        _table = start;
         _headerSize = layout.HeaderSize;
-        _slots = _headerSize;
-        _position = position;
+        _slots = start + _headerSize;
+        _position = start + header;
     }
 
     /// <summary>
     /// Returns a writer of a table whose header and offsets, <paramref name="header"/> bytes in
-    /// <paramref name="layout"/>, start <paramref name="bytes"/>, into which it writes the fields forward
-    /// within their first <paramref name="room"/> bytes, leaving the header to
-    /// <see cref="TableScratch.Finish(int, TableLayout, int)"/>
+    /// <paramref name="layout"/>, lie in <paramref name="bytes"/> from <paramref name="start"/>, after
+    /// which it writes the fields forward within the <paramref name="room"/> bytes from
+    /// <paramref name="start"/>, leaving the header to the <see cref="TableScratch"/> or
+    /// <see cref="BufferWriterTable"/> that finishes the table
     /// </summary>
-    internal static TableWriter Forward(byte[] bytes, int room, int header, TableLayout layout) =>
-        new(bytes, layout, room, position: header);
+    internal static TableWriter Forward(byte[] bytes, int start, int room, int header, TableLayout layout) =>
+        new(bytes, layout, start, room, header);
 
-    /// <summary>Where the next field goes, which is the table's length once every field is written</summary>
-    internal readonly int Position => _position;
+    /// <summary>The bytes written from the root's start, which are the table's length once every field is written</summary>
+    internal readonly int Position => _position - _start;
 
     /// <summary>
     /// Returns new bytes for a table of <paramref name="fields"/> fields in <paramref name="layout"/>,
@@ -135,15 +141,15 @@ public struct TableWriter
         }
 
         var bytes = new byte[length];
-        WriteHeader(bytes, (int)length, layout);
+        WriteHeader(bytes, 0, (int)length, layout);
 
         return bytes;
     }
 
-    /// <summary>Writes the header of a table of <paramref name="length"/> bytes in <paramref name="layout"/>: its length when it's sized, and then its version when it's versioned</summary>
-    internal static void WriteHeader(byte[]? bytes, int length, TableLayout layout)
+    /// <summary>Writes the header of a table of <paramref name="length"/> bytes in <paramref name="layout"/> at <paramref name="start"/>: its length when it's sized, and then its version when it's versioned</summary>
+    internal static void WriteHeader(byte[]? bytes, int start, int length, TableLayout layout)
     {
-        var slot = 0;
+        var slot = start;
         if (layout.Sized)
         {
             WriteSlot(bytes, slot, (uint)length, layout.OffsetType);
@@ -212,9 +218,9 @@ public struct TableWriter
     /// <summary>Ends the fields of the table that <see cref="StartTable"/> started.</summary>
     public void EndTable(WriterParent parent)
     {
-        // Only the root starts at 0, and only its offsets follow a header
+        // Only the root starts at _start, and only its offsets follow a header
         _table = parent.Table;
-        _slots = parent.Table == 0 ? _headerSize : parent.Table;
+        _slots = parent.Table == _start ? _start + _headerSize : parent.Table;
     }
 
     // Scalars aren't aligned, so they need no padding
@@ -370,12 +376,12 @@ public struct TableWriter
         var table = _bytes.AsSpan(0, _length);
         if ((uint)(start + width) > (uint)table.Length)
         {
-            ThrowNotAsSized(start, _length);
+            ThrowNotAsSized(start - _start, _length - _start);
         }
 
         if (!Encoding.UTF8.TryGetBytes(value, table[(start + width)..], out var count))
         {
-            ThrowNotAsSized(start, _length);
+            ThrowNotAsSized(start - _start, _length - _start);
         }
 
         WriteOffset(index, start);
@@ -450,7 +456,7 @@ public struct TableWriter
         long stringsStart = vector + (values.Length + 1L) * width;
         if (stringsStart > table.Length)
         {
-            ThrowNotAsSized(vector, _length);
+            ThrowNotAsSized(vector - _start, _length - _start);
         }
 
         var end = (int)stringsStart;
@@ -460,7 +466,7 @@ public struct TableWriter
             ArgumentNullException.ThrowIfNull(value, nameof(values));
             if (!Encoding.UTF8.TryGetBytes(value, table[end..], out var count))
             {
-                ThrowNotAsSized(vector, _length);
+                ThrowNotAsSized(vector - _start, _length - _start);
             }
 
             end += count;
@@ -667,7 +673,7 @@ public struct TableWriter
         var start = (long)_position + padding;
         if (start + byteLength > _length)
         {
-            ThrowNotAsSized(_position, _length);
+            ThrowNotAsSized(_position - _start, _length - _start);
         }
 
         if (padding != 0)
@@ -715,7 +721,7 @@ public struct TableWriter
     {
         if (_position != _length)
         {
-            ThrowNotAsSized(_position, _length);
+            ThrowNotAsSized(_position - _start, _length - _start);
         }
     }
 

@@ -124,6 +124,23 @@ commits, for code built from its source before the release.
   of the time that it took to write it into new bytes, the document of 100
   rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, on an
   Apple M2 Pro with .NET 10.
+- `BufferWriterTable`, which writes a table forward into the memory of an
+  `IBufferWriter<byte>`, as `TableScratch` writes into the thread's bytes,
+  for code that knows the table's fields, such as tafla-gen's
+  `SerializeTo()`. `BufferWriterTable.Get()` asks the buffer writer for the
+  most bytes that the table can take, of up to `BufferWriterTable.MaxRoom`,
+  an array's most, `CreateWriter()` and `Encode()` write the fields into
+  them, and `Finish()` writes the header and advances the buffer writer by
+  the table's length, which it returns. Memory that isn't an array's is
+  written through an array of `ArrayPool<byte>.Shared` and copied. A table
+  too long for its offset type throws a `BuildException` of kind `TooLong`
+  before the buffer writer advances, so it leaves the buffer writer as it
+  was. `BufferWriterTable.Write()` copies bytes written otherwise.
+  tafla-gen's code wrote the record into an `ArrayBufferWriter<byte>` in
+  0.75 of the time that it took to write it into new bytes, the
+  document of 100 rows in 0.64 to 0.69, the document of 100,000 rows in
+  0.21 to 0.45, without allocating, and tables of 16 strings in
+  0.54 to 0.89, on an Apple M2 Pro with .NET 10.
 
 ### Changed
 

@@ -250,6 +250,19 @@ first commits, for code built from its source before the release.
   of 100 rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, the
   least for long ASCII strings, without allocating. It needs the runtime
   with `TableScratch`.
+- A generated `SerializeTo(IBufferWriter<byte>)` on C#'s message fields,
+  which writes the message forward into the buffer writer's memory, as
+  `SerializeBorrowed()` writes into the thread's scratch, and returns its
+  length. It asks the buffer writer for the same room, of up to an array's
+  most bytes, and copies a message that may take more from `Serialize()`.
+  The bytes and the errors are those of `Serialize()`, a message that's
+  rejected leaves the buffer writer as it was, and fields named
+  `serialize_to` are the property `SerializeTo_`. C#'s suites, on an Apple
+  M2 Pro with .NET 10, wrote the record into an `ArrayBufferWriter<byte>`
+  in 0.75 of the time that `Serialize()` took, the document of 100
+  rows in 0.64 to 0.69, the document of 100,000 rows in 0.21 to 0.45,
+  without allocating, and tables of 16 strings in 0.54 to 0.89. It needs
+  the runtime with `BufferWriterTable`.
 
 ### Changed
 

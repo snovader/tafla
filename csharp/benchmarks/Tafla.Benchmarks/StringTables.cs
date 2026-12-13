@@ -10,7 +10,8 @@ namespace Tafla.Benchmarks;
 /// <summary>
 /// The strings suite's benchmarks: for each of the <see cref="StringShapes"/>, every codec's write of
 /// its 16 strings and its read of every one, tafla's first and again as an A/A pair, and tafla-gen's
-/// write into bytes that the thread keeps beside its write into new bytes. tafla and tafla-gen write a
+/// writes into bytes that the thread keeps and into a buffer writer's memory beside its write into new
+/// bytes. tafla and tafla-gen write a
 /// table of 16 string fields, and the others an array or a repeated string.
 /// </summary>
 internal static class StringTables
@@ -83,6 +84,7 @@ internal static class StringTables
         [
             .. Loops.WithCopy(new SerializeStrings<TaflaGenCodec>(strings)),
             Loops.Of<SerializeStringsBorrowed<TaflaGenCodec>, Original>(new(strings, default(TaflaGenCodec).SerializeStrings(strings))),
+            Loops.Of<SerializeStringsTo<TaflaGenCodec>, Original>(new(strings, new(), default(TaflaGenCodec).SerializeStrings(strings))),
         ];
 
         return

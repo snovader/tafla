@@ -1058,6 +1058,58 @@ characters, which `Serialize()` encodes quickly and then copies from its
 for strings of characters of 3 bytes, whose encoding takes most of the
 time. It allocates nothing.
 
+### C# buffer writers
+
+A C# message's fields also declare `SerializeTo(IBufferWriter<byte>)`, which
+writes the message into the memory of a caller's buffer writer, such as an
+`ArrayBufferWriter<byte>` or a `PipeWriter`, advances the buffer writer past
+it, and returns its length. It writes the message as `SerializeBorrowed()`
+does, forward, with room for the most bytes that it can take and no
+`TableSizer`, into the runtime's `BufferWriterTable`, rather than into the
+thread's scratch, so the bytes are the caller's, and there's no cap of
+64 KiB:
+
+```csharp
+public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+{
+    var room =
+        19L
+        + global::Tafla.TableScratch.Room(Key)
+        + global::Tafla.TableScratch.Room(Name)
+        + 4L * Values.Length;
+    if (room > global::Tafla.BufferWriterTable.MaxRoom)
+    {
+        // A message whose room is more than an array's is written into new bytes, and copied
+        return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+    }
+
+    var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+    var writer = table.CreateWriter(3, Entry.TableLayout);
+    writer.SetString(0, Key);
+    writer.SetString(1, Name);
+    writer.SetUInt32Array(2, Values.Span);
+
+    return table.Finish(in writer, 3, Entry.TableLayout);
+}
+```
+
+The room counts 3 bytes for each UTF-16 code unit of a string, so a message
+of ASCII strings asks the buffer writer for about 3 times its length, and
+an `ArrayBufferWriter<byte>` grows to hold that much once. A message whose
+room is more than an array holds, `BufferWriterTable.MaxRoom`, is written
+into new bytes with `Serialize()` and copied into the buffer writer. The
+bytes and the errors are those of `Serialize()`, and a message that's
+rejected leaves the buffer writer as it was. Fields named `serialize_to` are
+the property `SerializeTo_`.
+
+On an Apple M2 Pro with .NET 10, C#'s suites wrote the record into an
+`ArrayBufferWriter<byte>` in 0.75 of the time that `Serialize()` took, and
+the document of 100 rows in 0.64 to 0.69, a little slower than
+`SerializeBorrowed()`, for the buffer writer's interface calls. The
+document of 100,000 rows, above the scratch's 64 KiB, took 0.21 to 0.45,
+without allocating, and tables of 16 strings 0.54 to 0.89, as
+`csharp/benchmarks/README.md` describes.
+
 ### Items of the caller's types
 
 In Rust, a `<Name>Fields` takes the items of each of its vectors and arrays

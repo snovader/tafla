@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using Tafla.Benchmarks.Codecs;
 
 namespace Tafla.Benchmarks;
@@ -196,6 +197,81 @@ internal readonly struct SerializeStringsBorrowed<TCodec>(string[] strings, byte
     public void Call() => Sink.Length = default(TCodec).SerializeStringsBorrowed(strings).Length;
 
     public bool Check() => default(TCodec).SerializeStringsBorrowed(strings).SequenceEqual(expected);
+}
+
+/// <summary>
+/// The buffer writer that a call writes into, which it resets before each write, so that each writes
+/// over the last, and the buffer writer grows only in the first rounds. The check, which runs before any
+/// benchmark is timed, lets it go, so that the memory that it grew to, more than a megabyte for the
+/// document of 100,000 rows, isn't on the large object heap while the other benchmarks are timed.
+/// </summary>
+internal sealed class KeptBufferWriter
+{
+    private ArrayBufferWriter<byte>? _bufferWriter;
+
+    /// <summary>Returns the buffer writer, reset, or a new one after <see cref="Release"/></summary>
+    public ArrayBufferWriter<byte> Reset()
+    {
+        var bufferWriter = _bufferWriter ??= new ArrayBufferWriter<byte>();
+        bufferWriter.ResetWrittenCount();
+
+        return bufferWriter;
+    }
+
+    /// <summary>Lets the buffer writer go, and returns whether it holds <paramref name="expected"/></summary>
+    public bool Release(byte[] expected)
+    {
+        var written = _bufferWriter != null && _bufferWriter.WrittenSpan.SequenceEqual(expected);
+        _bufferWriter = null;
+
+        return written;
+    }
+}
+
+/// <summary>
+/// Writes the record into the memory of a buffer writer that the call keeps, as a caller that writes
+/// many records keeps one. Its bytes must be <paramref name="expected"/>, those of the codec's write into
+/// new bytes.
+/// </summary>
+internal readonly struct SerializeRecordTo<TCodec>(Record record, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+    where TCodec : struct, IBufferWriterCodec
+{
+    public string Name => default(TCodec).Name + " buffer writer";
+
+    public void Call()
+    {
+        Sink.Length = default(TCodec).SerializeRecordTo(record, bufferWriter.Reset());
+    }
+
+    public bool Check() => bufferWriter.Release(expected);
+}
+
+/// <summary>Writes the document into the memory of a buffer writer, as <see cref="SerializeRecordTo{TCodec}"/> writes the record.</summary>
+internal readonly struct SerializeDocumentTo<TCodec>(Document document, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+    where TCodec : struct, IBufferWriterCodec
+{
+    public string Name => default(TCodec).Name + " buffer writer";
+
+    public void Call()
+    {
+        Sink.Length = default(TCodec).SerializeDocumentTo(document, bufferWriter.Reset());
+    }
+
+    public bool Check() => bufferWriter.Release(expected);
+}
+
+/// <summary>Writes the 16 strings into the memory of a buffer writer, as <see cref="SerializeRecordTo{TCodec}"/> writes the record.</summary>
+internal readonly struct SerializeStringsTo<TCodec>(string[] strings, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+    where TCodec : struct, IBufferWriterCodec
+{
+    public string Name => default(TCodec).Name + " buffer writer";
+
+    public void Call()
+    {
+        Sink.Length = default(TCodec).SerializeStringsTo(strings, bufferWriter.Reset());
+    }
+
+    public bool Check() => bufferWriter.Release(expected);
 }
 
 internal readonly struct DeserializeDocument<TCodec>(byte[] bytes, Document document) : ICall

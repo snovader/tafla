@@ -43,6 +43,7 @@ public class FixedFieldsTests
             fields => Message(TinyLayout, Of(fields.Id), Of(fields.Kind)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -61,6 +62,7 @@ public class FixedFieldsTests
             fields => Message(TaggedLayout, FixedFields.Tagged.FormatVersion, Of(fields.Id), Describe(fields.Position), Of(fields.Label)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -79,6 +81,7 @@ public class FixedFieldsTests
             fields => Message(HeaderLayout, Of(fields.Kind), Of(fields.Length), Of(fields.Values.Span)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -92,6 +95,7 @@ public class FixedFieldsTests
             fields => Message(PixelLayout, FixedFields.Pixel.FormatVersion, Describe(fields.Position), Of(fields.Color)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -110,6 +114,7 @@ public class FixedFieldsTests
             fields => Message(StripLayout, Of(fields.Id), Describe(fields.Origin), Of(fields.Values.Span)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -123,6 +128,7 @@ public class FixedFieldsTests
             fields => Message(BoxLayout, FixedFields.Box.FormatVersion, Describe(fields.Min), Describe(fields.Max), Describe(fields.Range)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -158,6 +164,7 @@ public class FixedFieldsTests
                 ),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -178,6 +185,7 @@ public class FixedFieldsTests
             fields => Message(DefaultLayout, Of(fields.Text)),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes => Message(DefaultLayout, Of(new FixedFields.Label(bytes).Text))
         ),
@@ -206,6 +214,7 @@ public class FixedFieldsTests
                 ),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {

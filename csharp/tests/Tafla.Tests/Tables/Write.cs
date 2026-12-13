@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 
 namespace Tafla.Tests.Tables;
@@ -102,6 +103,21 @@ public static class Write
         SetFields(ref writer, table, index => index);
 
         return scratch.Finish(in writer, table.Fields.Count, layout).ToArray();
+    }
+
+    /// <summary>
+    /// Writes the table forward into the memory that <paramref name="bufferWriter"/> gives, without a
+    /// sizer, as the code that tafla-gen generates writes a message for its <c>SerializeTo()</c>, and
+    /// returns its length. The table is taken with a scratch's room, so it mustn't take more.
+    /// </summary>
+    public static int WrittenInBufferWriter(this Table table, IBufferWriter<byte> bufferWriter)
+    {
+        var layout = table.Layout.ToTableLayout(table.Version);
+        var target = BufferWriterTable.Get(bufferWriter, TableScratch.MaxRoom);
+        var writer = target.CreateWriter(table.Fields.Count, layout);
+        SetFields(ref writer, table, index => index);
+
+        return target.Finish(in writer, table.Fields.Count, layout);
     }
 
     /// <summary>

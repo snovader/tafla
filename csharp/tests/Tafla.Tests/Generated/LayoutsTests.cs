@@ -1,3 +1,4 @@
+using System.Buffers;
 using CsCheck;
 using Layouts;
 using Tafla.Tests.Tables;
@@ -36,6 +37,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -51,6 +53,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -66,6 +69,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -81,6 +85,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -96,6 +101,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -111,6 +117,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -126,6 +133,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -141,6 +149,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -156,6 +165,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -171,6 +181,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -186,6 +197,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -201,6 +213,7 @@ public class LayoutsTests
             fields => (fields.Id, fields.Name, fields.Values),
             fields => fields.Serialize(),
             fields => fields.SerializeBorrowed().ToArray(),
+            (fields, bufferWriter) => fields.SerializeTo(bufferWriter),
             (fields, bytes) => fields.SerializeInto(bytes),
             bytes =>
             {
@@ -298,6 +311,7 @@ public class LayoutsTests
         Func<TFields, (uint Id, string Name, ReadOnlyMemory<ushort> Values)> values,
         Func<TFields, byte[]> serialize,
         Func<TFields, byte[]> serializeBorrowed,
+        Func<TFields, IBufferWriter<byte>, int> serializeTo,
         Func<TFields, byte[], int> serializeInto,
         Func<ReadOnlySpan<byte>, Table> read
     )
@@ -311,7 +325,7 @@ public class LayoutsTests
             return LayoutsTests.Describe(layout, version, id, text, elements.Span);
         }
 
-        return new GeneratedMessage<TFields>(name, fields, Describe, serialize, serializeBorrowed, serializeInto, read);
+        return new GeneratedMessage<TFields>(name, fields, Describe, serialize, serializeBorrowed, serializeTo, serializeInto, read);
     }
 
     private static Table Describe(Layout layout, uint version, uint id, string name, ReadOnlySpan<ushort> values) =>

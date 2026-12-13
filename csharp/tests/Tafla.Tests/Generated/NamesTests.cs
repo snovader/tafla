@@ -34,6 +34,7 @@ public class NamesTests
             Frame = frame,
             SerializeCounted_ = 16,
             SerializeBorrowed_ = 17,
+            SerializeTo_ = 19,
             Label = "label",
         };
 
@@ -65,9 +66,13 @@ public class NamesTests
         Assert.Equal(frame, members.Frame);
         Assert.Equal(5, Frame.Size);
         Assert.Equal(16, members.SerializeCounted_);
-        Assert.Equal((17, 18), (members.SerializeBorrowed_, members.Nested.ScratchRoom_));
+        Assert.Equal((17, 18, 19), (members.SerializeBorrowed_, members.Nested.ScratchRoom_, members.SerializeTo_));
         Assert.Equal("label", members.Label);
         Assert.Equal(bytes, fields.SerializeBorrowed().ToArray());
+
+        var bufferWriter = new System.Buffers.ArrayBufferWriter<byte>();
+        Assert.Equal(bytes.Length, fields.SerializeTo(bufferWriter));
+        Assert.Equal(bytes, bufferWriter.WrittenSpan.ToArray());
 
         // Its fields' SerializeCounted() writes a string with more room than a scratch has
         var longer = fields with { Label = new string('a', StringScratch.MaxRoom / 3) };
