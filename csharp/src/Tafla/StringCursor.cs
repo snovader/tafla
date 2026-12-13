@@ -18,8 +18,17 @@ namespace Tafla;
 /// It's for the code that tafla-gen generates, whose nested tables that hold vectors of strings take
 /// it by <c>ref</c> beside their sizer and their writer. Its calls follow from a schema, so it doesn't
 /// check them again: the writer's vectors are those that the sizer added, in the same order, from
-/// <see cref="Rewind"/> on. Hand-written tables use <see cref="TableBuilder"/>, which encodes each
-/// string once too.
+/// <see cref="Rewind"/> on, until <see cref="Return"/>. Hand-written tables use
+/// <see cref="TableBuilder"/>, which encodes each string once too.
+/// </para>
+/// <para>
+/// Calls that break that order write a wrong table, but never read or write outside the scratch or
+/// the table. A vector written in place of another that the cursor encoded is copied from the
+/// scratch as the count and ends at its position give it, which may be another vector's bytes, or
+/// throws <see cref="ArgumentOutOfRangeException"/> where they'd end past the scratch, or
+/// <see cref="BuildException"/> where they'd end past the table. A vector written after those that
+/// the cursor encoded is encoded by the writer, as without a cursor. A cursor used after
+/// <see cref="Return"/> copies from the scratch that the thread may have rented again.
 /// </para>
 /// <para>
 /// A vector is encoded when the most that it can take, 3 bytes of UTF-8 for each UTF-16 code unit,
@@ -34,7 +43,7 @@ namespace Tafla;
 /// <para>
 /// A cursor from <see cref="Lazy"/> rents the thread's scratch only once a vector fits, so a message
 /// whose vectors don't takes none. Renting it at the start of every message made the lists suite's
-/// messages of 10,000 strings, whose vectors are too long for a scratch, take 1.03-1.12 times as
+/// messages of 10,000 strings, whose vectors are too long for a scratch, take 1.06-1.12 times as
 /// long. It holds the scratch until <see cref="Return"/>, which gives it back to the thread, or the
 /// longer one that it doubled to. A cursor that isn't returned, as when its message is too long for
 /// its offset type and writing it throws, leaves its scratch to the collector. A copy of a cursor
@@ -48,7 +57,7 @@ namespace Tafla;
 /// sizer.AddFloat64();
 /// sizer.AddTable(alignment: 1);
 /// var parent = sizer.StartTable(1);
-/// strings.AddStringVector(ref sizer, tags, OffsetType.UInt32);
+/// strings.AddStringVector(ref sizer, tags);
 /// sizer.EndTable(parent);
 ///
 /// var writer = sizer.CreateWriter();
@@ -56,7 +65,7 @@ namespace Tafla;
 /// writer.SetFloat64(0, latitude);
 /// writer.SetTable(1, alignment: 1);
 /// var table = writer.StartTable(1);
-/// strings.SetStringVector(ref writer, 0, tags, OffsetType.UInt32);
+/// strings.SetStringVector(ref writer, 0, tags);
 /// writer.EndTable(table);
 /// strings.Return();
 /// byte[] bytes = writer.Bytes;
@@ -88,7 +97,8 @@ public ref struct StringCursor
 
     /// <summary>
     /// Continues <paramref name="scratch"/> from <paramref name="position"/>, where the message's own
-    /// strings end, which the scratch keeps when it's doubled.
+    /// strings end. The message copies those from <paramref name="scratch"/>, so a scratch that the
+    /// cursor doubles to keeps only its own vectors, and the cursor returns that one.
     /// </summary>
     public StringCursor(StringScratch scratch, int position)
     {
@@ -113,15 +123,16 @@ public ref struct StringCursor
     public static StringCursor Lazy() => new(StringScratch.MaxRoom);
 
     /// <summary>
-    /// Adds a vector of strings, whose count and ends are of <paramref name="offsetType"/>, as
+    /// Adds a vector of strings, whose count and ends are of the sizer's offset type, as
     /// <see cref="TableSizer.AddStringVector"/> adds it: encoded into the scratch, when the most that
     /// it can take fits there.
     /// </summary>
     /// <exception cref="ArgumentNullException">A string is null.</exception>
-    public void AddStringVector(ref TableSizer sizer, ReadOnlySpan<string> values, OffsetType offsetType)
+    public void AddStringVector(ref TableSizer sizer, ReadOnlySpan<string> values)
     {
         // The strings' lengths are read only until the most that they take passes what's left
         var position = _position;
+        var offsetType = sizer.Layout.OffsetType;
         var width = offsetType.Size;
         long header = (values.Length + 1L) * width;
         long left = _limit - position - header;
@@ -172,19 +183,24 @@ public ref struct StringCursor
     }
 
     /// <summary>
-    /// Writes field <paramref name="index"/>, a vector of strings whose count and ends are of
-    /// <paramref name="offsetType"/>, as <see cref="TableWriter.SetStringVector"/> writes it: copied
-    /// from the scratch, where the sizer's cursor encoded it.
+    /// Writes field <paramref name="index"/>, a vector of strings whose count and ends are of the
+    /// writer's offset type, as <see cref="TableWriter.SetStringVector"/> writes it: copied from the
+    /// scratch, where the sizer's cursor encoded it.
     /// </summary>
     /// <exception cref="ArgumentNullException">A string is null, where they're encoded.</exception>
     /// <exception cref="BuildException">The field ends past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The vector isn't the one that the sizer's cursor added here, and the count and ends at its
+    /// position end past the scratch.
+    /// </exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void SetStringVector(ref TableWriter writer, int index, ReadOnlySpan<string> values, OffsetType offsetType)
+    public void SetStringVector(ref TableWriter writer, int index, ReadOnlySpan<string> values)
     {
         var position = _position;
         if (position < _end)
         {
             // The vector's last end is its length, from its count
+            var offsetType = writer.OffsetType;
             var width = offsetType.Size;
             var length = values.Length == 0
                 ? width
@@ -213,8 +229,9 @@ public ref struct StringCursor
 
     /// <summary>
     /// Gives the scratch <paramref name="room"/> bytes after the cursor's position, within its limit:
-    /// it rents the thread's scratch, if it has none yet, or doubles its own, keeping the strings
-    /// before the position.
+    /// it rents the thread's scratch, if it has none yet, or doubles its own, keeping the vectors
+    /// that it encoded, from its start to its position. The message's own strings before the start
+    /// are copied from the scratch that it rented, so they're left behind.
     /// </summary>
     private void MakeRoom(long room)
     {
@@ -233,7 +250,7 @@ public ref struct StringCursor
         }
 
         var doubled = GC.AllocateUninitializedArray<byte>((int)Math.Min(Math.Max(2L * _bytes.Length, length), _limit));
-        _bytes.AsSpan(0, position).CopyTo(doubled);
+        _bytes.AsSpan(_start, position - _start).CopyTo(doubled.AsSpan(_start));
         _bytes = doubled;
         _end = doubled.Length;
     }
@@ -254,7 +271,7 @@ public ref struct StringCursor
         switch (offsetType)
         {
             case OffsetType.UInt8:
-                bytes[position] = (byte)value;
+                bytes.AsSpan(position, sizeof(byte))[0] = (byte)value;
                 break;
 
             case OffsetType.UInt16:
@@ -271,7 +288,7 @@ public ref struct StringCursor
     private static uint ReadSlot(byte[] bytes, int position, OffsetType offsetType) =>
         offsetType switch
         {
-            OffsetType.UInt8 => bytes[position],
+            OffsetType.UInt8 => bytes.AsSpan(position, sizeof(byte))[0],
             OffsetType.UInt16 => BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(position)),
             _ => BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(position)),
         };
