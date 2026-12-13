@@ -266,7 +266,7 @@ public class TableWriterTest {
         assertArrayEquals(Tables.build(longest).bytes(), bytes);
 
         var tooLong = withBytes.apply(room + 1);
-        var exception = assertThrows(IllegalArgumentException.class, () -> Tables.write(tooLong));
+        var exception = assertThrows(BuildException.class, () -> Tables.write(tooLong));
         assertEquals(
             String.format(
                 "The table's fields make it %d bytes, too long for %s offsets",
@@ -275,6 +275,11 @@ public class TableWriterTest {
             ),
             exception.getMessage()
         );
+        // The sizer checks the length once every field is added, so it names the last
+        assertEquals(BuildException.Kind.TOO_LONG, exception.kind());
+        assertEquals(tooLong.fields().size() - 1, exception.index());
+        assertEquals(max + 1, exception.length());
+        assertEquals(offsetType, exception.offsetType());
         assertThrows(IllegalArgumentException.class, () -> Tables.build(tooLong));
         assertThrows(IllegalArgumentException.class, () -> Tables.size(tooLong).writer(new byte[(int) max + 1]));
     }

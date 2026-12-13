@@ -199,9 +199,36 @@ struct DecodeErrorTests {
         }
     }
 
-    // The kinds of invalid UTF-8 that the suite's reads don't hold: a
-    // continuation byte first, a sequence cut short, an overlong encoding of
-    // U+0000 and a surrogate
+    // The suite's reads are of uint32 offsets, and this of the narrowest
+    // type's. A vector of uint8 offsets: its count, the ends of its items,
+    // counted from the vector's position, and the items
+    @Test func rejectsAVectorItemThatEndsBeforeItStartsOrPastTheBytes() throws {
+        let vector: [UInt8] = [3, 5, 4, 9, 0xaa]
+
+        try withSpan(of: vector) { bytes throws in
+            let read = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).vector(at: 0)
+            #expect(read.count == 3)
+
+            #expect(try read.item(at: 0).byteCount == 1)
+            #expect(try read.itemInPlace(at: 0).byteCount == 1)
+            #expect(throws: DecodeError.itemEndsBeforeStart(start: 5, end: 4)) {
+                _ = try read.item(at: 1)
+            }
+            #expect(throws: DecodeError.itemEndsBeforeStart(start: 5, end: 4)) {
+                _ = try read.itemInPlace(at: 1)
+            }
+            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 5)) {
+                _ = try read.item(at: 2)
+            }
+            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 5)) {
+                _ = try read.itemInPlace(at: 2)
+            }
+        }
+    }
+
+    // The kinds of invalid UTF-8 that the suite's reads don't hold, which
+    // read a continuation byte first, a sequence cut short, an overlong
+    // encoding of two bytes and a surrogate
     @Test(
         arguments: [
             [0xe0, 0x9f, 0xbf],  // An overlong encoding of U+07FF

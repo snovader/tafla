@@ -75,6 +75,50 @@ struct StringVectorTests {
         }
     }
 
+    // The suite's reads are of uint32 offsets, and these three of the
+    // narrowest type's
+
+    // A vector of uint8 offsets, whose count says more strings than the
+    // bytes hold ends for, fails before any string is read
+    @Test func rejectsACountPastTheBytes() throws {
+        try withSpan(of: [5, 1]) { bytes throws in
+            let reader = TableReader(bytes, layout: TableLayout(offsetType: .uint8))
+            #expect(throws: DecodeError.outOfRange(position: 1, byteLength: 5, available: 2)) {
+                _ = try reader.stringVector(at: 0)
+            }
+        }
+    }
+
+    // A string that ends before the string before it fails, and so does
+    // reading every string, though the strings before it read
+    @Test func rejectsAStringThatEndsBeforeItStarts() throws {
+        try withSpan(of: [2, 4, 3, 0x61]) { bytes throws in
+            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
+
+            #expect(try view[0] == "a")
+            #expect(throws: DecodeError.itemEndsBeforeStart(start: 4, end: 3)) {
+                _ = try view[1]
+            }
+            #expect(throws: DecodeError.itemEndsBeforeStart(start: 4, end: 3)) {
+                _ = try Array(view)
+            }
+        }
+    }
+
+    @Test func rejectsAStringThatEndsPastTheBytes() throws {
+        try withSpan(of: [2, 4, 9, 0x61]) { bytes throws in
+            let view = try TableReader(bytes, layout: TableLayout(offsetType: .uint8)).stringVector(at: 0)
+
+            #expect(try view[0] == "a")
+            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 4)) {
+                _ = try view[1]
+            }
+            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 5, available: 4)) {
+                _ = try Array(view)
+            }
+        }
+    }
+
     // A vector of strings is a vector whose items are the strings' UTF-8
     @Test func readsAsAVectorOfItemsOfEachStringsUTF8() throws {
         let strings = ["a", "", "𝄞", "før"]

@@ -263,15 +263,15 @@ Validation is always on:
   resizable buffer without a length track its length instead, so once the buffer
   is resized, a read returns what they then hold or throws a `DecodeError`.
 - `DecodeError` extends `RangeError`. Its `detail` gives its kind and numbers,
-  which a caller narrows by `detail.kind`, as `SPEC.md` and the conformance
-  suite name them: `'out-of-range'`, a read of `byteLength` bytes at `position`
-  that leaves the `available` bytes; `'invalid-utf8'`, a string at `position`;
-  and `'item-ends-before-start'`, a vector item or string that starts at
-  `position` and ends at `end`. `'unsupported-version'` and
-  `'version-outside-range'` are for readers of a format's versions. Its message
-  says the same in words, and an invalid string's error has the `TypeError` from
-  decoding as its `cause`. An error built from a message alone, as the code that
-  tafla-gen generates builds for a version it can't read, has no `detail`.
+  which a caller narrows by `detail.kind`, as the conformance suite names them:
+  `'out-of-range'`, a read of `byteLength` bytes at `position` that leaves the
+  `available` bytes; `'invalid-utf8'`, a string at `position`; and
+  `'item-ends-before-start'`, a vector item or string that starts at `position`
+  and ends at `end`. `'unsupported-version'` and `'version-outside-range'` are
+  for readers of a format's versions. Its message says the same in words, and an
+  invalid string's error has the `TypeError` from decoding as its `cause`. An
+  error built from a message alone, as the code that tafla-gen generates builds
+  for a version it can't read, has no `detail`.
 
   ```ts
   try {

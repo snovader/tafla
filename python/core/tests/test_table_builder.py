@@ -4,6 +4,7 @@ import tracemalloc
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
+from copy import copy
 from math import inf
 from struct import pack
 from typing import Any, cast, override
@@ -174,6 +175,10 @@ class TestTableBuilder(unittest.TestCase):
         self.assertEqual(root_vector(reader, 0), [b"ab", b"c"])
 
 
+class Rejected(BuildError):
+    """A subclass, at the module's level, where pickle finds it by name"""
+
+
 class TestBuildError(unittest.TestCase):
     def test_is_a_value_error(self) -> None:
         self.assertIsInstance(BuildError.too_many_fields(fields=1), ValueError)
@@ -188,6 +193,16 @@ class TestBuildError(unittest.TestCase):
             (unpickled.index, unpickled.length, unpickled.offset_type),
             (1, 256, "uint8"),
         )
+
+    def test_pickles_and_copies_a_subclass_as_itself(self) -> None:
+        error = Rejected.too_many_fields(fields=1)
+
+        for copied in [pickle.loads(pickle.dumps(error)), copy(error)]:
+            self.assertIs(type(copied), Rejected)
+            self.assertEqual(str(copied), str(error))
+            self.assertEqual(
+                (copied.kind, copied.fields), (BuildErrorKind.TOO_MANY_FIELDS, 1)
+            )
 
     def test_names_each_kind_and_its_numbers_in_its_message(self) -> None:
         """The suite describes each error by its kind and numbers, and these

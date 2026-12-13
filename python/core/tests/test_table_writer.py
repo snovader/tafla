@@ -304,6 +304,52 @@ class TestTableLength(unittest.TestCase):
                 )
 
 
+class TestBuildErrors(unittest.TestCase):
+    def test_gives_the_kind_and_numbers_of_each_table_that_the_writer_rejects(
+        self,
+    ) -> None:
+        """The conformance suite's rejections build through ``TableBuilder``,
+        which rejects them before its writer would, so these call the writer,
+        of either implementation, itself"""
+        uint8 = TableLayout(offset_type="uint8")
+
+        def too_long() -> None:
+            writer = TableWriter(1, uint8)
+            writer.set_struct(0, bytes(255))
+            writer.bytes()
+
+        cases: list[tuple[Callable[[], object], BuildErrorKind, dict[str, object]]] = [
+            (
+                lambda: TableWriter(256, uint8),
+                BuildErrorKind.HEADER_TOO_LONG,
+                {"fields": 256, "offset_type": "uint8"},
+            ),
+            (
+                too_long,
+                BuildErrorKind.TOO_LONG,
+                {"index": None, "length": 256, "offset_type": "uint8"},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(5), 2, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 5, "size": 2},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(4), 0, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 4, "size": 0},
+            ),
+        ]
+
+        for write, kind, numbers in cases:
+            with self.subTest(kind=kind, numbers=numbers):
+                with self.assertRaises(BuildError) as raised:
+                    write()
+                self.assertIs(raised.exception.kind, kind)
+                for name, value in numbers.items():
+                    self.assertEqual(getattr(raised.exception, name), value)
+
+
 class TestVersions(unittest.TestCase):
     def test_writes_the_layouts_version_as_table_builder_does(self) -> None:
         cases: list[tuple[OffsetType, int]] = [

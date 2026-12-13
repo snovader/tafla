@@ -153,9 +153,10 @@ class BuildErrorKind(StrEnum):
 class BuildError(ValueError):
     """Raised when a builder or writer can't write a table: one longer than
     its offset type addresses, or whose fields aren't what the builder was
-    created for. The table is left as it was. ``kind`` says why, and the
-    attributes that its documentation names describe it; the others are
-    ``None``.
+    created for. A ``TableBuilder`` is left as it was; a ``TableWriter``
+    whose setter of anything but a scalar raised may have written part of
+    the field. ``kind`` says why, and the attributes that its documentation
+    names describe it; the others are ``None``.
 
     It's a ``ValueError``, which tafla raised for these before it had its own
     class, so existing handlers keep catching it.
@@ -189,7 +190,7 @@ class BuildError(ValueError):
         # Pickled with its message and its attributes, since the kind is a
         # keyword argument that unpickling, which calls the class with the
         # message alone, wouldn't pass
-        return (_build_error, (self.args, self.__dict__))
+        return (_build_error, (type(self), self.args, self.__dict__))
 
     @property
     def kind(self) -> BuildErrorKind:
@@ -312,9 +313,11 @@ class BuildError(ValueError):
         )
 
 
-def _build_error(args: tuple[object, ...], state: dict[str, object]) -> BuildError:
-    """Unpickles a ``BuildError``"""
-    error = BuildError.__new__(BuildError, *args)
+def _build_error(
+    cls: type[BuildError], args: tuple[object, ...], state: dict[str, object]
+) -> BuildError:
+    """Unpickles a ``BuildError``, or a subclass of it"""
+    error = cls.__new__(cls, *args)
     error.args = args
     error.__dict__.update(state)
     return error

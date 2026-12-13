@@ -294,7 +294,7 @@ Validation is always on:
   guarantee can add a checksum.
 
 A table that a builder or writer can't write raises ``BuildError``, a
-``ValueError``, and leaves the builder as it was. Its ``kind``, a
+``ValueError``. A ``TableBuilder`` is left as it was. Its ``kind``, a
 ``BuildErrorKind``, says why, as the conformance suite names it, and its
 attributes describe it:
 
