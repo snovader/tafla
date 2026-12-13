@@ -8,12 +8,16 @@ mod common;
 use std::{fs, path::Path};
 
 use common::{
-    cases::{float32, table_of},
+    cases::{
+        DecodeErrorDescription, build_error_of, decode_error_of, elements, field_of, float32,
+        layout_of, table_of,
+    },
     description::Table,
-    read::{ReadError, read_root_field, read_table},
+    read::{ReadError, read_field, read_root_field, read_table},
+    rejections::{build_step_of, rejection_table_of},
 };
-use serde_json::Value;
-use tafla::{F16, TableBuilder, TableLayout, TableReader, TableSizer};
+use serde_json::{Value, json};
+use tafla::{DecodeError, F16, TableBuilder, TableLayout, TableReader, TableSizer, Vector};
 
 const CONFORMANCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance");
 
@@ -82,7 +86,7 @@ fn rebuilds_every_valid_table_byte_for_byte(directory: &str) {
 
 /// Reads the root fields before each invalid case's `field`, which must hold
 /// their described values, and then `field`, which must fail with a decode
-/// error
+/// error, and with its `error` when the case describes one
 fn reads_invalid_tables_up_to_the_field_that_fails(directory: &str) {
     let suite = suite(directory);
     let valid = valid_cases(directory, &suite);
@@ -99,10 +103,16 @@ fn reads_invalid_tables_up_to_the_field_that_fails(directory: &str) {
         }
 
         let read = read_root_field(&bytes, table.layout, field, &table.fields[field]);
-        assert!(
-            matches!(read, Err(ReadError::Decode(_))),
-            "{name}/{field}: {read:?}"
-        );
+        let Err(ReadError::Decode(error)) = read else {
+            panic!("{name}/{field}: {read:?}");
+        };
+        if let Some(expected) = case.get("error") {
+            assert_eq!(
+                DecodeErrorDescription::of(&error),
+                decode_error_of(expected),
+                "{name}/{field}"
+            );
+        }
     }
 }
 
@@ -275,5 +285,152 @@ fn float16_value(bytes: [u8; 2]) -> f32 {
             let scale = f32::from_bits(u32::try_from(exponent - 15 + 127).unwrap() << 23);
             sign * (1.0 + fraction / 1024.0) * scale
         }
+    }
+}
+
+/// Reads each of the suite's reads of bytes that aren't a table's, which
+/// must return its value or fail with its error
+#[test]
+#[cfg_attr(miri, ignore = "reads files, which Miri isolates")]
+fn test_reads_return_their_values_or_errors() {
+    for case in suite(CONFORMANCE)["reads"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let expected = case.get("error").map_or_else(
+            || Ok(case["value"].clone()),
+            |error| Err(decode_error_of(error)),
+        );
+
+        assert_eq!(read(case), expected, "{name}");
+    }
+}
+
+/// Performs a read, and returns its value as the suite describes values
+fn read(case: &Value) -> Result<Value, DecodeErrorDescription> {
+    let bytes = elements(&case["bytes"], |byte| {
+        u8::try_from(byte.as_u64().unwrap()).unwrap()
+    });
+    let layout = layout_of(&case["layout"]);
+    let reader = TableReader::new(&bytes, layout.unversioned());
+    let count = |name: &str| usize::try_from(case[name].as_u64().unwrap()).unwrap();
+    let position = count("position");
+
+    let read = match case["read"].as_str().unwrap() {
+        "field-offset" => reader
+            .field_offset(position, count("index"))
+            .map(|offset| json!(offset)),
+        "struct" => reader
+            .get_struct(position, count("size"))
+            .map(|bytes| json!(bytes)),
+        "struct[]" => reader
+            .get_struct_array(position, count("size"))
+            .map(|bytes| json!(bytes)),
+        "vector" => reader
+            .get_vector(position)
+            .and_then(|vector| match case.get("index") {
+                Some(_) => vector_item(&vector, count("index")),
+                None => Ok(json!(vector.len())),
+            }),
+        "string[]" if case.get("index").is_some() => {
+            reader.get_str_vector(position).and_then(|view| {
+                let index = count("index");
+                let string = view.get(index);
+                assert_eq!(
+                    string,
+                    reader.get_str_vector_item(position, view.len(), index)
+                );
+
+                string
+                    .expect("A string at the index")
+                    .map(|string| json!(string))
+            })
+        }
+        type_name => return read_as_field(&bytes, case, type_name),
+    };
+
+    read.map_err(|error| DecodeErrorDescription::of(&error))
+}
+
+/// Returns the bytes of item `index` of a vector, which finding it from its
+/// ends, in place or not, and iterating to it must all find
+fn vector_item(vector: &Vector<'_>, index: usize) -> Result<Value, DecodeError> {
+    let item = vector.get(index);
+    assert_eq!(
+        vector.get_in_place(index).map(|item| item.map(|_| ())),
+        item.clone().map(|item| item.map(|_| ()))
+    );
+    assert_eq!(vector.iter().nth(index), item);
+
+    item.expect("An item at the index").map(|item| json!(item))
+}
+
+/// Reads a value of a field's type, as reading a field of a table reads it,
+/// and returns it as the suite describes it
+fn read_as_field(
+    bytes: &[u8],
+    case: &Value,
+    type_name: &str,
+) -> Result<Value, DecodeErrorDescription> {
+    // A field of the type, whose value a read that fails doesn't need
+    let value = case.get("value").cloned().unwrap_or_else(|| {
+        if type_name.ends_with("[]") {
+            json!([])
+        } else if type_name == "string" {
+            json!("")
+        } else {
+            json!(0)
+        }
+    });
+    let field = field_of(&json!({ "type": type_name, "value": value }));
+
+    let position = usize::try_from(case["position"].as_u64().unwrap()).unwrap();
+    match read_field(bytes, layout_of(&case["layout"]), position, &field) {
+        Ok(read) => {
+            assert_eq!(read, field, "{}", case["name"]);
+            Ok(value)
+        }
+        Err(ReadError::Decode(error)) => Err(DecodeErrorDescription::of(&error)),
+        Err(error) => panic!("{}: {error:?}", case["name"]),
+    }
+}
+
+/// Builds each of the suite's rejections, which must fail at its step with
+/// its error, and its neighbour, which must succeed at that step, and when
+/// it has a length, finish as that many bytes
+#[test]
+#[cfg_attr(miri, ignore = "reads files, which Miri isolates")]
+fn test_builders_reject_each_rejection_and_build_its_neighbour() {
+    for case in suite(CONFORMANCE)["rejections"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        if cfg!(miri) && largest_fill(case) > 1 << 20 {
+            // Miri interprets the writing of a fill of 64 MiB too slowly
+            continue;
+        }
+        let step = build_step_of(&case["fails"]);
+
+        let rejected = rejection_table_of(&case["table"]).build_to(step, false);
+        assert_eq!(rejected, Err(build_error_of(&case["error"])), "{name}");
+
+        if let Some(neighbour) = case.get("neighbour") {
+            let length = neighbour["length"].as_u64();
+            let built = rejection_table_of(&neighbour["table"]).build_to(step, length.is_some());
+            let built_length = built.map(|bytes| bytes.map(|bytes| bytes.len() as u64));
+            assert_eq!(built_length, Ok(length), "{name}");
+        }
+    }
+}
+
+/// The length of the longest fill that a description holds
+fn largest_fill(description: &Value) -> u64 {
+    match description {
+        Value::Object(object) => {
+            let own = if object.contains_key("fill") {
+                object["length"].as_u64().unwrap()
+            } else {
+                0
+            };
+            object.values().map(largest_fill).fold(own, u64::max)
+        }
+        Value::Array(values) => values.iter().map(largest_fill).max().unwrap_or(0),
+        _ => 0,
     }
 }

@@ -161,13 +161,23 @@
  *     a {@link io.github.snovader.tafla.DecodeException} if it would leave them. Strings must be valid
  *     UTF-8, and a vector item must start no later than it ends. A truncated or corrupted buffer
  *     therefore throws rather than returning values from outside it.</li>
- *   <li>{@code DecodeException} is unchecked. Its message gives the read's position and length and
- *     the bytes available, and an invalid string's exception has the
- *     {@link java.nio.charset.CharacterCodingException} as its cause.</li>
+ *   <li>{@code DecodeException} is unchecked. Its {@code kind()} says what failed, as
+ *     {@code SPEC.md} names the decode errors: a read outside the bytes, a string that isn't valid
+ *     UTF-8, or a vector item that ends before it starts. Its accessors give the numbers that
+ *     describe it, such as the read's position and length and the bytes available, as every
+ *     implementation of tafla reports them, and its message words them. An invalid string's
+ *     exception has the {@link java.nio.charset.CharacterCodingException} as its cause.</li>
  *   <li>Checks can't tell a value that was corrupted within range from a real one, such as an
  *     offset that points at another field. A format that needs that guarantee can add a
  *     checksum.</li>
  * </ul>
+ *
+ * <p>Builders reject what they can't write with a {@link io.github.snovader.tafla.BuildException},
+ * an {@link IllegalArgumentException} whose {@code kind()} and accessors, as
+ * {@code DecodeException}'s, say what was rejected, as {@code SPEC.md} names the build errors: a
+ * version too large for its slot, a header too long for the offset type, a field past the table's
+ * count, a field that makes the table too long, a table written or nested with fields left to set,
+ * and bytes that aren't a whole number of structs, or structs of 0 bytes.</p>
  *
  * <p>Using the API wrongly throws other exceptions, whatever the bytes:</p>
  *
@@ -178,22 +188,21 @@
  *     {@link IndexOutOfBoundsException} for an item outside the vector, or the count it's given,
  *     as does a {@code StringVector}'s {@code get()}.</li>
  *   <li>{@code TableLayout} throws an {@link IllegalArgumentException} from its builder's
- *     {@code build()} and from {@code withVersion()} for a version that doesn't fit in the offset
- *     type.</li>
- *   <li>{@code TableBuilder} throws an {@link IllegalStateException} for a field beyond the number
- *     that its table holds, a table recorded in place too, for writing before every field is set
- *     or while a fill records a table in it, and for a field set after writing. It throws an
- *     {@link IllegalArgumentException} for a negative number of fields or count, a nested builder
- *     or a table recorded in place with fields left to set, an alignment other than 1, 2, 4 or 8,
- *     and a struct size below 1 or bytes that aren't a whole number of structs. A field that would
- *     make the table too long for its offset type throws an {@code IllegalArgumentException} from
- *     its setter and isn't added. A table recorded in place passes on what its fill throws, and
- *     leaves the builder as it was whatever is thrown.</li>
+ *     {@code build()} and from {@code withVersion()} for a negative version, and a
+ *     {@code BuildException} for one too large for the offset type.</li>
+ *   <li>{@code TableBuilder} throws an {@link IllegalStateException} for writing while a fill
+ *     records a table in it, and for a field set after writing. It throws an
+ *     {@link IllegalArgumentException} for a negative number of fields or count, a negative struct
+ *     size, an alignment other than 1, 2, 4 or 8, and a builder nested while a fill records a
+ *     table in it. A field that a {@code BuildException} rejects isn't added. A table recorded in
+ *     place passes on what its fill throws, and leaves the builder as it was whatever is
+ *     thrown.</li>
  *   <li>{@code TableSizer} throws the {@code IllegalArgumentException}s of {@code TableBuilder}'s
  *     constructor, and one for a negative count, a negative struct size, a struct size below 1 in
  *     an array of structs, and an alignment other than 1, 2, 4 or 8. Its {@code byteLength()} and
- *     writers throw one for a table too long for its offset type, before allocating it, and
- *     {@code writer(byte[])} one for bytes shorter than the table, before writing any of them.
+ *     writers throw a {@code BuildException} for a table too long for its offset type, before
+ *     allocating it, and {@code writer(byte[])} an {@code IllegalArgumentException} for bytes
+ *     shorter than the table, before writing any of them.
  *     {@code TableWriter} never writes outside its bytes: a field that would end past them throws
  *     an {@link IndexOutOfBoundsException}, and {@code bytes()} and {@code byteLength()} an
  *     {@code IllegalStateException} for fields that didn't fill the table. It's the target of

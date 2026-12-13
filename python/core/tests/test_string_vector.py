@@ -22,6 +22,8 @@ from hypothesis.strategies import (
 )
 
 from tafla import (
+    BuildError,
+    BuildErrorKind,
     DecodeError,
     OffsetType,
     StringVector,
@@ -323,47 +325,6 @@ class TestRejectedStringVectors(unittest.TestCase):
             ):
                 vector[index]
 
-    def test_rejects_an_impossible_count_before_anything_allocates_for_it(
-        self,
-    ) -> None:
-        reader = TableReader(bytes([255, 255, 255, 255]))
-
-        with self.assertRaises(DecodeError):
-            reader.get_string_vector(0)
-        with self.assertRaises(DecodeError):
-            StringVector(reader, 0)
-
-    def test_raises_for_the_strings_on_either_side_of_an_end_that_splits_a_character(
-        self,
-    ) -> None:
-        data = bytearray(table_of(["a", "東", "京", "b"]))
-        # The end of the second string, after the table's offset, the count
-        # and the first end
-        data[4 + 4 + 4] -= 1
-        vector = view_of(bytes(data))
-
-        self.assertEqual(vector[0], "a")
-        with self.assertRaises(DecodeError):
-            vector[1]
-        with self.assertRaises(DecodeError):
-            vector[2]
-        self.assertEqual(vector[3], "b")
-        with self.assertRaises(DecodeError):
-            vector.tolist()
-
-    def test_names_the_position_of_a_string_that_isnt_valid_utf8(self) -> None:
-        for length in [3, 40]:
-            with self.subTest(length=length):
-                data = bytearray(table_of(["a", "b" * length]))
-                # The second string starts after the offset, the count, two
-                # ends and the first string
-                data[17] = 0xFF
-
-                with self.assertRaisesRegex(
-                    DecodeError, "^The string at 17 isn't valid UTF-8$"
-                ):
-                    view_of(bytes(data))[1]
-
 
 class TestWritingStringVectors(unittest.TestCase):
     def test_raises_for_a_lone_surrogate_leaving_the_builder_and_writer_as_they_were(
@@ -417,7 +378,10 @@ class TestWritingStringVectors(unittest.TestCase):
 
                 self.assertEqual(bytes(builder.bytes()), table_of(strings[:2]))
 
-    def test_fills_a_table_of_narrow_offsets_and_raises_for_a_byte_more(self) -> None:
+    def test_counts_a_strings_utf8_rather_than_its_characters(self) -> None:
+        """A string of room - 1 characters, one of them of 2 bytes, makes a
+        table a byte too long, as the suite's string of room + 1 ASCII
+        characters does"""
         for offset_type in ("uint8", "uint16"):
             with self.subTest(offset_type=offset_type):
                 layout = TableLayout(offset_type=offset_type)
@@ -428,21 +392,9 @@ class TestWritingStringVectors(unittest.TestCase):
                 builder = TableBuilder(2, layout)
                 builder.set_uint8(7)
 
-                with self.assertRaisesRegex(
-                    ValueError,
-                    f"^Field 2 makes the table {longest + 1} bytes, too long for "
-                    f"{offset_type} offsets$",
-                ):
+                with self.assertRaises(BuildError) as raised:
                     builder.set_string_vector(["é" + "a" * (room - 1)])
-                builder.set_string_vector(["a" * room])
-
-                data = bytes(builder.bytes())
-                reader = TableReader(data, layout)
-                self.assertEqual(len(data), longest)
-                self.assertEqual(reader.get_uint8(reader.root_offset(0)), 7)
-                self.assertEqual(
-                    reader.get_string_vector(reader.root_offset(1)), ["a" * room]
-                )
+                self.assertEqual(raised.exception.length, longest + 1)
 
     def test_raises_from_the_writer_for_an_end_too_long_for_the_offset_type(
         self,
@@ -452,10 +404,10 @@ class TestWritingStringVectors(unittest.TestCase):
                 longest = LONGEST[offset_type]
                 writer = TableWriter(1, TableLayout(offset_type=offset_type))
 
-                with self.assertRaisesRegex(
-                    ValueError, f"too long for {offset_type} offsets$"
-                ):
+                with self.assertRaises(BuildError) as raised:
                     writer.set_string_vector(0, ["a" * longest])
+                self.assertEqual(raised.exception.kind, BuildErrorKind.TOO_LONG)
+                self.assertEqual(raised.exception.offset_type, offset_type)
                 # Nothing was written
                 self.assertEqual(len(writer.bytes()), offset_size_of(offset_type))
 

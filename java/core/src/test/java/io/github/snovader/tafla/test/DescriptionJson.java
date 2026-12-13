@@ -34,14 +34,14 @@ final class DescriptionJson {
         return new TableDescription(layout, version, fields, missing);
     }
 
-    private static LayoutDescription readLayout(JsonObject layout) {
+    static LayoutDescription readLayout(JsonObject layout) {
         var offsetType = readOffsetType(layout.getString("offsetType"));
 
         return new LayoutDescription(layout.getBoolean("sized"), layout.getBoolean("versioned"), offsetType);
     }
 
     /** {@return the offset type of the name that SPEC.md gives it}, such as {@code "uint8"} */
-    private static OffsetType readOffsetType(String name) {
+    static OffsetType readOffsetType(String name) {
         return switch (name) {
             case "uint8" -> OffsetType.UINT8;
             case "uint16" -> OffsetType.UINT16;
@@ -50,7 +50,7 @@ final class DescriptionJson {
         };
     }
 
-    private static FieldDescription readField(JsonObject field) {
+    static FieldDescription readField(JsonObject field) {
         var type = field.getString("type");
 
         return switch (type) {
@@ -119,7 +119,7 @@ final class DescriptionJson {
         return Source.valueOf(nested.getString("from").toUpperCase(Locale.ROOT));
     }
 
-    private static ScalarType scalarType(String jsonName) {
+    static ScalarType scalarType(String jsonName) {
         return ScalarType.valueOf(jsonName.toUpperCase(Locale.ROOT));
     }
 

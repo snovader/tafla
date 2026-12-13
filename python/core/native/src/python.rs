@@ -3,13 +3,12 @@
 //! standard library's `struct` and `array`.
 
 use std::ffi::c_int;
-use std::fmt::Display;
 
 use pyo3::exceptions::{PyBufferError, PyTypeError};
-use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyString, PyType};
+use pyo3::types::{PyDict, PyString, PyType};
+use pyo3::{IntoPyObjectExt, ffi};
 
 /// The Python objects that the classes use, imported once when first used:
 /// the pure-Python runtime's error and conversions, and the standard
@@ -18,6 +17,10 @@ use pyo3::types::{PyString, PyType};
 pub struct Objects {
     /// `tafla.errors.DecodeError`
     pub decode_error: Py<PyType>,
+    /// `DecodeError.out_of_range`
+    pub out_of_range: Py<PyAny>,
+    /// `tafla.errors.BuildError`
+    pub build_error: Py<PyType>,
     /// `tafla.elements.as_elements`, which converts what isn't a buffer of
     /// an array's element type
     pub as_elements: Py<PyAny>,
@@ -44,16 +47,17 @@ static OBJECTS: PyOnceLock<Objects> = PyOnceLock::new();
 pub fn objects(py: Python<'_>) -> PyResult<&Objects> {
     OBJECTS.get_or_try_init(py, || {
         let errors = py.import("tafla.errors")?;
+        let decode_error = errors.getattr("DecodeError")?.cast_into::<PyType>()?;
+        let build_error = errors.getattr("BuildError")?.cast_into::<PyType>()?;
         let structs = py.import("tafla.structs")?;
         let elements = py.import("tafla.elements")?;
         let array = py.import("array")?.getattr("array")?;
         let zero_offset = array.call1(("Q", [0]))?;
 
         Ok::<_, PyErr>(Objects {
-            decode_error: errors
-                .getattr("DecodeError")?
-                .cast_into::<PyType>()?
-                .unbind(),
+            out_of_range: decode_error.getattr("out_of_range")?.unbind(),
+            decode_error: decode_error.unbind(),
+            build_error: build_error.unbind(),
             as_elements: elements.getattr("as_elements")?.unbind(),
             as_float16_elements: elements.getattr("as_float16_elements")?.unbind(),
             bool_bytes: elements.getattr("bool_bytes")?.unbind(),
@@ -80,28 +84,104 @@ pub fn decode_error(py: Python<'_>, message: String) -> PyErr {
 }
 
 /// The `DecodeError` of a read of `byte_length` bytes at `position` that
-/// leaves the `available` bytes, worded as `DecodeError.out_of_range()`
-/// words it
+/// leaves the `available` bytes, which `DecodeError.out_of_range()` builds
 #[cold]
-pub fn out_of_range(
-    py: Python<'_>,
-    position: impl Display,
-    byte_length: impl Display,
+pub fn out_of_range<'py>(
+    py: Python<'py>,
+    position: impl IntoPyObject<'py>,
+    byte_length: impl IntoPyObject<'py>,
     available: usize,
 ) -> PyErr {
-    decode_error(
+    let build = || -> PyResult<PyErr> {
+        let arguments = (
+            position.into_bound_py_any(py)?,
+            byte_length.into_bound_py_any(py)?,
+            available,
+        );
+        let error = objects(py)?.out_of_range.bind(py).call1(arguments)?;
+        Ok(PyErr::from_value(error))
+    };
+
+    build().unwrap_or_else(|error| error)
+}
+
+/// The error that the factory `factory` of the pure-Python runtime's
+/// `class` builds from the keyword arguments that `arguments` sets, so that
+/// both runtimes raise errors of the same class, kind and numbers
+#[cold]
+fn error_from<'py>(
+    py: Python<'py>,
+    class: fn(&Objects) -> &Py<PyType>,
+    factory: &str,
+    arguments: impl FnOnce(&Bound<'py, PyDict>) -> PyResult<()>,
+) -> PyErr {
+    let build = || -> PyResult<PyErr> {
+        let keywords = PyDict::new(py);
+        arguments(&keywords)?;
+        let class = class(objects(py)?).bind(py);
+        let error = class.getattr(factory)?.call((), Some(&keywords))?;
+        Ok(PyErr::from_value(error))
+    };
+
+    build().unwrap_or_else(|error| error)
+}
+
+/// The `BuildError` that the factory `factory` of `BuildError` builds from
+/// the keyword arguments that `arguments` sets
+#[cold]
+pub fn build_error_from<'py>(
+    py: Python<'py>,
+    factory: &str,
+    arguments: impl FnOnce(&Bound<'py, PyDict>) -> PyResult<()>,
+) -> PyErr {
+    error_from(py, |objects| &objects.build_error, factory, arguments)
+}
+
+/// The `DecodeError` of a string that isn't valid UTF-8, whose length lies
+/// at `position`, or of a string of a vector of strings that starts there
+#[cold]
+pub fn invalid_utf8(py: Python<'_>, position: usize) -> PyErr {
+    error_from(
         py,
-        format!(
-            "Read exceeds the supplied buffer: {byte_length} bytes at {position} of {available}"
-        ),
+        |objects| &objects.decode_error,
+        "invalid_utf8",
+        |keywords| keywords.set_item("position", position),
     )
 }
 
-/// The `DecodeError` of a core read that failed, which the Rust runtime
-/// words as the pure-Python runtime does
+/// The `DecodeError` of a vector item that starts at `position` and ends
+/// before it, at `end`
+#[cold]
+pub fn item_ends_before_start(py: Python<'_>, position: usize, end: usize) -> PyErr {
+    error_from(
+        py,
+        |objects| &objects.decode_error,
+        "item_ends_before_start",
+        |keywords| {
+            keywords.set_item("position", position)?;
+            keywords.set_item("end", end)
+        },
+    )
+}
+
+/// The `DecodeError` of a core read that failed, of the kind and numbers of
+/// the Rust runtime's error
 #[cold]
 pub fn core_error(py: Python<'_>, error: &tafla::DecodeError) -> PyErr {
-    decode_error(py, error.to_string())
+    match *error {
+        tafla::DecodeError::OutOfRange {
+            position,
+            byte_length,
+            available,
+        } => out_of_range(py, position, byte_length, available),
+        tafla::DecodeError::InvalidUtf8 { position, .. } => invalid_utf8(py, position),
+        tafla::DecodeError::ItemEndsBeforeStart { start, end } => {
+            item_ends_before_start(py, start, end)
+        }
+        // Versions, which the classes don't check, and which the code that
+        // tafla-gen generates raises errors of from their messages
+        _ => decode_error(py, error.to_string()),
+    }
 }
 
 /// The error of bytes that aren't C-contiguous, such as a slice with a step,

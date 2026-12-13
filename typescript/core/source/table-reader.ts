@@ -7,7 +7,7 @@ import {
 } from './constants.ts';
 import { decode, decodeShortAscii, decodeShortUtf8 } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
-import { outOfRange, DecodeError } from './errors.ts';
+import { invalidUtf8, outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
 import type { OffsetSize } from './types.ts';
 
@@ -566,10 +566,7 @@ export class TableReader {
         try {
             return decode(bytes);
         } catch (error) {
-            throw new DecodeError(
-                `The string at ${position} isn't valid UTF-8`,
-                { cause: error }
-            );
+            throw invalidUtf8(position, error);
         }
     }
 
@@ -1014,9 +1011,7 @@ export class TableReader {
         try {
             return decode(bytes);
         } catch (error) {
-            throw new DecodeError(`The string at ${start} isn't valid UTF-8`, {
-                cause: error
-            });
+            throw invalidUtf8(start, error);
         }
     }
 
@@ -1194,9 +1189,11 @@ function itemRangeError(
     available: number
 ): DecodeError {
     return start > end
-        ? new DecodeError(
-              `The vector item at ${position + start} ends before it starts, at ${position + end}`
-          )
+        ? new DecodeError({
+              kind: 'item-ends-before-start',
+              position: position + start,
+              end: position + end
+          })
         : outOfRange(position + start, end - start, available);
 }
 

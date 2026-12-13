@@ -32,6 +32,28 @@ repository's first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- `DecodeError.kind`, a `DecodeErrorKind`, and the numbers that describe the
+  error: `position`, `byte_length`, `available` and `end`, which
+  `DecodeError.invalid_utf8()` and `item_ends_before_start()` build, as
+  `out_of_range()` does. An error built from a message alone, as the code
+  that tafla-gen generates raises for a version, has no kind.
+- `BuildError`, a `ValueError`, which builders, writers and `TableLayout`
+  raise for a table that they can't write, in place of the `ValueError`
+  they raised before, with the same messages: `kind`, a `BuildErrorKind`,
+  says why, and `version`, `offset_type`, `fields`, `fields_set`, `index`,
+  `length` and `size` describe it. A `TableWriter`, which doesn't count
+  fields, gives no `index` for a table too long. A message describes a
+  length longer than 64 bits by its bits, as a decode error's does, so
+  that a count of more digits than `sys.get_int_max_str_digits()`, which
+  the pure-Python classes take, raises the build error rather than the
+  conversion's `ValueError`. A negative version or struct size of a reader
+  still raises `ValueError`. The native classes raise errors of the same
+  class, kind and numbers for the arguments that the classes share, up to
+  `sys.maxsize`.
+- The runtime's decode error of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its build error of each of the
+  suite's rejections does too, and the largest table next to each builds.
 - `TableReader.get_vector_item_offset()`, which finds a vector item from the
   count that `get_vector_length()` read, so that a reader of several items
   reads and checks the count once.

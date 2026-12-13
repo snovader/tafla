@@ -72,6 +72,14 @@ final class DescriptionReader {
         return readField(0, reader.rootOffset(index), field);
     }
 
+    /**
+     * {@return the field at {@code position} of bytes that aren't a table's}, read as a field of
+     * its type is, as {@code field} describes it
+     */
+    FieldDescription readFieldAt(int position, FieldDescription field) {
+        return readField(0, position, field);
+    }
+
     private OptionalLong readVersion() {
         return layout.versioned() ? OptionalLong.of(reader.getVersion()) : OptionalLong.empty();
     }

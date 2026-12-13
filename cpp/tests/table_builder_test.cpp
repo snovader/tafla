@@ -611,32 +611,72 @@ TEST(TableBuilder, WritesFieldsOfEveryKindInAnyOrderAndNumber) {
     }
 }
 
-TEST(TableBuilder, RejectsAFieldBeyondItsCount) {
-    TableBuilder builder(1, TableLayout());
-    builder.set_uint8(1);
-    const auto bytes = builder.to_bytes();
+/// The conformance suite's rejections give each error's kind and numbers,
+/// and these its messages
+TEST(TableBuilder, DescribesBuildErrors) {
+    const std::vector<std::pair<BuildError, const char*>> cases{
+        {BuildError::version_too_large(256, OffsetType::uint8), "Version 256 doesn't fit in a uint8 slot"},
+        {BuildError::header_too_long(256, OffsetType::uint8), "A header of 256 fields doesn't fit in uint8 offsets"},
+        {BuildError::too_many_fields(1), "Can't add field 2 to a table of 1"},
+        {BuildError::too_long(1, 256, OffsetType::uint8),
+         "Field 2 makes the table 256 bytes, too long for uint8 offsets"},
+        {BuildError::incomplete(2, 3), "Only 2 of the table's 3 fields were set"},
+        {BuildError::not_whole_structs(5, 2), "5 bytes aren't a whole number of 2-byte structs"},
+        {BuildError::not_whole_structs(4, 0), "A struct can't be 0 bytes"},
+    };
 
-    const auto error = build_error_of([&] { builder.set_uint8(2); });
-    EXPECT_TRUE(same_error(error, BuildError::Kind::too_many_fields, OffsetType::uint32, 1, 0));
-    EXPECT_EQ(error.fields(), 1U);
-    EXPECT_STREQ(error.what(), "Can't add field 2 to a table of 1");
-    EXPECT_EQ(builder.to_bytes(), bytes);
+    for (const auto& [error, message] : cases) {
+        EXPECT_STREQ(error.what(), message);
+    }
 }
 
-TEST(TableBuilder, RejectsWritingBeforeEveryFieldIsSet) {
-    for (std::size_t set = 0; set < 5; ++set) {
-        TableBuilder builder(set + 1, TableLayout());
-        for (std::size_t field = 0; field < set; ++field) {
-            builder.set_uint8(1);
-        }
+/// A field that a builder rejects leaves it as it was, whatever the error
+TEST(TableBuilder, ARejectedFieldLeavesTheBuilderAsItWas) {
+    TableBuilder full(1, TableLayout());
+    full.set_uint8(1);
+    const auto bytes = full.to_bytes();
+    EXPECT_EQ(build_error_of([&] { full.set_uint8(2); }).kind(), BuildError::Kind::too_many_fields);
+    EXPECT_EQ(full.to_bytes(), bytes);
 
-        const auto error = build_error_of([&] { static_cast<void>(builder.to_bytes()); });
-        EXPECT_EQ(error.kind(), BuildError::Kind::incomplete);
-        EXPECT_EQ(error.set(), set);
-        EXPECT_EQ(error.fields(), set + 1);
-        EXPECT_EQ(std::string(error.what()),
-                  "Only " + std::to_string(set) + " of the table's " + std::to_string(set + 1) + " fields were set");
-    }
+    TableBuilder structs(1, TableLayout());
+    EXPECT_EQ(
+        build_error_of([&] { structs.set_struct_array(std::vector<std::uint8_t>(5, 0), 2, Alignment::one); }).kind(),
+        BuildError::Kind::not_whole_structs);
+    const std::vector<std::uint8_t> struct_bytes{1, 2, 3, 4};
+    structs.set_struct_array(struct_bytes, 2, Alignment::two);
+    EXPECT_EQ(structs.to_bytes().to_vector(), (std::vector<std::uint8_t>{4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}));
+
+    TableBuilder incomplete(2, TableLayout());
+    incomplete.set_uint8(1);
+    TableBuilder complete(2, TableLayout());
+    complete.set_uint8(1);
+    complete.set_uint8(2);
+
+    TableBuilder parent(2, TableLayout());
+    EXPECT_EQ(build_error_of([&] { parent.set_table(incomplete); }).kind(), BuildError::Kind::incomplete);
+    const std::vector<std::uint8_t> byte{0};
+    std::vector<NestedTable> items;
+    items.emplace_back(byte);
+    items.emplace_back(incomplete);
+    EXPECT_EQ(build_error_of([&] { parent.set_vector(std::move(items)); }).kind(), BuildError::Kind::incomplete);
+    parent.set_table(complete);
+    std::vector<NestedTable> complete_items;
+    complete_items.emplace_back(complete);
+    parent.set_vector(std::move(complete_items));
+
+    const auto table = parent.to_bytes();
+    const TableReader reader(table, TableLayout());
+    const auto position = reader.root_offset(0);
+    EXPECT_EQ(position, 8U);
+    EXPECT_EQ(reader.get_uint8(reader.field_offset(position, 1)), 2);
+    const auto vector = reader.get_vector(reader.root_offset(1));
+    ASSERT_EQ(vector.size(), 1U);
+    EXPECT_TRUE(std::ranges::equal(vector.get(0), complete.to_bytes().span()));
+}
+
+// Counts are size_t, which the suite's can't reach
+TEST(TableBuilder, RejectsAHeaderOfSizeMaxFields) {
+    EXPECT_EQ(build_error_of([] { TableBuilder(SIZE_MAX, TableLayout()); }).kind(), BuildError::Kind::header_too_long);
 }
 
 /// Six fields of strings, more than a builder records within itself, which
@@ -706,34 +746,6 @@ RC_GTEST_PROP(TableBuilder, ABuilderMovedFromWritesWhatANewOneWrites, ()) {
     // NOLINTEND(bugprone-use-after-move)
 }
 
-TEST(TableBuilder, RejectsAFieldThatMakesTheTableTooLong) {
-    for (const auto offset_type : {OffsetType::uint8, OffsetType::uint16}) {
-        const auto layout = TableLayout().with_offset_type(offset_type);
-        const std::size_t max = max_value(offset_type);
-        const auto width = offset_size(offset_type);
-
-        // Two offsets, the array's length prefix and bytes, and then one byte
-        const std::vector<std::uint8_t> fitting(max - 3 * width - 1, 0);
-        TableBuilder fits(2, layout);
-        fits.set_uint8_array(fitting);
-        fits.set_uint8(7);
-
-        const auto table = fits.to_bytes();
-        const TableReader reader(table, layout);
-        EXPECT_EQ(table.size(), max);
-        EXPECT_EQ(reader.get_uint8(reader.root_offset(1)), 7);
-
-        const std::vector<std::uint8_t> filling(max - 3 * width, 0);
-        TableBuilder too_long(2, layout);
-        too_long.set_uint8_array(filling);
-
-        const auto error = build_error_of([&] { too_long.set_uint8(7); });
-        EXPECT_TRUE(same_error(error, BuildError::Kind::too_long, offset_type, 1, max + 1));
-        EXPECT_EQ(std::string(error.what()), "Field 2 makes the table " + std::to_string(max + 1) +
-                                                 " bytes, too long for " + std::string(name(offset_type)) + " offsets");
-    }
-}
-
 /// A builder moved into another, constructed or assigned, rejects a field
 /// too long for its own offset type, rather than for that of the builder
 /// that it replaced
@@ -754,72 +766,6 @@ TEST(TableBuilder, ABuilderMovedIntoAnotherKeepsItsOffsetTypesLimit) {
         const auto error = build_error_of([&] { moved->set_uint8(7); });
         EXPECT_TRUE(same_error(error, BuildError::Kind::too_long, OffsetType::uint8, 1, max + 1));
     }
-}
-
-TEST(TableBuilder, RejectsBytesThatArentWholeStructs) {
-    const std::vector<std::tuple<std::size_t, std::size_t, const char*>> cases{
-        {5, 2, "5 bytes aren't a whole number of 2-byte structs"},
-        {4, 0, "A struct can't be 0 bytes"},
-        {0, 0, "A struct can't be 0 bytes"},
-    };
-
-    for (const auto& [length, size, message] : cases) {
-        TableBuilder builder(1, TableLayout());
-        const auto error = build_error_of(
-            [&] { builder.set_struct_array(std::vector<std::uint8_t>(length, 0), size, Alignment::one); });
-        EXPECT_TRUE(same_error(error, BuildError::Kind::not_whole_structs, OffsetType::uint32, length, size));
-        EXPECT_STREQ(error.what(), message);
-
-        // The builder was left as it was
-        const std::vector<std::uint8_t> structs{1, 2, 3, 4};
-        builder.set_struct_array(structs, 2, Alignment::two);
-        EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}));
-    }
-}
-
-TEST(TableBuilder, RejectsAHeaderTooLong) {
-    for (const auto offset_type : {OffsetType::uint8, OffsetType::uint16}) {
-        const std::size_t max = max_value(offset_type);
-        const auto width = offset_size(offset_type);
-
-        for (const bool sized : {false, true}) {
-            auto layout = TableLayout().with_offset_type(offset_type);
-            if (sized) {
-                layout = layout.sized();
-            }
-            const auto fields = max / width - (sized ? 1 : 0);
-
-            EXPECT_NO_THROW(TableBuilder(fields, layout));
-            const auto error = build_error_of([&] { TableBuilder(fields + 1, layout); });
-            EXPECT_TRUE(same_error(error, BuildError::Kind::header_too_long, offset_type, fields + 1, 0));
-        }
-    }
-
-    EXPECT_EQ(build_error_of([] { TableBuilder(SIZE_MAX, TableLayout()); }).kind(), BuildError::Kind::header_too_long);
-}
-
-// A table of 4 GiB can't be allocated in a test, but a vector that nests a
-// builder of 64 MiB 64 times is that long without allocating more
-TEST(TableBuilder, RejectsATableOf32BitOffsetsPast4GiBBeforeWritingIt) {
-    const std::vector<std::uint8_t> bytes(std::size_t{1} << 26, 0);
-    TableBuilder nested(1, TableLayout());
-    nested.set_uint8_array(bytes);
-
-    const auto items = [&nested](std::size_t count) {
-        std::vector<NestedTable> builders;
-        for (std::size_t item = 0; item < count; ++item) {
-            builders.emplace_back(nested);
-        }
-        return builders;
-    };
-
-    TableBuilder builder(1, TableLayout());
-    const auto error = build_error_of([&] { builder.set_vector(items(64)); });
-    EXPECT_EQ(error.kind(), BuildError::Kind::too_long);
-    EXPECT_EQ(error.index(), 0U);
-    EXPECT_GT(error.length(), std::uint64_t{1} << 32);
-
-    builder.set_vector(items(63));
 }
 
 // Tables recorded in place whose borrowed arrays add up past 4 GiB, more than
@@ -878,58 +824,6 @@ TEST(TableBuilder, RejectsTablesRecordedInPlaceThatMakeTheirParentLongerThan4GiB
     }
     EXPECT_EQ(table.to_bytes(), table_unfailed.to_bytes());
     EXPECT_EQ(table.alignment(), table_unfailed.alignment());
-}
-
-TEST(TableBuilder, RejectsAVersionTooLargeForItsSlot) {
-    for (const auto& [offset_type, version] :
-         {std::pair{OffsetType::uint8, 0x100U}, std::pair{OffsetType::uint16, 0x1'0000U}}) {
-        const auto layout = TableLayout().with_offset_type(offset_type);
-
-        const auto error = build_error_of([&] { TableBuilder(1, layout.with_version(version)); });
-        EXPECT_TRUE(same_error(error, BuildError::Kind::version_too_large, offset_type, version, 0));
-        EXPECT_EQ(error.version(), version);
-        EXPECT_EQ(std::string(error.what()), "Version " + std::to_string(version) + " doesn't fit in a " +
-                                                 std::string(name(offset_type)) + " slot");
-        EXPECT_NO_THROW(TableBuilder(1, layout.with_version(version - 1)));
-    }
-}
-
-TEST(TableBuilder, RejectsAnIncompleteNestedBuilder) {
-    TableBuilder incomplete(2, TableLayout());
-    incomplete.set_uint8(1);
-
-    TableBuilder parent(2, TableLayout());
-    const auto expect_incomplete = [](const BuildError& error) {
-        EXPECT_EQ(error.kind(), BuildError::Kind::incomplete);
-        EXPECT_EQ(error.set(), 1U);
-        EXPECT_EQ(error.fields(), 2U);
-    };
-    expect_incomplete(build_error_of([&] { parent.set_table(incomplete); }));
-
-    const std::vector<std::uint8_t> bytes{0};
-    std::vector<NestedTable> items;
-    items.emplace_back(bytes);
-    items.emplace_back(incomplete);
-    expect_incomplete(build_error_of([&] { parent.set_vector(std::move(items)); }));
-
-    // The parent was left as it was
-    TableBuilder complete(2, TableLayout());
-    complete.set_uint8(1);
-    complete.set_uint8(2);
-    parent.set_table(complete);
-    std::vector<NestedTable> complete_items;
-    complete_items.emplace_back(complete);
-    parent.set_vector(std::move(complete_items));
-
-    const auto table = parent.to_bytes();
-    const TableReader reader(table, TableLayout());
-    const auto position = reader.root_offset(0);
-    EXPECT_EQ(position, 8U);
-    EXPECT_EQ(reader.get_uint8(reader.field_offset(position, 1)), 2);
-
-    const auto vector = reader.get_vector(reader.root_offset(1));
-    ASSERT_EQ(vector.size(), 1U);
-    EXPECT_TRUE(std::ranges::equal(vector.get(0), complete.to_bytes().span()));
 }
 
 TEST(TableBuilder, OwnsStringsAndArraysGivenAsRvalues) {

@@ -36,6 +36,10 @@ first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with a `*DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `*DecodeError` of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its `*BuildError` of each of the
+  suite's rejections does too, and the largest table next to each builds.
 - `TableBuilder.SetTableFunc()` and `SetVectorFunc()` record a nested table,
   or each item of a vector, in place among the builder's own fields, through
   an `Item` that their function sets the fields on, rather than from a

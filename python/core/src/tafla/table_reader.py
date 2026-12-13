@@ -346,7 +346,7 @@ class TableReader:
         try:
             return str(self.__view[start : start + length], "utf-8")
         except UnicodeDecodeError as error:
-            raise DecodeError(f"The string at {position} isn't valid UTF-8") from error
+            raise DecodeError.invalid_utf8(position=position) from error
 
     def get_fields(self, position: int, fields: FixedFields) -> tuple[Any, ...] | None:
         """Returns the values of the fields that ``fields`` describes, of the
@@ -806,9 +806,8 @@ class TableReader:
         """The error for a vector item that starts after it ends, or ends past
         the buffer"""
         if start > end:
-            return DecodeError(
-                f"The vector item at {position + start} ends before it starts, "
-                f"at {position + end}"
+            return DecodeError.item_ends_before_start(
+                position=position + start, end=position + end
             )
 
         return DecodeError.out_of_range(position + start, end - start, self.__length)
@@ -833,4 +832,4 @@ class TableReader:
 def _string_error(start: int) -> DecodeError:
     """The error of a string of a vector of strings, at ``start``, that isn't
     valid UTF-8, whose ``UnicodeDecodeError`` is its cause"""
-    return DecodeError(f"The string at {start} isn't valid UTF-8")
+    return DecodeError.invalid_utf8(position=start)
