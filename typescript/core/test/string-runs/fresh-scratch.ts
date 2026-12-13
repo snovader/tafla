@@ -8,8 +8,9 @@ import {
 
 // Run in a worker, whose modules are its own, so that the string scratch
 // starts as short as it does in a new process, and grows while a message's
-// vectors of strings are encoded into it, after its own strings. Posts what `serialize()` and
-// `serializeInto()` write, in that order, for each of the messages.
+// vectors of strings are encoded into it, after its own strings. Posts what
+// `serialize()` and `serializeInto()` write, in that order, for each of the
+// messages.
 
 /** Pages whose words make the scratch longer, each page in turn */
 const pages: PageFields[] = Array.from({ length: 12 }, (_, i) => ({

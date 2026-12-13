@@ -21,10 +21,14 @@ export class StringList {
 
     /** Writes a `StringList` with every field */
     static serialize(fields: StringListFields): Uint8Array {
-        const sizer = new TableSizer(1, StringList.#LAYOUT);
         // Its vectors of strings are encoded once, into the string scratch, as
         // the sizer adds them, and copied into the table
-        sizer.useStringScratch(takeStringScratch(0, 0), 0);
+        const sizer = TableSizer.withStringScratch(
+            1,
+            StringList.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addStringVector(fields.items);
 
         const writer = sizer.writer();

@@ -342,6 +342,30 @@ export function writeTable(
 }
 
 /**
+ * Sizes and writes a table as {@link writeTable} does, with a sizer that
+ * encodes its vectors of strings, and those of the tables nested in it, into
+ * the string scratch, from `position`, as the code that tafla-gen generates
+ * has it do, and a writer that copies them from there
+ */
+export function writeTableWithStringScratch(
+    table: TableDescription,
+    position = 0,
+    bytes?: Uint8Array
+): Uint8Array {
+    const sizer = TableSizer.withStringScratch(
+        table.fields.length,
+        writtenLayoutOf(table),
+        takeStringScratch(0, 0),
+        position
+    );
+    for (const field of table.fields) {
+        addField(sizer, field);
+    }
+
+    return writeFields(sizer.writer(bytes), table);
+}
+
+/**
  * Writes a table with a `TableWriter`, as {@link writeTable} does, into
  * `bytes` rather than the sizer's
  */

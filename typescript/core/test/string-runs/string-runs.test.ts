@@ -23,6 +23,7 @@ import {
     type LabeledFields,
     type NamesFields,
     type NestedFields,
+    type Page,
     type PageFields,
     type RunsFields,
     type SectionFields
@@ -433,7 +434,8 @@ describe('strings in tables and vectors', () => {
         heading: STRINGS,
         words: fc.array(STRINGS, { maxLength: 4 }),
         note: fc.option(STRINGS, { nil: undefined }),
-        sections: fc.array(fc.record({ text: STRINGS }), { maxLength: 3 })
+        sections: fc.array(fc.record({ text: STRINGS }), { maxLength: 3 }),
+        aliases: fc.option(fc.array(STRINGS, { maxLength: 3 }), { nil: undefined })
     });
 
     const NESTED: fc.Arbitrary<NestedFields> = fc.record({
@@ -464,7 +466,10 @@ describe('strings in tables and vectors', () => {
                     stringField(fields.heading),
                     { type: 'string[]', value: Array.from(fields.words) },
                     stringField(fields.note),
-                    { type: 'vector', items: fields.sections.map(describeSection) }
+                    { type: 'vector', items: fields.sections.map(describeSection) },
+                    fields.aliases == null
+                        ? { type: 'absent' }
+                        : { type: 'string[]', value: Array.from(fields.aliases) }
                 ]
             }
         };
@@ -697,6 +702,163 @@ describe('strings in tables and vectors', () => {
 
             expect(() => Nested.serialize(failing)).toThrow(new TypeError('No sections'));
             expect(Nested.serialize(next)).toStrictEqual(Nested.serializeInto(next, room()));
+        }
+    );
+
+    /**
+     * `fields` whose getter of `key` returns `sized` on its first read, as
+     * the sizer adds it, and `written` on the others, as the writer sets it.
+     * The sizer reads a field that may be left out twice when it's there.
+     */
+    function changing<T extends object, K extends keyof T>(
+        fields: T,
+        key: K,
+        sized: T[K],
+        written: T[K]
+    ): T {
+        const sizedReads = sized == null ? 1 : 2;
+        const optional = sized == null || written == null;
+        let reads = 0;
+        const changed = { ...fields };
+        Object.defineProperty(changed, key, {
+            enumerable: true,
+            get: () => (reads++ < (optional ? sizedReads : 1) ? sized : written)
+        });
+
+        return changed;
+    }
+
+    /** Reads every field of a `Nested`, so that bytes that can't be read throw */
+    function readNested(bytes: Uint8Array): unknown {
+        const strings = (vector: { length(): number; get(index: number): string }): string[] =>
+            Array.from({ length: vector.length() }, (_, i) => vector.get(i));
+        const readPage = (page: Page): unknown => ({
+            heading: page.heading(),
+            words: strings(page.words()),
+            note: page.note(),
+            sections: Array.from({ length: page.sections().length() }, (_, i) =>
+                page.sections().get(i).text()
+            ),
+            aliases: page.aliases() == null ? undefined : strings(page.aliases()!)
+        });
+        const nested = new Nested(bytes);
+        const pages = nested.pages();
+
+        return {
+            title: nested.title(),
+            tags: strings(nested.tags()),
+            page: readPage(nested.page()),
+            pages: Array.from({ length: pages.length() }, (_, i) => readPage(pages.get(i))),
+            id: nested.id()
+        };
+    }
+
+    it('should write the vector that the sizer added, when its getter returns one of more strings for the writer', () => {
+        const fields: NestedFields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
+
+        expect(Nested.serialize(changing(fields, 'tags', [], ['aa']))).toStrictEqual(
+            Nested.serializeInto(fields, room())
+        );
+    });
+
+    it("should throw RangeError, rather than write bytes that can't be read, when getters return a vector of fewer strings and a longer string for the writer", () => {
+        const fields: NestedFields = {
+            title: 't',
+            tags: [],
+            page: changing(pageOf(''), 'heading', '', 'x'.repeat(15)),
+            pages: [],
+            id: 1
+        };
+        const changed = changing(fields, 'tags', ['a', 'b', 'c'], []);
+
+        expect(() => Nested.serialize(changed)).toThrow(
+            new RangeError("The fields need 87 bytes, more than the table's 84")
+        );
+    });
+
+    it.prop([NESTED, fc.array(STRINGS, { maxLength: 4 }), fc.array(STRINGS, { maxLength: 4 })])(
+        'should write the vectors that the sizer added, when getters return others for the writer',
+        (fields, tags, words) => {
+            const changed = changing(
+                { ...fields, page: changing(fields.page, 'words', words, ['other']) },
+                'tags',
+                tags,
+                ['a', 'b']
+            );
+
+            expect(Nested.serialize(changed)).toStrictEqual(
+                Nested.serializeInto({ ...fields, tags, page: { ...fields.page, words } }, room())
+            );
+        }
+    );
+
+    const OPTIONAL_VECTORS = fc.option(fc.array(STRINGS, { maxLength: 3 }), { nil: undefined });
+
+    it.prop([NESTED, OPTIONAL_VECTORS, OPTIONAL_VECTORS])(
+        'should write bytes that can be read, or throw RangeError, when the getter of a vector that may be left out returns it for one pass and not the other',
+        (fields, sized, written) => {
+            const changed: NestedFields = {
+                ...fields,
+                page: changing(fields.page, 'aliases', sized, written),
+                pages: [changing(pageOf('a'), 'aliases', written, sized), ...fields.pages]
+            };
+
+            const outcome = outcomeOf(() => Nested.serialize(changed));
+            if (typeof outcome === 'string') {
+                expect(classOf(outcome)).toBe('RangeError');
+            } else {
+                expect(() => readNested(outcome)).not.toThrow();
+            }
+        }
+    );
+
+    const VECTOR_GETTERS = ['tags', 'page', 'pages'] as const;
+
+    it.prop([NESTED, NESTED, fc.subarray([...VECTOR_GETTERS], { minLength: 1 })])(
+        'should write the bytes of plain fields when a getter serializes other messages only as the writer reads it, after vectors were copied',
+        (fields, other, keys) => {
+            /** `page` whose `words` serialize `other` on their second read */
+            const reentrantPage = (page: PageFields): PageFields => {
+                let reads = 0;
+                return {
+                    ...page,
+                    get words(): readonly string[] {
+                        if (reads++ === 1) {
+                            Nested.serialize(other);
+                            Shelf.serialize({ pages: other.pages });
+                        }
+                        return page.words;
+                    }
+                };
+            };
+            let tagReads = 0;
+            const nested: NestedFields = {
+                ...fields,
+                page: keys.includes('page') ? reentrantPage(fields.page) : fields.page,
+                pages: keys.includes('pages') ? fields.pages.map(reentrantPage) : fields.pages,
+                get tags(): readonly string[] {
+                    if (keys.includes('tags') && tagReads++ === 1) {
+                        Nested.serialize(other);
+                    }
+                    return fields.tags;
+                }
+            };
+
+            expect(Nested.serialize(nested)).toStrictEqual(Nested.serializeInto(fields, room()));
+        }
+    );
+
+    it.prop([fc.array(OPTIONAL_VECTORS, { maxLength: 6 })])(
+        'should write vectors of strings that may be left out, among others',
+        aliases => {
+            const pages = aliases.map((value, i) => ({
+                ...pageOfWords([String(i)]),
+                aliases: value
+            }));
+
+            expect(Shelf.serialize({ pages })).toStrictEqual(
+                buildTable(describeShelf(pages)).bytes()
+            );
         }
     );
 });

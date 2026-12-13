@@ -879,27 +879,25 @@ impl Generator<'_> {
             strings
         });
 
-        let arguments = vec![
+        let mut arguments = vec![
             text(definition.fields.len().to_string()),
             text(format!("{name}.#LAYOUT")),
         ];
-        writer.statement(
-            &STYLE,
-            "const sizer = ",
-            &call("new TableSizer", arguments),
-            ";",
-        );
-        if matches!(output, Output::New) && self.holds_scratch_vectors(definition) {
+        let sizer = if matches!(output, Output::New) && self.holds_scratch_vectors(definition) {
             if let Some(strings) = &strings {
-                strings.continues(writer);
+                arguments.extend(strings.continues());
             } else {
                 writer.line(
                     "// Its vectors of strings are encoded once, into the string scratch, as",
                 );
                 writer.line("// the sizer adds them, and copied into the table");
-                writer.line("sizer.useStringScratch(takeStringScratch(0, 0), 0);");
+                arguments.extend([text("takeStringScratch(0, 0)"), text("0")]);
             }
-        }
+            "TableSizer.withStringScratch"
+        } else {
+            "new TableSizer"
+        };
+        writer.statement(&STYLE, "const sizer = ", &call(sizer, arguments), ";");
         match &strings {
             Some(strings) => self.scratch_sizes(writer, definition, strings),
             None => self.sizes(writer, definition),
@@ -3289,10 +3287,13 @@ impl ScratchStrings {
     /// those of its tables, into the scratch after its own strings, which
     /// its writer then copies. Sizing such a message reads its fields, so it
     /// keeps its take.
-    fn continues(&self, writer: &mut CodeWriter) {
+    ///
+    /// Returns the take and the position that `TableSizer.withStringScratch()`
+    /// takes for them.
+    fn continues(&self) -> [Expr; 2] {
         debug_assert!(self.checked);
         let end = &self.strings.last().expect("a string").end;
-        writer.line(format!("sizer.useStringScratch(strings, {end});"));
+        [text("strings"), text(end.as_str())]
     }
 
     /// Copies each run from the scratch to its position in the table, which

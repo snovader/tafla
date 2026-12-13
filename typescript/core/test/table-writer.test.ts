@@ -43,6 +43,7 @@ import {
     writeTableInto,
     writeTableReserving,
     writeTableThrough,
+    writeTableWithStringScratch,
     writtenLayoutOf,
     ELEMENT_SIZES
 } from './conformance/tables.ts';
@@ -1313,4 +1314,115 @@ describe('strings that generated code encodes into the string scratch', () => {
             expect(new DataView(counted.buffer).getUint32(0, true)).toBe(length);
         }
     });
+});
+
+// A sizer that `withStringScratch()` gives a take of the scratch encodes each
+// vector of strings into it as it's added, and its writer copies them, in the
+// same order, as the code that tafla-gen generates has them do. It must write
+// the bytes of a sizer that counts each vector.
+describe('vectors of strings that a sizer encodes into the string scratch', () => {
+    /** A table of a vector of strings for each of `vectors` */
+    function vectorsTable(
+        vectors: string[][],
+        offsetType: OffsetType = 'uint32'
+    ): TableDescription {
+        return {
+            layout: { sized: false, versioned: false, offsetType },
+            fields: vectors.map(value => ({ type: 'string[]', value }))
+        };
+    }
+
+    const VECTORS = [['a', 'b€'], [], ['', '😀'], ['\ud800c']];
+
+    it.prop([inPlaceTables(), fc.nat({ max: 0x1_0000 })])(
+        'should write the bytes of a sizer that counts each vector, or throw as it does',
+        (table, position) => {
+            expect(outcomeOf(() => writeTableWithStringScratch(table, position))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
+
+    it.prop([inPlaceTables()])('should write the same bytes into bytes given', table => {
+        const room = (): Uint8Array => new Uint8Array(0x1_0000).fill(0xaa);
+
+        expect(outcomeOf(() => writeTableWithStringScratch(table, 0, room()))).toStrictEqual(
+            outcomeOf(() => writeTable(table, room()))
+        );
+    });
+
+    it('should count every vector for a take of 0', () => {
+        const table = vectorsTable(VECTORS);
+        const sizer = TableSizer.withStringScratch(VECTORS.length, TableLayout.DEFAULT, 0, 0);
+        for (const vector of VECTORS) {
+            sizer.addStringVector(vector);
+        }
+        const writer = sizer.writer();
+        for (const [index, vector] of VECTORS.entries()) {
+            writer.setStringVector(index, vector);
+        }
+
+        expect(writer.bytes()).toStrictEqual(writeTable(table));
+    });
+
+    it('should copy the vectors into each writer of the sizer, into new bytes and into bytes given', () => {
+        const sizer = TableSizer.withStringScratch(
+            VECTORS.length,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        for (const vector of VECTORS) {
+            sizer.addStringVector(vector);
+        }
+
+        const writers = [
+            sizer.writer(),
+            sizer.writer(new Uint8Array(100).fill(0xaa)),
+            sizer.writer()
+        ];
+        for (const writer of writers) {
+            for (const [index, vector] of VECTORS.entries()) {
+                writer.setStringVector(index, vector);
+            }
+        }
+
+        const expected = writeTable(vectorsTable(VECTORS));
+        for (const writer of writers) {
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    });
+
+    it('should write the vectors that the sizer was given, whatever the writer is given', () => {
+        const sized = [['a', 'b'], [], ['c']];
+        const written = [['x'], ['y', 'z'], []];
+        const sizer = TableSizer.withStringScratch(
+            sized.length,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        for (const vector of sized) {
+            sizer.addStringVector(vector);
+        }
+        const writer = sizer.writer();
+        for (const [index, vector] of written.entries()) {
+            writer.setStringVector(index, vector);
+        }
+
+        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable(sized)));
+    });
+
+    it.each([-1, -4, 0.5, 3.5, Number.NaN, Infinity, -Infinity, 2 ** 32 + 1])(
+        'should count every vector from a position of %d, as for a take of 0',
+        position => {
+            for (const offsetType of OFFSET_TYPES) {
+                const table = vectorsTable(VECTORS, offsetType);
+
+                expect(writeTableWithStringScratch(table, position)).toStrictEqual(
+                    writeTable(table)
+                );
+            }
+        }
+    );
 });

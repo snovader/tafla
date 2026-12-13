@@ -71,12 +71,13 @@ message Nested {
 }
 
 /// A table of a string, a vector of strings, a string that may be left out,
-/// and a vector of tables of strings
+/// a vector of tables of strings, and a vector of strings that may be left out
 table Page {
     heading: string;
     words: [string];
     note: string?;
     sections: [Section];
+    aliases: [string]?;
 }
 
 /// A table of a string, two tables down from a message

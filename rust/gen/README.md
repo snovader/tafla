@@ -453,12 +453,14 @@ strings the scratch no longer holds, is written by its private
 `#serializeSized()`, which counts each string with the sizer and then encodes
 it, as `serializeInto()` does. A message's vectors of strings, its own and
 those of its nested tables and vectors' items, are encoded into the scratch
-too, after its own strings, by its sizer, which `serialize()` gives the
-scratch with `useStringScratch()`, taking it for no strings of its own with
-`takeStringScratch(0, 0)` if it has none. The sizer encodes each vector, with
-its count and ends, as `size()` adds it, and the writer's `setStringVector()`
-copies it as `write()` writes it, so the nested tables' code is the same as
-`serializeInto()`'s. Their number is known only as they're added, so the sizer
+too, after its own strings, by its sizer, which `serialize()` makes with the
+scratch with `TableSizer.withStringScratch()`, taking it for no strings of its
+own with `takeStringScratch(0, 0)` if it has none. The sizer encodes each
+vector, with its count and ends, as `size()` adds it, and the writer's
+`setStringVector()` copies the next vector that the sizer encoded as `write()`
+writes it, so the nested tables' code is the same as `serializeInto()`'s, and a
+getter that returns another vector for the writer than for the sizer gets the
+vector that the sizer encoded. Their number is known only as they're added, so the sizer
 encodes a vector only if the most that it may take, 3 bytes for each code unit,
 fits in what's left of the scratch's 64 KiB, lengthening the scratch for it,
 and counts the first vector that may not fit and every vector after it, and

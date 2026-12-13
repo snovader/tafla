@@ -69,7 +69,7 @@ export class TableSizer {
     /** The start of the table being sized, which arrays are aligned from */
     private _table = 0;
     /**
-     * The take of the string scratch that `useStringScratch()` gave, or 0
+     * The take of the string scratch that `withStringScratch()` gave, or 0
      * if the sizer counts its vectors of strings
      */
     private _stringsTake = 0;
@@ -154,22 +154,44 @@ export class TableSizer {
     }
 
     /**
-     * Encodes the vectors of strings that are added from now on into the
-     * string scratch of take `take`, one after another from `position`, as
-     * they lie in the table, until one may need more room than the scratch
-     * keeps: it and the vectors after it are counted. The writer then copies
-     * the vectors that were encoded, in the same order, rather than encoding
-     * them again, unless the scratch was taken since. Strings are counted, as
-     * they are without the scratch. A take of 0 leaves the sizer counting
-     * every vector.
+     * Returns a sizer of a table of `fields` fields in `layout`, as the
+     * constructor does, that encodes each vector of strings added to it,
+     * the table's own and those of the tables nested in it, into the string
+     * scratch of take `take`, one after another from `position`, as they lie
+     * in the table, until one may need more room than the scratch keeps: it
+     * and the vectors after it are counted. Strings are counted, as they are
+     * without the scratch.
+     *
+     * The writers that it returns copy the vectors that it encoded, rather
+     * than encoding them again, unless the scratch was taken since. Each
+     * `setStringVector()` writes the next vector that the sizer encoded,
+     * whatever strings it's given, so a writer must set the vectors in the
+     * order in which they were added, and set every vector that was added.
+     *
+     * `take` must be the caller's, from `takeStringScratch()`, and given to
+     * no other sizer, whose vectors would overwrite this one's in the
+     * scratch. A take of 0, or a `position` that isn't a non-negative
+     * integer, leaves the sizer counting every vector, as the constructor's
+     * does.
      *
      * It's for the code that tafla-gen generates, which encodes a message's
      * strings once, and may change with it.
+     *
+     * @throws {RangeError} As the constructor does.
      */
-    useStringScratch(take: number, position: number): void {
-        this._stringsTake = take;
-        this._stringsStart = position;
-        this._strings = take === 0 ? -1 : position;
+    static withStringScratch(
+        fields: number,
+        layout: TableLayout,
+        take: number,
+        position: number
+    ): TableSizer {
+        const sizer = new TableSizer(fields, layout);
+        // `>>> 0` keeps a non-negative integer of up to 32 bits as it is
+        if (take !== 0 && position >>> 0 === position) {
+            sizer.#useStringScratch(take, position);
+        }
+
+        return sizer;
     }
 
     /**
@@ -395,8 +417,18 @@ export class TableSizer {
     }
 
     /**
+     * Has the sizer encode its vectors of strings into the string scratch of
+     * take `take`, from `position`, for `withStringScratch()`
+     */
+    #useStringScratch(take: number, position: number): void {
+        this._stringsTake = take;
+        this._stringsStart = position;
+        this._strings = position;
+    }
+
+    /**
      * Encodes `strings` into the string scratch, as `addStringVector()` does
-     * after `useStringScratch()`, and returns their bytes
+     * after `withStringScratch()`, and returns their bytes
      */
     #encodeStringVector(strings: readonly string[]): number {
         const start = this._strings;
@@ -1003,17 +1035,22 @@ export class TableWriter {
      * A string's UTF-8 length is known once it's written, so a vector that
      * doesn't fit throws before its offset and count are written, and has
      * then written the strings that fit, and their ends, after the position.
+     *
+     * A writer of a sizer that `TableSizer.withStringScratch()` made copies
+     * the next vector that the sizer encoded into the string scratch, while
+     * the scratch holds it, rather than `strings`.
      */
     setStringVector(index: number, strings: readonly string[]): void {
-        const count = strings.length;
         const size = this._size;
         if (this._strings < this._stringsEnd && this.#holdsStrings()) {
             this.#copyStringVector(
                 index,
-                scratchStringVectorEnd(this._strings, count, size)
+                scratchStringVectorEnd(this._strings, size)
             );
             return;
         }
+
+        const count = strings.length;
 
         const bytes = this._bytes;
         const vector = this._position;

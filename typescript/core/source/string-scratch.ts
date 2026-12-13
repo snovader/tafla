@@ -1,5 +1,5 @@
 import { encodeInto, findBufferCopy, MAX_CHARACTER_BYTES } from './encoding.ts';
-import { setSlot } from './scalars.ts';
+import { getSlot, setSlot } from './scalars.ts';
 import type { OffsetSize } from './types.ts';
 
 // The string scratch: bytes kept between calls, into which the code that
@@ -208,7 +208,7 @@ function copyLongRun(
 
 // The vectors of strings of a message, its own and those of its nested
 // tables and vectors' items, which a `TableSizer` encodes into the scratch
-// after the message's own strings, once `useStringScratch()` gives it the
+// after the message's own strings, once `withStringScratch()` gives it the
 // take, and its `TableWriter` copies, each vector at once. The number of
 // such vectors is known only as the sizer adds them, so each makes room for
 // itself, by lengthening the scratch up to MAX_STRING_SCRATCH_BYTES, and the
@@ -277,37 +277,19 @@ export function encodeScratchStringVector(
 }
 
 /**
- * The position after the vector of `count` strings at `position` in the
- * scratch, whose ends are of `offsetSize` bytes
+ * The position after the vector of strings that a sizer encoded at
+ * `position` in the scratch, whose count and ends are of `offsetSize` bytes.
+ * The count is read from the scratch, so that a writer copies the vector as
+ * it was encoded, whatever strings it's given.
  */
 export function scratchStringVectorEnd(
     position: number,
-    count: number,
     offsetSize: OffsetSize
 ): number {
+    const count = getSlot(scratch, position, offsetSize);
+
     return count === 0
         ? position + offsetSize
         : position +
               getSlot(scratch, position + count * offsetSize, offsetSize);
-}
-
-/** Reads a little-endian count or end of `size` bytes at `position` */
-function getSlot(
-    bytes: Uint8Array,
-    position: number,
-    size: OffsetSize
-): number {
-    if (size === 4) {
-        return (
-            (bytes[position] |
-                (bytes[position + 1] << 8) |
-                (bytes[position + 2] << 16) |
-                (bytes[position + 3] << 24)) >>>
-            0
-        );
-    }
-
-    return size === 2
-        ? bytes[position] | (bytes[position + 1] << 8)
-        : bytes[position];
 }

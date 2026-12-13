@@ -1124,7 +1124,7 @@ export class SectionVector {
 
 /**
  * A table of a string, a vector of strings, a string that may be left out,
- * and a vector of tables of strings
+ * a vector of tables of strings, and a vector of strings that may be left out
  */
 export class Page {
     /**
@@ -1147,7 +1147,7 @@ export class Page {
      * vector that holds it
      */
     static size(sizer: TableSizer, fields: PageFields): void {
-        const parent = sizer.startTable(4);
+        const parent = sizer.startTable(5);
         sizer.addString(fields.heading);
         sizer.addStringVector(fields.words);
         if (fields.note != null) {
@@ -1157,6 +1157,9 @@ export class Page {
         for (const item of fields.sections) {
             Section.size(sizer, item);
         }
+        if (fields.aliases != null) {
+            sizer.addStringVector(fields.aliases);
+        }
         sizer.endTable(parent);
     }
 
@@ -1165,7 +1168,7 @@ export class Page {
      * field or vector that holds it
      */
     static write(writer: TableWriter, fields: PageFields): void {
-        const parent = writer.startTable(4);
+        const parent = writer.startTable(5);
         writer.setString(0, fields.heading);
         writer.setStringVector(1, fields.words);
         if (fields.note == null) {
@@ -1177,6 +1180,11 @@ export class Page {
         for (let i = 0; i < fields.sections.length; i++) {
             Section.write(writer, fields.sections[i]);
             writer.setItemEnd(vector3, i);
+        }
+        if (fields.aliases == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.aliases);
         }
         writer.endTable(parent);
     }
@@ -1209,6 +1217,15 @@ export class Page {
             this._reader.fieldOffset(this._position, 3)
         );
     }
+
+    aliases(): StringVector | undefined {
+        const offset = this._reader.fieldOffset(this._position, 4);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, offset);
+    }
 }
 
 /** The fields of a `Page`, to write */
@@ -1217,6 +1234,7 @@ export interface PageFields {
     words: readonly string[];
     note?: string | undefined;
     sections: readonly SectionFields[];
+    aliases?: readonly string[] | undefined;
 }
 
 /** A vector of `Page`s, which reads each item when it's asked for */
@@ -1283,8 +1301,12 @@ export class Nested {
         }
         const end0 = encodeScratchString(0, string0, 4);
 
-        const sizer = new TableSizer(5, Nested.#LAYOUT);
-        sizer.useStringScratch(strings, end0);
+        const sizer = TableSizer.withStringScratch(
+            5,
+            Nested.#LAYOUT,
+            strings,
+            end0
+        );
         const run0 = sizer.addStringRun(end0);
         sizer.addStringVector(fields.tags);
         sizer.addTable(Page.ALIGNMENT);
@@ -1436,10 +1458,14 @@ export class Shelf {
 
     /** Writes a `Shelf` with every field */
     static serialize(fields: ShelfFields): Uint8Array {
-        const sizer = new TableSizer(1, Shelf.#LAYOUT);
         // Its vectors of strings are encoded once, into the string scratch, as
         // the sizer adds them, and copied into the table
-        sizer.useStringScratch(takeStringScratch(0, 0), 0);
+        const sizer = TableSizer.withStringScratch(
+            1,
+            Shelf.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addVector(fields.pages.length);
         for (const item of fields.pages) {
             Page.size(sizer, item);
@@ -1504,10 +1530,14 @@ export class ShortTags {
 
     /** Writes a `ShortTags` with every field */
     static serialize(fields: ShortTagsFields): Uint8Array {
-        const sizer = new TableSizer(2, ShortTags.#LAYOUT);
         // Its vectors of strings are encoded once, into the string scratch, as
         // the sizer adds them, and copied into the table
-        sizer.useStringScratch(takeStringScratch(0, 0), 0);
+        const sizer = TableSizer.withStringScratch(
+            2,
+            ShortTags.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addStringVector(fields.tags);
         sizer.addUint32();
 
@@ -1584,10 +1614,14 @@ export class NarrowTags {
 
     /** Writes a `NarrowTags` with every field */
     static serialize(fields: NarrowTagsFields): Uint8Array {
-        const sizer = new TableSizer(1, NarrowTags.#LAYOUT);
         // Its vectors of strings are encoded once, into the string scratch, as
         // the sizer adds them, and copied into the table
-        sizer.useStringScratch(takeStringScratch(0, 0), 0);
+        const sizer = TableSizer.withStringScratch(
+            1,
+            NarrowTags.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addStringVector(fields.tags);
 
         const writer = sizer.writer();

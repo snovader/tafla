@@ -253,7 +253,7 @@ first commits, for code built from its source before the release.
 - The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
   message encodes its vectors of strings once too, its own and those of its
   nested tables and vectors' items: it gives its sizer the string scratch
-  after its own strings, with the runtime's `TableSizer.useStringScratch()`,
+  after its own strings, with the runtime's `TableSizer.withStringScratch()`,
   and the sizer encodes each vector as it's added, if the most that it may
   take fits in what's left of the scratch's 64 KiB, after which the vectors
   are counted and encoded as before. The writer copies them, and encodes them
@@ -263,7 +263,7 @@ first commits, for code built from its source before the release.
   of 10 and 100 strings that fit in 0.57–0.94 times the time, in Node 24 and
   26, and longer vectors in 0.94–1.03, except in Node 24, where those of 256
   characters took up to 1.09 in one of two runs. It needs the runtime that
-  has `useStringScratch()`.
+  has `withStringScratch()`.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.
