@@ -1317,7 +1317,7 @@ export class Nested {
         }
         sizer.addUint32();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         if (!holdsScratchStrings(strings)) {
             return Nested.#serializeSized(fields);
         }
@@ -1471,7 +1471,7 @@ export class Shelf {
             Page.size(sizer, item);
         }
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         const vector0 = writer.setVector(0, fields.pages.length);
         for (let i = 0; i < fields.pages.length; i++) {
             Page.write(writer, fields.pages[i]);
@@ -1541,7 +1541,7 @@ export class ShortTags {
         sizer.addStringVector(fields.tags);
         sizer.addUint32();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setStringVector(0, fields.tags);
         writer.setUint32(1, fields.id);
 
@@ -1624,7 +1624,7 @@ export class NarrowTags {
         );
         sizer.addStringVector(fields.tags);
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setStringVector(0, fields.tags);
 
         return writer.bytes();

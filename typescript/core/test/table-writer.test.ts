@@ -1357,7 +1357,7 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         for (const vector of VECTORS) {
             sizer.addStringVector(vector);
         }
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         for (const [index, vector] of VECTORS.entries()) {
             writer.setStringVector(index, vector);
         }
@@ -1365,7 +1365,7 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         expect(writer.bytes()).toStrictEqual(writeTable(table));
     });
 
-    it('should copy the vectors into each writer of the sizer, into new bytes and into bytes given', () => {
+    it('should write the vectors with each writer of the sizer, into new bytes and into bytes given', () => {
         const sizer = TableSizer.withStringScratch(
             VECTORS.length,
             TableLayout.DEFAULT,
@@ -1377,9 +1377,10 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         }
 
         const writers = [
-            sizer.writer(),
+            sizer.stringScratchWriter(),
             sizer.writer(new Uint8Array(100).fill(0xaa)),
-            sizer.writer()
+            sizer.writer(),
+            sizer.stringScratchWriter()
         ];
         for (const writer of writers) {
             for (const [index, vector] of VECTORS.entries()) {
@@ -1405,7 +1406,7 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         for (const vector of sized) {
             sizer.addStringVector(vector);
         }
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         for (const [index, vector] of written.entries()) {
             writer.setStringVector(index, vector);
         }

@@ -31,7 +31,7 @@ export class StringList {
         );
         sizer.addStringVector(fields.items);
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setStringVector(0, fields.items);
 
         return writer.bytes();

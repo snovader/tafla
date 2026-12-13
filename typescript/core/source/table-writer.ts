@@ -77,11 +77,13 @@ export class TableSizer {
     private _stringsStart = 0;
     /**
      * Where the next vector of strings that the sizer encodes goes in the
-     * scratch, or -1 if it counts them, as it does once one didn't fit
+     * scratch, or, once it counts them, as it does once one didn't fit, the
+     * bitwise complement of where the vectors that it encoded end: -1 for
+     * none. Three fields rather than four keep the class's field
+     * initializer within the 27 bytes of bytecode that Node 24 inlines
+     * without counting it.
      */
     private _strings = -1;
-    /** Where the vectors that the sizer encoded end, once it stopped */
-    private _stringsEnd = 0;
 
     /**
      * @param fields - The number of fields that the table holds.
@@ -133,22 +135,36 @@ export class TableSizer {
     writer(bytes?: Uint8Array): TableWriter {
         const length = this.byteLength();
 
-        const writer = newTableWriter(
+        return newTableWriter(
             bytes === undefined
                 ? new Uint8Array(length)
                 : tableBytes(bytes, length),
             this._fields,
             this._layout
         );
-        if (this._stringsTake !== 0) {
-            const end = this._strings < 0 ? this._stringsEnd : this._strings;
-            useScratchStrings(
-                writer,
-                this._stringsTake,
-                this._stringsStart,
-                end
-            );
-        }
+    }
+
+    /**
+     * Returns a writer of the table into new bytes, as `writer()` does, that
+     * copies the vectors of strings that a sizer of `withStringScratch()`
+     * encoded into the string scratch, while the scratch holds them, rather
+     * than encoding them again. `writer()` leaves this out, so that the code
+     * that tafla-gen generates for a message without vectors of strings
+     * inlines less bytecode.
+     *
+     * It's for the code that tafla-gen generates, and may change with it.
+     *
+     * @throws {RangeError} As `writer()` does.
+     */
+    stringScratchWriter(): TableWriter {
+        const writer = this.writer();
+        const strings = this._strings;
+        useScratchStrings(
+            writer,
+            this._stringsTake,
+            this._stringsStart,
+            strings < 0 ? ~strings : strings
+        );
 
         return writer;
     }
@@ -162,8 +178,9 @@ export class TableSizer {
      * and the vectors after it are counted. Strings are counted, as they are
      * without the scratch.
      *
-     * The writers that it returns copy the vectors that it encoded, rather
-     * than encoding them again, unless the scratch was taken since. Each
+     * The writers that its `stringScratchWriter()` returns copy the vectors
+     * that it encoded, rather than encoding them again, unless the scratch
+     * was taken since, and those of `writer()` encode them. Each
      * `setStringVector()` writes the next vector that the sizer encoded,
      * whatever strings it's given, so a writer must set the vectors in the
      * order in which they were added, and set every vector that was added.
@@ -434,21 +451,13 @@ export class TableSizer {
         const start = this._strings;
         const end = encodeScratchStringVector(start, strings, this._size);
         if (end < 0) {
-            this.#stopStrings();
+            // The vectors added from now on are counted
+            this._strings = ~start;
             return stringVectorBytes(strings, this._size);
         }
 
         this._strings = end;
         return end - start;
-    }
-
-    /**
-     * Counts the vectors of strings added from now on, rather than encoding
-     * them
-     */
-    #stopStrings(): void {
-        this._stringsEnd = this._strings;
-        this._strings = -1;
     }
 
     /**
@@ -1042,11 +1051,7 @@ export class TableWriter {
      */
     setStringVector(index: number, strings: readonly string[]): void {
         const size = this._size;
-        if (this._strings < this._stringsEnd && this.#holdsStrings()) {
-            this.#copyStringVector(
-                index,
-                scratchStringVectorEnd(this._strings, size)
-            );
+        if (this._strings < this._stringsEnd && this.#copyStringVector(index)) {
             return;
         }
 
@@ -1280,26 +1285,22 @@ export class TableWriter {
     }
 
     /**
-     * Whether the string scratch still holds the vectors that the sizer
-     * encoded. Once it doesn't, the writer encodes every vector.
-     */
-    #holdsStrings(): boolean {
-        if (holdsScratchStrings(this._stringsTake)) {
-            return true;
-        }
-
-        this._stringsEnd = 0;
-        return false;
-    }
-
-    /**
      * Writes field `index`, the vector of strings that the sizer encoded
-     * next into the string scratch, which ends at `end` there, by copying it
+     * next into the string scratch, by copying it, if the scratch still
+     * holds the vectors that the sizer encoded. Once it doesn't, the writer
+     * encodes every vector.
      *
+     * @returns Whether it copied the vector.
      * @throws {RangeError} If it doesn't fit, before it's written.
      */
-    #copyStringVector(index: number, end: number): void {
+    #copyStringVector(index: number): boolean {
+        if (!holdsScratchStrings(this._stringsTake)) {
+            this._stringsEnd = 0;
+            return false;
+        }
+
         const start = this._strings;
+        const end = scratchStringVectorEnd(start, this._size);
         const position = this._position;
         assertFits(this._bytes, position + end - start);
         this.#setOffset(index);
@@ -1307,6 +1308,7 @@ export class TableWriter {
         copyScratchStrings(start, end, this._bytes, position);
         this._strings = end;
         this._position = position + end - start;
+        return true;
     }
 
     /** Writes an offset, length or count at `position`, as `setSlot()` does */

@@ -883,7 +883,9 @@ impl Generator<'_> {
             text(definition.fields.len().to_string()),
             text(format!("{name}.#LAYOUT")),
         ];
-        let sizer = if matches!(output, Output::New) && self.holds_scratch_vectors(definition) {
+        let scratch_vectors =
+            matches!(output, Output::New) && self.holds_scratch_vectors(definition);
+        let sizer = if scratch_vectors {
             if let Some(strings) = &strings {
                 arguments.extend(strings.continues());
             } else {
@@ -904,6 +906,8 @@ impl Generator<'_> {
         }
         writer.blank();
         writer.line(match output {
+            // Its writer copies the vectors that the sizer encoded
+            Output::New if scratch_vectors => "const writer = sizer.stringScratchWriter();",
             Output::New | Output::Sized => "const writer = sizer.writer();",
             Output::Into => "const writer = sizer.writer(bytes);",
         });

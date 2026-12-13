@@ -1567,7 +1567,7 @@ export class StringVectors {
             Entry.size(sizer, item);
         }
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Labels.ALIGNMENT);
@@ -1682,7 +1682,7 @@ export class NarrowStringVectors {
         sizer.addStringVector(fields.names);
         sizer.addUint8();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setStringVector(0, fields.names);
         writer.setUint8(1, fields.count);
 

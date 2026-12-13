@@ -2142,7 +2142,7 @@ export class Measured {
         sizer.addStringVector(fields.tags);
         sizer.addFloat16();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         if (fields.ratio == null) {
             writer.setAbsent(1);
@@ -2548,7 +2548,7 @@ export class MeasuredV1 {
             DetailV1.size(sizer, fields.detail);
         }
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         if (fields.ratio == null) {
             writer.setAbsent(1);
