@@ -645,8 +645,7 @@ def draw_boundary(table: Description, data: DataObject) -> Boundary:
 class TestBuilderLimits(unittest.TestCase):
     # Each example writes a field as long as the table's offset type
     # addresses, such as an array of 65,535 bytes, and takes time in
-    # proportion to it, past Hypothesis's deadline: up to 400 ms on an Apple M
-    # processor, and longer on musl's and free-threaded Pythons
+    # proportion to it, which can pass Hypothesis's deadline of 200 ms
 
     @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
