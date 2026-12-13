@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
 use crate::layout::{Layout, Shape};
-use crate::python::{Int, objects};
+use crate::python::objects;
 use crate::values::Kind;
 
 /// A table's leading fields as a `FixedFields` describes them
@@ -174,7 +174,7 @@ impl FixedFields {
     #[new]
     #[pyo3(signature = (fields, *formats, string = None, layout = None))]
     fn new(
-        fields: &Bound<'_, PyAny>,
+        fields: usize,
         formats: &Bound<'_, PyTuple>,
         string: Option<&Bound<'_, PyAny>>,
         layout: Option<Layout>,
@@ -182,16 +182,11 @@ impl FixedFields {
         let py = formats.py();
         let string = string.map_or(Ok(false), PyAnyMethods::is_truthy)?;
         let leading = formats.len() + usize::from(string);
-        let count = Int::new(fields)?;
-        if count.lt(leading)? {
+        if fields < leading {
             return Err(PyValueError::new_err(format!(
-                "A table of {} fields can't start with {leading} of them",
-                count.describe()?
+                "A table of {fields} fields can't start with {leading} of them"
             )));
         }
-        // At least the leading fields, so only a count beyond a usize is
-        // left, whose slots no struct describes
-        let fields = count.index().ok_or_else(|| too_long(py))?;
 
         let mut parsed = Vec::with_capacity(formats.len());
         for format in formats.iter() {

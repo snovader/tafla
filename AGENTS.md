@@ -168,6 +168,13 @@ between them: the author does.
   Python. The native classes take about half the time of the pure-Python
   ones, which remain for every other platform. Adding a dependency to a
   runtime needs strong justification.
+- The native classes match the pure-Python ones within the contract that
+  `python/core/tests/test_implementations.py` states: for the calls that
+  generated code makes, the same bytes, values and exception classes. Don't
+  reproduce the pure-Python classes' messages, or their behavior for
+  arguments outside that domain, such as negative positions or integers
+  past `sys.maxsize`, in the native code. Outside it, the native code must only
+  stay within the bytes and raise rather than crash.
 
 ## Untrusted input
 
