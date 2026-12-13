@@ -37,8 +37,8 @@ class TableReader:
     ``get_bool_array()``, which reads bools into a list.
 
     Every read checks that it stays within the bytes and raises ``DecodeError``
-    otherwise, at any position, however large. The bytes must be C-contiguous,
-    and bytes that aren't raise ``TypeError``.
+    otherwise, at any position from 0 to ``sys.maxsize``. The bytes must be
+    C-contiguous, and bytes that aren't raise ``TypeError``.
 
     Tables are written with ``TableBuilder``, whose ``finalize()`` returns a
     ``TableReader`` that reads the table, or with ``TableWriter``.

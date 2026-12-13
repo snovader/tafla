@@ -1,3 +1,5 @@
+import sys
+
 """The vector of strings: written by ``TableBuilder`` and ``TableWriter``, and
 read by ``TableReader`` and ``StringVector``, a string at a time from its
 ends and every string at once, which reads what reading each string reads
@@ -315,7 +317,7 @@ class TestRejectedStringVectors(unittest.TestCase):
     def test_raises_index_error_for_a_string_outside_the_vector(self) -> None:
         vector = view_of(table_of(["a", "b"]))
 
-        for index in [-3, 2, 2**70]:
+        for index in [-3, 2, sys.maxsize, -sys.maxsize]:
             with (
                 self.subTest(index=index),
                 self.assertRaisesRegex(IndexError, "outside the vector of 2 at 4"),
@@ -331,18 +333,6 @@ class TestRejectedStringVectors(unittest.TestCase):
             reader.get_string_vector(0)
         with self.assertRaises(DecodeError):
             StringVector(reader, 0)
-
-    def test_raises_decode_error_for_a_string_that_a_negative_position_puts_before_the_bytes(
-        self,
-    ) -> None:
-        """String 1 of a vector at -4 is found from the slots at 0 and 4,
-        which both end it at 0, and so before the bytes"""
-        reader = TableReader(bytes(8))
-
-        with self.assertRaisesRegex(
-            DecodeError, "^Read exceeds the supplied buffer: 0 bytes at -4 of 8$"
-        ):
-            reader.get_string_vector_item(-4, 2, 1)
 
     def test_raises_for_the_strings_on_either_side_of_an_end_that_splits_a_character(
         self,

@@ -1,7 +1,7 @@
 //! Scalars and structs, converted between Python's objects and their
 //! little-endian bytes as `struct` converts them, which the pure-Python
 //! runtime packs and unpacks them with. A value that `struct` can't pack
-//! is rejected, so that the caller can raise `struct`'s own error for it.
+//! is rejected, for the caller to raise its error for.
 
 use pyo3::ffi;
 use pyo3::prelude::*;
@@ -90,9 +90,8 @@ impl Kind {
 
 /// Writes `value` as `kind` into `destination`, which is `kind.size()` bytes,
 /// as `struct` packs it with the kind's little-endian format. Returns
-/// `false`, having written nothing, for a value that `struct` rejects with
-/// `struct.error`, `OverflowError` or `IndexError`, and raises what `struct`
-/// raises otherwise, such as another exception from a value's `__index__()`.
+/// `false`, having written nothing, for a value that `struct` rejects, and
+/// raises the error of a value's own `__index__()` or `__bool__()`.
 #[inline]
 pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> PyResult<bool> {
     let py = value.py();
@@ -167,19 +166,13 @@ pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> Py
 }
 
 /// Converts an integer as `struct` does: an `int` as it is, another object
-/// through its `__index__()`, and anything else is rejected. `convert`
-/// returns `None` for an `int` out of the kind's range.
-///
-/// An error of `__index__()` propagates, unless it's one that `struct`
-/// raises for a value that it can't pack. The pure-Python runtime can't
-/// tell that one from `struct`'s own, so the value is rejected, as a float's
-/// is whatever its `__float__()` raises.
+/// through its `__index__()`, whose error propagates, and anything else is
+/// rejected. `convert` returns `None` for an `int` out of the kind's range.
 #[inline]
 fn integer(
     value: &Bound<'_, PyAny>,
     convert: impl FnOnce(*mut ffi::PyObject) -> PyResult<Option<()>>,
 ) -> PyResult<bool> {
-    let py = value.py();
     let object = value.as_ptr();
     if unsafe { ffi::PyLong_Check(object) } != 0 {
         return Ok(convert(object)?.is_some());
@@ -188,11 +181,8 @@ fn integer(
         return Ok(false);
     }
 
-    match unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(object)) } {
-        Ok(index) => Ok(convert(index.as_ptr())?.is_some()),
-        Err(error) if objects(py)?.is_pack_error(py, &error) => Ok(false),
-        Err(error) => Err(error),
-    }
+    let index = unsafe { Bound::from_owned_ptr_or_err(value.py(), ffi::PyNumber_Index(object))? };
+    Ok(convert(index.as_ptr())?.is_some())
 }
 
 /// A float as `struct` converts it, or `None` for an object that

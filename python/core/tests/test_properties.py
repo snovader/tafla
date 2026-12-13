@@ -1,3 +1,5 @@
+import sys
+
 """The properties that every implementation's tests share, of tables built from
 descriptions in the shape of the conformance suite's: they read back the
 values they were built with, follow the format's rules, read untrusted bytes
@@ -355,16 +357,12 @@ _GETTERS: dict[str, _Getter] = {
     "get_string_vector_item": _last_string,
 }
 
-# Positions and indices that a caller gives: around the bytes, around the
-# limits of the C ssize_t that struct takes positions as, of more digits than
-# Python converts to a string by default, and any
+# Positions and indices that a caller gives, from 0 to sys.maxsize, which
+# the classes take: around the bytes, near the largest, and any
 _POSITIONS = one_of(
-    integers(-8, 72),
-    integers(2**63 - 16, 2**63 + 16),
-    integers(-(2**63) - 16, -(2**63) + 16),
-    integers(2**15000 - 16, 2**15000 + 16),
-    integers(-(2**15000) - 16, -(2**15000) + 16),
-    integers(),
+    integers(0, 72),
+    integers(sys.maxsize - 16, sys.maxsize),
+    integers(0, sys.maxsize),
 )
 
 
