@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CsCheck;
 using Tafla.Tests.Tables;
 
@@ -136,6 +138,246 @@ public class BufferWriterTableTests
 
         Assert.Equal(table.Length, BufferWriterTable.Write(bufferWriter, table));
         Assert.Equal([7, .. table], bufferWriter.WrittenSpan.ToArray());
+    }
+
+    /// <summary>
+    /// A table taken with exactly its length as its room, after any bytes, in memory of the buffer
+    /// writer's array or not, is written into that memory alone, and the buffer writer advances once, by
+    /// its length
+    /// </summary>
+    [Fact]
+    public void ATableWhoseRoomIsItsLengthIsWrittenIntoTheMemoryGivenAndAdvancesTheBufferWriterOnce() =>
+        Gen.Select(Tables, Before, Gen.Bool)
+            .Check(sample =>
+            {
+                var (table, before, opaque) = sample;
+                byte[] expected;
+                try
+                {
+                    expected = table.Bytes();
+                }
+                catch (BuildException error) when (error.Kind == BuildErrorKind.TooLong)
+                {
+                    return;
+                }
+
+                var bufferWriter = new BoundedBufferWriter(before.Length + expected.Length, opaque);
+                bufferWriter.Write<byte>(before);
+                var advances = bufferWriter.Advances;
+
+                Assert.Equal(expected.Length, table.WrittenInBufferWriter(bufferWriter, expected.Length));
+                Assert.Equal([.. before, .. expected], bufferWriter.Written.ToArray());
+                Assert.Equal(advances + 1, bufferWriter.Advances);
+                Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
+            });
+
+    /// <summary>
+    /// A table of no fields and no header takes no bytes, and a room of 0, and advances the buffer
+    /// writer by 0
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATableOfNoBytesTakesARoomOf0(bool opaque)
+    {
+        var bufferWriter = new BoundedBufferWriter(3, opaque);
+        bufferWriter.Write<byte>([1, 2, 3]);
+
+        var table = BufferWriterTable.Get(bufferWriter, 0);
+        var writer = table.CreateWriter(0, TableLayout.Default);
+
+        Assert.Equal(0, writer.ByteLength);
+        Assert.Equal(0, table.Finish(in writer, 0, TableLayout.Default));
+        Assert.Equal([1, 2, 3], bufferWriter.Written.ToArray());
+        Assert.Equal(2, bufferWriter.Advances);
+    }
+
+    /// <summary>
+    /// A writer that fills its room has written the table: its length is the room's, wherever in the
+    /// buffer writer's memory the table starts
+    /// </summary>
+    [Fact]
+    public void AWritersByteLengthIsTheRoomsWhenItsFieldsFillIt()
+    {
+        var bufferWriter = new ArrayBufferWriter<byte>();
+        bufferWriter.Write<byte>([1, 2, 3, 4, 5]);
+
+        // An offset of 4 bytes and a field of 4
+        var table = BufferWriterTable.Get(bufferWriter, 8);
+        var writer = table.CreateWriter(1, TableLayout.Default);
+        writer.SetUInt32(0, 7);
+
+        Assert.Equal(8, writer.ByteLength);
+        Assert.Equal(8, table.Finish(in writer, 1, TableLayout.Default));
+        Assert.Equal([1, 2, 3, 4, 5, 4, 0, 0, 0, 7, 0, 0, 0], bufferWriter.WrittenSpan.ToArray());
+    }
+
+    /// <summary>
+    /// A table's header and offsets that the room doesn't hold are rejected before the writer writes any,
+    /// so that no offset lies past the memory that the buffer writer gave
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHeaderLongerThanTheRoomThrowsNotAsSized(bool opaque)
+    {
+        var bufferWriter = new BoundedBufferWriter(4, opaque);
+        var table = BufferWriterTable.Get(bufferWriter, 4);
+
+        var error = Assert.Throws<BuildException>(() =>
+        {
+            var writer = table.CreateWriter(3, TableLayout.Default);
+            writer.SetAbsent(2);
+        });
+
+        Assert.Equal((BuildErrorKind.NotAsSized, 0, 4L), (error.Kind, error.Written, error.Length));
+        Assert.Equal(0, bufferWriter.Written.Length);
+        Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
+    }
+
+    /// <summary>
+    /// A field that throws leaves a buffer writer of memory that isn't an array's as it was, and the
+    /// next table is written after its bytes
+    /// </summary>
+    [Fact]
+    public void AFieldThatThrowsLeavesABufferWriterOfMemoryThatIsntAnArraysAsItWas()
+    {
+        var bufferWriter = new BoundedBufferWriter(64, opaque: true);
+        bufferWriter.Write<byte>([1, 2, 3]);
+
+        Assert.Throws<BuildException>(() =>
+        {
+            var writer = BufferWriterTable.Get(bufferWriter, 12).CreateWriter(1, TableLayout.Default);
+            writer.SetString(0, "tafla");
+        });
+        Assert.Equal([1, 2, 3], bufferWriter.Written.ToArray());
+
+        var table = BufferWriterTable.Get(bufferWriter, 13);
+        var written = table.CreateWriter(1, TableLayout.Default);
+        written.SetString(0, "tafla");
+        Assert.Equal(13, table.Finish(in written, 1, TableLayout.Default));
+        Assert.Equal([1, 2, 3, 4, 0, 0, 0, 5, 0, 0, 0, .. "tafla"u8], bufferWriter.Written.ToArray());
+    }
+
+    /// <summary>
+    /// A table that's too long for its offset type, in memory that isn't an array's, gives the shared
+    /// pool's bytes back, which the pool then rents again
+    /// </summary>
+    [Fact]
+    public void ATableTooLongForItsOffsetTypeGivesThePoolsBytesBack()
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var bufferWriter = new BoundedBufferWriter(1024, opaque: true);
+        var table = BufferWriterTable.Get(bufferWriter, 300);
+        var writer = table.CreateWriter(1, layout);
+        writer.SetString(0, new string('a', 254));
+
+        var error = Assert.Throws<BuildException>(() => table.Finish(in writer, 1, layout));
+
+        Assert.Equal(BuildErrorKind.TooLong, error.Kind);
+        AssertRentedNext(table);
+        Assert.Equal(0, bufferWriter.Written.Length);
+    }
+
+    /// <summary>
+    /// A buffer writer of memory that isn't an array's, whose memory for the copy is shorter than the
+    /// table, is rejected as it is when it gives too little for the room, and the shared pool's bytes
+    /// are given back
+    /// </summary>
+    [Fact]
+    public void ABufferWriterThatGivesTooLittleForTheCopyThrowsArgumentExceptionAndGivesThePoolsBytesBack()
+    {
+        var bufferWriter = new BoundedBufferWriter(64, opaque: true);
+        var table = BufferWriterTable.Get(bufferWriter, 16);
+        var writer = table.CreateWriter(1, TableLayout.Default);
+        writer.SetUInt32(0, 7);
+        bufferWriter.ShortBy = 1;
+
+        var error = Assert.Throws<ArgumentException>(() => table.Finish(in writer, 1, TableLayout.Default));
+
+        Assert.Equal("bufferWriter", error.ParamName);
+        AssertRentedNext(table);
+        Assert.Equal(0, bufferWriter.Written.Length);
+    }
+
+    /// <summary>
+    /// A buffer writer of memory that isn't an array's is asked for memory twice: for the room, which
+    /// tells that it isn't an array's, and for the table's length, which it's copied into
+    /// </summary>
+    [Fact]
+    public void ABufferWriterOfMemoryThatIsntAnArraysIsAskedForTheRoomAndThenTheLength()
+    {
+        var array = new BoundedBufferWriter(64);
+        var opaque = new BoundedBufferWriter(64, opaque: true);
+
+        foreach (var bufferWriter in new[] { array, opaque })
+        {
+            var table = BufferWriterTable.Get(bufferWriter, 16);
+            var writer = table.CreateWriter(1, TableLayout.Default);
+            writer.SetUInt32(0, 7);
+            table.Finish(in writer, 1, TableLayout.Default);
+        }
+
+        Assert.Equal((1, 1), (array.Requests, array.Advances));
+        Assert.Equal((2, 1), (opaque.Requests, opaque.Advances));
+    }
+
+    /// <summary>
+    /// The default value has no bytes and no buffer writer: its writer writes no field, and finishing it
+    /// throws
+    /// </summary>
+    [Fact]
+    public void FinishingTheDefaultValueThrows()
+    {
+        var table = default(BufferWriterTable);
+        var sized = new TableLayout { Sized = true };
+
+        Assert.Equal(0, table.Bytes.Length);
+        Assert.Throws<NullReferenceException>(() => table.Finish(0, TableLayout.Default, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => table.Finish(0, sized, 0));
+        Assert.Throws<BuildException>(() =>
+        {
+            var writer = table.CreateWriter(0, TableLayout.Default);
+            writer.SetUInt32(0, 7);
+        });
+    }
+
+    /// <summary>
+    /// <c>Write()</c> asks the buffer writer for memory of the table's length once, and advances it
+    /// once, so a buffer writer that has less leaves it as it was
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WriteIntoABufferWriterThatHasTooLittleThrowsArgumentExceptionAndLeavesItAsItWas(bool opaque)
+    {
+        var bufferWriter = new BoundedBufferWriter(12, opaque);
+        bufferWriter.Write<byte>([7]);
+        var table = new Table(Layout.Headerless(OffsetType.UInt32), new StringField("tafla")).Bytes();
+
+        var error = Assert.Throws<ArgumentException>(() => BufferWriterTable.Write(bufferWriter, table));
+
+        Assert.Equal("bufferWriter", error.ParamName);
+        Assert.Equal([7], bufferWriter.Written.ToArray());
+
+        var fits = new BoundedBufferWriter(table.Length, opaque);
+        Assert.Equal(table.Length, BufferWriterTable.Write(fits, table));
+        Assert.Equal(table, fits.Written.ToArray());
+        Assert.Equal((1, 1), (fits.Requests, fits.Advances));
+    }
+
+    /// <summary>Checks that the next array of the table's room that the shared pool rents is the one that the table was written into, which it gave back</summary>
+    private static void AssertRentedNext(BufferWriterTable table)
+    {
+        var rented = ArrayPool<byte>.Shared.Rent(table.Bytes.Length);
+        try
+        {
+            Assert.True(Unsafe.AreSame(ref MemoryMarshal.GetReference(table.Bytes), ref MemoryMarshal.GetArrayDataReference(rented)));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 
     /// <summary>

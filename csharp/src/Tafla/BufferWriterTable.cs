@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -18,21 +19,38 @@ namespace Tafla;
 /// It's for the code that tafla-gen generates, whose <c>SerializeTo()</c> writes a message into a
 /// caller's buffer writer. Its calls follow from a schema, so the table doesn't check them again: it's
 /// taken with the table's room, from the lengths of its fields alone, with the <see cref="TableScratch.Room(string)"/>
-/// of each string, as a scratch is. A field that ends past that room throws a
-/// <see cref="BuildException"/> of kind <see cref="BuildErrorKind.NotAsSized"/>, and never writes past it.
+/// of each string, as a scratch is. A header and offsets that the room doesn't hold, and a field that
+/// ends past it, throw a <see cref="BuildException"/> of kind <see cref="BuildErrorKind.NotAsSized"/>
+/// before they're written. A field index outside the table, which the writer doesn't check, as a
+/// sizer's doesn't, writes an offset outside the table's header, and may write it outside the room,
+/// over bytes that the buffer writer held before the table or memory after the room, though never
+/// outside the array that the table is written into.
 /// </para>
 /// <para>
 /// The room is the most that the table can take, 3 bytes for each UTF-16 code unit of its strings, so a
 /// table of strings of ASCII asks the buffer writer for about 3 times its length, which a buffer writer
 /// that grows, such as an <see cref="ArrayBufferWriter{T}"/>, grows by, and then advances by its length.
+/// A buffer writer that can't give that much, such as one of a fixed buffer that's nearly full, throws,
+/// or gives too little and the table throws an <see cref="ArgumentException"/>, even for a table that
+/// its memory would hold.
+/// </para>
+/// <para>
 /// Memory that isn't an array's, such as native memory, is written into an array of
-/// <see cref="ArrayPool{T}.Shared"/>, from which the table is copied into the buffer writer.
+/// <see cref="ArrayPool{T}.Shared"/>, from which <c>Finish()</c> asks the buffer writer for memory of
+/// the table's length, a second time, copies the table into it, and gives the array back, whether
+/// the table is finished or rejected as too long. A table that isn't finished, as when a field
+/// throws, leaves the array to the collector, which the pool allows. So finish a table once, and
+/// never a copy of it as well: the table is a value, and a copy finished after it advances the buffer
+/// writer again, and gives the pool's array back again, for two of the pool's later renters to share.
 /// </para>
 /// <para>
 /// The buffer writer isn't advanced until the table is finished, so a table whose field throws, or that's
 /// too long for its offset type, leaves it as it was, but for its memory after what it holds. Nothing
-/// else may write into the buffer writer while the table is written. The default value has no bytes,
-/// and finishing it throws.
+/// else may write into the buffer writer while the table is written. The default value has no bytes
+/// and no buffer writer: its writer throws for any field, and finishing it throws a
+/// <see cref="NullReferenceException"/>, or an <see cref="ArgumentOutOfRangeException"/> for a layout
+/// with a header, which the table doesn't check for, as code that tafla-gen generates never finishes
+/// one.
 /// </para>
 /// </remarks>
 /// <example>
@@ -104,10 +122,7 @@ public readonly struct BufferWriterTable
         var memory = bufferWriter.GetMemory((int)room);
         if (memory.Length < room)
         {
-            throw new ArgumentException(
-                $"The buffer writer gave {memory.Length} bytes, fewer than the room of {room} that it was asked for",
-                nameof(bufferWriter)
-            );
+            ThrowTooLittle(memory.Length, (int)room);
         }
 
         if (MemoryMarshal.TryGetArray<byte>(memory, out var segment))
@@ -121,13 +136,25 @@ public readonly struct BufferWriterTable
     /// <summary>
     /// Writes <paramref name="table"/>, a table written into new bytes, into
     /// <paramref name="bufferWriter"/>, as code that tafla-gen generates writes one whose room is more
-    /// than <see cref="MaxRoom"/>, and returns its length.
+    /// than <see cref="MaxRoom"/>, and returns its length. It asks the buffer writer for memory of the
+    /// table's length once, and advances it once.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The buffer writer gave memory of fewer bytes than the table, which leaves it as it was.
+    /// </exception>
     public static int Write(IBufferWriter<byte> bufferWriter, ReadOnlySpan<byte> table)
     {
         ArgumentNullException.ThrowIfNull(bufferWriter);
-        bufferWriter.Write(table);
+
+        var memory = bufferWriter.GetSpan(table.Length);
+        if (memory.Length < table.Length)
+        {
+            ThrowTooLittle(memory.Length, table.Length);
+        }
+
+        table.CopyTo(memory);
+        bufferWriter.Advance(table.Length);
 
         return table.Length;
     }
@@ -135,18 +162,26 @@ public readonly struct BufferWriterTable
     /// <summary>
     /// Returns a writer of a table of <paramref name="fields"/> fields in <paramref name="layout"/>,
     /// which writes it forward, as a scratch's <see cref="TableScratch.CreateWriter"/> does, within the
-    /// table's room, and whose header <see cref="Finish(in TableWriter, int, TableLayout)"/> writes. Its
-    /// <see cref="TableWriter.Bytes"/> and <see cref="TableWriter.ByteLength"/> aren't of the table, and
-    /// throw.
+    /// table's room, and whose header <see cref="Finish(in TableWriter, int, TableLayout)"/> writes. The
+    /// writer's <see cref="TableWriter.Bytes"/> and <see cref="TableWriter.ByteLength"/> are of the room
+    /// rather than the table: they throw unless the fields fill the room to its last byte, and then
+    /// they're the array that the table is written into, the buffer writer's or the shared pool's, in
+    /// which the room starts where the table does, without its header, and the room's length.
     /// </summary>
     /// <exception cref="BuildException">
     /// The layout's version doesn't fit in its offset type or the header alone is too long for it, as
-    /// <see cref="TableSizer"/> rejects them.
+    /// <see cref="TableSizer"/> rejects them, or, of kind <see cref="BuildErrorKind.NotAsSized"/>, the
+    /// header and offsets are longer than the room.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields"/> is negative.</exception>
     public TableWriter CreateWriter(int fields, TableLayout layout)
     {
         var header = TableLayout.HeaderLength(fields, layout);
+        if (header > _room)
+        {
+            ThrowNotAsSized(_room);
+        }
+
         return TableWriter.Forward(_bytes ?? [], _start, _room, header, layout);
     }
 
@@ -180,27 +215,69 @@ public readonly struct BufferWriterTable
     /// The table is longer than its offset type addresses, which names its last field, as
     /// <see cref="TableSizer"/> rejects it, and the buffer writer isn't advanced.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> lies outside the table's room.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="length"/> lies outside the table's room, before anything is written.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The buffer writer, whose memory isn't an array's, gave memory of fewer bytes than the table for
+    /// its copy, and isn't advanced.
+    /// </exception>
     public int Finish(int fields, TableLayout layout, int length)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)length, (uint)_room, nameof(length));
-        TableScratch.WriteHeader(_bytes, _start, fields, layout, length);
-
-        var bufferWriter = _bufferWriter!;
         if (_pooled)
         {
-            CopyPooled(bufferWriter, length);
+            return FinishPooled(fields, layout, length);
+        }
+
+        TableScratch.WriteHeader(_bytes, _start, fields, layout, length);
+        _bufferWriter!.Advance(length);
+
+        return length;
+    }
+
+    /// <summary>
+    /// Finishes a table of <paramref name="length"/> bytes in the shared pool's bytes, as
+    /// <see cref="Finish(int, TableLayout, int)"/> does, by copying it into memory that the buffer
+    /// writer gives for it, and gives the bytes back, whether it's finished or rejected
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int FinishPooled(int fields, TableLayout layout, int length)
+    {
+        var bufferWriter = _bufferWriter!;
+        try
+        {
+            TableScratch.WriteHeader(_bytes, 0, fields, layout, length);
+
+            var memory = bufferWriter.GetSpan(length);
+            if (memory.Length < length)
+            {
+                ThrowTooLittle(memory.Length, length);
+            }
+
+            _bytes.AsSpan(0, length).CopyTo(memory);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(_bytes!);
         }
 
         bufferWriter.Advance(length);
         return length;
     }
 
-    /// <summary>Copies the table of <paramref name="length"/> bytes from the pool's bytes into memory of the buffer writer, and gives the bytes back</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void CopyPooled(IBufferWriter<byte> bufferWriter, int length)
-    {
-        _bytes.AsSpan(0, length).CopyTo(bufferWriter.GetSpan(length));
-        ArrayPool<byte>.Shared.Return(_bytes!);
-    }
+    /// <summary>
+    /// Throws the error of a buffer writer that gave memory of <paramref name="given"/> bytes when it
+    /// was asked for <paramref name="asked"/>, which names it as <paramref name="parameter"/>
+    /// </summary>
+    [DoesNotReturn]
+    private static void ThrowTooLittle(int given, int asked, string parameter = "bufferWriter") =>
+        throw new ArgumentException(
+            $"The buffer writer gave {given} bytes, fewer than the {asked} that it was asked for",
+            parameter
+        );
+
+    /// <summary>Throws the error of a header and offsets longer than the table's <paramref name="room"/></summary>
+    [DoesNotReturn]
+    private static void ThrowNotAsSized(int room) => throw BuildException.NotAsSized(0, room);
 }

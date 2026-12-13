@@ -379,15 +379,31 @@ The room may be up to `BufferWriterTable.MaxRoom`, the most bytes of an
 array, rather than 64 KiB. It's the most that the table can take, so a
 table of ASCII strings asks for about 3 times its length, which a buffer
 writer that grows, as an `ArrayBufferWriter<byte>` does, grows by once. A
-field that throws, or a table too long for its offset type, leaves the
-buffer writer as it was, and nothing else may write into it while the table
-is written. Memory that isn't an array's, such as native memory, is written
-into an array of `ArrayPool<byte>.Shared`, from which the table is copied.
-tafla-gen's `SerializeTo()` writes messages this way.
+buffer writer that can't give that much, such as one of a fixed buffer
+that's nearly full, rejects the table, even one that its memory would
+hold: write such a table into new bytes, and copy it with
+`BufferWriterTable.Write()`, which asks for its length alone. A header and
+offsets that the room doesn't hold throw a `BuildException` of kind
+`NotAsSized` from `CreateWriter()`. A field that throws, or a table too long
+for its offset type, leaves the buffer writer as it was, and nothing else
+may write into it while the table is written. tafla-gen's `SerializeTo()`
+writes messages this way.
+
+Memory that isn't an array's, such as native memory, is written into an
+array of `ArrayPool<byte>.Shared`, and `Finish()` asks the buffer writer
+for memory of the table's length, a second time, copies the table into it
+and gives the array back, as it does when it rejects the table as too long.
+A table that isn't finished leaves the array to the collector. Finish a
+table once, and never a copy of it as well: a `BufferWriterTable` is a
+value, and a copy finished after it advances the buffer writer again and
+gives the pool's array back again, for two of the pool's later renters to
+share.
 
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
-table's bytes undefined, though every write stays within the writer's bytes.
+table's bytes undefined, though every write stays within the writer's bytes,
+which for a `BufferWriterTable` are the array that it's written into,
+bytes that the buffer writer held before the table among them.
 Fields that differ from those that the sizer counted, in their lengths or
 number, never write past the table, even in reused bytes longer than it.
 Hand-written tables use `TableBuilder`, which checks every field. Both are

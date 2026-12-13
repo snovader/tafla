@@ -25,6 +25,21 @@ internal interface ICall
 }
 
 /// <summary>
+/// A call that writes into memory that it keeps between calls, as a caller that writes many messages
+/// keeps a buffer writer: <see cref="Loops"/> has the harness <see cref="Prepare"/> it before each of its
+/// samples, outside the time, so that a sample doesn't time the memory's growth, and
+/// <see cref="Release"/> it after, so that the memory isn't on the heap while other variants are timed.
+/// </summary>
+internal interface IKeepsMemory
+{
+    /// <summary>Grows the memory to what a call takes, as a call does</summary>
+    void Prepare();
+
+    /// <summary>Lets the memory go</summary>
+    void Release();
+}
+
+/// <summary>
 /// Which copy of a call a loop runs: <see cref="Original"/>, or <see cref="Again"/>, its A/A copy, a
 /// type of its own, so that its loop is compiled and profiled apart from the original's. Both loops
 /// call the same compiled codec method, so the pair shows the harness's noise, but not the variance
@@ -55,7 +70,11 @@ internal static class Loops
 {
     public static Variant Of<TCall, TCopy>(TCall call)
         where TCall : struct, ICall
-        where TCopy : struct, ICopy => new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check);
+        where TCopy : struct, ICopy
+    {
+        var kept = call as IKeepsMemory;
+        return new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check, kept == null ? null : new(kept.Prepare, kept.Release));
+    }
 
     /// <summary>A variant of the call and its A/A copy, in that order.</summary>
     public static Variant[] WithCopy<TCall>(TCall call)
@@ -201,9 +220,10 @@ internal readonly struct SerializeStringsBorrowed<TCodec>(string[] strings, byte
 
 /// <summary>
 /// The buffer writer that a call writes into, which it resets before each write, so that each writes
-/// over the last, and the buffer writer grows only in the first rounds. The check, which runs before any
-/// benchmark is timed, lets it go, so that the memory that it grew to, more than a megabyte for the
-/// document of 100,000 rows, isn't on the large object heap while the other benchmarks are timed.
+/// over the last. The call is an <see cref="IKeepsMemory"/>: the harness grows the buffer writer before
+/// each of the call's samples, and lets it go after, so that the memory that it grows to, more than a
+/// megabyte for the document of 100,000 rows, isn't on the large object heap while other variants, or
+/// other benchmarks, are timed.
 /// </summary>
 internal sealed class KeptBufferWriter
 {
@@ -218,14 +238,11 @@ internal sealed class KeptBufferWriter
         return bufferWriter;
     }
 
-    /// <summary>Lets the buffer writer go, and returns whether it holds <paramref name="expected"/></summary>
-    public bool Release(byte[] expected)
-    {
-        var written = _bufferWriter != null && _bufferWriter.WrittenSpan.SequenceEqual(expected);
-        _bufferWriter = null;
+    /// <summary>Whether the buffer writer holds <paramref name="expected"/>, which the last call wrote</summary>
+    public bool Holds(byte[] expected) => _bufferWriter != null && _bufferWriter.WrittenSpan.SequenceEqual(expected);
 
-        return written;
-    }
+    /// <summary>Lets the buffer writer go</summary>
+    public void Release() => _bufferWriter = null;
 }
 
 /// <summary>
@@ -233,7 +250,7 @@ internal sealed class KeptBufferWriter
 /// many records keeps one. Its bytes must be <paramref name="expected"/>, those of the codec's write into
 /// new bytes.
 /// </summary>
-internal readonly struct SerializeRecordTo<TCodec>(Record record, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+internal readonly struct SerializeRecordTo<TCodec>(Record record, KeptBufferWriter bufferWriter, byte[] expected) : ICall, IKeepsMemory
     where TCodec : struct, IBufferWriterCodec
 {
     public string Name => default(TCodec).Name + " buffer writer";
@@ -243,11 +260,15 @@ internal readonly struct SerializeRecordTo<TCodec>(Record record, KeptBufferWrit
         Sink.Length = default(TCodec).SerializeRecordTo(record, bufferWriter.Reset());
     }
 
-    public bool Check() => bufferWriter.Release(expected);
+    public bool Check() => bufferWriter.Holds(expected);
+
+    public void Prepare() => Call();
+
+    public void Release() => bufferWriter.Release();
 }
 
 /// <summary>Writes the document into the memory of a buffer writer, as <see cref="SerializeRecordTo{TCodec}"/> writes the record.</summary>
-internal readonly struct SerializeDocumentTo<TCodec>(Document document, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+internal readonly struct SerializeDocumentTo<TCodec>(Document document, KeptBufferWriter bufferWriter, byte[] expected) : ICall, IKeepsMemory
     where TCodec : struct, IBufferWriterCodec
 {
     public string Name => default(TCodec).Name + " buffer writer";
@@ -257,11 +278,15 @@ internal readonly struct SerializeDocumentTo<TCodec>(Document document, KeptBuff
         Sink.Length = default(TCodec).SerializeDocumentTo(document, bufferWriter.Reset());
     }
 
-    public bool Check() => bufferWriter.Release(expected);
+    public bool Check() => bufferWriter.Holds(expected);
+
+    public void Prepare() => Call();
+
+    public void Release() => bufferWriter.Release();
 }
 
 /// <summary>Writes the 16 strings into the memory of a buffer writer, as <see cref="SerializeRecordTo{TCodec}"/> writes the record.</summary>
-internal readonly struct SerializeStringsTo<TCodec>(string[] strings, KeptBufferWriter bufferWriter, byte[] expected) : ICall
+internal readonly struct SerializeStringsTo<TCodec>(string[] strings, KeptBufferWriter bufferWriter, byte[] expected) : ICall, IKeepsMemory
     where TCodec : struct, IBufferWriterCodec
 {
     public string Name => default(TCodec).Name + " buffer writer";
@@ -271,7 +296,11 @@ internal readonly struct SerializeStringsTo<TCodec>(string[] strings, KeptBuffer
         Sink.Length = default(TCodec).SerializeStringsTo(strings, bufferWriter.Reset());
     }
 
-    public bool Check() => bufferWriter.Release(expected);
+    public bool Check() => bufferWriter.Holds(expected);
+
+    public void Prepare() => Call();
+
+    public void Release() => bufferWriter.Release();
 }
 
 internal readonly struct DeserializeDocument<TCodec>(byte[] bytes, Document document) : ICall

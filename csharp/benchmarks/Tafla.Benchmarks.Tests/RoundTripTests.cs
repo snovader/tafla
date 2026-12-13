@@ -184,6 +184,30 @@ public class RoundTripTests
         Assert.False(variant.Check());
     }
 
+    /// <summary>
+    /// A variant that writes into a buffer writer that it keeps checks it as often as it's asked, and
+    /// keeps it only between the harness's preparing and releasing it, so that the check fails once it's
+    /// let go
+    /// </summary>
+    [Fact]
+    public void ChecksOfABufferWriterAreRepeatableUntilItIsLetGo()
+    {
+        var benchmark = Comparison.All().First(benchmark => benchmark.Name == "record: borrowed");
+        var variant = benchmark.Variants.Single(variant => variant.Name.EndsWith(" buffer writer", StringComparison.Ordinal));
+        Assert.All(benchmark.Variants.Where(other => other != variant), other => Assert.Null(other.Memory));
+
+        variant.Loop(1);
+        Assert.True(variant.Check());
+        Assert.True(variant.Check());
+
+        variant.Memory!.Release();
+        Assert.False(variant.Check());
+
+        variant.Memory.Prepare();
+        Assert.True(variant.Check());
+        variant.Memory.Release();
+    }
+
     [Fact]
     public void ChecksOfListsOfStringsFailForWrongResults()
     {

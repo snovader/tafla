@@ -179,7 +179,10 @@ public struct TableWriter
         }
     }
 
-    /// <summary>The table's length, the number of bytes from the start of <see cref="Bytes"/> that hold it.</summary>
+    /// <summary>
+    /// The table's length, the number of bytes from the start of <see cref="Bytes"/> that hold it, or
+    /// of a writer of a <see cref="BufferWriterTable"/>, the length of its room.
+    /// </summary>
     /// <exception cref="BuildException">
     /// The fields didn't fill the table, as when they differ from those that the sizer counted.
     /// </exception>
@@ -188,7 +191,7 @@ public struct TableWriter
         get
         {
             CheckFilled();
-            return _length;
+            return _length - _start;
         }
     }
 

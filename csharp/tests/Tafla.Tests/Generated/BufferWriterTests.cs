@@ -116,6 +116,24 @@ public class BufferWriterTests
         Assert.Equal(0, bufferWriter.WrittenCount);
     }
 
+    /// <summary>
+    /// The room counts 3 bytes for each code unit of a string, so a buffer writer of a fixed buffer
+    /// that holds the message, but not its room, rejects it, and is left as it was
+    /// </summary>
+    [Fact]
+    public void ABufferWriterThatHoldsTheMessageButNotItsRoomThrowsArgumentException()
+    {
+        var record = new RecordFields { Id = 1, Name = "name", Label = "label" };
+        var length = record.Serialize().Length;
+        var bufferWriter = new BoundedBufferWriter(length);
+
+        var error = Assert.Throws<ArgumentException>(() => record.SerializeTo(bufferWriter));
+
+        Assert.Equal("bufferWriter", error.ParamName);
+        Assert.Equal(0, bufferWriter.Written.Length);
+        Assert.Equal(length, BufferWriterTable.Write(bufferWriter, record.Serialize()));
+    }
+
     [Fact]
     public void ANullBufferWriterThrowsArgumentNullException()
     {

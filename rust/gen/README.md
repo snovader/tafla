@@ -1095,12 +1095,16 @@ public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
 
 The room counts 3 bytes for each UTF-16 code unit of a string, so a message
 of ASCII strings asks the buffer writer for about 3 times its length, and
-an `ArrayBufferWriter<byte>` grows to hold that much once. A message whose
-room is more than an array holds, `BufferWriterTable.MaxRoom`, is written
-into new bytes with `Serialize()` and copied into the buffer writer. The
-bytes and the errors are those of `Serialize()`, and a message that's
-rejected leaves the buffer writer as it was. Fields named `serialize_to` are
-the property `SerializeTo_`.
+an `ArrayBufferWriter<byte>` grows to hold that much once. A buffer writer
+that can't give the room, such as one of a fixed buffer that's nearly
+full, rejects the message, even one that its memory would hold, with an
+`ArgumentException`, and is left as it was: copy `Serialize()`'s bytes into
+it instead, with `BufferWriterTable.Write()`. A message whose room is more
+than an array holds, `BufferWriterTable.MaxRoom`, is written into new bytes
+with `Serialize()` and copied into the buffer writer. The bytes and the
+errors are those of `Serialize()`, and a message that's rejected leaves the
+buffer writer as it was. Fields named `serialize_to` are the property
+`SerializeTo_`.
 
 On an Apple M2 Pro with .NET 10, C#'s suites wrote the record into an
 `ArrayBufferWriter<byte>` in 0.75 of the time that `Serialize()` took, and

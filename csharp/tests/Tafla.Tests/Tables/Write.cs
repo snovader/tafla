@@ -108,12 +108,13 @@ public static class Write
     /// <summary>
     /// Writes the table forward into the memory that <paramref name="bufferWriter"/> gives, without a
     /// sizer, as the code that tafla-gen generates writes a message for its <c>SerializeTo()</c>, and
-    /// returns its length. The table is taken with a scratch's room, so it mustn't take more.
+    /// returns its length. The table is taken with <paramref name="room"/>, a scratch's room unless
+    /// it's given, so it mustn't take more.
     /// </summary>
-    public static int WrittenInBufferWriter(this Table table, IBufferWriter<byte> bufferWriter)
+    public static int WrittenInBufferWriter(this Table table, IBufferWriter<byte> bufferWriter, int room = TableScratch.MaxRoom)
     {
         var layout = table.Layout.ToTableLayout(table.Version);
-        var target = BufferWriterTable.Get(bufferWriter, TableScratch.MaxRoom);
+        var target = BufferWriterTable.Get(bufferWriter, room);
         var writer = target.CreateWriter(table.Fields.Count, layout);
         SetFields(ref writer, table, index => index);
 

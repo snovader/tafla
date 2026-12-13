@@ -571,12 +571,13 @@ The same table times tafla-gen's `SerializeTo()`, which writes the message
 forward into an `ArrayBufferWriter<byte>` that the benchmark keeps and
 resets before each call, as the buffer writer that a caller writes several
 messages into. The call checks before timing that the bytes written are
-those of `Serialize()`, and then lets the buffer writer go, so that it
-grows again in its own rounds: kept from the checks, the 1.2 MB that it
-grew to for the document of 100,000 rows made other codecs' writes of that
-document 1.1 to 1.3 times as slow. That document takes more than a
-scratch's room, but not an array's, so it has a row with `SerializeTo()`
-alone.
+those of `Serialize()`. The harness grows the buffer writer before each of
+the call's samples, outside the time, and lets it go after, so that it
+holds memory only while `SerializeTo()` is timed: kept from the checks, the
+1.2 MB that it grew to for the document of 100,000 rows made other codecs'
+writes of that document 1.1 to 1.3 times as slow. That document takes more
+than a scratch's room, but not an array's, so it has a row with
+`SerializeTo()` alone.
 
 ```sh
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run ': borrowed$'

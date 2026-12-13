@@ -132,10 +132,14 @@ commits, for code built from its source before the release.
   an array's most, `CreateWriter()` and `Encode()` write the fields into
   them, and `Finish()` writes the header and advances the buffer writer by
   the table's length, which it returns. Memory that isn't an array's is
-  written through an array of `ArrayPool<byte>.Shared` and copied. A table
-  too long for its offset type throws a `BuildException` of kind `TooLong`
-  before the buffer writer advances, so it leaves the buffer writer as it
-  was. `BufferWriterTable.Write()` copies bytes written otherwise.
+  written through an array of `ArrayPool<byte>.Shared` and copied, so a
+  table is finished once, and never a copy of it as well. A table too long
+  for its offset type throws a `BuildException` of kind `TooLong` before
+  the buffer writer advances, so it leaves the buffer writer as it was, and
+  a buffer writer that can't give the room throws an `ArgumentException`,
+  even for a table that its memory would hold.
+  `BufferWriterTable.Write()` copies bytes written otherwise, into memory
+  of their length, which it asks for once.
   tafla-gen's code wrote the record into an `ArrayBufferWriter<byte>` in
   0.75 of the time that it took to write it into new bytes, the
   document of 100 rows in 0.64 to 0.69, the document of 100,000 rows in
