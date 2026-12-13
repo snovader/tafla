@@ -48,6 +48,23 @@ repository's first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance suite
   byte for byte, as every implementation of the format does.
+- `DecodeError.detail`, the kind of a decode error and its numbers, as the
+  conformance suite names them: `'out-of-range'` with the read's `position`,
+  `byteLength` and the bytes `available`, `'invalid-utf8'` with the string's
+  `position`, and `'item-ends-before-start'` with the item's `position` and
+  `end`, of the `DecodeErrorDetail` type. `DecodeError`'s constructor takes a
+  detail, and builds the message from it, or a message, as the code that
+  tafla-gen generates passes, which leaves `detail` undefined.
+- `BuildError`, which extends `RangeError`, and its `detail` of the
+  `BuildErrorDetail` type, for a table that can't be written in its layout:
+  `'version-too-large'`, `'header-too-long'`, `'too-many-fields'`, `'too-long'`,
+  `'incomplete'`, `'not-whole-structs'` and `'not-as-sized'`. The errors are
+  built out of line, so the functions that throw them are no larger: their
+  bytecode shrank by 13 to 30 bytes in Node 26.
+- The runtime's `DecodeError` of each invalid table of the conformance suite has
+  the kind and numbers that the suite describes, and so do those of its reads at
+  the limits of each getter's bytes. Its `BuildError` of each of the suite's
+  rejections does too, and the largest table next to each builds.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -93,6 +110,14 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
+  `BuildError`, which extends `RangeError`, with the same message as before, for
+  a version too large for its slots, a header too long for its offset type, a
+  field beyond the table's count, a table too long, fields left to set, bytes
+  that aren't a whole number of structs, or fields that didn't fill the bytes
+  that the sizer counted. A struct size of 0 for an array of structs, which no
+  bytes are a whole number of, throws one too. Misuse, such as a count that
+  isn't an integer, still throws a `RangeError` or a `TypeError`.
 - In Node, strings are written and counted with `Buffer`, where it takes less
   time than a loop or `TextEncoder`, and where `Buffer.prototype.write()` writes
   into any `Uint8Array`, as it does in Node 24.14 and 26, and doesn't in Node 22

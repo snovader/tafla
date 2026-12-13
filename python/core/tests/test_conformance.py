@@ -3,14 +3,21 @@ TypeScript runtime writes, and the cases of presence beside it. See
 ``conformance/README.md`` at the root of the repository for the format of
 their descriptions in ``cases.json``."""
 
-import json
 import struct
 import unittest
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Self
+from collections.abc import Callable
+from typing import Any
 
-from tafla import DecodeError, TableBuilder, TableReader, TableWriter
+from tafla import (
+    BuildError,
+    DecodeError,
+    StringVector,
+    TableBuilder,
+    TableReader,
+    TableWriter,
+)
+from tests.rejections import build_to
+from tests.suite import SUITES
 from tests.tables import (
     FORMATS,
     Description,
@@ -19,42 +26,10 @@ from tests.tables import (
     comparable_field,
     comparable_table,
     from_json,
+    layout_of,
     read_table,
+    to_json,
 )
-
-CONFORMANCE = Path(__file__).parents[3] / "conformance"
-
-
-@dataclass(frozen=True)
-class Suite:
-    """The cases that a directory's ``cases.json`` describes, whose tables'
-    files lie in the directory"""
-
-    directory: Path
-    cases: Description
-
-    @classmethod
-    def load(cls, directory: Path) -> Self:
-        cases = json.loads((directory / "cases.json").read_text(encoding="utf-8"))
-        return cls(directory, cases)
-
-    def bytes_of(self, file: str) -> bytes:
-        return (self.directory / file).read_bytes()
-
-    def valid_table(self, name: str) -> Description:
-        """The table of the valid case ``name``"""
-        return next(
-            case["table"] for case in self.cases["valid"] if case["name"] == name
-        )
-
-
-SUITES: dict[str, Suite] = {
-    "conformance": Suite.load(CONFORMANCE),
-    # The cases of absent fields, whose offsets must be 0, and of tables that
-    # a later revision reads, whose `missing` counts the fields that it finds
-    # missing from them, which lie apart from the suite's other cases
-    "presence": Suite.load(CONFORMANCE / "presence"),
-}
 
 
 class TestConformance(unittest.TestCase):
@@ -100,8 +75,12 @@ class TestConformance(unittest.TestCase):
                             comparable_field(read), comparable_field(fields[index])
                         )
 
-                    with self.assertRaises(DecodeError):
+                    with self.assertRaises(DecodeError) as raised:
                         reader.read_root_field(case["field"], fields[case["field"]])
+                    if "error" in case:
+                        self.assertEqual(
+                            describe_decode_error(raised.exception), case["error"]
+                        )
 
     def test_writes_each_conversion_as_its_bytes_and_reads_them_as_the_value_rounded(
         self,
@@ -141,6 +120,36 @@ class TestConformance(unittest.TestCase):
                         [struct.pack("<d", rounded)] * 2,
                     )
 
+    def test_reads_return_their_values_or_errors(self) -> None:
+        """Each read of bytes that aren't a table's returns its value, or
+        raises its decode error"""
+        for case in SUITES["conformance"].cases["reads"]:
+            with self.subTest(case["name"]):
+                expected = (
+                    ("error", case["error"])
+                    if "error" in case
+                    else ("value", case["value"])
+                )
+                self.assertEqual(_perform(self, case), expected)
+
+    def test_builders_reject_each_rejection_and_build_its_neighbour(self) -> None:
+        """Each rejection raises its build error at its step, and its
+        neighbour builds there, and when it has a length, finishes as that
+        many bytes"""
+        for case in SUITES["conformance"].cases["rejections"]:
+            with self.subTest(case["name"]):
+                with self.assertRaises(BuildError) as raised:
+                    build_to(case["table"], case["fails"], finish=False)
+                self.assertEqual(describe_build_error(raised.exception), case["error"])
+
+                # Every rejection has a neighbour
+                neighbour = case["neighbour"]
+                length = neighbour.get("length")
+                built = build_to(
+                    neighbour["table"], case["fails"], finish=length is not None
+                )
+                self.assertEqual(None if built is None else len(built), length)
+
     def test_finds_valid_equivalent_and_invalid_cases_and_conversions(self) -> None:
         for name, suite in SUITES.items():
             with self.subTest(suite=name):
@@ -151,6 +160,130 @@ class TestConformance(unittest.TestCase):
         conformance = SUITES["conformance"].cases
         self.assertGreater(len(conformance["equivalent"]), 0)
         self.assertGreater(len(conformance["conversions"]), 0)
+        self.assertGreater(len(conformance["reads"]), 0)
+        self.assertGreater(len(conformance["rejections"]), 0)
+
+
+def describe_decode_error(error: DecodeError) -> Description:
+    """A decode error as the suite describes it: its kind and numbers"""
+    numbers = {
+        "position": error.position,
+        "byteLength": error.byte_length,
+        "available": error.available,
+        "end": error.end,
+    }
+    kind = None if error.kind is None else error.kind.value
+    return {"kind": kind} | {
+        name: value for name, value in numbers.items() if value is not None
+    }
+
+
+def describe_build_error(error: BuildError) -> Description:
+    """A build error as the suite describes it: its kind and numbers"""
+    numbers = {
+        "version": error.version,
+        "offsetType": error.offset_type,
+        "fields": error.fields,
+        "set": error.fields_set,
+        "index": error.index,
+        "length": error.length,
+        "size": error.size,
+    }
+    return {"kind": error.kind.value} | {
+        name: value for name, value in numbers.items() if value is not None
+    }
+
+
+type Outcome = tuple[str, Any]
+
+
+def _outcome(read: Callable[[], Any]) -> Outcome:
+    """What a read returns, as the suite describes values, or the decode
+    error that it raises, as the suite describes errors"""
+    try:
+        return ("value", read())
+    except DecodeError as error:
+        return ("error", describe_decode_error(error))
+
+
+def _perform(test: unittest.TestCase, case: Description) -> Outcome:
+    """Performs a read of the suite, and checks that every way of reading
+    the same vector item or string agrees"""
+    reader = TableReader(bytes(case["bytes"]), layout_of(case["layout"]))
+    kind, position = case["read"], case["position"]
+
+    if kind == "field-offset":
+        return _outcome(lambda: reader.field_offset(position, case["index"]))
+    if kind == "struct":
+        return _outcome(lambda: list(reader.get_struct(position, case["size"])))
+    if kind == "struct[]":
+        return _outcome(lambda: list(reader.get_struct_array(position, case["size"])))
+    if kind == "vector":
+        return _vector_item(test, reader, position, case.get("index"))
+    if kind == "string[]":
+        return _string_vector(test, reader, position, case.get("index"))
+    if kind == "string":
+        return _outcome(lambda: reader.get_string(position))
+    if kind == "bool[]":
+        return _outcome(lambda: reader.get_bool_array(position))
+    if kind.endswith("[]"):
+        element = kind.removesuffix("[]")
+        getter = getattr(reader, f"get_{element}_array")
+        return _outcome(
+            lambda: [to_json(element, value) for value in getter(position).tolist()]
+        )
+
+    getter = getattr(reader, f"get_{kind}")
+    return _outcome(lambda: to_json(kind, getter(position)))
+
+
+def _vector_item(
+    test: unittest.TestCase, reader: TableReader, position: int, index: int | None
+) -> Outcome:
+    """The count of a vector, which reading checks the ends of, or the bytes
+    of its item ``index``, which finding it from its ends, from the count and
+    its ends, and among every item must all find, or fail to find alike"""
+    if index is None:
+        return _outcome(lambda: reader.get_vector_length(position))
+
+    found = _outcome(lambda: reader.get_vector_offset(position, index))
+    from_count = _outcome(
+        lambda: reader.get_vector_item_offset(
+            position, reader.get_vector_length(position), index
+        )
+    )
+    among_every = _outcome(lambda: reader.get_vector_offsets(position)[index])
+    test.assertEqual(from_count, found)
+    test.assertEqual(among_every, found)
+
+    item = _outcome(lambda: list(reader.get_vector(position)[index]))
+    if found[0] == "error":
+        test.assertEqual(item, found)
+    return item
+
+
+def _string_vector(
+    test: unittest.TestCase, reader: TableReader, position: int, index: int | None
+) -> Outcome:
+    """Every string of a vector of strings, which reading them all and a
+    ``StringVector`` must both read, or string ``index``, which the view and
+    finding it from the count and its ends must both read"""
+    if index is None:
+        every = _outcome(lambda: reader.get_string_vector(position))
+        test.assertEqual(
+            _outcome(lambda: StringVector(reader, position).tolist()), every
+        )
+        return every
+
+    found = _outcome(lambda: StringVector(reader, position)[index])
+    from_count = _outcome(
+        lambda: reader.get_string_vector_item(
+            position, reader.get_vector_length(position), index
+        )
+    )
+    test.assertEqual(from_count, found)
+
+    return found
 
 
 if __name__ == "__main__":

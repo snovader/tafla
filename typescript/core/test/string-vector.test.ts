@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'hypotes';
 import { fc, it as property } from 'hypotes/fast-check';
 import {
+    BuildError,
     DecodeError,
     StringVector,
     TableBuilder,
-    TableLayout,
     TableReader,
-    TableSizer
+    TableSizer,
+    type TableLayout
 } from 'tafla';
-import { MAX_VALUES, STRINGS } from './conformance/arbitraries.ts';
+import { STRINGS } from './conformance/arbitraries.ts';
 
 const ENCODER = new TextEncoder();
 
@@ -289,7 +290,7 @@ describe('reading every string at once', () => {
         bytes[bytes.length - 1] = 0xff;
 
         expect(() => viewOf(bytes).toArray()).toThrow(
-            new DecodeError(`The string at ${bytes.length - 20} isn't valid UTF-8`)
+            new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 20 })
         );
     });
 });
@@ -305,69 +306,9 @@ describe('a vector of strings that readers reject', () => {
             );
         }
     );
-
-    it('should reject an impossible count before anything allocates for it', () => {
-        const reader = new TableReader(new Uint8Array([255, 255, 255, 255]));
-
-        expect(() => reader.getStringVector(0)).toThrow(DecodeError);
-        expect(() => new StringVector(reader, 0)).toThrow(DecodeError);
-    });
-
-    it('should throw DecodeError for the strings on either side of an end that splits a character, and read the others', () => {
-        const bytes = tableOf(['a', '東', '京', 'b']);
-        // The end of the second string, after the table's offset, the count
-        // and the first end
-        bytes[4 + 4 + 4]--;
-        const view = viewOf(bytes);
-
-        expect(view.get(0)).toBe('a');
-        expect(() => view.get(1)).toThrow(DecodeError);
-        expect(() => view.get(2)).toThrow(DecodeError);
-        expect(view.get(3)).toBe('b');
-        expect(() => view.toArray()).toThrow(DecodeError);
-    });
-
-    it.each([
-        ['a short string', 3],
-        ['a string too long to read a byte at a time', 40]
-    ])('should name the position of %s that isn’t valid UTF-8', (_, length) => {
-        const bytes = tableOf(['a', 'b'.repeat(length)]);
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-
-        expect(() => viewOf(bytes).get(1)).toThrow(
-            new DecodeError("The string at 17 isn't valid UTF-8")
-        );
-    });
 });
 
 describe('a vector of strings that writers reject', () => {
-    it.each(['uint8', 'uint16'] as const)(
-        'should fill a table of %s offsets, and throw RangeError for a byte more, leaving the builder as it was',
-        offsetType => {
-            const layout = TableLayout.create({ offsetType });
-            const size = layout.offsetSize();
-            // Two offsets, a uint8, and the vector's count and its one end
-            const room = MAX_VALUES[offsetType] - 4 * size - 1;
-            const builder = new TableBuilder(2, layout);
-            builder.setUint8(7);
-
-            expect(() => builder.setStringVector(['a'.repeat(room + 1)])).toThrow(
-                new RangeError(
-                    `Field 2 makes the table ${MAX_VALUES[offsetType] + 1} bytes, too long for ${offsetType} offsets`
-                )
-            );
-            builder.setStringVector(['a'.repeat(room)]);
-
-            const bytes = builder.bytes();
-            const reader = new TableReader(bytes, layout);
-            expect(bytes).toHaveLength(MAX_VALUES[offsetType]);
-            expect(reader.getUint8(reader.rootOffset(0))).toBe(7);
-            expect(reader.getStringVector(reader.rootOffset(1))).toStrictEqual(['a'.repeat(room)]);
-        }
-    );
-
     it('should throw RangeError for strings longer than those sized, without moving the writer', () => {
         const sizer = new TableSizer(1);
         sizer.addStringVector(['a', 'b']);
@@ -380,14 +321,17 @@ describe('a vector of strings that writers reject', () => {
         expect(writer.bytes()).toStrictEqual(tableOf(['a', 'b']));
     });
 
-    it('should throw RangeError from bytes() for strings shorter than those sized', () => {
+    it('should throw BuildError from bytes() for strings shorter than those sized', () => {
         const sizer = new TableSizer(1);
         sizer.addStringVector(['ab']);
         const writer = sizer.writer();
         writer.setStringVector(0, ['a']);
 
         expect(() => writer.bytes()).toThrow(
-            new RangeError("The fields wrote 13 of the table's 14 bytes")
+            new BuildError({ kind: 'not-as-sized', written: 13, length: 14 })
+        );
+        expect(() => writer.bytes()).toThrow(
+            expect.objectContaining({ detail: { kind: 'not-as-sized', written: 13, length: 14 } })
         );
     });
 });

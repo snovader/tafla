@@ -7,7 +7,17 @@ from typing import Any, cast, override
 from hypothesis import assume, given
 from hypothesis.strategies import booleans, integers, one_of, sampled_from
 
-from tafla import FixedFields, TableBuilder, TableLayout, TableReader, TableWriter
+import tafla
+from tafla import (
+    BuildError,
+    BuildErrorKind,
+    FixedFields,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
+from tafla.errors import describe_int
 from tests.byte_order import big_endian_host
 from tests.descriptions import tables
 from tests.tables import (
@@ -211,18 +221,20 @@ class TestTableLength(unittest.TestCase):
         self, offset_type: OffsetType, beyond: int
     ) -> None:
         """Rather than allocating them, which raised MemoryError or
-        OverflowError, by the count and the implementation"""
+        OverflowError, by the count and the implementation. A length longer
+        than 64 bits is described by its bits, as a decode error's is."""
         size = offset_size_of(offset_type)
         writer = TableWriter(1, TableLayout(offset_type=offset_type))
         writer.set_table(0, 1)
 
         fields = LONGEST[offset_type] // size + beyond
         length = size + fields * size
-        with self.assertRaises(ValueError) as raised:
+        with self.assertRaises(BuildError) as raised:
             writer.start_table(fields)
+        self.assertEqual(raised.exception.length, length)
         self.assertEqual(
             str(raised.exception),
-            f"The table's fields make it {length} bytes, "
+            f"The table's fields make it {describe_int(length)} bytes, "
             f"too long for {offset_type} offsets",
         )
 
@@ -267,6 +279,75 @@ class TestTableLength(unittest.TestCase):
                     f"The table's fields make it {length} bytes, "
                     f"too long for {offset_type} offsets",
                 )
+
+                # A count of more digits than an int converts to decimal,
+                # which the message describes by its bits, as a decode
+                # error's does (a regression: it raised the conversion's
+                # ValueError in place of the build error). The pure-Python
+                # writer takes any int, and the native one a count up to
+                # sys.maxsize.
+                if tafla.IMPLEMENTATION != "python":
+                    continue
+                counts_past_decimal = TableWriter(1, layout)
+                count = 2**15000
+                with self.assertRaises(BuildError) as raised:
+                    counts_past_decimal.set_vector(0, count)
+                self.assertIs(raised.exception.kind, BuildErrorKind.TOO_LONG)
+                self.assertEqual(
+                    raised.exception.length,
+                    (count + 2) * offset_size_of(offset_type),
+                )
+                self.assertRegex(
+                    str(raised.exception),
+                    rf"^The table's fields make it <150\d\d-bit integer> bytes, "
+                    rf"too long for {offset_type} offsets$",
+                )
+
+
+class TestBuildErrors(unittest.TestCase):
+    def test_gives_the_kind_and_numbers_of_each_table_that_the_writer_rejects(
+        self,
+    ) -> None:
+        """The conformance suite's rejections build through ``TableBuilder``,
+        which rejects them before its writer would, so these call the writer,
+        of either implementation, itself"""
+        uint8 = TableLayout(offset_type="uint8")
+
+        def too_long() -> None:
+            writer = TableWriter(1, uint8)
+            writer.set_struct(0, bytes(255))
+            writer.bytes()
+
+        cases: list[tuple[Callable[[], object], BuildErrorKind, dict[str, object]]] = [
+            (
+                lambda: TableWriter(256, uint8),
+                BuildErrorKind.HEADER_TOO_LONG,
+                {"fields": 256, "offset_type": "uint8"},
+            ),
+            (
+                too_long,
+                BuildErrorKind.TOO_LONG,
+                {"index": None, "length": 256, "offset_type": "uint8"},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(5), 2, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 5, "size": 2},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(4), 0, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 4, "size": 0},
+            ),
+        ]
+
+        for write, kind, numbers in cases:
+            with self.subTest(kind=kind, numbers=numbers):
+                with self.assertRaises(BuildError) as raised:
+                    write()
+                self.assertIs(raised.exception.kind, kind)
+                for name, value in numbers.items():
+                    self.assertEqual(getattr(raised.exception, name), value)
 
 
 class TestVersions(unittest.TestCase):

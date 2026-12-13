@@ -1,9 +1,15 @@
 import { describe, expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableBuilder, TableLayout, TableReader, TableSizer, type TableItem } from 'tafla';
+import {
+    BuildError,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableSizer,
+    type TableItem
+} from 'tafla';
 import { fitsItsLayout, tables, MAX_VALUES } from './conformance/arbitraries.ts';
 import type { FieldDescription, ScalarType, TableDescription } from './conformance/description.ts';
-import { OFFSET_SIZES } from './conformance/format.ts';
 import {
     alignmentOf,
     buildTable,
@@ -54,24 +60,6 @@ function withFields([table, fields]: [TableDescription, FieldDescription[]]): Ta
     return { ...table, fields: [...table.fields, ...fields] };
 }
 
-it('should reject a field beyond the number the table holds', () => {
-    const builder = new TableBuilder(1);
-    builder.setUint8(1);
-
-    expect(() => builder.setUint8(2)).toThrow(new RangeError("Can't add field 2 to a table of 1"));
-});
-
-it.prop([fc.nat({ max: 4 })])('should reject finalizing before every field is set', set => {
-    const builder = new TableBuilder(set + 1);
-    for (let i = 0; i < set; i++) {
-        builder.setFloat64(i);
-    }
-
-    expect(() => builder.finalize()).toThrow(
-        `Only ${set} of the table's ${set + 1} fields were set`
-    );
-});
-
 it('should reject setting a field after finalizing', () => {
     const builder = new TableBuilder(0);
     builder.finalize();
@@ -110,17 +98,21 @@ describe('arrays whose length changes before finalizing', () => {
     const EXPECTED = builderOf([1, 2, 3]).bytes();
 
     it.each([
-        ['grew', [1, 2, 3, 4], "The fields need 48 bytes, more than the table's 41"],
-        ['shrank', [1, 2], "The fields wrote 33 of the table's 41 bytes"]
+        [
+            'grew',
+            [1, 2, 3, 4],
+            new RangeError("The fields need 48 bytes, more than the table's 41")
+        ],
+        ['shrank', [1, 2], new BuildError({ kind: 'not-as-sized', written: 33, length: 41 })]
     ])(
-        'should throw RangeError for an array that %s, and finalize once it is restored',
-        (_, changed, message) => {
+        'should throw %o for an array that %s, and finalize once it is restored',
+        (_, changed, error) => {
             const values = [1, 2, 3];
             const builder = builderOf(values);
 
             values.splice(0, values.length, ...changed);
-            expect(() => builder.bytes()).toThrow(new RangeError(message));
-            expect(() => builder.finalize()).toThrow(new RangeError(message));
+            expect(() => builder.bytes()).toThrow(error);
+            expect(() => builder.finalize()).toThrow(error);
 
             values.splice(0, values.length, 1, 2, 3);
             expect(builder.bytes()).toStrictEqual(EXPECTED);
@@ -224,16 +216,18 @@ describe('scalars that fail when finalizing', () => {
 });
 
 describe('arrays of structs', () => {
+    // The conformance suite gives the errors of bytes that aren't whole
+    // structs, and of a size of 0, which no bytes are a whole number of
     it.each([
-        [new Uint8Array(5), 2, "5 bytes aren't a whole number of 2-byte structs"],
-        [new Uint8Array(4), 0, "A struct's size must be a positive integer, not 0"],
-        [new Uint8Array(4), 1.5, "A struct's size must be a positive integer, not 1.5"]
+        [new Uint8Array(5), 2, BuildError],
+        [new Uint8Array(4), 0, BuildError],
+        [new Uint8Array(4), 1.5, RangeError]
     ])(
-        'should reject %s bytes of %s-byte structs, and leave the builder as it was',
-        (bytes, size, message) => {
+        'should reject %s bytes of %s-byte structs with %o, and leave the builder as it was',
+        (bytes, size, ErrorClass) => {
             const builder = new TableBuilder(1);
 
-            expect(() => builder.setStructArray(bytes, size, 1)).toThrow(new RangeError(message));
+            expect(() => builder.setStructArray(bytes, size, 1)).toThrow(ErrorClass);
             builder.setStructArray(new Uint8Array([1, 2, 3, 4]), 2, 2);
             expect(builder.bytes()).toStrictEqual(
                 new Uint8Array([4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4])
@@ -252,39 +246,6 @@ describe('arrays of structs', () => {
         expect(reader.rootOffset(1)).toBe(12);
         expect(reader.getStructArray(12, 8)).toHaveLength(16);
         expect(reader.getUint32(12)).toBe(2);
-    });
-});
-
-describe('tables longer than the offsets address', () => {
-    it.each(['uint8', 'uint16'] as const)(
-        'should reject a header longer than %s offsets address',
-        offsetType => {
-            const max = MAX_VALUES[offsetType];
-            const offsetSize = OFFSET_SIZES[offsetType];
-
-            for (const sized of [false, true]) {
-                const layout = TableLayout.create({ sized, offsetType });
-                const fields = Math.floor(max / offsetSize) - (sized ? 1 : 0);
-
-                expect(() => new TableBuilder(fields, layout)).not.toThrow();
-                expect(() => new TableBuilder(fields + 1, layout)).toThrow(
-                    `A header of ${fields + 1} fields doesn't fit in ${offsetType} offsets`
-                );
-            }
-        }
-    );
-
-    it('should reject a table of uint32 offsets past 4 GiB before allocating it', () => {
-        // An array-like stands in for a 4 GiB array, whose elements aren't read.
-        // The table would hold its offset, its length and 2^32 elements.
-        const builder = new TableBuilder(1);
-        expect(() => builder.setInt8Array({ length: MAX_VALUES.uint32 + 1 })).toThrow(
-            new RangeError('Field 1 makes the table 4294967304 bytes, too long for uint32 offsets')
-        );
-
-        builder.setInt8Array([1]);
-        const reader = builder.finalize();
-        expect(reader.getInt8Array(reader.rootOffset(0))).toStrictEqual(new Int8Array([1]));
     });
 });
 
@@ -499,7 +460,7 @@ describe('tables recorded in place', () => {
                     item.setFloat32(2);
                 }
             })
-        ).toThrow(new RangeError("Only 1 of the table's 2 fields were set"));
+        ).toThrow(new BuildError({ kind: 'incomplete', set: 1, fields: 2 }));
 
         setItems(builder);
         expect(builder.bytes()).toStrictEqual(EXPECTED);
@@ -513,7 +474,7 @@ describe('tables recorded in place', () => {
                 item.setFloat32(1);
                 item.setTableInPlace(2, pair => pair.setFloat32(2));
             })
-        ).toThrow(new RangeError("Only 1 of the table's 2 fields were set"));
+        ).toThrow(new BuildError({ kind: 'incomplete', set: 1, fields: 2 }));
 
         setItems(builder);
         expect(builder.bytes()).toStrictEqual(EXPECTED);
@@ -527,7 +488,7 @@ describe('tables recorded in place', () => {
                 table.setUint8(1);
                 table.setUint8(2);
             })
-        ).toThrow(new RangeError("Can't add field 2 to a table of 1"));
+        ).toThrow(new BuildError({ kind: 'too-many-fields', fields: 1 }));
 
         // The root's offset, and then the nested table's and its uint8
         builder.setTableInPlace(1, table => table.setUint8(1));
@@ -541,11 +502,11 @@ describe('tables recorded in place', () => {
 
         // The table's offset and the vector's count and 254 ends
         expect(() => builder.setVectorInPlace(254, 0, fill)).toThrow(
-            new RangeError('Field 1 makes the table 256 bytes, too long for uint8 offsets')
+            new BuildError({ kind: 'too-long', index: 0, length: 256, offsetType: 'uint8' })
         );
         // The vector's count and 100 ends, and two offsets in each item
         expect(() => builder.setVectorInPlace(100, 2, fill)).toThrow(
-            new RangeError('Field 1 makes the table 302 bytes, too long for uint8 offsets')
+            new BuildError({ kind: 'too-long', index: 0, length: 302, offsetType: 'uint8' })
         );
         expect(fill).not.toHaveBeenCalled();
 

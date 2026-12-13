@@ -281,9 +281,37 @@ Validation is always on:
   string. So no error fails to build, whatever that limit is.
   ``DecodeError.out_of_range()`` builds the error of a read outside the bytes,
   as the structs that tafla-gen generates raise it.
+- A ``DecodeError``'s ``kind``, a ``DecodeErrorKind``, says what failed, as
+  the conformance suite names it: ``out-of-range``, with the read's
+  ``position`` and ``byte_length`` and the bytes ``available``,
+  ``invalid-utf8``, with the ``position`` of the string's length, or of a
+  string of a vector of strings, and ``item-ends-before-start``, with the
+  item's ``position`` and ``end``. An error that the code that tafla-gen
+  generates builds from a message alone, for a version it doesn't read, has
+  no kind.
 - Checks can't tell a value that was corrupted within range from a real one,
   such as an offset that points at another field. A format that needs that
   guarantee can add a checksum.
+
+A table that a builder or writer can't write raises ``BuildError``, a
+``ValueError``. A ``TableBuilder`` is left as it was. Its ``kind``, a
+``BuildErrorKind``, says why, as the conformance suite names it, and its
+attributes describe it:
+
+- ``version-too-large``, from ``TableLayout``, for a ``version`` too large
+  for the header slot of its ``offset_type``.
+- ``header-too-long``, from ``TableBuilder()`` and ``TableWriter()``, for a
+  header of ``fields`` offsets longer than ``offset_type`` addresses.
+- ``too-many-fields``, from a setter, for a field past the builder's
+  ``fields``.
+- ``too-long``, from a setter, for the field at ``index`` that makes the
+  table ``length`` bytes, too long for its ``offset_type``. A
+  ``TableWriter``, which doesn't count fields, gives no ``index``.
+- ``incomplete``, from ``finalize()``, ``bytes()`` and the setters that nest
+  a builder, for a table with ``fields_set`` of its ``fields`` set.
+- ``not-whole-structs``, from ``set_struct_array()``, for bytes of
+  ``length`` that aren't a whole number of structs of ``size``, or a size
+  less than 1.
 
 Using the API wrongly raises other errors, whatever the bytes:
 
@@ -291,25 +319,22 @@ Using the API wrongly raises other errors, whatever the bytes:
   ``TypeError`` where it's taken as bytes: by ``TableReader()``, whose reads
   return views of the bytes rather than of a copy, and as a struct, or a table
   or vector item, by a builder's setter. Array setters convert it instead.
-- ``TableLayout`` raises ``ValueError`` for a version that doesn't fit in its
-  offset type, and ``TypeError`` for one that isn't an integer.
-- ``TableBuilder`` raises ``ValueError`` for more or fewer fields than it was
-  created with, or arrays, structs or tables given as buffers whose lengths
-  changed before ``finalize()`` so that the table's did, which leaves it
-  unfinalized. A field that would make the table too long for its
-  ``offset_type`` raises ``ValueError`` from its setter and isn't added. A
-  value that its field's type can't hold raises as Conversions lists. A field
-  set after ``finalize()`` raises ``TypeError``.
+- ``TableLayout`` raises ``ValueError`` for a negative version, and
+  ``TypeError`` for one that isn't an integer.
+- ``TableBuilder`` raises ``ValueError`` for arrays, structs or tables given
+  as buffers whose lengths changed before ``finalize()`` so that the
+  table's did, which leaves it unfinalized. A value that its field's type
+  can't hold raises as Conversions lists. A field set after ``finalize()``
+  raises ``TypeError``.
 - ``TableWriter`` raises the errors of ``TableBuilder`` for the same values,
-  but from the setter that writes them, and ``ValueError`` for a table too
+  but from the setter that writes them, and ``BuildError`` for a table too
   long for its ``offset_type`` from the setter whose offset or count doesn't
   fit, or from ``bytes()``. It doesn't check the order of its calls, as the
   next section describes.
 - An alignment other than 1, 2, 4 or 8 raises ``ValueError`` from
   ``set_struct_array()`` and ``set_table()``.
 - A struct size less than 1 raises ``ValueError`` from
-  ``set_struct_array()`` and ``get_struct_array()``, and so do bytes that
-  aren't a whole number of structs from ``set_struct_array()``.
+  ``get_struct_array()``.
 - ``get_vector_offset()`` raises ``IndexError`` for an item outside the
   vector, and so do ``get_vector_item_offset()`` and
   ``get_string_vector_item()``, and a ``StringVector`` for a string outside
@@ -348,7 +373,7 @@ Hand-written tables use ``TableBuilder``, which checks every field.
 """
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .errors import DecodeError
+from .errors import BuildError, BuildErrorKind, DecodeError, DecodeErrorKind
 from .float16 import float16_bits
 from .implementation import (
     IMPLEMENTATION,
@@ -364,7 +389,10 @@ from .types import OffsetSize, OffsetType
 __all__ = [
     "IMPLEMENTATION",
     "TableReader",
+    "BuildError",
+    "BuildErrorKind",
     "DecodeError",
+    "DecodeErrorKind",
     "FixedFields",
     "OffsetSize",
     "OffsetType",

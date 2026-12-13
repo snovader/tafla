@@ -3,6 +3,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 use tafla::OffsetType;
 
+use crate::python::build_error_from;
+
 /// What the classes use of a layout, copied from it
 #[derive(Clone, Copy, Debug)]
 pub struct Shape {
@@ -71,8 +73,9 @@ impl Shape {
 /// makes them.
 ///
 /// Raises ``ValueError`` if ``offset_type`` isn't ``"uint8"``, ``"uint16"`` or
-/// ``"uint32"``, or ``version`` doesn't fit in it, and ``TypeError`` if
-/// ``version`` isn't an integer.
+/// ``"uint32"``, or ``version`` is negative, ``BuildError``, a ``ValueError``
+/// of the kind ``version-too-large``, if ``version`` is too large for its
+/// slot, and ``TypeError`` if ``version`` isn't an integer.
 #[pyclass(frozen, module = "tafla._native", name = "TableLayout")]
 pub struct TableLayout {
     shape: Shape,
@@ -152,14 +155,19 @@ impl<'a, 'py> FromPyObject<'a, 'py> for OffsetTypeName {
 }
 
 /// A layout's version, as the pure-Python class checks it: an int that fits
-/// in a header slot of `offset_type`, or `ValueError`
-fn checked_version(version: i64, offset_type: OffsetType) -> PyResult<u32> {
+/// in a header slot of `offset_type`, or `BuildError` for one too large, and
+/// `ValueError` for a negative one
+fn checked_version(py: Python<'_>, version: i64, offset_type: OffsetType) -> PyResult<u32> {
     match u32::try_from(version) {
         Ok(fits) if fits <= offset_type.max_value() => Ok(fits),
-        _ => Err(PyValueError::new_err(format!(
+        _ if version < 0 => Err(PyValueError::new_err(format!(
             "Version {version} doesn't fit in a {} slot",
             offset_type.name()
         ))),
+        _ => Err(build_error_from(py, "version_too_large", |keywords| {
+            keywords.set_item("version", version)?;
+            keywords.set_item("offset_type", offset_type.name())
+        })),
     }
 }
 
@@ -168,6 +176,7 @@ impl TableLayout {
     #[new]
     #[pyo3(signature = (*, sized = None, version = None, offset_type = OffsetTypeName(OffsetType::Uint32)))]
     fn new(
+        py: Python<'_>,
         sized: Option<&Bound<'_, PyAny>>,
         version: Option<i64>,
         offset_type: OffsetTypeName,
@@ -176,7 +185,7 @@ impl TableLayout {
         // it's given
         let sized = sized.map_or(Ok(false), PyAnyMethods::is_truthy)?;
         let version = version
-            .map(|version| checked_version(version, offset_type.0))
+            .map(|version| checked_version(py, version, offset_type.0))
             .transpose()?;
 
         Ok(Self {
@@ -243,11 +252,12 @@ impl TableLayout {
     /// for one, so its header is a slot longer.
     ///
     /// Raises ``TypeError`` if ``version`` isn't an integer, and ``ValueError``
-    /// if it doesn't fit in the offset type.
-    fn with_version(&self, version: i64) -> PyResult<Self> {
+    /// if it doesn't fit in the offset type: ``BuildError`` if it's too
+    /// large.
+    fn with_version(&self, py: Python<'_>, version: i64) -> PyResult<Self> {
         Ok(Self {
             shape: Shape {
-                version: Some(checked_version(version, self.shape.offset_type)?),
+                version: Some(checked_version(py, version, self.shape.offset_type)?),
                 ..self.shape
             },
         })

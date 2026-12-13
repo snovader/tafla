@@ -14,7 +14,7 @@ from .elements import (
     str_vector_error,
     struct_count,
 )
-from .errors import describe_int
+from .errors import BuildError, describe_int
 from .fixed_fields import FixedFields
 from .float16 import float16_bytes
 from .layout import (
@@ -97,7 +97,7 @@ class TableWriter:
     ``BufferError`` only once they have, so for values that can't be
     written they raise what the calls that they replace would.
 
-    A table too long for the layout's ``offset_type`` raises ``ValueError``,
+    A table too long for the layout's ``offset_type`` raises ``BuildError``,
     from the setter whose offset or count doesn't fit, from ``start_table()``
     for slots that don't, or from ``bytes()``. A scalar setter that raised
     wrote nothing, but another setter that raised may have written part of
@@ -122,7 +122,7 @@ class TableWriter:
         header and offset type, which its readers must use too, with the
         version to write to the header when it has one.
 
-        Raises ``ValueError`` if the header alone is longer than the layout
+        Raises ``BuildError`` if the header alone is longer than the layout
         addresses.
         """
         size = layout.offset_size()
@@ -236,7 +236,7 @@ class TableWriter:
         ``BufferError``, as a ``bytearray``'s does. ``memoryview(writer)``
         returns the same view.
 
-        Raises ``ValueError`` if the table is longer than its layout addresses.
+        Raises ``BuildError`` if the table is longer than its layout addresses.
         """
         data = self.__data
         if len(data) > self.__max_length:
@@ -268,7 +268,7 @@ class TableWriter:
         fields, after its parent's ``set_table()`` or ``set_vector()``, and
         returns the parent's start, which ``end_table()`` takes back.
 
-        Raises ``ValueError`` if the table's slots alone are longer than the
+        Raises ``BuildError`` if the table's slots alone are longer than the
         layout addresses, as the constructor raises for the root's header,
         rather than allocating them.
         """
@@ -706,8 +706,9 @@ class TableWriter:
         one after another, padded so that they start at a multiple of
         ``alignment`` from the start of the table.
 
-        Raises ``ValueError`` if ``size`` is less than 1, ``data`` isn't a
-        whole number of structs, or ``alignment`` isn't 1, 2, 4 or 8.
+        Raises ``BuildError`` if ``size`` is less than 1 or ``data`` isn't a
+        whole number of structs, and ``ValueError`` if ``alignment`` isn't 1,
+        2, 4 or 8.
         """
         byte_length = memoryview(data).nbytes
         count = struct_count(byte_length, size)
@@ -884,15 +885,12 @@ class TableWriter:
             f"Can't write {describe_int(value)} in a slot outside the table: {error}"
         )
 
-    def __too_long(self, length: int) -> ValueError:
+    def __too_long(self, length: int) -> BuildError:
         """The error of a table whose fields make it ``length`` bytes, too long
         for its offset type, which an offset, count or item end then doesn't
-        fit in"""
+        fit in. The writer doesn't count fields, so it names none."""
         offset_type = OFFSET_TYPES[self.__size]
-        return ValueError(
-            f"The table's fields make it {length} bytes, "
-            f"too long for {offset_type} offsets"
-        )
+        return BuildError.too_long(index=None, length=length, offset_type=offset_type)
 
 
 def _items_error(length: int, count: int) -> ValueError:

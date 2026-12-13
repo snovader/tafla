@@ -353,28 +353,6 @@ TEST(StringVector, AnEmptyViewHoldsNoStrings) {
     EXPECT_TRUE(view_of(bytes).to_vector().empty());
 }
 
-TEST(StringVector, ThrowsForTheStringsOnEitherSideOfAnEndThatSplitsACharacterAndReadsTheOthers) {
-    // The table's offset, the vector's count at 4, its ends at 8 to 20, and
-    // then "a" at 24, the ideographs at 25 and 28, and "b" at 31
-    auto bytes = table_of(std::vector<std::string>{"a", "\xe6\x9d\xb1", "\xe4\xba\xac", "b"}).to_vector();
-    // The end of the second string, a byte into the third
-    --bytes[12];
-    const auto view = view_of(bytes);
-
-    EXPECT_EQ(view.get(0), "a");
-    const auto second = decode_error_of([&] { return view.get(1); });
-    EXPECT_EQ(second.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(second.position(), 25U);
-    const auto third = decode_error_of([&] { return view.get(2); });
-    EXPECT_EQ(third.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(third.position(), 27U);
-    EXPECT_EQ(view.get(3), "b");
-
-    const auto every = decode_error_of([&] { return view.to_vector(); });
-    EXPECT_EQ(every.kind(), DecodeError::Kind::invalid_utf8);
-    EXPECT_EQ(every.position(), 25U);
-}
-
 TEST(StringVector, ThrowsForAnEndThatSplitsACharacterAmongStringsOfAscii) {
     auto bytes = table_of(std::vector<std::string>{"first", std::string(20, 'a'), "\xc3\xa9\xe6\x9d\xb1",
                                                    std::string(20, 'b'), std::string(20, 'c')})
@@ -405,40 +383,12 @@ TEST(StringVector, ThrowsForAStringOfAsciiThatEndsPastTheStringsAfterIt) {
     EXPECT_TRUE(every(view).same(each_of(view)));
 }
 
-TEST(StringVector, NamesThePositionOfAStringThatIsntValidUtf8) {
-    // A string read by halves of a word or by its bytes, and one by blocks
-    for (const std::size_t length : {std::size_t{3}, std::size_t{40}}) {
-        auto bytes = table_of(std::vector<std::string>{"a", std::string(length, 'b')}).to_vector();
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-        const auto view = view_of(bytes);
-
-        const auto error = decode_error_of([&] { return view.get(1); });
-        EXPECT_EQ(error.kind(), DecodeError::Kind::invalid_utf8) << length;
-        EXPECT_EQ(error.position(), 17U) << length;
-        EXPECT_STREQ(error.what(), "The string at 17 isn't valid UTF-8") << length;
-        EXPECT_EQ(decode_error_of([&] { return view.to_vector(); }).position(), 17U) << length;
-        EXPECT_EQ(decode_error_of([&] { return *std::next(view.begin()); }).position(), 17U) << length;
-    }
-}
-
 TEST(StringVector, RejectsAnIndexPastTheCountAsTheCallersMistake) {
     const auto bytes = table_of(std::vector<std::string>{"a", "b"});
     const auto view = view_of(bytes);
 
     EXPECT_THROW(static_cast<void>(view.get(2)), std::out_of_range);
     EXPECT_THROW(static_cast<void>(view.get(SIZE_MAX)), std::out_of_range);
-}
-
-TEST(StringVector, RejectsAnImpossibleCountBeforeAnythingAllocatesForIt) {
-    const std::vector<std::uint8_t> bytes{255, 255, 255, 255};
-    const TableReader reader(bytes, TableLayout());
-
-    const auto error = decode_error_of([&] { return reader.get_string_vector(0); });
-    EXPECT_EQ(error.kind(), DecodeError::Kind::out_of_range);
-    EXPECT_EQ(error.position(), 4U);
-    EXPECT_EQ(error.byte_length(), 4ULL * 0xffff'ffff);
 }
 
 TEST(StringVector, ABuilderOwnsTheStringsOfAVectorGivenAsAnRvalue) {

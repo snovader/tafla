@@ -31,6 +31,22 @@ repository's first commits, for code built from its source before the release.
   `DecodeException`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- `DecodeException.kind()`, which says what a read found wrong with the bytes,
+  as the conformance suite names the decode errors: `OUT_OF_RANGE`,
+  `INVALID_UTF8` or `ITEM_ENDS_BEFORE_START`, and `position()`, `byteLength()`, `available()` and
+  `end()`, its numbers. An exception created from a message alone, as
+  generated code creates one, has no kind. `DecodeException.outOfRange()`
+  creates one of a read past the bytes.
+- `BuildException`, an `IllegalArgumentException` that builders, sizers and
+  layouts throw for a table that they can't write, with a `kind()` and its
+  numbers: `VERSION_TOO_LARGE`, `HEADER_TOO_LONG`, `TOO_MANY_FIELDS`,
+  `TOO_LONG`, `INCOMPLETE` and `NOT_WHOLE_STRUCTS`. Its messages are those of
+  the exceptions that it replaces.
+- The runtime's `DecodeException` of each invalid table of the conformance
+  suite has the kind and numbers that the suite describes, and so do those of
+  its reads at the limits of each getter's bytes. Its `BuildException` of each
+  of the suite's rejections does too, and the table next to each builds,
+  except where a Java array can't hold it.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -89,6 +105,14 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder` throws a `BuildException`, an `IllegalArgumentException`, for
+  a field past the table's count and for writing a table with fields left to
+  set, rather than an `IllegalStateException`, since the table is one that it
+  can't write rather than a use of the builder out of order. Writing twice or
+  setting a field after writing still throws an `IllegalStateException`.
+- An offset that points past the largest `int` throws a `DecodeException` of
+  the kind `OUT_OF_RANGE`, at the position of the table whose offset it is,
+  and with the offset as its byte length.
 - `TableReader` reads an empty string as the constant `""`, rather than
   allocating one with the `String` constructor. In the benchmarks' strings
   suite, a table of 16 empty strings took 0.040 µs to read rather than 0.088
