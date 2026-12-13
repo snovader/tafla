@@ -63,6 +63,9 @@ jobs:
               - ".github/workflows/swift.yml"
               - "conformance/**"
               - "swift/**"
+              # The manifest at the repository's root, from which SwiftPM
+              # resolves the package, and which the formatting check lints
+              - "Package.swift"
 
   formatting:
     name: Formatting
@@ -81,6 +84,12 @@ jobs:
 
       - name: Run formatting check
         run: swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+
+      # The manifest at the repository's root, which declares the library for
+      # a package that depends on it, with this directory's configuration,
+      # which swift-format wouldn't find from the root
+      - name: Run formatting check of the root's manifest
+        run: swift format lint --strict --configuration .swift-format ../Package.swift
 
   linux:
     name: Test (Linux, Swift ${{ matrix.swift }})

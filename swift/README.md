@@ -436,6 +436,7 @@ swift test --scratch-path .build/portable -Xswiftc -DTAFLA_PORTABLE
 ASAN_OPTIONS=detect_leaks=0 swift test --scratch-path .build/asan --sanitize=address
 swift build --scratch-path .build/watchos --target Tafla --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
 swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+swift format lint --strict --configuration .swift-format ../Package.swift
 ```
 
 `swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources`
