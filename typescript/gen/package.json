@@ -49,7 +49,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && yarn build:wasm && tsc -p ./tsconfig.dist.json",
-    "build:wasm": "cd ../../rust && cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm && cp target/wasm32-unknown-unknown/wasm/tafla_gen.wasm ../typescript/gen/tafla_gen.wasm",
+    "build:wasm": "node --no-strip-types --import @snovader/node-hooks/register build-wasm.ts",
     "prepack": "yarn build"
   },
   "devDependencies": {
