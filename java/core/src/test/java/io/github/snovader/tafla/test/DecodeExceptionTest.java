@@ -296,6 +296,14 @@ public class DecodeExceptionTest {
 
         var exception = assertThrows(DecodeException.class, () -> reader.getVector(0));
         assertEquals("The vector item at 12 ends before it starts, at 11", exception.getMessage());
+
+        // The offsets of its items, which the suite's reads don't ask for, fail as the vector does
+        var offsets = List.<Executable>of(() -> reader.getVectorOffsets(0), () -> reader.getVectorOffset(0, 0));
+        for (var read : offsets) {
+            var same = assertThrows(DecodeException.class, read);
+            assertEquals(DecodeException.Kind.ITEM_ENDS_BEFORE_START, same.kind());
+            assertEquals(exception.getMessage(), same.getMessage());
+        }
     }
 
     @Example

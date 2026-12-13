@@ -396,6 +396,16 @@ class TestWritingStringVectors(unittest.TestCase):
                     builder.set_string_vector(["é" + "a" * (room - 1)])
                 self.assertEqual(raised.exception.length, longest + 1)
 
+                # The builder is left as it was, and takes the longest vector
+                builder.set_string_vector(["a" * room])
+                data = bytes(builder.bytes())
+                reader = TableReader(data, layout)
+                self.assertEqual(len(data), longest)
+                self.assertEqual(reader.get_uint8(reader.root_offset(0)), 7)
+                self.assertEqual(
+                    reader.get_string_vector(reader.root_offset(1)), ["a" * room]
+                )
+
     def test_raises_from_the_writer_for_an_end_too_long_for_the_offset_type(
         self,
     ) -> None:

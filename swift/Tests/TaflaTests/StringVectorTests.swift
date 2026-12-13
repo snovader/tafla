@@ -135,6 +135,35 @@ struct StringVectorTests {
         }
     }
 
+    // The suite's rejections are a builder's. A sizer counts the same
+    // vector, of an offset, a count, two ends and 252 bytes of UTF-8, as too
+    // long for uint8 offsets, and one of 252 bytes in one string as the
+    // builder's 255 bytes
+    @Test func sizesAVectorThatMakesTheTableTooLongAsTheBuilderRejectsIt() throws {
+        let fits = [String(repeating: "a", count: 252)]
+        let tooLong = [String(repeating: "a", count: 250), "é"]
+        let layout = TableLayout(offsetType: .uint8)
+        let error = BuildError.tooLong(index: 0, length: 256, offsetType: .uint8)
+
+        var builder = try TableBuilder(fields: 1, layout: layout)
+        #expect(throws: error) {
+            try builder.setStringVector(tooLong)
+        }
+        try builder.setStringVector(fits)
+        let bytes = try builder.bytes()
+
+        var sizer = try TableSizer(fields: 1, layout: layout)
+        sizer.addStringVector(tooLong)
+        #expect(throws: error) {
+            try sizer.byteLength
+        }
+
+        var fitting = try TableSizer(fields: 1, layout: layout)
+        fitting.addStringVector(fits)
+        #expect(try fitting.bytes { writer in writer.setStringVector(0, fits) } == bytes)
+        #expect(bytes.count == 255)
+    }
+
     // Recorded in place, a vector of strings writes what it writes in a
     // builder of its own
     @Test func writesTheSameBytesInATableRecordedInPlace() throws {

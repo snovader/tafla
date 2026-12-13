@@ -89,6 +89,21 @@ struct TableBuilderTests {
         try parent.setVector([])
         try parent.setTable(.bytes([]))
         #expect(try parent.bytes() == [8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0])
+
+        // A vector that nests a builder of 64 MiB 64 times is longer than
+        // 4 GiB, without allocating more than the one
+        var item = try TableBuilder(fields: 1)
+        try item.setUInt8Array(Array(repeating: 0, count: 1 << 26))
+        var long = try TableBuilder(fields: 1)
+        // An offset, the count and 64 MiB in each item, after the parent's
+        // offset, the vector's count and its 64 ends
+        let length = UInt64(4 + 4 + 64 * 4) + 64 * UInt64(4 + 4 + (1 << 26))
+        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint32)) {
+            try long.setVector(Array(repeating: .builder(item), count: 64))
+        }
+        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
+            _ = try long.bytes()
+        }
     }
 
     // Sizes and counts are Ints, which the suite's can't be: a negative size
