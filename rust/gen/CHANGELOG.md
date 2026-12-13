@@ -319,7 +319,7 @@ first commits, for code built from its source before the release.
   `SerializeCounted()` pass a cursor that counts every vector. The bytes and
   the errors are unchanged. C#'s lists suite, on an Apple M2 Pro with .NET
   10, wrote vectors of 10 and 100 strings that fit in 0.68–0.87 of the time,
-  and those of 10,000 strings, which don't, in 0.99–1.06. It needs the
+  and those of 10,000 strings, which don't, in 0.98–1.03. It needs the
   runtime with `StringCursor`.
 - The Swift that tafla-gen generates for a versioned message gives the
   version to the message's layout, as `version: formatVersion`, rather than

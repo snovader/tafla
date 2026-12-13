@@ -117,7 +117,7 @@ commits, for code built from its source before the release.
   vector. The bytes and the errors are those of `SetStringVector()`.
   tafla-gen's code wrote the lists suite's vectors of 10 and 100 strings
   that fit in 0.68–0.87 of the time, on an Apple M2 Pro with .NET 10, and
-  those of 10,000 strings, which don't, in 0.99–1.06.
+  those of 10,000 strings, which don't, in 0.98–1.03.
 
 ### Changed
 
