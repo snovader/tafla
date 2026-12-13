@@ -1,8 +1,10 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Unicode;
 
 namespace Tafla;
 
@@ -106,6 +108,55 @@ public struct TableWriter
     /// </summary>
     internal static TableWriter Forward(byte[] bytes, int start, int room, int header, TableLayout layout) =>
         new(bytes, layout, start, room, header);
+
+    /// <summary>
+    /// Encodes <paramref name="value"/> at <paramref name="position"/> of a table written forward into
+    /// <paramref name="bytes"/> from <paramref name="start"/>, within <paramref name="room"/> bytes, as it
+    /// lies in a table of <paramref name="offsetType"/>: its count and then its UTF-8, with each lone
+    /// surrogate as U+FFFD, for the <c>Encode()</c> of a <see cref="TableScratch"/> or a
+    /// <see cref="BufferWriterTable"/>. Returns where the string ends, from the table's start.
+    /// </summary>
+    /// <exception cref="BuildException">
+    /// The string ends past the room, of kind <see cref="BuildErrorKind.NotAsSized"/>, which wrote
+    /// <paramref name="position"/> bytes of the room.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The count lies outside the room.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int EncodeForward(byte[]? bytes, int start, int room, int position, string value, OffsetType offsetType)
+    {
+        var width = offsetType.Size;
+
+        // A room of 3 bytes a code unit, as TableScratch.Room() counts it, holds the UTF-8 of any
+        // string of its length. A count that its slot can't hold is of a string too long for the
+        // table, which FinishForward() rejects.
+        var status = Utf8.FromUtf16(value, bytes.AsSpan(start, room)[(position + width)..], out _, out int count);
+        if (status != OperationStatus.Done)
+        {
+            ThrowNotAsSized(position, room);
+        }
+
+        WriteSlot(bytes, start + position, (uint)count, offsetType);
+
+        return position + width + count;
+    }
+
+    /// <summary>
+    /// Finishes a table of <paramref name="fields"/> fields in <paramref name="layout"/> and
+    /// <paramref name="length"/> bytes, written forward into <paramref name="bytes"/> from
+    /// <paramref name="start"/>, for the <c>Finish()</c> of a <see cref="TableScratch"/> or a
+    /// <see cref="BufferWriterTable"/>: rejects it if it's too long for its offset type, as
+    /// <see cref="TableSizer"/> does, and otherwise writes its header
+    /// </summary>
+    /// <exception cref="BuildException">The table is longer than its offset type addresses, which names its last field.</exception>
+    internal static void FinishForward(byte[]? bytes, int start, int fields, TableLayout layout, int length)
+    {
+        if (length > layout.MaxLength)
+        {
+            throw BuildException.TooLong(Math.Max(fields - 1, 0), length, layout.OffsetType);
+        }
+
+        WriteHeader(bytes, start, length, layout);
+    }
 
     /// <summary>The bytes written from the root's start, which are the table's length once every field is written</summary>
     internal readonly int Position => _position - _start;

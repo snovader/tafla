@@ -202,7 +202,7 @@ public readonly struct BufferWriterTable
     /// <exception cref="ArgumentOutOfRangeException">The count lies outside the table's room.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType) =>
-        TableScratch.Encode(_bytes, _start, _room, position, value, offsetType);
+        TableWriter.EncodeForward(_bytes, _start, _room, position, value, offsetType);
 
     /// <summary>
     /// Finishes a table that <paramref name="writer"/>, of <see cref="CreateWriter"/>, wrote, as
@@ -242,7 +242,7 @@ public readonly struct BufferWriterTable
             return FinishPooled(fields, layout, length);
         }
 
-        TableScratch.WriteHeader(_bytes, _start, fields, layout, length);
+        TableWriter.FinishForward(_bytes, _start, fields, layout, length);
         _bufferWriter!.Advance(length);
 
         return length;
@@ -263,7 +263,7 @@ public readonly struct BufferWriterTable
         var bufferWriter = _bufferWriter!;
         try
         {
-            TableScratch.WriteHeader(bytes, 0, fields, layout, length);
+            TableWriter.FinishForward(bytes, 0, fields, layout, length);
 
             var memory = bufferWriter.GetSpan(length);
             if (memory.Length < length)

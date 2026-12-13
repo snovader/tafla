@@ -1,8 +1,5 @@
 using System;
-using System.Buffers;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Text.Unicode;
 
 namespace Tafla;
 
@@ -181,7 +178,7 @@ public readonly struct TableScratch
     /// <exception cref="ArgumentOutOfRangeException">The count lies outside the scratch's room.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType) =>
-        Encode(_bytes, 0, _room, position, value, offsetType);
+        TableWriter.EncodeForward(_bytes, 0, _room, position, value, offsetType);
 
     /// <summary>
     /// Finishes a table that <paramref name="writer"/>, of <see cref="CreateWriter"/>, wrote: writes
@@ -210,61 +207,9 @@ public readonly struct TableScratch
         var table = _bytes.AsSpan(0, _room)[..length];
         Kept = _bytes;
 
-        WriteHeader(_bytes, 0, fields, layout, length);
+        TableWriter.FinishForward(_bytes, 0, fields, layout, length);
         return table;
     }
-
-    /// <summary>
-    /// Encodes <paramref name="value"/> at <paramref name="position"/> of a table that lies in
-    /// <paramref name="bytes"/> from <paramref name="start"/>, with <paramref name="room"/> bytes, as
-    /// <see cref="Encode(int, string, OffsetType)"/> encodes it, and returns where it ends, from the
-    /// table's start
-    /// </summary>
-    /// <exception cref="BuildException">
-    /// The string ends past the room, of kind <see cref="BuildErrorKind.NotAsSized"/>, which wrote
-    /// <paramref name="position"/> bytes of the room.
-    /// </exception>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int Encode(byte[]? bytes, int start, int room, int position, string value, OffsetType offsetType)
-    {
-        var width = offsetType.Size;
-
-        // A room of 3 bytes a code unit, as Room() counts it, holds the UTF-8 of any string of its
-        // length. A count that its slot can't hold is of a string too long for the table, which
-        // Finish() rejects.
-        var status = Utf8.FromUtf16(value, bytes.AsSpan(start, room)[(position + width)..], out _, out int count);
-        if (status != OperationStatus.Done)
-        {
-            ThrowNotAsSized(position, room);
-        }
-
-        TableWriter.WriteSlot(bytes, start + position, (uint)count, offsetType);
-
-        return position + width + count;
-    }
-
-    /// <summary>
-    /// Writes the header of a table of <paramref name="fields"/> fields in <paramref name="layout"/> and
-    /// <paramref name="length"/> bytes, which lies in <paramref name="bytes"/> from
-    /// <paramref name="start"/>, written forward, as <see cref="Finish(int, TableLayout, int)"/> does
-    /// </summary>
-    /// <exception cref="BuildException">The table is longer than its offset type addresses, which names its last field.</exception>
-    internal static void WriteHeader(byte[]? bytes, int start, int fields, TableLayout layout, int length)
-    {
-        if (length > layout.MaxLength)
-        {
-            throw BuildException.TooLong(Math.Max(fields - 1, 0), length, layout.OffsetType);
-        }
-
-        TableWriter.WriteHeader(bytes, start, length, layout);
-    }
-
-    /// <summary>
-    /// Throws the error of a string that ends past the scratch's <paramref name="room"/>, after the
-    /// <paramref name="written"/> bytes before it
-    /// </summary>
-    [DoesNotReturn]
-    private static void ThrowNotAsSized(int written, int room) => throw BuildException.NotAsSized(written, room);
 
     /// <summary>
     /// Returns a new scratch of at least <paramref name="room"/> bytes, and at least twice the length
