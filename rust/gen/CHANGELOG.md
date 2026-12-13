@@ -254,16 +254,18 @@ first commits, for code built from its source before the release.
   message encodes its vectors of strings once too, its own and those of its
   nested tables and vectors' items: it gives its sizer the string scratch
   after its own strings, with the runtime's `TableSizer.withStringScratch()`,
-  and the sizer encodes each vector as it's added, if the most that it may
-  take fits in what's left of the scratch's 64 KiB, after which the vectors
-  are counted and encoded as before. The writer copies them, and encodes them
+  and takes its writer from `stringScratchWriter()`. The sizer encodes each
+  vector as it's added, if the most that it may take fits in what's left of
+  the scratch's 64 KiB, after which the vectors are counted and encoded as
+  before. The writer copies them, and encodes them
   again if a getter took the scratch since. The strings of nested tables are
   counted as before, the nested tables' `size()` and `write()` are unchanged,
   and the bytes and the errors are the same. The lists suite writes vectors
-  of 10 and 100 strings that fit in 0.57–0.94 times the time, in Node 24 and
-  26, and longer vectors in 0.94–1.03, except in Node 24, where those of 256
-  characters took up to 1.09 in one of two runs. It needs the runtime that
-  has `withStringScratch()`.
+  of 10 and 100 strings that fit in 0.53–0.97 times the time, in Node 24, 26
+  and 27, and vectors too long for the scratch in 0.99–1.02, against A/A
+  copies of 0.96–1.01. It needs the runtime that
+  has `withStringScratch()`. Messages without vectors of strings make their
+  sizer and writer as before.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.

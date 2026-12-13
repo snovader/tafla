@@ -28,25 +28,26 @@ repository's first commits, for code built from its source before the release.
   writes tables of 16 strings of 8 to 32 characters in 0.50–0.80 times the time,
   of 33 to 1,024 in 0.59–0.95, and the comparison's record in 0.90–0.98, in Node
   24, 26 and 27. `TableBuilder` and hand-written code write as before.
-- `TableSizer.withStringScratch(fields, layout, take, position)`, with which the
-  code that tafla-gen generates encodes a message's vectors of strings once too,
-  its own and those of its nested tables and vectors' items, into the string
-  scratch after the message's own strings. The sizer that it makes encodes each
-  vector with its count and ends as it's added, if the most that it may take, 3
-  bytes for each code unit, fits in what's left of the scratch's 64 KiB,
-  lengthening the scratch for it, and the writer that it returns copies the
-  vectors into the table from `setStringVector()`, in the same order, while the
-  scratch holds them. Each `setStringVector()` copies the next vector that the
-  sizer encoded, whatever strings it's given, so the writer sets every vector,
-  in the order in which they were added, and the take is the caller's, for one
-  sizer. The first vector that may not fit, and every vector after it, is
-  counted and encoded as before, as is every vector once the scratch was taken
-  since. Strings are counted as before, and a take of 0, or a position that
-  isn't a non-negative integer, leaves the sizer counting every vector.
-  Generated code writes the lists suite's vectors of 10 and 100 strings that fit
-  in 0.57–0.94 times the time, in Node 24 and 26, and longer vectors in
-  0.94–1.03, except in Node 24, where those of 256 characters took up to 1.09 in
-  one of two runs.
+- `TableSizer.withStringScratch(fields, layout, take, position)` and
+  `stringScratchWriter()`, with which the code that tafla-gen generates encodes
+  a message's vectors of strings once too, its own and those of its nested
+  tables and vectors' items, into the string scratch after the message's own
+  strings. The sizer that it makes encodes each vector with its count and ends
+  as it's added, if the most that it may take, 3 bytes for each code unit, fits
+  in what's left of the scratch's 64 KiB, lengthening the scratch for it, and
+  the writer that its `stringScratchWriter()` returns copies the vectors into
+  the table from `setStringVector()`, in the same order, while the scratch holds
+  them. `writer()` hands nothing over, and takes the bytecode that it did. Each
+  `setStringVector()` copies the next vector that the sizer encoded, whatever
+  strings it's given, so the writer sets every vector, in the order in which
+  they were added, and the take is the caller's, for one sizer. The first vector
+  that may not fit, and every vector after it, is counted and encoded as before,
+  as is every vector once the scratch was taken since. Strings are counted as
+  before, and a take of 0, or a position that isn't a non-negative integer,
+  leaves the sizer counting every vector. Generated code writes the lists
+  suite's vectors of 10 and 100 strings that fit in 0.53–0.97 times the time, in
+  Node 24, 26 and 27, and vectors too long for the scratch in 0.99–1.02, against
+  A/A copies of 0.96–1.01.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s
