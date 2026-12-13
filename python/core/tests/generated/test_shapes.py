@@ -115,13 +115,19 @@ class TestItemList(unittest.TestCase):
 
 class TestSample(unittest.TestCase):
     def test_raises_value_error_for_a_value_that_doesnt_fit_its_field(self) -> None:
-        for sample in [
-            Sample(2**32, 0.0, 0.0),
-            Sample(-1, 0.0, 0.0),
-            Sample(0, 1e300, 0.0),
-        ]:
-            with self.subTest(sample=sample), self.assertRaises(ValueError):
-                sample.serialize()
+        """Alone, from its values, and in an array, which each convert the
+        values themselves"""
+        for values in [(2**32, 0.0, 0.0), (-1, 0.0, 0.0), (0, 1e300, 0.0)]:
+            sample = Sample(*values)
+            writes = {
+                "serialize()": sample.serialize,
+                "serialize_values()": partial(Sample.serialize_values, *values),
+                "serialize_array()": partial(Sample.serialize_array, [sample]),
+            }
+
+            for name, write in writes.items():
+                with self.subTest(name, values=values), self.assertRaises(ValueError):
+                    write()
 
 
 def _until_decode_error(items: Iterator[object]) -> list[object]:

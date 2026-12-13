@@ -11,7 +11,7 @@ import unittest
 from collections.abc import Callable, Iterator
 from dataclasses import is_dataclass
 from functools import partial
-from typing import Any
+from typing import Any, get_type_hints
 
 from hypothesis import given, note
 from hypothesis.strategies import (
@@ -117,6 +117,18 @@ class TestEveryMessage(unittest.TestCase):
             by_hand = bytes(build_table(message.describe(fields)).bytes())
 
             self.assertEqual(bytes(message.serialize(fields)), by_hand)
+
+        for_every_message(self, check)
+
+    def test_returns_what_it_writes_as_the_type_that_serialize_declares(self) -> None:
+        """A message written in one call, such as one of fixed fields alone,
+        returns bytes of its own, and any other a view of its writer's"""
+
+        def check(message: Message, fields: dict[str, Any]) -> None:
+            declared = get_type_hints(message.reader.serialize)["return"]
+
+            self.assertIn(declared, [bytes, memoryview])
+            self.assertIs(type(message.serialize(fields)), declared)
 
         for_every_message(self, check)
 
