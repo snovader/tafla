@@ -270,8 +270,7 @@ Validation is always on:
   and ends at `end`. `'unsupported-version'` and `'version-outside-range'` are
   for readers of a format's versions. Its message says the same in words, and an
   invalid string's error has the `TypeError` from decoding as its `cause`. An
-  error built from a message alone, as the code that tafla-gen generates builds
-  for a version it can't read, has no `detail`.
+  error built from a message alone has no `detail`.
 
   ```ts
   try {

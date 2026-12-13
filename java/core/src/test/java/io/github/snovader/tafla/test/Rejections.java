@@ -333,6 +333,13 @@ final class Rejections {
             case ITEM_ENDS_BEFORE_START -> json.add("kind", "item-ends-before-start")
                 .add("position", exception.position())
                 .add("end", exception.end());
+            case UNSUPPORTED_VERSION -> json.add("kind", "unsupported-version")
+                .add("version", exception.version())
+                .add("supported", exception.supported());
+            case VERSION_OUTSIDE_RANGE -> json.add("kind", "version-outside-range")
+                .add("version", exception.version())
+                .add("first", exception.first())
+                .add("last", exception.last());
         }
 
         return json.build();

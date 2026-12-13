@@ -27,14 +27,7 @@ public record Triple(float value, float first, float second) {
      */
     public static Triple read(byte[] bytes, int offset) {
         if (offset < 0 || offset > bytes.length - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    bytes.length
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
         return new Triple(
@@ -51,14 +44,7 @@ public record Triple(float value, float first, float second) {
      */
     public static Triple read(ByteBuffer view, int offset) {
         if (offset < 0 || offset > view.limit() - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    view.limit()
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, view.limit());
         }
 
         return readUnchecked(view, offset);

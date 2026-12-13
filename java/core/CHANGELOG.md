@@ -33,10 +33,16 @@ repository's first commits, for code built from its source before the release.
   suite byte for byte, as every implementation of the format does.
 - `DecodeException.kind()`, which says what a read found wrong with the bytes,
   as the conformance suite names the decode errors: `OUT_OF_RANGE`,
-  `INVALID_UTF8` or `ITEM_ENDS_BEFORE_START`, and `position()`, `byteLength()`, `available()` and
-  `end()`, its numbers. An exception created from a message alone, as
-  generated code creates one, has no kind. `DecodeException.outOfRange()`
-  creates one of a read past the bytes.
+  `INVALID_UTF8` or `ITEM_ENDS_BEFORE_START`, and `position()`,
+  `byteLength()`, `available()` and `end()`, its numbers. An exception created
+  from a message alone has no kind. `DecodeException.outOfRange()` creates one
+  of a read past the bytes.
+- The decode error kinds `UNSUPPORTED_VERSION`, with the header's `version()`
+  and the reader's `supported()` one, and `VERSION_OUTSIDE_RANGE`, with the
+  header's `version()` and the reader's `first()` and `last()`, which
+  `DecodeException.unsupportedVersion()` and `versionOutsideRange()` create,
+  with the messages of the other runtimes, for the code that tafla-gen
+  generates to throw for a table of a version that its reader doesn't read.
 - `BuildException`, an `IllegalArgumentException` that builders, sizers and
   layouts throw for a table that they can't write, with a `kind()` and its
   numbers: `VERSION_TOO_LARGE`, `HEADER_TOO_LONG`, `TOO_MANY_FIELDS`,

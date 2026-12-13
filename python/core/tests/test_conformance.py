@@ -171,6 +171,10 @@ def describe_decode_error(error: DecodeError) -> Description:
         "byteLength": error.byte_length,
         "available": error.available,
         "end": error.end,
+        "version": error.version,
+        "supported": error.supported,
+        "first": error.first,
+        "last": error.last,
     }
     kind = None if error.kind is None else error.kind.value
     return {"kind": kind} | {

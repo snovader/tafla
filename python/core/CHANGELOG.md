@@ -35,8 +35,15 @@ repository's first commits, for code built from its source before the release.
 - `DecodeError.kind`, a `DecodeErrorKind`, and the numbers that describe the
   error: `position`, `byte_length`, `available` and `end`, which
   `DecodeError.invalid_utf8()` and `item_ends_before_start()` build, as
-  `out_of_range()` does. An error built from a message alone, as the code
-  that tafla-gen generates raises for a version, has no kind.
+  `out_of_range()` does. An error built from a message alone has no kind.
+- The decode error kinds `UNSUPPORTED_VERSION`, with the header's `version`
+  and the reader's `supported` one, and `VERSION_OUTSIDE_RANGE`, with the
+  header's `version` and the reader's `first` and `last`, which
+  `DecodeError.unsupported_version()` and `version_outside_range()` build,
+  with the messages of the other runtimes, for the code that tafla-gen
+  generates to raise for a table of a version that its reader doesn't read.
+  `TableReader` doesn't compare versions, so the native classes, which raise
+  the same `DecodeError`, raise neither.
 - `BuildError`, a `ValueError`, which builders, writers and `TableLayout`
   raise for a table that they can't write, in place of the `ValueError`
   they raised before, with the same messages: `kind`, a `BuildErrorKind`,

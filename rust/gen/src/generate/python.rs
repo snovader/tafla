@@ -372,7 +372,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
     }
     writer.blank();
 
-    constructor(writer, name, layout, holds_version);
+    constructor(writer, layout, holds_version);
     writer.blank();
 
     if layout.version.is_some() {
@@ -405,7 +405,7 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
 /// that it's the message's own, or within the versions that it reads when
 /// it has a first version, which it then holds when the getters of the
 /// fields that later versions added need it
-fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_version: bool) {
+fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
     writer.open("def __init__(self, data: Buffer) -> None:");
     if layout.since.is_some() {
         docstring(
@@ -434,7 +434,7 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
     if layout.version.is_some() {
         writer.blank();
         writer.line("version = self._reader.get_version()");
-        version_check(writer, name, layout, "self");
+        version_check(writer, layout, "self");
         if holds_version {
             writer.line("self._version = version");
         }
@@ -442,30 +442,33 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
     writer.dedent();
 }
 
-/// Raises `DecodeError` for a `version` that the versioned message `name`
-/// doesn't read: another than its own, or one outside the versions that it
-/// reads when it has a first version. `owner` is the instance or the class.
-fn version_check(writer: &mut CodeWriter, name: &str, layout: Layout, owner: &str) {
-    let message = if layout.since.is_some() {
+/// Raises `DecodeError` for a `version` that a versioned message doesn't
+/// read: another than its own, or one outside the versions that it reads
+/// when it has a first version. `owner` is the instance or the class.
+fn version_check(writer: &mut CodeWriter, layout: Layout, owner: &str) {
+    let error = if layout.since.is_some() {
         writer.open(format!(
             "if not {owner}.FIRST_VERSION <= version <= {owner}.FORMAT_VERSION:"
         ));
-        format!(
-            "f\"Expected format versions {{{owner}.FIRST_VERSION}} to \
-             {{{owner}.FORMAT_VERSION}} of {name}, got {{version}}\""
+        call(
+            "DecodeError.version_outside_range",
+            vec![
+                text("version=version"),
+                text(format!("first={owner}.FIRST_VERSION")),
+                text(format!("last={owner}.FORMAT_VERSION")),
+            ],
         )
     } else {
         writer.open(format!("if version != {owner}.FORMAT_VERSION:"));
-        format!(
-            "f\"Expected format version {{{owner}.FORMAT_VERSION}} of {name}, got {{version}}\""
+        call(
+            "DecodeError.unsupported_version",
+            vec![
+                text("version=version"),
+                text(format!("supported={owner}.FORMAT_VERSION")),
+            ],
         )
     };
-    writer.statement(
-        &STYLE,
-        "raise ",
-        &call("DecodeError", vec![text(message)]),
-        "",
-    );
+    writer.statement(&STYLE, "raise ", &error, "");
     writer.dedent();
 }
 
@@ -503,7 +506,7 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
     writer.line("reader = TableReader(data, cls._LAYOUT)");
     if layout.version.is_some() {
         writer.line("version = reader.get_version()");
-        version_check(writer, name, layout, "cls");
+        version_check(writer, layout, "cls");
     }
     if fixed > 0 {
         writer.line("values = reader.get_fields(0, cls._FIXED_FIELDS)");
@@ -744,6 +747,22 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
     writer.dedent();
 }
 
+/// Raises, in the handler of the `error` that a `Struct`'s `iter_unpack()`
+/// raises for `data` that isn't a whole number of structs, the `DecodeError`
+/// of a read of the last struct, which the bytes end within
+fn raise_partial_struct(writer: &mut CodeWriter) {
+    writer.line("length = memoryview(data).nbytes");
+    let error = call(
+        "DecodeError.out_of_range",
+        vec![
+            text("length - length % cls.SIZE"),
+            text("cls.SIZE"),
+            text("length"),
+        ],
+    );
+    writer.statement(&STYLE, "raise ", &error, " from cause");
+}
+
 #[allow(clippy::too_many_lines)]
 fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) {
     let name = &definition.name;
@@ -902,17 +921,7 @@ fn structure(writer: &mut CodeWriter, schema: &Schema, definition: &Definition) 
     }
     writer.dedent();
     writer.open("except error as cause:");
-    writer.statement(
-        &STYLE,
-        "raise ",
-        &call(
-            "DecodeError",
-            vec![text(format!(
-                "f\"{name}s don't fit in {{memoryview(data).nbytes}} bytes\""
-            ))],
-        ),
-        " from cause",
-    );
+    raise_partial_struct(writer);
     writer.dedent();
     writer.open("except BufferError as cause:");
     writer.statement(&STYLE, "raise ", &not_contiguous, " from cause");
@@ -3021,17 +3030,7 @@ fn struct_values(
     writer.line("return list(cls._STRUCT.iter_unpack(data))");
     writer.dedent();
     writer.open("except error as cause:");
-    writer.statement(
-        &STYLE,
-        "raise ",
-        &call(
-            "DecodeError",
-            vec![text(format!(
-                "f\"{name}s don't fit in {{memoryview(data).nbytes}} bytes\""
-            ))],
-        ),
-        " from cause",
-    );
+    raise_partial_struct(writer);
     writer.dedent();
     writer.open("except BufferError as cause:");
     writer.statement(&STYLE, "raise ", &not_contiguous, " from cause");

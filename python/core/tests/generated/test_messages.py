@@ -25,7 +25,7 @@ from hypothesis.strategies import (
     tuples,
 )
 
-from tafla import DecodeError
+from tafla import DecodeError, DecodeErrorKind
 from tests.generated import SETTINGS
 from tests.generated.byte_strategies import (
     Overwrite,
@@ -270,11 +270,14 @@ class TestEveryVersionedMessage(unittest.TestCase):
                 )
                 return
 
-            expected = f"version {message.version} of {message.reader.__name__}, got"
-            with self.assertRaisesRegex(DecodeError, expected):
-                message.reader(data)
-            with self.assertRaisesRegex(DecodeError, expected):
-                message.reader.read_values(data)
+            for read in [message.reader, message.reader.read_values]:
+                with self.assertRaises(DecodeError) as raised:
+                    read(data)
+                error = raised.exception
+                self.assertEqual(error.kind, DecodeErrorKind.UNSUPPORTED_VERSION)
+                self.assertEqual(
+                    (error.version, error.supported), (version, message.version)
+                )
 
         for message in _VERSIONED:
             # The version that the message reads, or any that its offsets hold
