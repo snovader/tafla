@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
 
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis.strategies import (
     DataObject,
     DrawFn,
@@ -643,6 +643,12 @@ def draw_boundary(table: Description, data: DataObject) -> Boundary:
 
 
 class TestBuilderLimits(unittest.TestCase):
+    # Each example writes a field as long as the table's offset type
+    # addresses, such as an array of 65,535 bytes, and takes time in
+    # proportion to it, past Hypothesis's deadline: up to 400 ms on an Apple M
+    # processor, and longer on musl's and free-threaded Pythons
+
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_writes_the_longest_last_field_that_the_offset_type_addresses(
         self, table: Description, data: DataObject
@@ -658,6 +664,7 @@ class TestBuilderLimits(unittest.TestCase):
             comparable_table(read_table(built, longest)), comparable_table(longest)
         )
 
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_a_too_long_field_raises_from_its_setter_and_leaves_the_builder_as_it_was(
         self, table: Description, data: DataObject
