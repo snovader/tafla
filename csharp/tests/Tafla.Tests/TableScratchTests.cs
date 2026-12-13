@@ -1,3 +1,4 @@
+using System.Text;
 using CsCheck;
 using Tafla.Tests.Tables;
 
@@ -124,6 +125,57 @@ public class TableScratchTests
         Assert.Equal(10, end);
         Assert.Equal([5, 0, 0xc3, 0xa9, 0xef, 0xbf, 0xbd], table.Bytes[3..10].ToArray());
         Assert.Equal(10, table.Finish(1, TableLayout.Default, end).Length);
+    }
+
+    /// <summary>
+    /// A string whose UTF-8 ends past the room that the scratch was rented with throws, rather than
+    /// being cut short, as when the room counted another string
+    /// </summary>
+    [Theory]
+    [InlineData("tafla", OffsetType.UInt32)]
+    [InlineData("taflé", OffsetType.UInt32)]
+    [InlineData("€€€", OffsetType.UInt16)]
+    [InlineData("🦀🦀", OffsetType.UInt8)]
+    public void AStringThatEndsPastTheRoomThrowsNotAsSized(string value, OffsetType offsetType)
+    {
+        var room = 4 + offsetType.Size + Encoding.UTF8.GetByteCount(value) - 1;
+        var table = TableScratch.Rent(room);
+
+        var error = Assert.Throws<BuildException>(() => table.Encode(4, value, offsetType));
+
+        Assert.Equal((BuildErrorKind.NotAsSized, 4, room), (error.Kind, error.Written, error.Length));
+        Assert.Equal(room + 1, TableScratch.Rent(room + 1).Encode(4, value, offsetType));
+    }
+
+    /// <summary>
+    /// A length past the room that the scratch was rented with, even within the thread's scratch,
+    /// throws rather than lending bytes that the table didn't write
+    /// </summary>
+    [Fact]
+    public void ALengthPastTheRoomThrowsArgumentOutOfRangeException()
+    {
+        TableScratch.Rent(TableScratch.MaxRoom).Finish(0, TableLayout.Default, 0);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => TableScratch.Rent(12).Finish(1, TableLayout.Default, 5000));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TableScratch.Rent(12).Finish(1, TableLayout.Default, 13));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TableScratch.Rent(12).Finish(1, TableLayout.Default, -1));
+        Assert.Equal(12, TableScratch.Rent(12).Finish(1, TableLayout.Default, 12).Length);
+    }
+
+    /// <summary>
+    /// A table that <c>Finish()</c> rejects as too long for its offset type gives the scratch back, so
+    /// the thread's next table is written into the same bytes, rather than into new ones
+    /// </summary>
+    [Fact]
+    public void ATableRejectedAsTooLongGivesItsScratchBack()
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var rejected = TableScratch.Rent(TableScratch.MaxRoom);
+
+        var error = Assert.Throws<BuildException>(() => rejected.Finish(1, layout, 300));
+
+        Assert.Equal(BuildErrorKind.TooLong, error.Kind);
+        Assert.True(TableScratch.Rent(TableScratch.MaxRoom).Bytes.Overlaps(rejected.Bytes));
     }
 
     /// <summary>

@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.Unicode;
 
@@ -31,8 +33,9 @@ namespace Tafla;
 /// so code that runs on the thread while a scratch is rented, such as the
 /// <see cref="System.Buffers.MemoryManager{T}"/> of a field's memory, and writes a table of its own,
 /// rents another, which is allocated for it: both tables are written whole, and the scratch finished
-/// last is the one that the thread keeps. A scratch that isn't finished, as when a field is null and
-/// writing it throws, is left to the collector.
+/// last is the one that the thread keeps. A table that <c>Finish()</c> rejects as too long gives its
+/// scratch back all the same, and a scratch that isn't finished, as when a field is null and writing
+/// it throws, is left to the collector.
 /// </para>
 /// <para>
 /// A scratch is a reference to its bytes, so a copy of it is the same scratch. The default value has
@@ -149,8 +152,10 @@ public readonly struct TableScratch
     /// into the start of the scratch, which writes it forward, as a sizer's writer does, within the
     /// scratch's room rather than the table's length, which is known once its fields are written, and
     /// whose header
-    /// <see cref="Finish(in TableWriter, int, TableLayout)"/> writes. Its <see cref="TableWriter.Bytes"/>
-    /// and <see cref="TableWriter.ByteLength"/> aren't of the table, and throw.
+    /// <see cref="Finish(in TableWriter, int, TableLayout)"/> writes, and which it returns. The writer's
+    /// <see cref="TableWriter.Bytes"/> and <see cref="TableWriter.ByteLength"/> are of the room rather
+    /// than the table: they throw unless the fields fill the room to its last byte, and then they're
+    /// all of the scratch's bytes, without the header, and the room.
     /// </summary>
     /// <exception cref="BuildException">
     /// The layout's version doesn't fit in its offset type or the header alone is too long for it, as
@@ -169,15 +174,25 @@ public readonly struct TableScratch
     /// U+FFFD, as <see cref="TableBuilder.SetString"/> writes it, for code that lays out a table itself.
     /// </summary>
     /// <returns>Where the string ends.</returns>
+    /// <exception cref="BuildException">
+    /// The string ends past the scratch's room, of kind <see cref="BuildErrorKind.NotAsSized"/>, as when
+    /// the room counted another string or none, which wrote <paramref name="position"/> bytes of the room.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The count lies outside the scratch's room.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType)
     {
         var width = offsetType.Size;
 
-        // The room has 3 bytes a code unit, so the encoder never stops for it. A count that its slot
-        // can't hold is of a string too long for the table, which Finish() rejects.
-        Utf8.FromUtf16(value, _bytes.AsSpan(0, _room)[(position + width)..], out _, out int count);
+        // A room of 3 bytes a code unit, as Room() counts it, holds the UTF-8 of any string of its
+        // length. A count that its slot can't hold is of a string too long for the table, which
+        // Finish() rejects.
+        var status = Utf8.FromUtf16(value, _bytes.AsSpan(0, _room)[(position + width)..], out _, out int count);
+        if (status != OperationStatus.Done)
+        {
+            ThrowNotAsSized(position, _room);
+        }
+
         TableWriter.WriteSlot(_bytes, position, (uint)count, offsetType);
 
         return position + width + count;
@@ -200,22 +215,31 @@ public readonly struct TableScratch
     /// </summary>
     /// <exception cref="BuildException">
     /// The table is longer than its offset type addresses, which names its last field, as
-    /// <see cref="TableSizer"/> rejects it, and the scratch isn't given back.
+    /// <see cref="TableSizer"/> rejects it. The scratch is given back all the same.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="length"/> lies outside the scratch.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="length"/> lies outside the scratch's room, and the scratch isn't given back.
+    /// </exception>
     public ReadOnlySpan<byte> Finish(int fields, TableLayout layout, int length)
     {
+        var table = _bytes.AsSpan(0, _room)[..length];
+        Kept = _bytes;
+
         if (length > layout.MaxLength)
         {
             throw BuildException.TooLong(Math.Max(fields - 1, 0), length, layout.OffsetType);
         }
 
-        var table = _bytes.AsSpan(0, length);
         TableWriter.WriteHeader(_bytes, length, layout);
-        Kept = _bytes;
-
         return table;
     }
+
+    /// <summary>
+    /// Throws the error of a string that ends past the scratch's <paramref name="room"/>, after the
+    /// <paramref name="written"/> bytes before it
+    /// </summary>
+    [DoesNotReturn]
+    private static void ThrowNotAsSized(int written, int room) => throw BuildException.NotAsSized(written, room);
 
     /// <summary>
     /// Returns a new scratch of at least <paramref name="room"/> bytes, and at least twice the length

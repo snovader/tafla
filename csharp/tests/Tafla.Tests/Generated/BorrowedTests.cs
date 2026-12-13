@@ -1,8 +1,10 @@
 using System.Buffers;
+using System.Runtime.ExceptionServices;
 using CsCheck;
 using Layouts;
 using Presence;
 using Tafla.Tests.Tables;
+using static Tafla.Tests.Generated.Values;
 
 namespace Tafla.Tests.Generated;
 
@@ -44,6 +46,26 @@ public class BorrowedTests
         Records.Check(fields => Assert.Equal(fields.Serialize(), fields.SerializeBorrowed().ToArray()));
 
     /// <summary>
+    /// Messages of fixed fields and strings, which are written whole, each string encoded at a
+    /// position that the code works out: of uint32 offsets after the fields, and of uint8 offsets,
+    /// sized and versioned, and alone
+    /// </summary>
+    [Fact]
+    public void AMessageWrittenWholeOfStringsOfAnyCodeUnitsIsLentAsItIsWrittenIntoNewBytes() =>
+        Gen.Select(CodeUnits, Float64s, Int64s, Float32s, Gen.UInt)
+            .Check(sample =>
+            {
+                var (text, coordinate, id, position, tag) = sample;
+                var point = new Shapes.PointFields { X = coordinate, Y = -coordinate, Id = id, Name = text };
+                var tagged = new FixedFields.TaggedFields { Id = tag, Position = new() { X = position, Y = 1 }, Label = text };
+                var label = new FixedFields.LabelFields { Text = text };
+
+                Assert.Equal(point.Serialize(), point.SerializeBorrowed().ToArray());
+                Assert.Equal(tagged.Serialize(), tagged.SerializeBorrowed().ToArray());
+                Assert.Equal(label.Serialize(), label.SerializeBorrowed().ToArray());
+            });
+
+    /// <summary>
     /// A string's room in a scratch is a count of 4 bytes and 3 bytes a code unit, so strings of
     /// about 21,840 code units take all of a scratch's 64 KiB, and fill them when each takes 3 bytes,
     /// and longer ones are written into new bytes
@@ -70,6 +92,42 @@ public class BorrowedTests
             Assert.Equal(fields.Serialize(), fields.SerializeBorrowed().ToArray());
             Assert.Equal(label.Serialize(), label.SerializeBorrowed().ToArray());
             Assert.Equal(vectors.Serialize(), vectors.SerializeBorrowed().ToArray());
+        }
+    }
+
+    /// <summary>
+    /// Messages without strings, whose room is their arrays' lengths: 2,047 tables of 32 bytes, with
+    /// their ends, fill a scratch's room but for the vector's offset and count, and 2,048 are written
+    /// into new bytes, and 32,757 uint16s end a table of uint16 offsets at the most room that a scratch
+    /// has, which makes it too long
+    /// </summary>
+    [Fact]
+    public void MessagesWithoutStringsWithRoomBelowAtAndAboveAScratchsAreLentAsTheyAreWrittenIntoNewBytes()
+    {
+        var item = new Shapes.ItemFields { Value = 1, Pair = new() { First = 2, Second = 3 } };
+        for (var count = 2_040; count <= 2_050; count++)
+        {
+            var list = new Shapes.ItemListFields { Items = Enumerable.Repeat(item, count).ToArray() };
+            Assert.Equal(list.Serialize(), list.SerializeBorrowed().ToArray());
+        }
+
+        for (var count = 32_740; count <= 32_760; count++)
+        {
+            var values = Enumerable.Range(0, count).Select(value => (ushort)value).ToArray();
+            var strip = new FixedFields.StripFields { Id = 7, Origin = new() { X = 1, Y = 2 }, Values = values };
+
+            byte[] expected;
+            try
+            {
+                expected = strip.Serialize();
+            }
+            catch (BuildException)
+            {
+                AssertThrowsAlike<BuildException>(() => strip.Serialize(), () => strip.SerializeBorrowed());
+                continue;
+            }
+
+            Assert.Equal(expected, strip.SerializeBorrowed().ToArray());
         }
     }
 
@@ -113,7 +171,11 @@ public class BorrowedTests
                 AssertThrowsAlike<BuildException>(() => tagged.Serialize(), () => tagged.SerializeBorrowed());
             });
 
-    /// <summary>A message that's rejected leaves its scratch to the collector, and the thread's next message is written into another</summary>
+    /// <summary>
+    /// A message too long for its offset type gives its scratch back to the thread, which lends the
+    /// next message from it without allocating, and one with a null string throws before it takes the
+    /// scratch
+    /// </summary>
     [Fact]
     public void AMessageIsLentAfterOneThatWasRejected()
     {
@@ -124,7 +186,13 @@ public class BorrowedTests
         {
             Assert.Throws<BuildException>(() => (fields with { Name = new string('a', 300) }).SerializeBorrowed());
             Assert.Throws<ArgumentNullException>(() => (fields with { Name = null! }).SerializeBorrowed());
-            Assert.Equal(expected, fields.SerializeBorrowed().ToArray());
+
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            var lent = fields.SerializeBorrowed();
+            allocated = GC.GetAllocatedBytesForCurrentThread() - allocated;
+
+            Assert.Equal(expected, lent.ToArray());
+            Assert.Equal(0, allocated);
         }
     }
 
@@ -162,6 +230,37 @@ public class BorrowedTests
                 // And the next message of the thread, with whichever scratch it kept
                 Assert.Equal(inner.Serialize(), inner.SerializeBorrowed().ToArray());
             });
+
+    /// <summary>
+    /// A record lent while another is being written, as above, where either needs more room than the
+    /// thread's scratch has, and so a scratch of its own: on a new thread, whose scratch is 1 KiB after
+    /// a first record, with labels of up to 20,000 code units of 3 bytes, each record is written whole,
+    /// and the thread's next records too, from whichever scratch it kept
+    /// </summary>
+    [Fact]
+    public void AMessageLentWhileAnotherGrowsTheScratchLeavesIt() =>
+        Gen.Select(Records, Records, Gen.Int[0, 20_000], Gen.Int[0, 20_000])
+            .Check(sample =>
+                OnNewThread(() =>
+                {
+                    var (outer, inner, outerLength, innerLength) = sample;
+                    inner = inner with { Label = new string('€', innerLength) };
+                    byte[]? innerBytes = null;
+                    var values = new WritingMemory([1, 2, 3], () => innerBytes = inner.SerializeBorrowed().ToArray());
+                    var written = outer with { Label = new string('€', outerLength), Values = new double[] { 1, 2, 3 } };
+                    outer = written with { Values = values.Memory };
+
+                    var first = new RecordFields { Id = 1, Name = "name", Label = "label" };
+                    Assert.Equal(first.Serialize(), first.SerializeBorrowed().ToArray());
+
+                    Assert.Equal(written.Serialize(), outer.SerializeBorrowed().ToArray());
+                    Assert.Equal(inner.Serialize(), innerBytes);
+
+                    Assert.Equal(inner.Serialize(), inner.SerializeBorrowed().ToArray());
+                    Assert.Equal(written.Serialize(), written.SerializeBorrowed().ToArray());
+                    Assert.Equal(first.Serialize(), first.SerializeBorrowed().ToArray());
+                })
+            );
 
     /// <summary>
     /// The thread's scratch is its own, so messages written into new bytes, with the strings that they
@@ -254,6 +353,27 @@ public class BorrowedTests
         }
 
         return actual;
+    }
+
+    /// <summary>Runs <paramref name="action"/> on a thread of its own, which has no scratch yet, and throws what it throws</summary>
+    private static void OnNewThread(Action action)
+    {
+        ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception error)
+            {
+                failure = ExceptionDispatchInfo.Capture(error);
+            }
+        });
+
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
     }
 
     /// <summary>Memory of <paramref name="values"/> that calls <paramref name="write"/> each time its span is taken</summary>

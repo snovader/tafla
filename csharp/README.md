@@ -356,7 +356,7 @@ separate from the `StringScratch`, so a table written into new bytes leaves
 the last one lent as it was. A field that ends past the room that the
 scratch was rented with throws a `BuildException` of kind `NotAsSized`, and
 `Finish()` throws one of kind `TooLong` for a table too long for its offset
-type, as a sizer does. A thread that writes tables so keeps up to 64 KiB for
+type, as a sizer does, and gives the scratch back. A thread that writes tables so keeps up to 64 KiB for
 them, apart from the strings' scratch.
 
 The writer's calls follow from a schema, so it doesn't check them again: a
@@ -460,7 +460,8 @@ throw the argument exceptions of .NET's own APIs:
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
 | `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
 | `TableScratch.Room()`, `Rent()`                 | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `TableScratch.MaxRoom` |
-| `TableScratch.CreateWriter()`, `Finish()`       | As `new TableSizer()` and its writer, and `BuildException` for a table too long for its offset type. The writer throws a `BuildException` of kind `NotAsSized` for a field that ends past the scratch's room |
+| `TableScratch.CreateWriter()`, `Finish()`       | As `new TableSizer()` and its writer, and `BuildException` for a table too long for its offset type, after which the scratch is given back all the same. The writer throws a `BuildException` of kind `NotAsSized` for a field that ends past the scratch's room, and `Finish()` an `ArgumentOutOfRangeException` for a length past it |
+| `TableScratch.Encode()`                         | `BuildException` of kind `NotAsSized` for a string that ends past the scratch's room, rather than cutting it short, and `ArgumentOutOfRangeException` for a count outside the room |
 
 ## Conversions
 
@@ -644,8 +645,9 @@ The tests in `tests/Tafla.Tests` are:
 - `TableScratchTests`: a table written forward into a `TableScratch` holds
   the bytes that the builder writes, for the descriptions' tables, with
   strings that fill a scratch, and is rejected as a sizer rejects it, as too
-  long for its offset type or with a field past its room; a table lent by
-  one scratch stays as it was while the thread writes others.
+  long for its offset type, giving the scratch back, or with a field or
+  string past its room; a table lent by one scratch stays as it was while
+  the thread writes others.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what
@@ -663,9 +665,11 @@ The tests in `tests/Tafla.Tests` are:
   messages too long for their offset types, and in messages written while
   another is and on two threads at once. `BorrowedTests` checks that
   `SerializeBorrowed()` lends the bytes that `Serialize()` writes, and
-  throws what it throws, with room below, at and above a scratch's, and that
-  the bytes lent stay as they were while the thread writes others into new
-  bytes, and `GeneratedMessageTests` checks it for every example message.
+  throws what it throws, for messages written whole and field by field,
+  with room below, at and above a scratch's, and that the bytes lent stay
+  as they were while the thread writes others into new bytes or lends one
+  while it writes another, and `GeneratedMessageTests` checks it for every
+  example message.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.

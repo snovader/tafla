@@ -109,16 +109,21 @@ commits, for code built from its source before the release.
   time that it took to count them first, on an Apple M2 Pro with .NET 10.
 - `TableScratch`, the bytes of a whole table that each thread keeps, of up
   to 64 KiB, `TableScratch.MaxRoom`, with which code that knows a table's
-  fields, such as tafla-gen's `SerializeBorrowed()`, writes the table without
-  a sizer and lends it rather than allocating bytes of its length.
+  fields, such as tafla-gen's `SerializeBorrowed()`, writes the table
+  without a sizer and lends it rather than allocating bytes of its length.
   `TableScratch.Rent()` takes the scratch with room for the most bytes that
   the table can take, the sum of its fields' sizes and padding and each
-  string's `Room()`, `CreateWriter()` returns a `TableWriter` that writes the
-  fields forward into it, each string encoded once, and `Finish()` writes
-  the header and returns the table as a `ReadOnlySpan<byte>`, valid until
-  the thread finishes another. A field that ends past the room throws a
-  `BuildException` of kind `NotAsSized`, and a table too long for its offset
-  type one of kind `TooLong`, as a sizer throws. tafla-gen's code lent the record in 0.60 of the time that it took to write it into new bytes, the document of 100 rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, on an Apple M2 Pro with .NET 10.
+  string's `Room()`, `CreateWriter()` returns a `TableWriter` that writes
+  the fields forward into it, each string encoded once, and `Finish()`
+  writes the header and returns the table as a `ReadOnlySpan<byte>`, valid
+  until the thread finishes another. A field that ends past the room, as a
+  string that `Encode()` encodes, throws a `BuildException` of kind
+  `NotAsSized`, and a table too long for its offset type one of kind
+  `TooLong`, as a sizer throws, after which `Finish()` gives the scratch
+  back to the thread all the same. tafla-gen's code lent the record in 0.60
+  of the time that it took to write it into new bytes, the document of 100
+  rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, on an
+  Apple M2 Pro with .NET 10.
 
 ### Changed
 
