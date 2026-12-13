@@ -393,11 +393,11 @@ Memory that isn't an array's, such as native memory, is written into an
 array of `ArrayPool<byte>.Shared`, and `Finish()` asks the buffer writer
 for memory of the table's length, a second time, copies the table into it
 and gives the array back, as it does when it rejects the table as too long.
-A table that isn't finished leaves the array to the collector. Finish a
-table once, and never a copy of it as well: a `BufferWriterTable` is a
-value, and a copy finished after it advances the buffer writer again and
-gives the pool's array back again, for two of the pool's later renters to
-share.
+A table that isn't finished leaves the array to the collector. A
+`BufferWriterTable` is a value, whose copies share the array, so finishing
+it again, or a copy of it, throws an `InvalidOperationException`, and the
+array is given back once. Finish a table once in any memory: in an array's,
+a table finished again would advance the buffer writer again.
 
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the

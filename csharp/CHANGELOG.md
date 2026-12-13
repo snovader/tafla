@@ -132,8 +132,9 @@ commits, for code built from its source before the release.
   an array's most, `CreateWriter()` and `Encode()` write the fields into
   them, and `Finish()` writes the header and advances the buffer writer by
   the table's length, which it returns. Memory that isn't an array's is
-  written through an array of `ArrayPool<byte>.Shared` and copied, so a
-  table is finished once, and never a copy of it as well. A table too long
+  written through an array of `ArrayPool<byte>.Shared` and copied, which
+  is given back once: finishing the table again, or a copy of it, throws an
+  `InvalidOperationException`. A table too long
   for its offset type throws a `BuildException` of kind `TooLong` before
   the buffer writer advances, so it leaves the buffer writer as it was, and
   a buffer writer that can't give the room throws an `ArgumentException`,

@@ -315,6 +315,52 @@ public class BufferWriterTableTests
     }
 
     /// <summary>
+    /// A table in memory that isn't an array's gives the shared pool's bytes back once: finishing it
+    /// again, or a copy of it, whether it was finished or rejected, throws, and leaves the buffer writer
+    /// and the pool as they were, so that no two of the pool's renters share the bytes
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FinishingATableInMemoryThatIsntAnArraysAgainThrowsInvalidOperationException(bool tooLong)
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
+        var bufferWriter = new BoundedBufferWriter(1024, opaque: true);
+        var table = BufferWriterTable.Get(bufferWriter, 300);
+        var copy = table;
+        var writer = table.CreateWriter(1, layout);
+        writer.SetString(0, new string('a', tooLong ? 254 : 4));
+
+        if (tooLong)
+        {
+            Assert.Equal(BuildErrorKind.TooLong, Assert.Throws<BuildException>(() => table.Finish(in writer, 1, layout)).Kind);
+        }
+        else
+        {
+            Assert.Equal(6, table.Finish(in writer, 1, layout));
+        }
+
+        var written = bufferWriter.Written.ToArray();
+        var requests = bufferWriter.Requests;
+        Assert.Throws<InvalidOperationException>(() => table.Finish(in writer, 1, layout));
+        Assert.Throws<InvalidOperationException>(() => copy.Finish(in writer, 1, layout));
+        Assert.Equal(written, bufferWriter.Written.ToArray());
+        Assert.Equal(requests, bufferWriter.Requests);
+
+        var first = ArrayPool<byte>.Shared.Rent(300);
+        var second = ArrayPool<byte>.Shared.Rent(300);
+        try
+        {
+            Assert.NotSame(first, second);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(second);
+            ArrayPool<byte>.Shared.Return(first);
+        }
+    }
+
+    /// <summary>
     /// A buffer writer of memory that isn't an array's is asked for memory twice: for the room, which
     /// tells that it isn't an array's, and for the table's length, which it's copied into
     /// </summary>

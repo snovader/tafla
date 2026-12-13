@@ -39,9 +39,10 @@ namespace Tafla;
 /// <see cref="ArrayPool{T}.Shared"/>, from which <c>Finish()</c> asks the buffer writer for memory of
 /// the table's length, a second time, copies the table into it, and gives the array back, whether
 /// the table is finished or rejected as too long. A table that isn't finished, as when a field
-/// throws, leaves the array to the collector, which the pool allows. So finish a table once, and
-/// never a copy of it as well: the table is a value, and a copy finished after it advances the buffer
-/// writer again, and gives the pool's array back again, for two of the pool's later renters to share.
+/// throws, leaves the array to the collector, which the pool allows. The table is a value, and its
+/// copies share the array: finishing it again, or a copy of it, throws an
+/// <see cref="InvalidOperationException"/>, so that the array is given back once. Finish a table once
+/// in any memory: in an array's, a table finished again would advance the buffer writer again.
 /// </para>
 /// <para>
 /// The buffer writer isn't advanced until the table is finished, so a table whose field throws, or that's
@@ -85,16 +86,19 @@ public readonly struct BufferWriterTable
     /// <summary>The room that the table was taken with, from its start, which it may take</summary>
     private readonly int _room;
 
-    /// <summary>Whether the bytes are the shared pool's, which the table is copied from into the buffer writer</summary>
-    private readonly bool _pooled;
+    /// <summary>
+    /// The shared pool's bytes, until they're given back, when the table is copied from them into the
+    /// buffer writer, or null when they're the buffer writer's
+    /// </summary>
+    private readonly Rented? _rented;
 
-    private BufferWriterTable(IBufferWriter<byte> bufferWriter, byte[] bytes, int start, int room, bool pooled)
+    private BufferWriterTable(IBufferWriter<byte> bufferWriter, byte[] bytes, int start, int room, Rented? rented)
     {
         _bufferWriter = bufferWriter;
         _bytes = bytes;
         _start = start;
         _room = room;
-        _pooled = pooled;
+        _rented = rented;
     }
 
     /// <summary>
@@ -127,10 +131,10 @@ public readonly struct BufferWriterTable
 
         if (MemoryMarshal.TryGetArray<byte>(memory, out var segment))
         {
-            return new BufferWriterTable(bufferWriter, segment.Array!, segment.Offset, (int)room, pooled: false);
+            return new BufferWriterTable(bufferWriter, segment.Array!, segment.Offset, (int)room, rented: null);
         }
 
-        return new BufferWriterTable(bufferWriter, ArrayPool<byte>.Shared.Rent((int)room), 0, (int)room, pooled: true);
+        return Pooled(bufferWriter, (int)room);
     }
 
     /// <summary>
@@ -226,10 +230,14 @@ public readonly struct BufferWriterTable
     /// The buffer writer, whose memory isn't an array's, gave memory of fewer bytes than the table for
     /// its copy, and isn't advanced.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The buffer writer's memory isn't an array's, and the table, or a copy of it, was finished
+    /// already, or rejected, which gave the shared pool's bytes back.
+    /// </exception>
     public int Finish(int fields, TableLayout layout, int length)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)length, (uint)_room, nameof(length));
-        if (_pooled)
+        if (_rented != null)
         {
             return FinishPooled(fields, layout, length);
         }
@@ -243,15 +251,19 @@ public readonly struct BufferWriterTable
     /// <summary>
     /// Finishes a table of <paramref name="length"/> bytes in the shared pool's bytes, as
     /// <see cref="Finish(int, TableLayout, int)"/> does, by copying it into memory that the buffer
-    /// writer gives for it, and gives the bytes back, whether it's finished or rejected
+    /// writer gives for it, and gives the bytes back, whether it's finished or rejected, once
     /// </summary>
+    /// <exception cref="InvalidOperationException">The table, or a copy of it, was finished already.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private int FinishPooled(int fields, TableLayout layout, int length)
     {
+        var bytes = _rented!.Bytes ?? throw new InvalidOperationException("The table was finished already, as it or a copy of it");
+        _rented.Bytes = null;
+
         var bufferWriter = _bufferWriter!;
         try
         {
-            TableScratch.WriteHeader(_bytes, 0, fields, layout, length);
+            TableScratch.WriteHeader(bytes, 0, fields, layout, length);
 
             var memory = bufferWriter.GetSpan(length);
             if (memory.Length < length)
@@ -259,15 +271,36 @@ public readonly struct BufferWriterTable
                 ThrowTooLittle(memory.Length, length);
             }
 
-            _bytes.AsSpan(0, length).CopyTo(memory);
+            bytes.AsSpan(0, length).CopyTo(memory);
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(_bytes!);
+            ArrayPool<byte>.Shared.Return(bytes);
         }
 
         bufferWriter.Advance(length);
         return length;
+    }
+
+    /// <summary>
+    /// Returns a table that's written into an array of the shared pool of <paramref name="room"/> bytes
+    /// or more, for a buffer writer whose memory isn't an array's
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static BufferWriterTable Pooled(IBufferWriter<byte> bufferWriter, int room)
+    {
+        var bytes = ArrayPool<byte>.Shared.Rent(room);
+        return new BufferWriterTable(bufferWriter, bytes, 0, room, new Rented { Bytes = bytes });
+    }
+
+    /// <summary>
+    /// The shared pool's bytes that a table is written into, which every copy of the table shares, so
+    /// that it gives them back once
+    /// </summary>
+    private sealed class Rented
+    {
+        /// <summary>The bytes, until a table finishes and gives them back</summary>
+        public byte[]? Bytes { get; set; }
     }
 
     /// <summary>
