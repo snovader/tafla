@@ -337,7 +337,7 @@ public class DecodeExceptionTest {
         assertEquals(4294967295L, new TableReader(bytes, TableLayout.builder().sized(true).build()).getSize());
     }
 
-    /** An exception that generated code creates from its message has no kind */
+    /** An exception created from a message alone has no kind */
     @Example
     void a_decode_exception_created_from_a_message_has_no_kind() {
         assertNull(new DecodeException("A message").kind());
