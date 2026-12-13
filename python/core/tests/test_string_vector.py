@@ -1,11 +1,10 @@
-import sys
-
 """The vector of strings: written by ``TableBuilder`` and ``TableWriter``, and
 read by ``TableReader`` and ``StringVector``, a string at a time from its
 ends and every string at once, which reads what reading each string reads
 and raises where any of them does."""
 
 import struct
+import sys
 import unittest
 from collections.abc import Callable
 

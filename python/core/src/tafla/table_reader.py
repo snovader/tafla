@@ -481,9 +481,8 @@ class TableReader:
     def get_vector_item_offset(self, position: int, count: int, index: int) -> int:
         """Returns the position of item ``index`` of the vector at
         ``position``, as ``get_vector_offset()`` does, for a vector whose
-        ``count`` ``get_vector_length()`` returned, which it doesn't read or
-        check again. A view of the vector checks its count once, and passes it
-        for each item.
+        ``count`` ``get_vector_length()`` returned. A view of the vector reads
+        its count once, and passes it for each item.
 
         Raises ``IndexError`` if ``index`` isn't below ``count``, and
         ``DecodeError`` if the item's ends don't lie within the buffer, or the
@@ -747,9 +746,9 @@ class TableReader:
         """Reads string ``index`` of the vector of strings at ``position``,
         from its end and the end of the string before it, without reading
         any other string. It takes the vector's ``count``, which
-        ``get_vector_length()`` returned, and doesn't read or check it again,
-        as ``get_vector_item_offset()`` does, so that reading many strings,
-        as a ``StringVector`` does, reads and checks the count once.
+        ``get_vector_length()`` returned, as ``get_vector_item_offset()``
+        does, so that a ``StringVector`` reads the count once and passes it
+        for each string.
 
         Raises ``IndexError`` if ``index`` isn't below ``count``, and
         ``DecodeError`` if the string's ends or the string don't lie within

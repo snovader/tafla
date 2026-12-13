@@ -111,7 +111,9 @@ pub fn write(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> Py
         })),
         Kind::F32 => match float(object) {
             // struct packs a NaN's payload by rules that its version decides
-            Some(float) if float.is_nan() => write_by_struct(kind, value, destination),
+            Some(float) if float.is_nan() => {
+                write_by_struct(&objects(py)?.float32, value, destination)
+            }
             Some(float) => {
                 #[allow(clippy::cast_possible_truncation)]
                 let single = float as f32;
@@ -232,11 +234,12 @@ fn write_struct(value: &Bound<'_, PyAny>, size: usize, destination: &mut [u8]) -
 /// Writes `value` with `struct` itself, for a value whose conversion its
 /// version decides
 #[cold]
-fn write_by_struct(kind: Kind, value: &Bound<'_, PyAny>, destination: &mut [u8]) -> PyResult<bool> {
-    let py = value.py();
-    let packed = objects(py)?
-        .struct_of(py, kind)
-        .call_method1("pack", (value,))?;
+fn write_by_struct(
+    packing: &Py<PyAny>,
+    value: &Bound<'_, PyAny>,
+    destination: &mut [u8],
+) -> PyResult<bool> {
+    let packed = packing.bind(value.py()).call_method1("pack", (value,))?;
     destination.copy_from_slice(packed.cast::<PyBytes>()?.as_bytes());
 
     Ok(true)
@@ -259,12 +262,12 @@ pub fn read<'py>(py: Python<'py>, kind: Kind, source: &[u8]) -> PyResult<Bound<'
             Kind::F64 => ffi::PyFloat_FromDouble(f64::from_le_bytes(chunk(source))),
             Kind::F16 => match float16::widen(u16::from_le_bytes(chunk(source))) {
                 Some(float) => ffi::PyFloat_FromDouble(float),
-                None => return read_by_struct(py, kind, source),
+                None => return read_by_struct(py, &objects(py)?.float16, source),
             },
             Kind::F32 => {
                 let single = f32::from_le_bytes(chunk(source));
                 if single.is_nan() {
-                    return read_by_struct(py, kind, source);
+                    return read_by_struct(py, &objects(py)?.float32, source);
                 }
                 ffi::PyFloat_FromDouble(f64::from(single))
             }
@@ -300,7 +303,7 @@ pub fn read<'py>(py: Python<'py>, kind: Kind, source: &[u8]) -> PyResult<Bound<'
 pub fn read_f32(py: Python<'_>, bytes: [u8; 4]) -> PyResult<f64> {
     let single = f32::from_le_bytes(bytes);
     if single.is_nan() {
-        return read_by_struct(py, Kind::F32, &bytes)?.extract();
+        return read_by_struct(py, &objects(py)?.float32, &bytes)?.extract();
     }
     Ok(f64::from(single))
 }
@@ -310,17 +313,21 @@ pub fn read_f32(py: Python<'_>, bytes: [u8; 4]) -> PyResult<f64> {
 pub fn read_f16(py: Python<'_>, bytes: [u8; 2]) -> PyResult<f64> {
     match float16::widen(u16::from_le_bytes(bytes)) {
         Some(float) => Ok(float),
-        None => read_by_struct(py, Kind::F16, &bytes)?.extract(),
+        None => read_by_struct(py, &objects(py)?.float16, &bytes)?.extract(),
     }
 }
 
 /// Reads a value with `struct` itself, for bits whose conversion its version
 /// decides
 #[cold]
-fn read_by_struct<'py>(py: Python<'py>, kind: Kind, source: &[u8]) -> PyResult<Bound<'py, PyAny>> {
+fn read_by_struct<'py>(
+    py: Python<'py>,
+    unpacking: &Py<PyAny>,
+    source: &[u8],
+) -> PyResult<Bound<'py, PyAny>> {
     let bytes = PyBytes::new(py, source);
-    objects(py)?
-        .struct_of(py, kind)
+    unpacking
+        .bind(py)
         .call_method1("unpack", (bytes,))?
         .get_item(0)
 }

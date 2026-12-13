@@ -11,8 +11,6 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyString, PyType};
 
-use crate::values::Kind;
-
 /// The Python objects that the classes use, imported once when first used:
 /// the pure-Python runtime's error and conversions, and the standard
 /// library's `struct` and `array`, whose conversions the classes share with
@@ -37,18 +35,8 @@ pub struct Objects {
     pub struct_error: Py<PyType>,
     /// `tafla.structs`' `Struct` of float16s and of float32s, which convert
     /// the NaNs whose bits `struct` decides by its version
-    float16: Py<PyAny>,
-    float32: Py<PyAny>,
-}
-
-impl Objects {
-    /// The `struct.Struct` of `kind`, a float16 or float32
-    pub fn struct_of<'py>(&self, py: Python<'py>, kind: Kind) -> &Bound<'py, PyAny> {
-        match kind {
-            Kind::F16 => self.float16.bind(py),
-            _ => self.float32.bind(py),
-        }
-    }
+    pub float16: Py<PyAny>,
+    pub float32: Py<PyAny>,
 }
 
 static OBJECTS: PyOnceLock<Objects> = PyOnceLock::new();

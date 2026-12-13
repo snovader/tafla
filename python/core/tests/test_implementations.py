@@ -6,12 +6,13 @@ them with each.
 The two share a contract for the calls within the domain that the classes
 document, which holds every call that generated code makes:
 
-- Positions, indices, counts and sizes are ints from 0 to ``sys.maxsize``.
-  A position may lie past the bytes, and a field index past its table. The
-  index of a vector's item may be any int, since generated code's views pass
-  on their callers': a ``StringVector`` counts a negative one from the end,
-  as a sequence does, and the reader's getters of an item raise
-  ``IndexError`` for any outside the vector, a negative one too.
+- Positions, indices, counts, sizes and a layout's version are ints from 0
+  to ``sys.maxsize``. A position may lie past the bytes, and a field index
+  past its table. The index of a vector's item may be any int, since
+  generated code's views pass on their callers': a ``StringVector`` counts a
+  negative one from the end, as a sequence does, and the reader's getters of
+  an item raise ``IndexError`` for any outside the vector, a negative one
+  too.
 - Values are of their field's type, or are listed in the package
   docstring's Conversions table, which says how each converts or fails: an
   int, a bool or an object with ``__index__()``, such as numpy's integers,

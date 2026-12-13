@@ -1,5 +1,3 @@
-import sys
-
 """The properties that every implementation's tests share, of tables built from
 descriptions in the shape of the conformance suite's: they read back the
 values they were built with, follow the format's rules, read untrusted bytes
@@ -7,6 +5,7 @@ as values or fail with ``DecodeError``, and their builders reject what they
 can't write."""
 
 import struct
+import sys
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import suppress

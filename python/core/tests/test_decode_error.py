@@ -76,8 +76,8 @@ class TestDecodeError(unittest.TestCase):
     def test_gives_positions_and_lengths_beyond_64_bits_by_their_bit_length(
         self,
     ) -> None:
-        """Whatever the digit limit, which callers can lower to 640, for the
-        positions and lengths that the code that tafla-gen generates gives"""
+        """Whatever the digit limit, which callers can lower to 640, in the
+        message that the pure-Python classes raise"""
         cases: list[tuple[int, int, str]] = [
             (2**64 - 1, 4, "4 bytes at 18446744073709551615 of 8"),
             (2**64, 4, "4 bytes at <65-bit integer> of 8"),
