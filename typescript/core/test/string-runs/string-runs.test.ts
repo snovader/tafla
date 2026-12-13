@@ -1,9 +1,11 @@
+import { Worker } from 'node:worker_threads';
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { SCALAR_VALUES } from '../conformance/arbitraries.ts';
 import type {
     FieldDescription,
     LayoutDescription,
+    NestedTable,
     TableDescription
 } from '../conformance/description.ts';
 import { buildTable } from '../conformance/tables.ts';
@@ -12,11 +14,18 @@ import {
     Names,
     NarrowLabeled,
     NarrowRuns,
+    NarrowTags,
+    Nested,
     Runs,
+    Shelf,
     ShortRuns,
+    ShortTags,
     type LabeledFields,
     type NamesFields,
-    type RunsFields
+    type NestedFields,
+    type PageFields,
+    type RunsFields,
+    type SectionFields
 } from './generated/string-runs.ts';
 
 // The code generated from string-runs.tafla, whose `serialize()` encodes a
@@ -412,4 +421,282 @@ describe('fields whose getters serialize another message', () => {
         expect(() => Runs.serialize(failing)).toThrow(new TypeError('No keys'));
         expect(Runs.serialize(next)).toStrictEqual(Runs.serializeInto(next, room()));
     });
+});
+
+// The strings of nested tables, of the items of vectors of tables, and
+// vectors of strings, which `serialize()` has its sizer encode into the
+// scratch, after the message's own strings, as it adds them, until one may
+// need more room than the scratch keeps. Its writer copies them, in the
+// same order, while the scratch still holds them.
+describe('strings in tables and vectors', () => {
+    const PAGE: fc.Arbitrary<PageFields> = fc.record({
+        heading: STRINGS,
+        words: fc.array(STRINGS, { maxLength: 4 }),
+        note: fc.option(STRINGS, { nil: undefined }),
+        sections: fc.array(fc.record({ text: STRINGS }), { maxLength: 3 })
+    });
+
+    const NESTED: fc.Arbitrary<NestedFields> = fc.record({
+        title: STRINGS,
+        tags: fc.array(STRINGS, { maxLength: 4 }),
+        page: PAGE,
+        pages: fc.array(PAGE, { maxLength: 3 }),
+        id: SCALAR_VALUES.uint32
+    });
+
+    /** A string of `units` code units, of copies of `unit` */
+    const stringOf = (unit: string, units: number): string =>
+        unit.repeat(Math.ceil(units / unit.length)).slice(0, units);
+
+    function describeSection(fields: SectionFields): NestedTable {
+        return {
+            from: 'builder',
+            table: { layout: DEFAULT_LAYOUT, fields: [stringField(fields.text)] }
+        };
+    }
+
+    function describePage(fields: PageFields): NestedTable {
+        return {
+            from: 'builder',
+            table: {
+                layout: DEFAULT_LAYOUT,
+                fields: [
+                    stringField(fields.heading),
+                    { type: 'string[]', value: Array.from(fields.words) },
+                    stringField(fields.note),
+                    { type: 'vector', items: fields.sections.map(describeSection) }
+                ]
+            }
+        };
+    }
+
+    function describeNested(fields: NestedFields): TableDescription {
+        return {
+            layout: DEFAULT_LAYOUT,
+            fields: [
+                stringField(fields.title),
+                { type: 'string[]', value: Array.from(fields.tags) },
+                { type: 'table', ...describePage(fields.page), alignment: 1 },
+                { type: 'vector', items: fields.pages.map(describePage) },
+                { type: 'uint32', value: fields.id }
+            ]
+        };
+    }
+
+    function describeShelf(pages: PageFields[]): TableDescription {
+        return {
+            layout: DEFAULT_LAYOUT,
+            fields: [{ type: 'vector', items: pages.map(describePage) }]
+        };
+    }
+
+    /** A page of one heading */
+    const pageOf = (heading: string): PageFields => ({ heading, words: [], sections: [] });
+
+    /** A page of a vector of `words` */
+    const pageOfWords = (words: string[]): PageFields => ({ heading: '', words, sections: [] });
+
+    it.prop([NESTED])(
+        'should write the bytes that TableBuilder writes, and that serializeInto() writes',
+        fields => {
+            const written = Nested.serialize(fields);
+
+            expect(written).toStrictEqual(buildTable(describeNested(fields)).bytes());
+            expect(written).toStrictEqual(Nested.serializeInto(fields, room()));
+        }
+    );
+
+    it.prop([fc.array(PAGE, { maxLength: 4 })])(
+        'should write the bytes of a message without strings of its own',
+        pages => {
+            const written = Shelf.serialize({ pages });
+
+            expect(written).toStrictEqual(buildTable(describeShelf(pages)).bytes());
+            expect(written).toStrictEqual(Shelf.serializeInto({ pages }, room()));
+        }
+    );
+
+    it.prop([fc.array(STRINGS, { maxLength: 8 }), SCALAR_VALUES.uint32])(
+        'should write a vector of strings in a table of uint16 offsets, and in a sized one of uint8 offsets, or throw as serializeInto() does',
+        (tags, id) => {
+            expect(outcomeOf(() => ShortTags.serialize({ tags, id }))).toStrictEqual(
+                outcomeOf(() => ShortTags.serializeInto({ tags, id }, room()))
+            );
+            expect(outcomeOf(() => NarrowTags.serialize({ tags }))).toStrictEqual(
+                outcomeOf(() => NarrowTags.serializeInto({ tags }, room()))
+            );
+        }
+    );
+
+    it('should write a vector of no strings, and of empty strings', () => {
+        for (const tags of [[], [''], ['', '']]) {
+            const fields: NestedFields = {
+                title: '',
+                tags,
+                page: { heading: '', words: tags, sections: [] },
+                pages: [],
+                id: 1
+            };
+
+            expect(Nested.serialize(fields)).toStrictEqual(
+                buildTable(describeNested(fields)).bytes()
+            );
+        }
+    });
+
+    // The scratch keeps 64 KiB. The strings around it are around a third of
+    // it, for room of 3 bytes a unit, and around it in the units' own bytes.
+    describe.each(UNITS)('of %j around the room that the scratch keeps', unit => {
+        const bytes = new TextEncoder().encode(unit.toWellFormed()).length / unit.length;
+        const around = [0x1_0000 / 3, 0x1_0000 / bytes].flatMap(middle =>
+            Array.from({ length: 13 }, (_, i) => Math.floor(middle) - 30 + 5 * i)
+        );
+
+        it.each(around)('should write a nested vector of %i units after others', units => {
+            const pages = [
+                pageOfWords(['x'.repeat(10)]),
+                pageOfWords([stringOf(unit, units - 10), stringOf(unit, 10)]),
+                pageOfWords(['y'])
+            ];
+
+            expect(Shelf.serialize({ pages })).toStrictEqual(
+                Shelf.serializeInto({ pages }, room())
+            );
+        });
+
+        it.each(around)('should write a vector of strings of %i units in all', units => {
+            const fields: NestedFields = {
+                title: 'title',
+                tags: ['tag', stringOf(unit, units - 10), stringOf(unit, 10)],
+                page: { heading: 'heading', words: ['after'], sections: [{ text: 'last' }] },
+                pages: [],
+                id: 1
+            };
+
+            expect(Nested.serialize(fields)).toStrictEqual(Nested.serializeInto(fields, room()));
+        });
+    });
+
+    it.prop([
+        fc.array(
+            fc.record({
+                unit: fc.constantFrom(...UNITS),
+                units: fc.integer({ min: 0, max: 6000 })
+            }),
+            { maxLength: 40 }
+        )
+    ])(
+        'should write vectors of strings past the room that the scratch keeps, as the sizer counts them',
+        headings => {
+            const pages = headings.map(({ unit, units }) => ({
+                heading: stringOf(unit, units),
+                words: [stringOf(unit, units >> 1)],
+                sections: [{ text: unit }]
+            }));
+
+            expect(Shelf.serialize({ pages })).toStrictEqual(
+                Shelf.serializeInto({ pages }, room())
+            );
+        }
+    );
+
+    it('should keep the vectors encoded before the scratch grows', async () => {
+        const worker = new Worker(new URL('fresh-scratch.ts', import.meta.url));
+        const [nested, nestedInto, shelf, shelfInto] = await new Promise<Uint8Array[]>(
+            (resolve, reject) => {
+                worker.once('message', resolve);
+                worker.once('error', reject);
+            }
+        );
+        await worker.terminate();
+
+        expect(nested).toStrictEqual(nestedInto);
+        expect(shelf).toStrictEqual(shelfInto);
+    });
+
+    // The most code units of 3 bytes that a table of uint16 offsets holds,
+    // and one more, which the scratch has room for
+    it.each([
+        [[21_841], false],
+        [[21_842], true],
+        [[10_920, 10_920], false],
+        [[10_921, 10_920], true]
+    ])(
+        'should write a vector of strings of %j units at the limit of uint16 offsets, or throw RangeError past it, as serializeInto() does',
+        (units, tooLong) => {
+            const fields = { tags: units.map(count => '€'.repeat(count)), id: 1 };
+
+            const written = outcomeOf(() => ShortTags.serialize(fields));
+            if (tooLong) {
+                expect(written).toMatch(
+                    /^RangeError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
+                );
+            }
+            expect(written).toStrictEqual(outcomeOf(() => ShortTags.serializeInto(fields, room())));
+        }
+    );
+
+    it('should throw TypeError for a string that is null, as serializeInto() does', () => {
+        const pages = [pageOf('a'), pageOf(null as unknown as string)];
+        const tags = ['a', null as unknown as string];
+
+        expect(classOf(outcomeOf(() => Shelf.serialize({ pages })))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => Shelf.serializeInto({ pages }, room())))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => ShortTags.serialize({ tags, id: 1 })))).toBe('TypeError');
+        expect(classOf(outcomeOf(() => ShortTags.serializeInto({ tags, id: 1 }, room())))).toBe(
+            'TypeError'
+        );
+    });
+
+    const PAGE_KEYS = ['heading', 'words', 'note', 'sections'] as const;
+
+    it.prop([NESTED, NESTED, RUNS, fc.subarray([...PAGE_KEYS])])(
+        'should write the bytes of plain fields when a getter of a nested table serializes other messages',
+        (fields, other, runs, keys) => {
+            const reentrant = (page: PageFields): PageFields => {
+                const fieldsOfPage = { ...page };
+                for (const key of keys) {
+                    Object.defineProperty(fieldsOfPage, key, {
+                        enumerable: true,
+                        get() {
+                            Nested.serialize(other);
+                            Shelf.serialize({ pages: other.pages });
+                            Runs.serialize(runs);
+                            return page[key];
+                        }
+                    });
+                }
+
+                return fieldsOfPage;
+            };
+            const nested: NestedFields = {
+                ...fields,
+                page: reentrant(fields.page),
+                pages: fields.pages.map(reentrant)
+            };
+
+            expect(Nested.serialize(nested)).toStrictEqual(Nested.serialize(fields));
+            expect(Shelf.serialize({ pages: nested.pages })).toStrictEqual(
+                Shelf.serialize({ pages: fields.pages })
+            );
+        }
+    );
+
+    it.prop([NESTED, NESTED])(
+        'should write the next message after a getter of a nested table threw',
+        (fields, next) => {
+            const failing: NestedFields = {
+                ...fields,
+                page: {
+                    ...fields.page,
+                    get sections(): SectionFields[] {
+                        throw new TypeError('No sections');
+                    }
+                }
+            };
+
+            expect(() => Nested.serialize(failing)).toThrow(new TypeError('No sections'));
+            expect(Nested.serialize(next)).toStrictEqual(Nested.serializeInto(next, room()));
+        }
+    );
 });

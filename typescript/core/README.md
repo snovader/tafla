@@ -105,6 +105,14 @@ with it:
   as before. A take lasts until the next, so a serializer copies its strings out
   before it runs any code of its caller's, such as a getter of its fields, or
   asks `holdsScratchStrings()` after it.
+- The sizer's `useStringScratch(take, position)` encodes the vectors of strings
+  added after it into the scratch, from `position`, as the message and its
+  nested tables and vectors add them, and its writer's `setStringVector()`
+  copies them, in the same order, while the scratch holds them. Their number is
+  known only as they're added, so the sizer encodes a vector only if the most
+  that it may take fits in what's left of the scratch's 64 KiB, lengthening the
+  scratch for it, and counts the first that may not fit and every vector after
+  it.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar

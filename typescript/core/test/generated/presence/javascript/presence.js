@@ -2115,6 +2115,9 @@ export class Measured {
      */
     static serialize(fields) {
         const sizer = new TableSizer(8, Measured.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        sizer.useStringScratch(takeStringScratch(0, 0), 0);
         sizer.addUint32();
         if (fields.ratio != null) {
             sizer.addFloat16();
@@ -2516,6 +2519,9 @@ export class MeasuredV1 {
      */
     static serialize(fields) {
         const sizer = new TableSizer(6, MeasuredV1.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        sizer.useStringScratch(takeStringScratch(0, 0), 0);
         sizer.addUint32();
         if (fields.ratio != null) {
             sizer.addFloat16();

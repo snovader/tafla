@@ -1,5 +1,5 @@
 import { encodeInto, findBufferCopy, MAX_CHARACTER_BYTES } from './encoding.ts';
-import { setSlot } from './table-writer.ts';
+import { setSlot } from './scalars.ts';
 import type { OffsetSize } from './types.ts';
 
 // The string scratch: bytes kept between calls, into which the code that
@@ -204,4 +204,110 @@ function copyLongRun(
     } else {
         bufferCopy.call(scratch, target, position, start, end);
     }
+}
+
+// The vectors of strings of a message, its own and those of its nested
+// tables and vectors' items, which a `TableSizer` encodes into the scratch
+// after the message's own strings, once `useStringScratch()` gives it the
+// take, and its `TableWriter` copies, each vector at once. The number of
+// such vectors is known only as the sizer adds them, so each makes room for
+// itself, by lengthening the scratch up to MAX_STRING_SCRATCH_BYTES, and the
+// first that may not fit stops the sizer from encoding more: it and every
+// vector after it are counted. A nested table's strings are counted: in the
+// lists suite, encoding each into the scratch and copying it took 1.02-1.33
+// times as long as counting it and encoding it into the table.
+
+/**
+ * Replaces the scratch by one of at least `length` bytes, at most
+ * {@link MAX_STRING_SCRATCH_BYTES}, twice as long until it is, with the
+ * bytes before `kept` copied into it: the strings that the sizer encoded
+ * before.
+ */
+function lengthenKeeping(kept: number, length: number): void {
+    let lengthened = scratch.length;
+    while (lengthened < length) {
+        lengthened *= 2;
+    }
+    const bytes = new Uint8Array(lengthened);
+    copyScratchStrings(0, kept, bytes, 0);
+    scratch = bytes;
+}
+
+/**
+ * Encodes a vector of `strings` at `position` in the scratch, as it lies in
+ * a table of offsets of `offsetSize` bytes: its count, the end of each
+ * string from the vector's position, and each string's UTF-8, for a sizer.
+ * It's encoded only if the most that it can take, 3 bytes for each code
+ * unit, fits in the scratch, so that no vector is encoded and then dropped,
+ * and its strings' lengths are read only until they're known not to fit.
+ *
+ * @returns The position after it, or -1 if it may need more room than the
+ * scratch keeps.
+ */
+export function encodeScratchStringVector(
+    position: number,
+    strings: readonly string[],
+    offsetSize: OffsetSize
+): number {
+    const count = strings.length;
+    let end = position + (count + 1) * offsetSize;
+    let room = end + MAX_CHARACTER_BYTES;
+    for (let i = 0; i < count && room <= MAX_STRING_SCRATCH_BYTES; i++) {
+        room += MAX_UNIT_BYTES * strings[i].length;
+    }
+    if (!(room <= MAX_STRING_SCRATCH_BYTES)) {
+        return -1;
+    }
+    if (room > scratch.length) {
+        lengthenKeeping(position, room);
+    }
+
+    for (let i = 0; i < count; i++) {
+        end += encodeInto(strings[i], scratch, end);
+        setSlot(
+            scratch,
+            position + (i + 1) * offsetSize,
+            offsetSize,
+            end - position
+        );
+    }
+    setSlot(scratch, position, offsetSize, count);
+
+    return end;
+}
+
+/**
+ * The position after the vector of `count` strings at `position` in the
+ * scratch, whose ends are of `offsetSize` bytes
+ */
+export function scratchStringVectorEnd(
+    position: number,
+    count: number,
+    offsetSize: OffsetSize
+): number {
+    return count === 0
+        ? position + offsetSize
+        : position +
+              getSlot(scratch, position + count * offsetSize, offsetSize);
+}
+
+/** Reads a little-endian count or end of `size` bytes at `position` */
+function getSlot(
+    bytes: Uint8Array,
+    position: number,
+    size: OffsetSize
+): number {
+    if (size === 4) {
+        return (
+            (bytes[position] |
+                (bytes[position + 1] << 8) |
+                (bytes[position + 2] << 16) |
+                (bytes[position + 3] << 24)) >>>
+            0
+        );
+    }
+
+    return size === 2
+        ? bytes[position] | (bytes[position + 1] << 8)
+        : bytes[position];
 }

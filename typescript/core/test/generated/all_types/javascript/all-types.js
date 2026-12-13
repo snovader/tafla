@@ -1551,6 +1551,9 @@ export class StringVectors {
      */
     static serialize(fields) {
         const sizer = new TableSizer(4, StringVectors.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        sizer.useStringScratch(takeStringScratch(0, 0), 0);
         sizer.addUint32();
         sizer.addStringVector(fields.tags);
         sizer.addTable(Labels.ALIGNMENT);
@@ -1665,6 +1668,9 @@ export class NarrowStringVectors {
      */
     static serialize(fields) {
         const sizer = new TableSizer(2, NarrowStringVectors.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        sizer.useStringScratch(takeStringScratch(0, 0), 0);
         sizer.addStringVector(fields.names);
         sizer.addUint8();
 

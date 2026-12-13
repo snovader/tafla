@@ -1,4 +1,5 @@
-import { SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import { SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import type { OffsetSize } from './types.ts';
 
 // Little-endian stores of scalars into a Uint8Array, whatever the host's byte
 // order, for the write functions in `utils.ts` and `TableWriter`'s setters and
@@ -131,5 +132,26 @@ export function storeFloat64(
         bytes[position + 1] = word >> 8;
         bytes[position + 2] = word >> 16;
         bytes[position + 3] = word >> 24;
+    }
+}
+
+/**
+ * Writes an offset, length, count or header slot of `size` bytes at
+ * `position`, little-endian. A value too large for the width is wrapped, as
+ * DataView's setters wrap it; the sizer rejects a table long enough to need
+ * one.
+ */
+export function setSlot(
+    bytes: Uint8Array,
+    position: number,
+    size: OffsetSize,
+    value: number
+): void {
+    if (size === SIZEOF_32) {
+        storeInt32(bytes, position, value);
+    } else if (size === SIZEOF_16) {
+        storeInt16(bytes, position, value);
+    } else {
+        storeInt8(bytes, position, value);
     }
 }

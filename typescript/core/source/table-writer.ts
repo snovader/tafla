@@ -21,6 +21,7 @@ import {
     TableLayout
 } from './layout.ts';
 import {
+    setSlot,
     storeFloat16,
     storeFloat32,
     storeFloat64,
@@ -29,6 +30,12 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import {
+    copyScratchStrings,
+    encodeScratchStringVector,
+    holdsScratchStrings,
+    scratchStringVectorEnd
+} from './string-scratch.ts';
 import {
     arrayBytes,
     stringBytes,
@@ -61,6 +68,20 @@ export class TableSizer {
     declare private _position: number;
     /** The start of the table being sized, which arrays are aligned from */
     private _table = 0;
+    /**
+     * The take of the string scratch that `useStringScratch()` gave, or 0
+     * if the sizer counts its vectors of strings
+     */
+    private _stringsTake = 0;
+    /** Where the vectors that the sizer encodes start in the scratch */
+    private _stringsStart = 0;
+    /**
+     * Where the next vector of strings that the sizer encodes goes in the
+     * scratch, or -1 if it counts them, as it does once one didn't fit
+     */
+    private _strings = -1;
+    /** Where the vectors that the sizer encoded end, once it stopped */
+    private _stringsEnd = 0;
 
     /**
      * @param fields - The number of fields that the table holds.
@@ -112,13 +133,43 @@ export class TableSizer {
     writer(bytes?: Uint8Array): TableWriter {
         const length = this.byteLength();
 
-        return newTableWriter(
+        const writer = newTableWriter(
             bytes === undefined
                 ? new Uint8Array(length)
                 : tableBytes(bytes, length),
             this._fields,
             this._layout
         );
+        if (this._stringsTake !== 0) {
+            const end = this._strings < 0 ? this._stringsEnd : this._strings;
+            useScratchStrings(
+                writer,
+                this._stringsTake,
+                this._stringsStart,
+                end
+            );
+        }
+
+        return writer;
+    }
+
+    /**
+     * Encodes the vectors of strings that are added from now on into the
+     * string scratch of take `take`, one after another from `position`, as
+     * they lie in the table, until one may need more room than the scratch
+     * keeps: it and the vectors after it are counted. The writer then copies
+     * the vectors that were encoded, in the same order, rather than encoding
+     * them again, unless the scratch was taken since. Strings are counted, as
+     * they are without the scratch. A take of 0 leaves the sizer counting
+     * every vector.
+     *
+     * It's for the code that tafla-gen generates, which encodes a message's
+     * strings once, and may change with it.
+     */
+    useStringScratch(take: number, position: number): void {
+        this._stringsTake = take;
+        this._stringsStart = position;
+        this._strings = take === 0 ? -1 : position;
     }
 
     /**
@@ -303,7 +354,10 @@ export class TableSizer {
      * string as UTF-8, with lone surrogates replaced by U+FFFD
      */
     addStringVector(strings: readonly string[]): void {
-        this._position += stringVectorBytes(strings, this._size);
+        this._position +=
+            this._strings < 0
+                ? stringVectorBytes(strings, this._size)
+                : this.#encodeStringVector(strings);
     }
 
     /**
@@ -341,6 +395,31 @@ export class TableSizer {
     }
 
     /**
+     * Encodes `strings` into the string scratch, as `addStringVector()` does
+     * after `useStringScratch()`, and returns their bytes
+     */
+    #encodeStringVector(strings: readonly string[]): number {
+        const start = this._strings;
+        const end = encodeScratchStringVector(start, strings, this._size);
+        if (end < 0) {
+            this.#stopStrings();
+            return stringVectorBytes(strings, this._size);
+        }
+
+        this._strings = end;
+        return end - start;
+    }
+
+    /**
+     * Counts the vectors of strings added from now on, rather than encoding
+     * them
+     */
+    #stopStrings(): void {
+        this._stringsEnd = this._strings;
+        this._strings = -1;
+    }
+
+    /**
      * Adds an array of `count` elements of `size` bytes, padded so that they
      * are aligned after the count
      */
@@ -371,6 +450,19 @@ export class TableSizer {
  */
 // oxlint-disable-next-line import/no-mutable-exports -- Assigned once, in TableWriter's static block
 export let copyTable: (writer: TableWriter, table: Uint8Array) => void;
+
+/**
+ * Gives a writer the vectors of strings that its sizer encoded into the
+ * string scratch of take `take`, from `start` to `end`, which its
+ * `setStringVector()` then copies, in order, while the scratch holds them.
+ * Assigned in `TableWriter`'s static block, as {@link copyTable} is.
+ */
+let useScratchStrings: (
+    writer: TableWriter,
+    take: number,
+    start: number,
+    end: number
+) => void;
 
 // The scalar types, which are also the kinds of `TableBuilder`'s scalar fields
 export const INT8 = 0;
@@ -473,9 +565,17 @@ export class TableWriter {
     private _table = 0;
     /** The position of that table's first offset, after the root's header */
     declare private _slots: number;
+    /** The take of the string scratch that holds the sizer's vectors */
+    private _stringsTake = 0;
+    /** Where the next vector that the sizer encoded lies in the scratch */
+    private _strings = 0;
+    /** Where the vectors that the sizer encoded end in the scratch */
+    private _stringsEnd = 0;
 
     static {
         copyTable = (writer, table) => writer.#copyTable(table);
+        useScratchStrings = (writer, take, start, end) =>
+            writer.#useScratchStrings(take, start, end);
         reserveScalar = TableWriter.#reserveScalar;
     }
 
@@ -907,6 +1007,14 @@ export class TableWriter {
     setStringVector(index: number, strings: readonly string[]): void {
         const count = strings.length;
         const size = this._size;
+        if (this._strings < this._stringsEnd && this.#holdsStrings()) {
+            this.#copyStringVector(
+                index,
+                scratchStringVectorEnd(this._strings, count, size)
+            );
+            return;
+        }
+
         const bytes = this._bytes;
         const vector = this._position;
         let position = vector + vectorBytes(count, size);
@@ -1127,30 +1235,46 @@ export class TableWriter {
         );
     }
 
+    /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
+    #useScratchStrings(take: number, start: number, end: number): void {
+        this._stringsTake = take;
+        this._strings = start;
+        this._stringsEnd = end;
+    }
+
+    /**
+     * Whether the string scratch still holds the vectors that the sizer
+     * encoded. Once it doesn't, the writer encodes every vector.
+     */
+    #holdsStrings(): boolean {
+        if (holdsScratchStrings(this._stringsTake)) {
+            return true;
+        }
+
+        this._stringsEnd = 0;
+        return false;
+    }
+
+    /**
+     * Writes field `index`, the vector of strings that the sizer encoded
+     * next into the string scratch, which ends at `end` there, by copying it
+     *
+     * @throws {RangeError} If it doesn't fit, before it's written.
+     */
+    #copyStringVector(index: number, end: number): void {
+        const start = this._strings;
+        const position = this._position;
+        assertFits(this._bytes, position + end - start);
+        this.#setOffset(index);
+
+        copyScratchStrings(start, end, this._bytes, position);
+        this._strings = end;
+        this._position = position + end - start;
+    }
+
     /** Writes an offset, length or count at `position`, as `setSlot()` does */
     #setLength(position: number, value: number): void {
         setSlot(this._bytes, position, this._size, value);
-    }
-}
-
-/**
- * Writes an offset, length, count or header slot of `size` bytes at
- * `position`, little-endian. A value too large for the width is wrapped, as
- * DataView's setters wrap it; the sizer rejects a table long enough to need
- * one.
- */
-export function setSlot(
-    bytes: Uint8Array,
-    position: number,
-    size: OffsetSize,
-    value: number
-): void {
-    if (size === SIZEOF_32) {
-        storeInt32(bytes, position, value);
-    } else if (size === SIZEOF_16) {
-        storeInt16(bytes, position, value);
-    } else {
-        storeInt8(bytes, position, value);
     }
 }
 

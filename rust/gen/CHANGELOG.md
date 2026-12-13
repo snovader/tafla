@@ -244,12 +244,26 @@ first commits, for code built from its source before the release.
   as before, by a private `#serializeSized()`, which also writes a message
   whose field's getter serialized another message while the table was sized.
   It reads the fields again, so their getters run once more than before.
-  `serializeInto()`, `byteLength()`, the strings of nested tables and of
-  vectors, and messages without strings of their own are generated as before.
+  `serializeInto()`, `byteLength()`, and the strings of nested tables and of
+  vectors' items are generated as before.
   Tables of 16 strings of 8 to 32 characters are written in 0.50–0.80 times
   the time, of 33 to 1,024 in 0.59–0.95, and of 16 empty strings in
   0.77–0.99, in Node 24, 26 and 27. The code needs the runtime that has the
   string scratch.
+- The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
+  message encodes its vectors of strings once too, its own and those of its
+  nested tables and vectors' items: it gives its sizer the string scratch
+  after its own strings, with the runtime's `TableSizer.useStringScratch()`,
+  and the sizer encodes each vector as it's added, if the most that it may
+  take fits in what's left of the scratch's 64 KiB, after which the vectors
+  are counted and encoded as before. The writer copies them, and encodes them
+  again if a getter took the scratch since. The strings of nested tables are
+  counted as before, the nested tables' `size()` and `write()` are unchanged,
+  and the bytes and the errors are the same. The lists suite writes vectors
+  of 10 and 100 strings that fit in 0.57–0.94 times the time, in Node 24 and
+  26, and longer vectors in 0.94–1.03, except in Node 24, where those of 256
+  characters took up to 1.09 in one of two runs. It needs the runtime that
+  has `useStringScratch()`.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.
