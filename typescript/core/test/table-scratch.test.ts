@@ -4,6 +4,7 @@ import {
     lendTableScratch,
     stringVectorRoom,
     takeTableScratch,
+    BuildError,
     MAX_TABLE_SCRATCH_BYTES,
     TableLayout,
     TableSizer,
@@ -62,6 +63,18 @@ function writtenInScratch(table: TableDescription): Uint8Array {
         MAX_TABLE_SCRATCH_BYTES,
         writeTableForward(table, bytes)
     ).slice();
+}
+
+/**
+ * Transfers the buffer of `view`, which detaches it, as a `postMessage()`
+ * that lists it to transfer does
+ */
+function transferBuffer(view: Uint8Array): void {
+    if (!(view.buffer instanceof ArrayBuffer)) {
+        throw new TypeError('The view is of a SharedArrayBuffer');
+    }
+
+    view.buffer.transfer();
 }
 
 /** A uint8[] of `length` bytes */
@@ -183,22 +196,41 @@ describe('the scratch', () => {
         }
     });
 
-    it('should throw RangeError for a table longer than its room, and leave the scratch to the collector', () => {
+    it('should throw BuildError for a table longer than its room, and keep the scratch', () => {
         const bytes = takeTableScratch(16);
         if (bytes === undefined) {
             throw new TypeError('The scratch has room for 16 bytes');
         }
 
         expect(() => lendTableScratch(bytes, 16, bytes.subarray(0, 17))).toThrow(
-            new RangeError('The fields took 17 bytes, more than their room of 16')
+            new BuildError({ kind: 'not-as-sized', written: 17, length: 16 })
         );
 
         const next = takeTableScratch(16);
-        expect(next).not.toBe(bytes);
+        expect(next).toBe(bytes);
         if (next !== undefined) {
             lendTableScratch(next, 16, next.subarray(0, 4));
         }
     });
+    // A caller may transfer the buffer of a table that was lent, against
+    // the documented rule, which detaches the scratch that the module keeps
+    it.each([16, 4097, MAX_TABLE_SCRATCH_BYTES])(
+        'should be allocated anew for %i bytes after the buffer of the one kept was transferred',
+        room => {
+            const lent = takeTableScratch(16);
+            if (lent === undefined) {
+                throw new TypeError('The scratch has room for 16 bytes');
+            }
+            transferBuffer(lendTableScratch(lent, 16, lent.subarray(0, 4)));
+
+            const bytes = takeTableScratch(room);
+
+            expect(bytes?.length).toBeGreaterThanOrEqual(room);
+            if (bytes !== undefined) {
+                lendTableScratch(bytes, room, bytes.subarray(0, 4));
+            }
+        }
+    );
 });
 
 describe('the room of a vector of strings', () => {

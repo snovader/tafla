@@ -1,6 +1,5 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { MAX_TABLE_SCRATCH_BYTES } from 'tafla';
 import { SCALAR_VALUES } from '../conformance/arbitraries.ts';
 import {
     Labeled,
@@ -71,6 +70,18 @@ function outcomeOf(write: () => Uint8Array): Uint8Array | string {
     }
 }
 
+/**
+ * Transfers the buffer of `view`, which detaches it, as a `postMessage()`
+ * that lists it to transfer does
+ */
+function transferBuffer(view: Uint8Array): void {
+    if (!(view.buffer instanceof ArrayBuffer)) {
+        throw new TypeError('The view is of a SharedArrayBuffer');
+    }
+
+    view.buffer.transfer();
+}
+
 /** A string of `units` code units, of copies of `unit` */
 function stringOf(unit: string, units: number): string {
     return unit.repeat(Math.ceil(units / unit.length)).slice(0, units);
@@ -134,12 +145,19 @@ describe('messages around the room that the scratch has', () => {
 
     it('should have room for a Labeled of 21,834 units of 3 bytes, and write one more into new bytes', () => {
         const fields: LabeledFields = { id: 7, weight: 1, label: '€'.repeat(21_834) };
+        const longerFields: LabeledFields = { ...fields, label: `${fields.label}€` };
         const lent = Labeled.serializeBorrowed(fields);
-        const longer = Labeled.serializeBorrowed({ ...fields, label: `${fields.label}€` });
+        const lentCopy = lent.slice();
+        const longer = Labeled.serializeBorrowed(longerFields);
+        const longerCopy = longer.slice();
 
-        expect(lent.buffer.byteLength).toBe(MAX_TABLE_SCRATCH_BYTES);
-        expect(longer.buffer.byteLength).toBe(longer.length);
-        expect(longer).toStrictEqual(Labeled.serialize({ ...fields, label: `${fields.label}€` }));
+        // The next message writes over the bytes lent, and not over new ones
+        Labeled.serializeBorrowed({ id: 8, weight: 2, label: '' });
+
+        expect(lentCopy).toStrictEqual(Labeled.serialize(fields));
+        expect(lent).not.toStrictEqual(lentCopy);
+        expect(longerCopy).toStrictEqual(Labeled.serialize(longerFields));
+        expect(longer).toStrictEqual(longerCopy);
     });
 
     it.prop([fc.constantFrom(...UNITS), fc.integer({ min: 0, max: 24_000 }), STRINGS])(
@@ -160,7 +178,7 @@ describe('messages around the room that the scratch has', () => {
 
     // A message's room is longer than its table, so a table of uint16
     // offsets that's too long for them is written into new bytes
-    it('should throw BuildError for strings that make a table too long for uint16 offsets, as serialize() does', () => {
+    it('should throw BuildError for strings that make a table too long for uint16 offsets, as serialize() does, and lend the next', () => {
         // 21,000 units of 3 bytes and 2,600 bytes of float64s make the
         // table longer than 65,535 bytes
         const fields: RunsFields = {
@@ -177,6 +195,9 @@ describe('messages around the room that the scratch has', () => {
             /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
         );
         expect(lent).toStrictEqual(outcomeOf(() => ShortRuns.serialize(fields)));
+
+        const next: RunsFields = { ...fields, first: '€'.repeat(100) };
+        expect(ShortRuns.serializeBorrowed(next).slice()).toStrictEqual(ShortRuns.serialize(next));
     });
 });
 
@@ -205,6 +226,44 @@ describe('the bytes lent', () => {
             expect(next.buffer).toBe(lent.buffer);
         }
     );
+
+    // Against the documented rule, which keeps the scratch whole
+    it.prop([RUNS, RUNS])(
+        'should be lent anew after a caller transferred the buffer of those lent',
+        (fields, next) => {
+            transferBuffer(Runs.serializeBorrowed(fields));
+
+            expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
+        }
+    );
+
+    // The next serializeBorrowed() writes its message over the bytes lent
+    // before it reads its fields' arrays, so an array that a reader of them
+    // returns, which is a view of them, must be copied first, as the
+    // generated code's documentation says
+    it('should be written over before an array that a reader of them returns is read as a field of the next serializeBorrowed()', () => {
+        const fields: RunsFields = {
+            first: '',
+            second: undefined,
+            third: '',
+            keys: [],
+            last: '',
+            values: [1.5, 2.5, 3.5]
+        };
+        const outer: RunsFields = { ...fields, first: 'x'.repeat(64) };
+        const expected = Runs.serialize(outer);
+
+        const view = new Runs(Runs.serializeBorrowed(fields)).values();
+        const fromView = Runs.serializeBorrowed({ ...outer, values: view }).slice();
+        const copied = new Runs(Runs.serializeBorrowed(fields)).values().slice();
+        const fromCopy = Runs.serializeBorrowed({ ...outer, values: copied }).slice();
+
+        expect(fromView).not.toStrictEqual(expected);
+        expect(fromCopy).toStrictEqual(expected);
+        expect(
+            Runs.serialize({ ...outer, values: new Runs(Runs.serializeBorrowed(fields)).values() })
+        ).toStrictEqual(expected);
+    });
 });
 
 // A getter of the fields that `serializeBorrowed()` is given can write
@@ -254,6 +313,21 @@ describe('fields whose getters write another message', () => {
         }
     );
 
+    it.prop([LABELED, LABELED])(
+        'should lend the next message after a getter of a message written whole threw',
+        (fields, next) => {
+            const failing = {
+                ...fields,
+                get weight(): number {
+                    throw new TypeError('No weight');
+                }
+            };
+
+            expect(() => Labeled.serializeBorrowed(failing)).toThrow(new TypeError('No weight'));
+            expect(Labeled.serializeBorrowed(next).slice()).toStrictEqual(Labeled.serialize(next));
+        }
+    );
+
     it.prop([RUNS, RUNS])('should lend the next message after a getter threw', (fields, next) => {
         const failing = {
             ...fields,
@@ -266,22 +340,106 @@ describe('fields whose getters write another message', () => {
         expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
     });
 
-    it('should throw RangeError for a string that grows after its room was added up', () => {
-        let reads = 0;
-        const growing: RunsFields = {
-            get first() {
-                reads++;
-                return reads === 1 ? '' : 'a'.repeat(100);
-            },
+    it('should throw BuildError for a string that grows within the scratch after its room was added up, and keep the scratch', () => {
+        const empty: RunsFields = {
+            first: '',
             second: undefined,
             third: '',
             keys: [],
             last: '',
             values: []
         };
+        const lent = Runs.serializeBorrowed(empty);
+        let reads = 0;
+        const growing: RunsFields = {
+            ...empty,
+            get first() {
+                reads++;
+                return reads === 1 ? '' : 'a'.repeat(100);
+            }
+        };
 
         expect(outcomeOf(() => Runs.serializeBorrowed(growing))).toMatch(
-            /^RangeError: The fields took \d+ bytes, more than their room of 62$/
+            /^BuildError: The fields wrote \d+ bytes, more than their room of 62$/
         );
+        expect(Runs.serializeBorrowed(empty).buffer).toBe(lent.buffer);
+    });
+
+    // The bytes and errors are those of serialize() for fields that read
+    // the same each time. A field that grows past the scratch throws the
+    // writer's error, where serialize(), which reads each string once,
+    // writes the string that it read.
+    it('should throw RangeError for a string that grows past the scratch after its room was added up, and lend the next', () => {
+        const withFirst = (first: string): RunsFields => ({
+            first,
+            second: undefined,
+            third: '',
+            keys: [],
+            last: '',
+            values: []
+        });
+        let reads = 0;
+        const growing = (): RunsFields => ({
+            ...withFirst(''),
+            get first() {
+                reads++;
+                return reads === 1 ? '' : 'a'.repeat(70_000);
+            }
+        });
+
+        expect(outcomeOf(() => Runs.serializeBorrowed(growing()))).toMatch(
+            /^RangeError: A string of 70000 UTF-16 code units doesn't fit in \d+ bytes$/
+        );
+        reads = 0;
+        expect(Runs.serialize(growing())).toStrictEqual(Runs.serialize(withFirst('')));
+        expect(Runs.serializeBorrowed(withFirst('next')).slice()).toStrictEqual(
+            Runs.serialize(withFirst('next'))
+        );
+    });
+
+    // An array is read for its length and again to write it: the table
+    // lent holds what was written, where serialize() throws as its sizer
+    // and writer disagree
+    it('should lend the shorter array of a getter whose array shrinks after its room was added up', () => {
+        let reads = 0;
+        const shrinking: RunsFields = {
+            first: 'a',
+            second: undefined,
+            third: 'b',
+            keys: [1, 2],
+            last: 'c',
+            get values() {
+                reads++;
+                return reads % 2 === 1 ? [1.5, 2.5, 3.5] : [1.5];
+            }
+        };
+
+        expect(Runs.serializeBorrowed(shrinking).slice()).toStrictEqual(
+            Runs.serialize({ ...shrinking, values: [1.5] })
+        );
+        reads = 0;
+        expect(outcomeOf(() => Runs.serialize(shrinking))).toMatch(/^BuildError: /);
+    });
+
+    it('should throw BuildError for an array that grows after its room was added up, and lend the next', () => {
+        let reads = 0;
+        const growing: RunsFields = {
+            first: 'a',
+            second: undefined,
+            third: 'b',
+            keys: [],
+            last: 'c',
+            get values() {
+                reads++;
+                return reads === 1 ? [] : [1.5, 2.5];
+            }
+        };
+
+        expect(outcomeOf(() => Runs.serializeBorrowed(growing))).toMatch(
+            /^BuildError: The fields wrote \d+ bytes, more than their room of \d+$/
+        );
+
+        const next: RunsFields = { ...growing, values: [1.5, 2.5] };
+        expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
     });
 });

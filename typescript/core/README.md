@@ -118,8 +118,14 @@ with it:
   `takeTableScratch()` returns `undefined` for a room above that, and the
   message is written into new bytes. A take that isn't given back yet, as while
   a getter of a message's fields writes another message, makes the next take
-  allocate bytes of its own. `lendTableScratch()` throws a `RangeError` for a
-  table longer than the room that was taken for it.
+  allocate bytes of its own, and so does a take after a throw, such as a
+  getter's, before the scratch was given back. `lendTableScratch()` gives the
+  scratch back, and then throws a `BuildError` of kind `'not-as-sized'` for a
+  table longer than the room that was taken for it, as when its fields grew
+  while it was written. A scratch whose buffer a caller transferred is allocated
+  anew. The next `serializeBorrowed()` writes over the bytes lent before it
+  reads its fields, so a caller copies them, with `slice()`, before they, or an
+  array that a reader of them returns, are a field of the next.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar

@@ -1,3 +1,4 @@
+import { BuildError } from './errors.ts';
 import type { OffsetSize } from './types.ts';
 
 // The table scratch: bytes kept between calls, into which the code that
@@ -23,6 +24,11 @@ import type { OffsetSize } from './types.ts';
  * module keeps for one, 64 KiB. `takeTableScratch()` returns `undefined`
  * for a table that may take more, which its serializer writes into new
  * bytes.
+ *
+ * It's for the code that tafla-gen generates, and may change with the
+ * generator, which relies on its value: it writes a message of fixed fields
+ * alone that's longer into new bytes without taking the scratch. Its tests
+ * check that the two agree.
  */
 export const MAX_TABLE_SCRATCH_BYTES = 0x1_0000;
 
@@ -61,7 +67,9 @@ export function takeTableScratch(room: number): Uint8Array | undefined {
 /**
  * New bytes for a scratch of `room` bytes, twice the length of the one that
  * the module keeps, or of {@link INITIAL_BYTES}, until they're long enough,
- * or `undefined` if `room` is more than {@link MAX_TABLE_SCRATCH_BYTES}
+ * or `undefined` if `room` is more than {@link MAX_TABLE_SCRATCH_BYTES}. A
+ * kept scratch whose buffer a caller transferred has no bytes, and counts
+ * as none.
  */
 function allocate(
     room: number,
@@ -71,7 +79,7 @@ function allocate(
         return undefined;
     }
 
-    let length = bytes === undefined ? INITIAL_BYTES : 2 * bytes.length;
+    let length = Math.max(INITIAL_BYTES, 2 * (bytes?.length ?? 0));
     while (length < room) {
         length *= 2;
     }
@@ -86,24 +94,35 @@ function allocate(
  * `TableWriter.finish()` or `TableWriter.tableBytes()` returns it. The table
  * is valid until the module's next table is written into the scratch.
  *
- * @throws {RangeError} If the table is longer than its room, which the
- * generated code adds up so that it never is, unless its fields changed
- * while it was written. The scratch is then left to the collector.
+ * A scratch that's taken and not given back, as when a getter of the
+ * fields, or the writer, throws before this is called, is left to the
+ * collector, and the next take allocates another.
+ *
+ * @throws {BuildError} Of kind `'not-as-sized'`, if the table is longer
+ * than its room, which the generated code adds up so that it never is,
+ * unless its fields changed while it was written. The scratch is given back
+ * first.
  */
 export function lendTableScratch(
     bytes: Uint8Array,
     room: number,
     table: Uint8Array
 ): Uint8Array {
+    kept = bytes;
     if (table.length > room) {
-        throw new RangeError(
-            `The fields took ${table.length} bytes, more than their room of ${room}`
-        );
+        throw overrun(table.length, room);
     }
 
-    kept = bytes;
-
     return table;
+}
+
+/** The error for a table of `length` bytes written into `room` bytes of room */
+function overrun(length: number, room: number): BuildError {
+    return new BuildError({
+        kind: 'not-as-sized',
+        written: length,
+        length: room
+    });
 }
 
 /**

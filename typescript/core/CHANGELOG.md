@@ -38,10 +38,13 @@ repository's first commits, for code built from its source before the release.
   They're for the generated code, and may change with the generator. The scratch
   starts at 4 KiB and keeps up to 64 KiB; a message that may take more is
   written into new bytes. A take that isn't given back yet makes the next
-  allocate bytes of its own. The string scratch and `serialize()` leave the
-  bytes lent as they were. Generated code lends the document of 100 rows in
-  0.56–0.66 of the time that `serialize()` takes, tables of 16 strings in
-  0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node 24, 26 and 27.
+  allocate bytes of its own, as does a take after a throw before the scratch was
+  given back. `lendTableScratch()` gives it back and then throws a `BuildError`
+  of kind `'not-as-sized'` for a table longer than its room. The string scratch
+  and `serialize()` leave the bytes lent as they were. Generated code lends the
+  document of 100 rows in 0.56–0.66 of the time that `serialize()` takes, tables
+  of 16 strings in 0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node
+  24, 26 and 27.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s
