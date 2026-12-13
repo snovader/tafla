@@ -239,8 +239,9 @@ first commits, for code built from its source before the release.
   3 bytes for each UTF-16 code unit of a string, with each nested table's
   static `room()`, and writes the message forward, each string encoded once,
   straight into the table, without a `TableSizer`. A message that may take
-  more than 64 KiB is written into new bytes, by `serialize()`. The bytes and
-  the errors are those of `serialize()`. On an Apple M2 Pro, in Node 24, 26
+  more than 64 KiB is written into new bytes, by `serialize()`. For fields
+  that read the same each time, the bytes and the errors are those of
+  `serialize()`. On an Apple M2 Pro, in Node 24, 26
   and 27, it lent the document of 100 rows in 0.56–0.66 of the time that
   `serialize()` took, tables of 16 strings in 0.48–0.93, the least for long
   ASCII strings, and the record of 60 bytes in 0.91–0.97. The code needs the

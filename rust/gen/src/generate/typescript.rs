@@ -10,6 +10,8 @@
 //! runtime's table scratch, with room for the most bytes that its fields can
 //! take, and lends those bytes until the next `serializeBorrowed()`.
 
+use std::fmt::Write;
+
 use super::fixed::FixedSizes;
 use super::prose::article;
 use super::writer::{
@@ -51,11 +53,13 @@ const MEMBERS: [&str; 9] = [
 ];
 
 /// The most room that the runtime's table scratch has, 64 KiB, which a
-/// message of fields of fixed sizes is written into new bytes above
+/// message of fields of fixed sizes is written into new bytes above: the
+/// runtime's `MAX_TABLE_SCRATCH_BYTES`, as a test checks
 const MAX_TABLE_SCRATCH: usize = 0x1_0000;
 
 /// The most bytes of UTF-8 that a UTF-16 code unit takes, a string's room in
-/// the table scratch for each
+/// the table scratch for each: the runtime's `MAX_UNIT_BYTES`, as a test
+/// checks
 const MAX_UNIT_BYTES: usize = 3;
 
 /// The most bytes of UTF-8 of a character, a surrogate pair's, which a
@@ -385,6 +389,15 @@ struct WholeMessage {
     length: usize,
 }
 
+impl WholeMessage {
+    /// Whether its `serializeBorrowed()` can lend it from the table scratch:
+    /// one of fixed fields alone longer than the scratch's room is always
+    /// written into new bytes
+    fn lends(&self) -> bool {
+        self.string || self.length <= MAX_TABLE_SCRATCH
+    }
+}
+
 /// Which tables `fields()` reads whole in one call, which allocates in
 /// proportion to the bytes. Every table that a vector holds would read its
 /// strings, arrays and vectors each time, which corrupted offsets can point
@@ -530,14 +543,6 @@ impl Generator<'_> {
     }
 
     fn imports(&self, writer: &mut CodeWriter, runtime: &str) {
-        let kinds = |predicate: fn(&Kind) -> bool| {
-            self.schema
-                .definitions
-                .iter()
-                .any(|definition| predicate(&definition.kind))
-        };
-        let has_message = kinds(|kind| matches!(kind, Kind::Message(_)));
-
         // Messages written field by field make sizers, every message makes
         // bytes with TableWriter's static functions or a forward writer, and
         // tables take sizers and writers
@@ -557,10 +562,20 @@ impl Generator<'_> {
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`.
         // Every message has a serializeBorrowed(), which writes it into the
-        // table scratch.
+        // table scratch, but for one of fixed fields alone that's longer than
+        // the scratch's room.
+        let lends = self
+            .schema
+            .definitions
+            .iter()
+            .zip(&wholes)
+            .any(|(definition, whole)| {
+                matches!(definition.kind, Kind::Message(_))
+                    && whole.as_ref().is_none_or(WholeMessage::lends)
+            });
         let mut values = self.scratch_functions(&wholes);
         let has_scratch = !values.is_empty();
-        if has_message {
+        if lends {
             values.push("lendTableScratch".to_owned());
         }
         values.extend(self.read_functions());
@@ -570,7 +585,7 @@ impl Generator<'_> {
         if has_scratch {
             values.push("takeStringScratch".to_owned());
         }
-        if has_message {
+        if lends {
             values.push("takeTableScratch".to_owned());
         }
         if has_whole_string {
@@ -773,7 +788,7 @@ impl Generator<'_> {
         }
         self.serializer(writer, definition, layout, Output::Into);
         writer.blank();
-        self.borrowed_serializer(writer, definition, layout);
+        self.borrowed_serializer(writer, definition, index, layout);
 
         self.getters(writer, definition, true);
         if self.reads.whole[index] {
@@ -1108,26 +1123,16 @@ impl Generator<'_> {
         &self,
         writer: &mut CodeWriter,
         definition: &Definition,
+        index: usize,
         layout: Layout,
     ) {
         let name = &definition.name;
         let fields = definition.fields.len();
+        let whole = self.whole_message(definition, layout);
+        let lines = wrap(&self.borrowed_doc(definition, index, whole.as_ref()));
         self.doc(
             writer,
-            &[
-                format!(
-                    "Writes {} with every field into bytes that the module keeps,",
-                    article(name)
-                ),
-                "and lends them: the view is valid until the next".to_owned(),
-                "`serializeBorrowed()` of any message, which writes over it. Copy it,".to_owned(),
-                "with `slice()`, to keep it, to use it after an `await`, or to give it".to_owned(),
-                "to an API that keeps it, such as a stream's `write()`, and never".to_owned(),
-                "transfer its `buffer`, which holds earlier messages' bytes too. A".to_owned(),
-                "message that may take more than 64 KiB is written into new bytes, as".to_owned(),
-                "`serialize()` writes it. It reads the fields once for their lengths".to_owned(),
-                "and again to write them, so their getters run twice".to_owned(),
-            ],
+            &lines,
             &[
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {Uint8Array}".to_owned(),
@@ -1140,7 +1145,7 @@ impl Generator<'_> {
             "Uint8Array",
         );
 
-        if let Some(whole) = self.whole_message(definition, layout) {
+        if let Some(whole) = whole {
             self.whole_message_borrowed_writes(writer, definition, &whole);
             writer.close("}");
             return;
@@ -1192,6 +1197,82 @@ impl Generator<'_> {
         writer.close("}");
     }
 
+    /// The prose of a message's `serializeBorrowed()`, by how it writes the
+    /// message: whether it lends it, may write it into new bytes, and reads
+    /// its fields more than once
+    fn borrowed_doc(
+        &self,
+        definition: &Definition,
+        index: usize,
+        whole: Option<&WholeMessage>,
+    ) -> String {
+        let name = article(&definition.name);
+        let max = format!("{} KiB", MAX_TABLE_SCRATCH / 1024);
+        if let Some(whole) = whole.filter(|whole| !whole.lends()) {
+            return format!(
+                "Writes {name} with every field into new bytes, as `serialize()` \
+                 does: its {} bytes are more than the {max} that the module keeps \
+                 to lend.",
+                whole.length
+            );
+        }
+
+        let mut doc = format!(
+            "Writes {name} with every field into bytes that the module keeps, \
+             and lends them: the view is valid until the next \
+             `serializeBorrowed()` of any message, which writes over it. Copy \
+             it, with `slice()`, to keep it, to use it after an `await`, or to \
+             give it to an API that keeps it, such as a stream's `write()`, and \
+             never transfer its `buffer`, which holds earlier messages' bytes \
+             too."
+        );
+        if self.holds_arrays(index) {
+            doc.push_str(
+                " Copy it too before the view, or an array that a reader of it \
+                 returns, is a field of the next `serializeBorrowed()`, which \
+                 writes over the bytes lent before it reads that field.",
+            );
+        }
+        if whole.is_none_or(|whole| whole.string) {
+            let _ = write!(
+                doc,
+                " A message that may take more than {max} is written into new \
+                 bytes, as `serialize()` writes it."
+            );
+        }
+        doc.push_str(if whole.is_some() {
+            " It reads each field once."
+        } else {
+            " It reads the fields whose lengths vary for their lengths before \
+             it or `serialize()` writes them, so their getters run more than \
+             once."
+        });
+
+        doc
+    }
+
+    /// Whether the table of `index`, or a table that it nests, has an array
+    /// of scalars, which a caller may give as a view of bytes, such as
+    /// those that a reader's getter returns
+    fn holds_arrays(&self, index: usize) -> bool {
+        let mut seen = vec![false; self.schema.definitions.len()];
+        let mut pending = vec![index];
+        while let Some(index) = pending.pop() {
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            for field in &self.schema.definition(index).fields {
+                match field.field_type {
+                    FieldType::Array(_) => return true,
+                    FieldType::Table(nested) | FieldType::Vector(nested) => pending.push(nested),
+                    _ => {}
+                }
+            }
+        }
+
+        false
+    }
+
     /// The body of the `serializeBorrowed()` of a message that's written
     /// whole: its string, if it has one, is encoded first, at its position
     /// in the scratch, which gives the table's length, and the other bytes
@@ -1216,9 +1297,11 @@ impl Generator<'_> {
                 identifier(&definition.fields[last].name)
             ));
             let room = whole.length + MAX_CHARACTER_BYTES;
-            writer.line(format!("const room = {room} + 3 * {string}.length;"));
+            writer.line(format!(
+                "const room = {room} + {MAX_UNIT_BYTES} * {string}.length;"
+            ));
             "room".to_owned()
-        } else if whole.length <= MAX_TABLE_SCRATCH {
+        } else if whole.lends() {
             whole.length.to_string()
         } else {
             // A message of fields of fixed sizes that's too long for the scratch
@@ -3430,6 +3513,24 @@ impl Generator<'_> {
     }
 }
 
+/// The lines of a doc comment's paragraph, wrapped at 70 characters, which
+/// a class member's indentation keeps within the formatter's width
+fn wrap(paragraph: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in paragraph.split(' ') {
+        if !line.is_empty() && line.len() + 1 + word.len() > 70 {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines
+}
+
 /// Whether a message holds a string field of its own, which its
 /// `serialize()` encodes into the runtime's string scratch. The strings of
 /// its nested tables and vectors are counted and then encoded, as before.
@@ -4202,5 +4303,42 @@ fn times(size: usize, count: &str) -> String {
         count.to_owned()
     } else {
         format!("{size} * {count}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_TABLE_SCRATCH, MAX_UNIT_BYTES};
+
+    /// The TypeScript runtime's table scratch, whose constants the
+    /// generated code relies on
+    const TABLE_SCRATCH: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../typescript/core/source/table-scratch.ts"
+    ));
+
+    /// The value of the runtime's constant `name`, as its source writes it
+    fn runtime_constant(name: &str) -> usize {
+        let start = format!("const {name} = ");
+        let line = TABLE_SCRATCH
+            .lines()
+            .find_map(|line| line.split_once(&start).map(|(_, value)| value))
+            .unwrap_or_else(|| panic!("table-scratch.ts declares no {name}"));
+        let value = line.trim_end_matches(';').replace('_', "");
+
+        match value.strip_prefix("0x") {
+            Some(hex) => usize::from_str_radix(hex, 16),
+            None => value.parse(),
+        }
+        .unwrap_or_else(|_| panic!("{name} isn't a number: {line}"))
+    }
+
+    #[test]
+    fn the_table_scratch_has_the_runtime_s_room_and_bytes_per_unit() {
+        assert_eq!(
+            runtime_constant("MAX_TABLE_SCRATCH_BYTES"),
+            MAX_TABLE_SCRATCH
+        );
+        assert_eq!(runtime_constant("MAX_UNIT_BYTES"), MAX_UNIT_BYTES);
     }
 }

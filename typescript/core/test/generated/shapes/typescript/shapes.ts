@@ -169,14 +169,13 @@ export class Point {
 
     /**
      * Writes a `Point` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * and lends them: the view is valid until the next `serializeBorrowed()`
+     * of any message, which writes over it. Copy it, with `slice()`, to keep
+     * it, to use it after an `await`, or to give it to an API that keeps it,
+     * such as a stream's `write()`, and never transfer its `buffer`, which
+     * holds earlier messages' bytes too. A message that may take more than
+     * 64 KiB is written into new bytes, as `serialize()` writes it. It reads
+     * each field once.
      */
     static serializeBorrowed(fields: PointFields): Uint8Array {
         const string3 = fields.name;
@@ -508,14 +507,17 @@ export class Document {
 
     /**
      * Writes a `Document` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * and lends them: the view is valid until the next `serializeBorrowed()`
+     * of any message, which writes over it. Copy it, with `slice()`, to keep
+     * it, to use it after an `await`, or to give it to an API that keeps it,
+     * such as a stream's `write()`, and never transfer its `buffer`, which
+     * holds earlier messages' bytes too. Copy it too before the view, or an
+     * array that a reader of it returns, is a field of the next
+     * `serializeBorrowed()`, which writes over the bytes lent before it
+     * reads that field. A message that may take more than 64 KiB is written
+     * into new bytes, as `serialize()` writes it. It reads the fields whose
+     * lengths vary for their lengths before it or `serialize()` writes them,
+     * so their getters run more than once.
      */
     static serializeBorrowed(fields: DocumentFields): Uint8Array {
         const room = 51 + 3 * fields.name.length + Columns.room(fields.columns);
@@ -951,15 +953,16 @@ export class ItemList {
     }
 
     /**
-     * Writes an `ItemList` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes an `ItemList` with every field into bytes that the module
+     * keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
      * transfer its `buffer`, which holds earlier messages' bytes too. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
     static serializeBorrowed(fields: ItemListFields): Uint8Array {
         const room = 12 + 32 * fields.items.length;
@@ -1294,15 +1297,18 @@ export class Task {
     }
 
     /**
-     * Writes a `Task` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * Writes a `Task` with every field into bytes that the module keeps, and
+     * lends them: the view is valid until the next `serializeBorrowed()` of
+     * any message, which writes over it. Copy it, with `slice()`, to keep
+     * it, to use it after an `await`, or to give it to an API that keeps it,
+     * such as a stream's `write()`, and never transfer its `buffer`, which
+     * holds earlier messages' bytes too. Copy it too before the view, or an
+     * array that a reader of it returns, is a field of the next
+     * `serializeBorrowed()`, which writes over the bytes lent before it
+     * reads that field. A message that may take more than 64 KiB is written
+     * into new bytes, as `serialize()` writes it. It reads the fields whose
+     * lengths vary for their lengths before it or `serialize()` writes them,
+     * so their getters run more than once.
      */
     static serializeBorrowed(fields: TaskFields): Uint8Array {
         const room = 37 + 2 * fields.history.length + 3 * fields.name.length;

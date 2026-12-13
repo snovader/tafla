@@ -978,14 +978,26 @@ laid out in the scratch as `serializeInto()` lays it out, with its string
 encoded after the fields, and one of fixed fields alone takes its length. The
 runtime keeps at most 64 KiB of scratch, `MAX_TABLE_SCRATCH_BYTES`, so a
 message that may take more, such as one whose strings hold more than about
-21,800 code units, is written into new bytes, with `serialize()`. Either way
-the bytes and the errors are those of `serialize()`, and `lendTableScratch()`
-throws a `RangeError` for a table longer than its room. A message written by a
-getter of another's fields, while the other is written, takes scratch bytes of
-its own, and the table scratch is separate from the string scratch, so
-`serialize()` and `serializeInto()` leave the bytes lent as they were. The
-fields are read once for the room and again to write them, so their getters
-run twice. A static method doesn't clash with a field's getter, so no field
+21,800 code units, is written into new bytes, with `serialize()`, and one of
+fixed fields alone that's longer always is. Either way, for fields that read
+the same each time, the bytes and the errors are those of `serialize()`.
+
+A message written whole reads each field once. Any other reads its strings,
+arrays, vectors and nested tables for its room, and again to write them, or
+for `serialize()` to, so their getters run more than once, and a field that
+changes between the reads is written as it was read the second time, or
+throws: `lendTableScratch()` throws a `BuildError` of kind `'not-as-sized'`
+for a table longer than its room, and the writer a `RangeError` for one longer
+than the scratch, where `serialize()` may write the table or throw another
+error. A message written by a getter of another's fields, while the other is
+written, takes scratch bytes of its own, and the table scratch is separate
+from the string scratch, so `serialize()` and `serializeInto()` leave the
+bytes lent as they were. The next `serializeBorrowed()`, though, writes its
+message over the bytes lent before it reads its fields, so a caller copies
+them before they, or an array that a reader of them returns, are a field of
+the next. A call that throws before it gives the scratch back, such as for a
+getter that throws, leaves it to the collector, and the next allocates
+another. A static method doesn't clash with a field's getter, so no field
 name takes a `_` for it.
 
 On TypeScript's comparison and strings suites, on an Apple M2 Pro with Node

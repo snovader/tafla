@@ -109,15 +109,18 @@ export class Uint8Offsets {
     }
 
     /**
-     * Writes a `Uint8Offsets` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint8Offsets` with every field into bytes that the module
+     * keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint8OffsetsFields} fields
      * @returns {Uint8Array}
@@ -275,15 +278,18 @@ export class Uint8OffsetsSized {
     }
 
     /**
-     * Writes a `Uint8OffsetsSized` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint8OffsetsSized` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint8OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -477,15 +483,18 @@ export class Uint8OffsetsVersioned {
     }
 
     /**
-     * Writes a `Uint8OffsetsVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint8OffsetsVersioned` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint8OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -687,15 +696,18 @@ export class Uint8OffsetsSizedVersioned {
     }
 
     /**
-     * Writes a `Uint8OffsetsSizedVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint8OffsetsSizedVersioned` with every field into bytes that
+     * the module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint8OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}
@@ -858,15 +870,18 @@ export class Uint16Offsets {
     }
 
     /**
-     * Writes a `Uint16Offsets` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint16Offsets` with every field into bytes that the module
+     * keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint16OffsetsFields} fields
      * @returns {Uint8Array}
@@ -1025,15 +1040,18 @@ export class Uint16OffsetsSized {
     }
 
     /**
-     * Writes a `Uint16OffsetsSized` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint16OffsetsSized` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint16OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -1232,15 +1250,18 @@ export class Uint16OffsetsVersioned {
     }
 
     /**
-     * Writes a `Uint16OffsetsVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint16OffsetsVersioned` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint16OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -1443,15 +1464,18 @@ export class Uint16OffsetsSizedVersioned {
     }
 
     /**
-     * Writes a `Uint16OffsetsSizedVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * Writes a `Uint16OffsetsSizedVersioned` with every field into bytes
+     * that the module keeps, and lends them: the view is valid until the
+     * next `serializeBorrowed()` of any message, which writes over it. Copy
+     * it, with `slice()`, to keep it, to use it after an `await`, or to give
+     * it to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint16OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}
@@ -1616,15 +1640,18 @@ export class Uint32Offsets {
     }
 
     /**
-     * Writes a `Uint32Offsets` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint32Offsets` with every field into bytes that the module
+     * keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint32OffsetsFields} fields
      * @returns {Uint8Array}
@@ -1785,15 +1812,18 @@ export class Uint32OffsetsSized {
     }
 
     /**
-     * Writes a `Uint32OffsetsSized` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint32OffsetsSized` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint32OffsetsSizedFields} fields
      * @returns {Uint8Array}
@@ -1993,15 +2023,18 @@ export class Uint32OffsetsVersioned {
     }
 
     /**
-     * Writes a `Uint32OffsetsVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
+     * Writes a `Uint32OffsetsVersioned` with every field into bytes that the
+     * module keeps, and lends them: the view is valid until the next
      * `serializeBorrowed()` of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint32OffsetsVersionedFields} fields
      * @returns {Uint8Array}
@@ -2205,15 +2238,18 @@ export class Uint32OffsetsSizedVersioned {
     }
 
     /**
-     * Writes a `Uint32OffsetsSizedVersioned` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields once for their lengths
-     * and again to write them, so their getters run twice
+     * Writes a `Uint32OffsetsSizedVersioned` with every field into bytes
+     * that the module keeps, and lends them: the view is valid until the
+     * next `serializeBorrowed()` of any message, which writes over it. Copy
+     * it, with `slice()`, to keep it, to use it after an `await`, or to give
+     * it to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds earlier messages' bytes too. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()`, which writes over the bytes
+     * lent before it reads that field. A message that may take more than 64
+     * KiB is written into new bytes, as `serialize()` writes it. It reads
+     * the fields whose lengths vary for their lengths before it or
+     * `serialize()` writes them, so their getters run more than once.
      *
      * @param {Uint32OffsetsSizedVersionedFields} fields
      * @returns {Uint8Array}
