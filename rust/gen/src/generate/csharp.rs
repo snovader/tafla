@@ -2609,7 +2609,6 @@ fn sum(writer: &mut CodeWriter, target: &str, terms: &[String]) {
     writer.dedent();
 }
 
-/// The bytes of a struct from `offset`, as a span
 /// `count` items of `size` bytes, in a `long`, of which a byte each is
 /// `count` itself, which a sum that starts with a `long` makes one
 fn times(size: usize, count: &str) -> String {
@@ -2620,6 +2619,7 @@ fn times(size: usize, count: &str) -> String {
     }
 }
 
+/// The bytes of a struct from `offset`, as a span
 fn bytes_from(offset: usize) -> String {
     if offset == 0 {
         "bytes".to_owned()

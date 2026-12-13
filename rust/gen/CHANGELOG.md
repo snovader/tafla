@@ -239,10 +239,17 @@ first commits, for code built from its source before the release.
   fields' lengths, 3 bytes for each UTF-16 code unit of a string, and writes
   the message forward, each string encoded once, without a `TableSizer`. A
   message that may take more than 64 KiB is written into new bytes, by
-  `Serialize()`. The bytes and the errors are those of `Serialize()`, and
-  fields named `serialize_borrowed`, or `scratch_room` in a table, are the
-  properties `SerializeBorrowed_` and `ScratchRoom_`. C#'s suites, on an Apple M2 Pro with .NET 10, lent the record in 0.60 of the time that `Serialize()` took, the document of 100 rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, the least for long ASCII strings, without allocating. It
-  needs the runtime with `TableScratch`.
+  `Serialize()`. The bytes and the errors are those of `Serialize()`, for
+  fields that don't change while they're written, and fields named
+  `serialize_borrowed`, or `scratch_room` in a table, are the properties
+  `SerializeBorrowed_` and `ScratchRoom_`. The checker keeps declarations
+  from taking the names `SerializeInto`, `SerializeBorrowed` and
+  `SerializeCounted`, which the methods of a message's fields take, and
+  whose code didn't compile. C#'s suites, on an Apple M2 Pro with .NET 10,
+  lent the record in 0.60 of the time that `Serialize()` took, the document
+  of 100 rows in 0.58 to 0.61, and tables of 16 strings in 0.55 to 0.88, the
+  least for long ASCII strings, without allocating. It needs the runtime
+  with `TableScratch`.
 
 ### Changed
 

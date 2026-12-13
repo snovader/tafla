@@ -249,9 +249,11 @@ or read its tables, or a target couldn't generate its code:
   which a type of the same name can't, such as a struct's `Size` and
   `Write()`, a record's `ToString()` and the `ToArray()` of the view of an
   array of `To`s, `FirstVersion`, which a message that reads earlier
-  versions declares, and `Enumerator`, which its views nest; C++ and C#
-  name everything else in full, and Swift names
-  `Swift.Range`, so that a schema can declare `Range`.
+  versions declares, `Enumerator`, which its views nest, and the
+  `SerializeInto()`, `SerializeBorrowed()` and `SerializeCounted()` of a
+  message's fields, which name its reader; C++ and C# name everything else
+  in full, and Swift names `Swift.Range`, so that a schema can declare
+  `Range`.
   `src/generate/reserved.rs` lists them.
 - A definition's fields have distinct names in `camelCase` too, which
   TypeScript, JavaScript, Java and Swift name them in. It drops the
@@ -1031,18 +1033,21 @@ public global::System.ReadOnlySpan<byte> SerializeBorrowed()
 }
 ```
 
-A message that's written whole, of fixed fields and a string after them,
-is laid out in the scratch as `Serialize()` lays it out, with its string
+A message that's written whole, of fixed fields and a string after them, is
+laid out in the scratch as `Serialize()` lays it out, with its string
 encoded after the fields, and one of fixed fields alone rents its length. A
 thread keeps at most 64 KiB of scratch, `TableScratch.MaxRoom`, so a message
-that may take more, such as one string of more than 21,844 code units, is
-written into new bytes, with `Serialize()`, and lent from them. Either way
-the bytes and the errors are those of `Serialize()`. A message written while
-another is, on the same thread, rents a scratch of its own, and the scratch
-is separate from the strings' `StringScratch`, so `Serialize()` and
-`SerializeInto()` leave the bytes lent as they were. Fields named
-`serialize_borrowed` or, in a table, `scratch_room` are the properties
-`SerializeBorrowed_` and `ScratchRoom_`.
+that may take more, such as one string of about 21,840 code units or more,
+is written into new bytes, with `Serialize()`, and lent from them. Either
+way the bytes and the errors are those of `Serialize()`, for fields that
+don't change while they're written. Fields that do, such as memory that
+another thread writes, may be written otherwise, but never past the
+scratch's room: a field that would end past it throws a `BuildException` of
+kind `NotAsSized`. A message written while another is, on the same thread,
+rents a scratch of its own, and the scratch is separate from the strings'
+`StringScratch`, so `Serialize()` and `SerializeInto()` leave the bytes lent
+as they were. Fields named `serialize_borrowed` or, in a table,
+`scratch_room` are the properties `SerializeBorrowed_` and `ScratchRoom_`.
 
 On C#'s suites, on an Apple M2 Pro with .NET 10, `SerializeBorrowed()`
 lent the record of 60 bytes in 10.4 ns, against 17.0 ns for `Serialize()`,
