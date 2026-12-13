@@ -645,6 +645,7 @@ public class TableBuilderTests
             builder.ToArray();
         }));
         Assert.Equal("7 bytes aren't a whole number of 2-byte structs", MessageOf(() => new TableBuilder(1).SetStructArray(new byte[7], 2, 2)));
+        Assert.Equal("A struct's size must be positive, not 0", MessageOf(() => new TableBuilder(1).SetStructArray(new byte[4], 0, 1)));
     }
 
     /// <summary>
@@ -686,6 +687,47 @@ public class TableBuilderTests
     {
         var error = Assert.Throws<BuildException>(() => new TableBuilder(int.MaxValue));
         Assert.Equal((BuildErrorKind.HeaderTooLong, int.MaxValue, OffsetType.UInt32), (error.Kind, error.Fields, error.OffsetType));
+    }
+
+    /// <summary>
+    /// The suite's neighbours of a header too long are only created, and none is both sized and
+    /// versioned: the largest header of each layout is written, and a field more is rejected
+    /// </summary>
+    [Theory]
+    [InlineData(OffsetType.UInt8, false, false, 255)]
+    [InlineData(OffsetType.UInt8, true, true, 253)]
+    [InlineData(OffsetType.UInt16, false, false, 32767)]
+    [InlineData(OffsetType.UInt16, true, false, 32766)]
+    public void WritesTheLargestHeaderAndRejectsAFieldMore(OffsetType offsetType, bool sized, bool versioned, int most)
+    {
+        var layout = new TableLayout { Sized = sized, Version = versioned ? 1 : null, OffsetType = offsetType };
+
+        var builder = new TableBuilder(most, layout);
+        for (var field = 0; field < most; field++)
+        {
+            builder.SetTable(ReadOnlySpan<byte>.Empty, 1);
+        }
+
+        Assert.Equal(layout.HeaderSize + most * layout.OffsetSize, builder.ToArray().Length);
+
+        var error = Assert.Throws<BuildException>(() => new TableBuilder(most + 1, layout));
+        Assert.Equal((BuildErrorKind.HeaderTooLong, most + 1, offsetType), (error.Kind, error.Fields, error.OffsetType));
+    }
+
+    /// <summary>
+    /// The suite's neighbour of a version too large is compared by its length: the largest version
+    /// that a slot holds reads back, whatever the reader's layout's version
+    /// </summary>
+    [Theory]
+    [InlineData(OffsetType.UInt8, 255u)]
+    [InlineData(OffsetType.UInt16, 65535u)]
+    public void WritesTheLargestVersionOfItsSlot(OffsetType offsetType, uint largest)
+    {
+        var layout = new TableLayout { Version = 0, OffsetType = offsetType };
+
+        var reader = new TableReader(new TableBuilder(0, layout with { Version = largest }).ToArray(), layout);
+
+        Assert.Equal(largest, reader.GetVersion());
     }
 
     /// <summary>

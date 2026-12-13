@@ -2,8 +2,8 @@ import type { OffsetType } from './types.ts';
 
 /**
  * Why bytes couldn't be read, by its kind and the numbers that describe it,
- * as `SPEC.md` and the conformance suite name them. Positions count from
- * the start of the reader's bytes.
+ * as the conformance suite names them. Positions count from the start of
+ * the reader's bytes.
  *
  * - `'out-of-range'`: a read of `byteLength` bytes at `position` that
  *   leaves the `available` bytes.
@@ -110,8 +110,7 @@ export function invalidUtf8(position: number, cause: unknown): DecodeError {
 
 /**
  * Why a table couldn't be written, whatever its values' bytes, by its kind
- * and the numbers that describe it, as `SPEC.md` and the conformance suite
- * name them
+ * and the numbers that describe it, as the conformance suite names them
  *
  * - `'version-too-large'`: a `version` that the header's slots of
  *   `offsetType` can't hold.

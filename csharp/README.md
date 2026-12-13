@@ -375,7 +375,8 @@ the values, and leaves the builder as it was:
   created with, and `TooLong` for one that would make the table too long for
   its offset type, with the length that it would make it, before writing any
   of it. `SetStructArray()` throws `NotWholeStructs` for bytes that aren't a
-  whole number of structs.
+  whole number of structs, or a struct size of 0, which no bytes are a whole
+  number of.
 - `ToArray()`, and nesting a builder, throw `Incomplete` while fields are left
   to set.
 - `SetTable(fields, fill)` and `SetVector(count, fields, fill)` throw
@@ -413,11 +414,11 @@ throw the argument exceptions of .NET's own APIs:
 | `StringVector`'s indexer                        | `ArgumentOutOfRangeException` for an index that isn't a string's                          |
 | `TableLayout.OffsetType`                        | `ArgumentOutOfRangeException` for a value that isn't an offset type                       |
 | `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields |
-| `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a struct size below 1 |
+| `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a negative struct size |
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
 | `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `ToArray()` and nesting the builder throw `InvalidOperationException` |
 | `new TableSizer()`                              | As `new TableBuilder()`                                                                   |
-| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
+| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |

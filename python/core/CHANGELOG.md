@@ -51,10 +51,12 @@ repository's first commits, for code built from its source before the release.
   `length` and `size` describe it. A `TableWriter`, which doesn't count
   fields, gives no `index` for a table too long. A message describes a
   length longer than 64 bits by its bits, as a decode error's does, so
-  that a count of more digits than `sys.get_int_max_str_digits()` raises
-  the build error rather than the conversion's `ValueError`. A negative
-  version or struct size of a reader still raises `ValueError`. The native
-  classes raise the same errors.
+  that a count of more digits than `sys.get_int_max_str_digits()`, which
+  the pure-Python classes take, raises the build error rather than the
+  conversion's `ValueError`. A negative version or struct size of a reader
+  still raises `ValueError`. The native classes raise errors of the same
+  class, kind and numbers for the arguments that the classes share, up to
+  `sys.maxsize`.
 - The runtime's decode error of each invalid table of the conformance suite
   has the kind and numbers that the suite describes, and so do those of its
   reads at the limits of each getter's bytes. Its build error of each of the
@@ -109,6 +111,19 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The native and pure-Python classes share a narrower contract: for the
+  calls that generated code makes, with positions, indices and counts from 0
+  to `sys.maxsize`, a vector item's index of any size, and values of each
+  field's type, they write the same bytes, read the same values and raise
+  the same exception classes, but their messages and causes may differ.
+  Outside that domain, such as for a negative field index, a value whose
+  `__index__()` raises or a second `set_fields()`, each raises `TypeError`,
+  `ValueError`, `OverflowError` or the argument's own error, or writes
+  undefined bytes within the table, and they may differ: the native classes
+  raise `OverflowError` for a negative position or field index.
+  `tests/test_implementations.py` states the contract. The native classes no
+  longer reproduce the pure-Python ones' behavior outside it, which took
+  about 640 of their 3,830 lines of Rust.
 - A layout holds its table's version, `TableLayout(version=1)`, rather than
   only whether the header has a slot for one, and the argument `versioned` is
   gone. `TableBuilder`, `TableWriter` and `TableWriter.write_fields()` take
@@ -177,12 +192,6 @@ repository's first commits, for code built from its source before the release.
   slots alone are longer than the offset type addresses, as the constructor
   does for the root's header, rather than `MemoryError` or `OverflowError`
   from allocating them, which differed by the count and the implementation.
-- A scalar setter of an integer field raises `ValueError` for a value whose
-  `__index__()` raises an error that `struct` raises itself, `OverflowError`,
-  `IndexError` or `struct.error`, in both implementations, and so do
-  `set_fields()`, `write_table()`, `set_vector_tables()` and `write_fields()`.
-  The native ones raised the value's error as it was, where the pure-Python
-  ones, which can't tell it from `struct`'s, raised `ValueError`.
 - `TableBuilder` writes tables nested at any depth, with either
   implementation. It wrote them by recursion, one to five Python frames per
   level, so under CPython's default recursion limit, writing a chain of 200

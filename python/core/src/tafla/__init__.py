@@ -143,8 +143,17 @@ before the pure-Python ones are used. ``IMPLEMENTATION`` says which:
 A native method does in one call what the pure-Python one does in several
 Python calls, so the tables that generated code writes and reads take about
 half the time with the native classes. Both implementations' docstrings
-describe the same behavior, and the tests compare them call by call, errors
-and their messages included. They differ only in these ways:
+describe the same behavior. For the calls that generated code makes, with
+positions, indices and counts from 0 to ``sys.maxsize``, though a vector
+item's index may be any int, and values of each field's type or listed in
+Conversions, they write the same bytes, read the same values and raise an
+exception of the same class for each failure that the docstrings describe,
+which the tests check call by call. Beyond that, such as for a negative
+field index or a value whose ``__index__()`` raises, each raises
+``TypeError``, ``ValueError``, ``OverflowError`` or the argument's own error,
+or writes undefined bytes within the table, as a field index outside its
+table does, and they may differ. ``tests/test_implementations.py`` states the
+contract in full. They differ also in these ways:
 
 - A ``TableWriter`` is for one thread at a time. Free-threaded Python runs
   threads in parallel, and a native writer then raises ``RuntimeError`` for a
@@ -159,8 +168,8 @@ and their messages included. They differ only in these ways:
   thread at a time too: a native one raises ``RuntimeError`` for a call
   while another thread's call to it runs, where the pure-Python one, a
   generator, raises ``ValueError``.
-- A ``TypeError`` for using the API wrongly, such as for bytes that aren't
-  C-contiguous, may be worded differently.
+- An error's message may be worded differently, and its ``__cause__`` may
+  differ, though its class is the same.
 - The native classes can't be subclassed: Python raises ``TypeError`` for a
   class derived from one.
 
@@ -247,13 +256,10 @@ A value in an array of bools                1 if it's true, as ``bool()``
                                             takes it, and 0 if it's false,
                                             or its error from the setter if
                                             its truth raises
-A value whose ``__index__()`` or            Its error from an array and from
-``__float__()`` raises                      an integer scalar, but
-                                            ``ValueError`` from a float scalar,
-                                            and from an integer scalar for an
-                                            error that ``struct`` raises
-                                            itself: ``OverflowError``,
-                                            ``IndexError`` or ``struct.error``
+A value whose ``__index__()`` or            Its error from an array, and from
+``__float__()`` raises                      a scalar its error or
+                                            ``ValueError``, which the
+                                            implementations needn't agree on
 ==========================================  ===================================
 
 Validation and errors
@@ -262,11 +268,11 @@ Validation and errors
 Validation is always on:
 
 - Every read checks its range against the bytes the ``TableReader`` was given
-  and raises ``DecodeError`` if it would leave them, at any position, however
-  large. Strings must be valid UTF-8, and so must each string of a vector of
-  strings, on its own, which is checked when it's read, and vector items must
-  start no later than they end. A truncated or corrupted buffer therefore
-  raises rather than returning values from outside it.
+  and raises ``DecodeError`` if it would leave them, at any position from 0 to
+  ``sys.maxsize``. Strings must be valid UTF-8, and so must each string of a
+  vector of strings, on its own, which is checked when it's read, and vector
+  items must start no later than they end. A truncated or corrupted buffer
+  therefore raises rather than returning values from outside it.
 - ``DecodeError`` is a ``ValueError``. Its message gives the read's position
   and length and the bytes available, and an invalid string's error has the
   ``UnicodeDecodeError`` as its cause. Positions, lengths and indices of more
@@ -293,7 +299,7 @@ Validation is always on:
   guarantee can add a checksum.
 
 A table that a builder or writer can't write raises ``BuildError``, a
-``ValueError``, and leaves the builder as it was. Its ``kind``, a
+``ValueError``. A ``TableBuilder`` is left as it was. Its ``kind``, a
 ``BuildErrorKind``, says why, as the conformance suite names it, and its
 attributes describe it:
 

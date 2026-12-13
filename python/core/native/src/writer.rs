@@ -3,16 +3,15 @@ use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 
 use pyo3::exceptions::{
-    PyBufferError, PyIndexError, PyMemoryError, PyStopIteration, PyTypeError, PyUnicodeEncodeError,
-    PyValueError,
+    PyBufferError, PyMemoryError, PyStopIteration, PyTypeError, PyUnicodeEncodeError, PyValueError,
 };
+use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PySlice, PyString, PyTuple, PyType};
-use pyo3::{IntoPyObjectExt, ffi};
 
 use crate::fixed_fields::{Description, FixedFields, Format, Plan};
 use crate::layout::{Layout, Shape, shape_of};
-use crate::python::{Int, build_error_from, objects, utf8, with_buffer, with_bytes};
+use crate::python::{build_error_from, objects, utf8, with_buffer, with_bytes};
 use crate::values::{self, Kind};
 use crate::{elements, little_endian_host};
 
@@ -219,69 +218,6 @@ fn frozen() -> PyErr {
     PyBufferError::new_err("Existing exports of data: object cannot be re-sized")
 }
 
-/// The start of a table, or the position of its first slot, as
-/// `end_table()` takes it back: the writer's own from `start_table()`, or any
-/// other `int`, after which the writer writes where the pure-Python writer
-/// does, which keeps it as it's given
-enum Mark {
-    Small(i128),
-    Big(Py<PyAny>),
-}
-
-impl Mark {
-    const fn at(position: usize) -> Self {
-        Self::Small(position as i128)
-    }
-
-    fn from_int(int: Int<'_>) -> Self {
-        match int {
-            Int::Small(value) => Self::Small(value),
-            Int::Big(value) => Self::Big(value.unbind()),
-        }
-    }
-
-    #[inline]
-    fn int<'py>(&self, py: Python<'py>) -> Int<'py> {
-        match self {
-            Self::Small(value) => Int::Small(*value),
-            Self::Big(value) => Int::Big(value.bind(py).clone()),
-        }
-    }
-
-    fn clone_ref(&self, py: Python<'_>) -> Self {
-        match self {
-            Self::Small(value) => Self::Small(*value),
-            Self::Big(value) => Self::Big(value.clone_ref(py)),
-        }
-    }
-
-    /// The number of zeros that put `position` at a multiple of `alignment`
-    /// from this start
-    #[inline]
-    fn padding(&self, py: Python<'_>, position: usize, alignment: usize) -> PyResult<usize> {
-        match self {
-            Self::Small(start) => Ok(Self::small_padding(*start, position, alignment)),
-            // An int's bits give the same, as they're its two's complement
-            Self::Big(start) => start
-                .bind(py)
-                .sub(position)?
-                .bitand(alignment - 1)?
-                .extract(),
-        }
-    }
-
-    /// The padding from a start within an `i128`, which runs no Python code
-    #[inline]
-    const fn small_padding(start: i128, position: usize, alignment: usize) -> usize {
-        // Modulo a power of two, which wrapping keeps
-        (start.wrapping_sub(position as i128).cast_unsigned() as usize) & (alignment - 1)
-    }
-}
-
-/// A value or position of a slot that `struct` can't pack, whose error
-/// `TableWriter::struct_error()` raises, as `struct` raises it
-struct SlotFailure;
-
 /// Writes a table forward, appending each field to its bytes as it's set,
 /// for code that knows a table's fields as it writes them, such as the code
 /// that tafla-gen generates. Unlike ``TableBuilder``, it doesn't record the
@@ -326,9 +262,9 @@ pub struct TableWriter {
     data: Bytes,
     shape: Shape,
     /// The start of the table being written, which its offsets count from
-    table: Mark,
+    table: usize,
     /// The position of the table's first offset, after the root's header
-    slots: Mark,
+    slots: usize,
 }
 
 impl TableWriter {
@@ -336,20 +272,15 @@ impl TableWriter {
         let mut writer = Self {
             data: Bytes::zeroed(length)?,
             shape,
-            table: Mark::Small(0),
-            slots: Mark::at(shape.header_size()),
+            table: 0,
+            slots: shape.header_size(),
         };
 
+        // The layout checked that the version fits, and the header holds
+        // its slot
         if let Some(version) = shape.version {
-            let slot = Int::from(if shape.sized { shape.size() } else { 0 });
-            let version = Int::from(version as usize);
-            // Only a negative number of fields leaves no room for it, and
-            // struct raises its error
-            if writer.pack_slot(&slot, &version).is_err() {
-                return Err(Python::attach(|py| {
-                    writer.struct_error(py, &slot, &version)
-                }));
-            }
+            let at = if shape.sized { shape.size() } else { 0 };
+            writer.write_slot(at, version as usize);
         }
 
         Ok(writer)
@@ -365,266 +296,126 @@ impl TableWriter {
         self.shape.size()
     }
 
-    /// The offset of a field that starts at the end, from the table's start
+    /// The offset of a field that starts at the end, from the table's start.
+    /// A start past the end, which only a parent that `start_table()` didn't
+    /// return gives, wraps to an offset that no offset type holds.
     #[inline]
-    fn offset<'py>(&self, py: Python<'py>) -> PyResult<Int<'py>> {
-        Int::from(self.len()).sub(self.table.int(py))
+    const fn offset(&self) -> usize {
+        self.len().wrapping_sub(self.table)
     }
 
-    /// The position of field `index`'s slot
+    /// The position of field `index`'s slot, or `None` beyond a `usize`
     #[inline]
-    fn slot_of<'py>(&self, py: Python<'py>, index: &Int<'py>) -> PyResult<Int<'py>> {
-        index.mul(self.size())?.add(self.slots.int(py))
+    fn slot_of(&self, index: usize) -> Option<usize> {
+        index.checked_mul(self.size())?.checked_add(self.slots)
+    }
+
+    /// Writes `value`, which fits in the offset type, in the slot at
+    /// `position`, which lies within the bytes
+    #[inline]
+    fn write_slot(&mut self, position: usize, value: usize) {
+        let size = self.size();
+        self.data.as_mut_slice()[position..position + size].copy_from_slice(&slot(value)[..size]);
+    }
+
+    /// Writes `value` in the slot at `position`. Raises `ValueError`, having
+    /// written nothing, for a value too large for the offset type, or a slot
+    /// that doesn't lie within the bytes, which only a field index or item
+    /// outside its table or vector has.
+    #[inline]
+    fn set_slot(&mut self, position: Option<usize>, value: usize) -> PyResult<()> {
+        let len = self.len();
+        if value > self.shape.max_length() {
+            return Err(self.too_long(len));
+        }
+        let size = self.size();
+        let Some(position) =
+            position.filter(|&position| position.checked_add(size).is_some_and(|end| end <= len))
+        else {
+            return Err(slot_outside(value, len));
+        };
+
+        self.write_slot(position, value);
+        Ok(())
     }
 
     /// The error of a table whose fields make it `length` bytes, too long
     /// for its offset type, which an offset, count or item end then doesn't
     /// fit in
     #[cold]
-    fn too_long(&self, length: &Int<'_>) -> PyErr {
+    fn too_long(&self, length: usize) -> PyErr {
         // SAFETY: the thread is attached in every method
         let py = unsafe { Python::assume_attached() };
         build_error_from(py, "too_long", |keywords| {
             keywords.set_item("index", py.None())?;
-            keywords.set_item("length", length.to_object_in(py)?)?;
+            keywords.set_item("length", length)?;
             keywords.set_item("offset_type", self.shape.offset_type.name())
         })
     }
 
-    /// Writes `value` in the slot at `position`, as `struct` packs it into
-    /// the bytes with the offset type: a negative position counts from the
-    /// end. Fails, having written nothing, for a value or position that
-    /// `struct` rejects, whose error `struct_error()` then raises.
-    #[inline]
-    fn pack_slot(&mut self, position: &Int<'_>, value: &Int<'_>) -> Result<(), SlotFailure> {
-        let size = self.size();
-        let len = self.len();
-        let Int::Small(position) = *position else {
-            return Err(SlotFailure);
-        };
-        let position = if position < 0 {
-            position + len as i128
-        } else {
-            position
-        };
-        let Some(position) = usize::try_from(position)
-            .ok()
-            .filter(|&position| position <= len.saturating_sub(size) && size <= len)
-        else {
-            return Err(SlotFailure);
-        };
-        let Some(value) = value
-            .index()
-            .filter(|&value| value <= self.shape.max_length())
-        else {
-            return Err(SlotFailure);
-        };
-
-        self.data.as_mut_slice()[position..position + size].copy_from_slice(&slot(value)[..size]);
-        Ok(())
-    }
-
-    /// The error that `struct` raises for packing `value` at `position` in
-    /// the bytes, which `pack_slot()` refused. It's `struct.pack_into()`'s
-    /// own, from packing into the bytes themselves, which zeroes the slot
-    /// for a value that doesn't fit, as it does for the pure-Python writer.
+    /// The error of a scalar `value` that its field's type can't hold
     #[cold]
-    fn struct_error(&mut self, py: Python<'_>, position: &Int<'_>, value: &Int<'_>) -> PyErr {
-        let kind = match self.size() {
-            1 => Kind::U8,
-            2 => Kind::U16,
-            _ => Kind::U32,
-        };
-        let pack = || -> PyResult<PyErr> {
-            let packing = objects(py)?.struct_of(py, kind);
-            // A view of the bytes, which is released before they can move
-            let view = unsafe {
-                Bound::from_owned_ptr_or_err(
-                    py,
-                    ffi::PyMemoryView_FromMemory(
-                        self.data.pointer.as_ptr().cast(),
-                        self.len().cast_signed(),
-                        ffi::PyBUF_WRITE,
-                    ),
-                )?
-            };
-            let packed = packing.call_method1(
-                "pack_into",
-                (&view, position.to_object_in(py)?, value.to_object_in(py)?),
-            );
-            view.call_method0("release")?;
-
-            Ok(match packed {
-                Err(error) => error,
-                Ok(_) => PyValueError::new_err("struct wrote a slot that the writer refused"),
-            })
-        };
-        pack().unwrap_or_else(|error| error)
-    }
-
-    /// The error of a count that the offset type can't hold, which `struct`
-    /// raises
-    #[cold]
-    fn count_error(&self, py: Python<'_>, count: &Int<'_>) -> PyErr {
-        let kind = match self.size() {
-            1 => Kind::U8,
-            2 => Kind::U16,
-            _ => Kind::U32,
-        };
-        let pack = || -> PyResult<PyErr> {
-            let packing = objects(py)?.struct_of(py, kind);
-            Ok(
-                match packing.call_method1("pack", (count.to_object_in(py)?,)) {
-                    Err(error) => error,
-                    Ok(_) => PyValueError::new_err("struct packed a count that the writer refused"),
-                },
-            )
-        };
-        pack().unwrap_or_else(|error| error)
-    }
-
-    /// The error of an offset or item end that wasn't written at `position`:
-    /// one too large for the offset type, or one whose slot lies outside the
-    /// bytes, which only an index or item that isn't its own has
-    #[cold]
-    fn slot_error(&mut self, py: Python<'_>, position: &Int<'_>, value: &Int<'_>) -> PyErr {
-        let cause = self.struct_error(py, position, value);
-        let max = Int::from(self.shape.max_length());
-        let raised = match max.lt(value.clone()) {
-            Ok(true) => self.too_long(&Int::from(self.len())),
-            Ok(false) => match value.describe() {
-                Ok(described) => PyValueError::new_err(format!(
-                    "Can't write {described} in a slot outside the table: {}",
-                    cause.value(py)
-                )),
-                Err(error) => return error,
-            },
-            Err(error) => return error,
-        };
-        raised.set_cause(py, Some(cause));
-        raised
-    }
-
-    /// The error of a scalar that wasn't written, from `struct`'s error for
-    /// it or its offset: one too long for the offset type, if the offset is,
-    /// as the pure-Python runtime raises it
-    #[cold]
-    fn scalar_error(&self, value: &Bound<'_, PyAny>, offset: &Int<'_>, cause: PyErr) -> PyErr {
-        let py = value.py();
-        let error = match Int::from(self.shape.max_length()).lt(offset.clone()) {
-            Ok(true) => self.too_long(&Int::from(self.len())),
-            Ok(false) => match value.repr() {
-                Ok(repr) => PyValueError::new_err(format!(
-                    "Can't write {repr} at {}: {}",
-                    self.len(),
-                    cause.value(py)
-                )),
-                Err(error) => return error,
-            },
-            Err(error) => return error,
-        };
-        error.set_cause(py, Some(cause));
-        error
-    }
-
-    /// The error of a value that `struct` rejects for `kind`, which `struct`
-    /// raises itself
-    #[cold]
-    fn value_error(&self, kind: Kind, value: &Bound<'_, PyAny>, offset: &Int<'_>) -> PyErr {
-        let py = value.py();
-        let objects = match objects(py) {
-            Ok(objects) => objects,
-            Err(error) => return error,
-        };
-
-        match objects.struct_of(py, kind).call_method1("pack", (value,)) {
-            Err(error) if objects.is_pack_error(py, &error) => {
-                self.scalar_error(value, offset, error)
-            }
+    fn value_error(&self, value: &Bound<'_, PyAny>) -> PyErr {
+        match value.repr() {
+            Ok(repr) => PyValueError::new_err(format!(
+                "Can't write {repr} at {}, which its field's type can't hold",
+                self.len()
+            )),
             Err(error) => error,
-            // The conversion rejected a value that struct packs, which they
-            // agree on for every value that the tests try
-            Ok(_) => PyValueError::new_err(format!("Can't write the value as {kind:?}")),
         }
     }
 
-    /// Writes a scalar field's packed bytes, after its offset. `value` is
-    /// the value that they're packed from, which an error names.
+    /// Writes a scalar field's packed bytes, after its offset
     #[inline]
-    fn set_packed(
-        &mut self,
-        index: &Bound<'_, PyAny>,
-        packed: &[u8],
-        value: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        let py = value.py();
-        let offset = self.offset(py)?;
-        let position = self.slot_of(py, &Int::new(index)?)?;
-
-        if self.pack_slot(&position, &offset).is_err() {
-            let cause = self.struct_error(py, &position, &offset);
-            return Err(self.scalar_error(value, &offset, cause));
-        }
+    fn set_packed(&mut self, index: usize, packed: &[u8]) -> PyResult<()> {
+        self.set_slot(self.slot_of(index), self.offset())?;
         self.data.extend_from_slice(packed)
     }
 
     /// Writes a scalar, which packs before it writes its offset, so that a
-    /// value that `struct` rejects writes nothing, and raises before its
-    /// index is read, as the pure-Python runtime's setters do
+    /// value that its type can't hold writes nothing
     #[inline]
-    fn set_scalar(
-        &mut self,
-        kind: Kind,
-        index: &Bound<'_, PyAny>,
-        value: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
+    fn set_scalar(&mut self, kind: Kind, index: usize, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let mut packed = [0u8; 8];
         let packed = &mut packed[..kind.size()];
         if !values::write(kind, value, packed)? {
-            let offset = self.offset(value.py())?;
-            return Err(self.value_error(kind, value, &offset));
+            return Err(self.value_error(value));
         }
 
-        self.set_packed(index, packed, value)
+        self.set_packed(index, packed)
     }
 
     /// Writes the offset of field `index`, which is the table's end
     #[inline]
-    fn set_offset(&mut self, py: Python<'_>, index: &Int<'_>) -> PyResult<()> {
-        let value = self.offset(py)?;
-        let position = self.slot_of(py, index)?;
-
-        if self.pack_slot(&position, &value).is_err() {
-            return Err(self.slot_error(py, &position, &value));
-        }
-        Ok(())
+    fn set_offset(&mut self, index: usize) -> PyResult<()> {
+        self.set_slot(self.slot_of(index), self.offset())
     }
 
     /// Appends a count or length, as wide as the offsets, of the
     /// `byte_length` bytes that follow it
     #[inline]
-    fn set_count(&mut self, count: &Int<'_>, byte_length: &Int<'_>) -> PyResult<()> {
+    fn set_count(&mut self, count: usize, byte_length: usize) -> PyResult<()> {
         let size = self.size();
-        if let Some(count) = count
-            .index()
-            .filter(|&count| count <= self.shape.max_length())
-        {
-            return self.data.extend_from_slice(&slot(count)[..size]);
+        if count > self.shape.max_length() {
+            let length = self.len().saturating_add(size).saturating_add(byte_length);
+            return Err(self.too_long(length));
         }
+        self.data.extend_from_slice(&slot(count)[..size])
+    }
 
-        let length = byte_length.add(self.len() + size)?;
-        let error = self.too_long(&length);
-        // SAFETY: the thread is attached in every method
-        let py = unsafe { Python::assume_attached() };
-        error.set_cause(py, Some(self.count_error(py, count)));
-        Err(error)
+    /// The number of zeros that put `position` at a multiple of `alignment`
+    /// from the table's start
+    #[inline]
+    const fn padding(&self, position: usize, alignment: usize) -> usize {
+        // Modulo a power of two, which wrapping keeps
+        self.table.wrapping_sub(position) & (alignment - 1)
     }
 
     /// Pads so that `position` lies at a multiple of `alignment` from the
     /// start of the table
     #[inline]
-    fn pad(&mut self, py: Python<'_>, position: usize, alignment: usize) -> PyResult<()> {
-        let padding = self.table.padding(py, position, alignment)?;
+    fn pad(&mut self, position: usize, alignment: usize) -> PyResult<()> {
+        let padding = self.padding(position, alignment);
         if padding > 0 {
             self.data.extend_zeros(padding)?;
         }
@@ -635,14 +426,13 @@ impl TableWriter {
     /// count, are aligned, and writes its offset and count
     fn start_array(
         &mut self,
-        py: Python<'_>,
-        index: &Int<'_>,
-        count: &Int<'_>,
-        byte_length: &Int<'_>,
+        index: usize,
+        count: usize,
+        byte_length: usize,
         alignment: usize,
     ) -> PyResult<()> {
-        self.pad(py, self.len() + self.size(), alignment)?;
-        self.set_offset(py, index)?;
+        self.pad(self.len() + self.size(), alignment)?;
+        self.set_offset(index)?;
         self.set_count(count, byte_length)
     }
 
@@ -666,26 +456,18 @@ impl TableWriter {
 
     fn set_array(
         &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
+        index: usize,
         code: char,
         item_size: usize,
         values: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let index = Int::new(index)?;
-        if self.set_sequence(py, &index, code, item_size, values)? {
+        if self.set_sequence(index, code, item_size, values)? {
             return Ok(());
         }
 
         elements::with_elements(values, code, item_size, |elements| {
             let length = elements.len();
-            self.start_array(
-                py,
-                &index,
-                &Int::from(length / item_size),
-                &Int::from(length),
-                item_size,
-            )?;
+            self.start_array(index, length / item_size, length, item_size)?;
             self.append_elements(elements, item_size)
         })
     }
@@ -696,26 +478,18 @@ impl TableWriter {
     /// either is written, rather than into an `array` that's copied again.
     /// Returns `false`, having written nothing, for elements that it doesn't
     /// convert, so that `with_elements()` converts them, or `bool_bytes()`
-    /// for the code `?`, and raises what the pure-Python runtime raises. So
-    /// it does for a table whose start is the caller's own object, from
-    /// `end_table()`: its arithmetic may run the caller's code, which nothing
-    /// may while the sequence is read, and which the pure-Python runtime runs
-    /// after it has converted the elements.
+    /// for the code `?`, and raises what the pure-Python runtime raises.
     fn set_sequence(
         &mut self,
-        py: Python<'_>,
-        index: &Int<'_>,
+        index: usize,
         code: char,
         item_size: usize,
         values: &Bound<'_, PyAny>,
     ) -> PyResult<bool> {
         // The elements follow the padding and the count, which start_array()
         // writes once they're converted
-        let Mark::Small(table) = self.table else {
-            return Ok(false);
-        };
         let unpadded = self.len() + self.size();
-        let start = unpadded + Mark::small_padding(table, unpadded, item_size);
+        let start = unpadded + self.padding(unpadded, item_size);
 
         let capacity = self.data.capacity;
         let data = &mut self.data;
@@ -735,8 +509,7 @@ impl TableWriter {
             return Ok(false);
         };
 
-        let count = Int::from(byte_length / item_size);
-        self.start_array(py, index, &count, &Int::from(byte_length), item_size)?;
+        self.start_array(index, byte_length / item_size, byte_length, item_size)?;
         assert_eq!(self.len(), start, "the elements follow the count");
         // SAFETY: convert_sequence() wrote the elements where they start
         unsafe { self.data.extend_written(byte_length)? };
@@ -745,92 +518,48 @@ impl TableWriter {
         Ok(true)
     }
 
-    fn set_table_at(&mut self, py: Python<'_>, index: &Int<'_>, alignment: usize) -> PyResult<()> {
-        self.pad(py, self.len(), alignment)?;
-        self.set_offset(py, index)
+    fn set_table_at(&mut self, index: usize, alignment: usize) -> PyResult<()> {
+        self.pad(self.len(), alignment)?;
+        self.set_offset(index)
     }
 
-    /// Starts a table at the end, and returns its parent's start
-    fn begin(&mut self) -> Mark {
+    /// Starts a table of `fields` fields at the end, appending its slots,
+    /// and returns its parent's start. Raises `ValueError` if the slots
+    /// alone are longer than the offset type addresses, rather than
+    /// allocating them.
+    fn start(&mut self, fields: usize) -> PyResult<usize> {
+        let slots = fields
+            .checked_mul(self.size())
+            .filter(|&slots| slots <= self.shape.max_length())
+            .ok_or_else(|| {
+                self.too_long(
+                    fields
+                        .saturating_mul(self.size())
+                        .saturating_add(self.len()),
+                )
+            })?;
+
         let len = self.len();
-        self.slots = Mark::at(len);
-        std::mem::replace(&mut self.table, Mark::at(len))
-    }
-
-    fn start(&mut self, fields: usize) -> PyResult<Mark> {
-        let parent = self.begin();
-        let slots = Int::from(fields).mul(self.size())?;
-        self.data.extend_zeros(self.zeros(&slots)?)?;
+        self.slots = len;
+        let parent = std::mem::replace(&mut self.table, len);
+        self.data.extend_zeros(slots)?;
 
         Ok(parent)
     }
 
-    /// The number of zeros that the pure-Python writer appends for `slots`
-    /// bytes of slots: a tuple's item, of zeros by their number up to 64,
-    /// which a negative number indexes from its end, and `bytes(slots)`
-    /// beyond, unless they're longer than the offset type addresses, which
-    /// raises `BuildError`, as the table that they start is too long. Only a
-    /// count of fields outside the contract, which is never negative, takes
-    /// another than `slots`, so that the writers' bytes and errors agree.
-    #[inline]
-    fn zeros(&self, slots: &Int<'_>) -> PyResult<usize> {
-        // The tuple's, which every offset type addresses, as the pure-Python
-        // writer appends them without a check
-        if let Int::Small(slots @ 0..ZEROS_TUPLE) = *slots {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            return Ok(slots as usize);
-        }
-        self.zeros_beyond(slots)
-    }
-
-    /// `zeros()` for slots that the tuple's zeros don't hold
-    #[cold]
-    fn zeros_beyond(&self, slots: &Int<'_>) -> PyResult<usize> {
-        const BEYOND: &str = "cannot fit 'int' into an index-sized integer";
-
-        if Int::from(self.shape.max_length()).lt(slots.clone())? {
-            return Err(self.too_long(&slots.add(self.len())?));
-        }
-
-        // Within the offset type, only a negative number passes an isize
-        let slots = match *slots {
-            Int::Small(slots) if isize::try_from(slots).is_ok() => slots,
-            _ => return Err(PyIndexError::new_err(BEYOND)),
-        };
-        let count = if slots < 0 {
-            ZEROS_TUPLE + slots
-        } else {
-            slots
-        };
-        usize::try_from(count).map_err(|_| PyIndexError::new_err("tuple index out of range"))
-    }
-
-    fn end(&mut self, py: Python<'_>, parent: Mark) {
+    const fn end(&mut self, parent: usize) {
         // Only the root starts at 0, and only its offsets follow a header
-        self.slots = if matches!(parent, Mark::Small(0)) {
-            Mark::at(self.shape.header_size())
+        self.slots = if parent == 0 {
+            self.shape.header_size()
         } else {
-            parent.clone_ref(py)
+            parent
         };
         self.table = parent;
     }
 
-    /// Where `set_fields()` writes the fields, at the table's slots, as a
-    /// slice of the bytes from them starts: from the end for a negative
-    /// position, and at the end for one past it
-    fn slots_start(&self, py: Python<'_>) -> PyResult<usize> {
-        let len = self.len();
-        let slots = self.slots.int(py);
-        if slots.is_negative()? {
-            return Ok(slots.add(len)?.index().unwrap_or(0));
-        }
-        Ok(slots.index().map_or(len, |slots| slots.min(len)))
-    }
-
-    fn set_string_at(&mut self, py: Python<'_>, index: &Int<'_>, encoded: &[u8]) -> PyResult<()> {
-        let length = Int::from(encoded.len());
-        self.set_offset(py, index)?;
-        self.set_count(&length, &length)?;
+    fn set_string_at(&mut self, index: usize, encoded: &[u8]) -> PyResult<()> {
+        self.set_offset(index)?;
+        self.set_count(encoded.len(), encoded.len())?;
         self.data.extend_from_slice(encoded)
     }
 
@@ -841,8 +570,7 @@ impl TableWriter {
     /// the ends and the strings, appended at once
     fn set_strings_at(
         &mut self,
-        py: Python<'_>,
-        index: &Int<'_>,
+        index: usize,
         strings: &[&[u8]],
         byte_length: usize,
     ) -> PyResult<()> {
@@ -856,12 +584,10 @@ impl TableWriter {
         // The ends grow to the last, which is the vector's length, and the
         // count is less than the first, so the last fits if any end does
         if count > 0 && length > self.shape.max_length() {
-            let error = self.too_long(&Int::from(self.len()).add(length)?);
-            error.set_cause(py, Some(self.count_error(py, &Int::from(length))));
-            return Err(error);
+            return Err(self.too_long(self.len().saturating_add(length)));
         }
 
-        self.set_offset(py, index)?;
+        self.set_offset(index)?;
 
         let start = self.len();
         let Some(spare) = self.data.spare(start, length) else {
@@ -887,14 +613,23 @@ impl TableWriter {
         unsafe { self.data.extend_written(length) }
     }
 
-    fn set_struct_at(
-        &mut self,
-        py: Python<'_>,
-        index: &Int<'_>,
-        data: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        self.set_offset(py, index)?;
+    fn set_struct_at(&mut self, index: usize, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.set_offset(index)?;
         with_bytes(data, |bytes| self.data.extend_from_slice(bytes))
+    }
+
+    /// Writes the offsets and count of a vector of `count` tables, and
+    /// returns its position
+    fn start_vector(&mut self, index: usize, count: usize) -> PyResult<usize> {
+        self.set_offset(index)?;
+
+        let vector = self.len();
+        let ends = count.saturating_mul(self.size());
+        self.set_count(count, ends)?;
+        // The count fits in the offset type, so its ends do in a usize
+        self.data.extend_zeros(ends)?;
+
+        Ok(vector)
     }
 
     /// Writes the fields that `plan` describes at `start`, which are the
@@ -991,38 +726,34 @@ impl TableWriter {
         values: &mut Values<'_, '_>,
         string: Option<&Bound<'_, PyString>>,
     ) -> PyResult<()> {
-        let py = values.tuple.py();
         for (index, format) in description.formats.iter().enumerate() {
             match format {
                 Format::Table(nested) => {
                     // A table of fixed-size fields has no arrays to align
-                    self.set_table_at(py, &Int::from(index), 1)?;
+                    self.set_table_at(index, 1)?;
                     let parent = self.start(nested.fields)?;
                     self.set_each(nested, values, None)?;
-                    self.end(py, parent);
+                    self.end(parent);
                 }
                 Format::Value(Kind::Bool) => {
                     let truth = u8::from(values.next()?.is_truthy()?);
-                    let value = truth.into_bound_py_any(py)?;
-                    self.set_packed(&index.into_bound_py_any(py)?, &[truth], &value)?;
+                    self.set_packed(index, &[truth])?;
                 }
                 Format::Value(Kind::Struct(_)) => {
-                    self.set_struct_at(py, &Int::from(index), &values.next()?)?;
+                    self.set_struct_at(index, &values.next()?)?;
                 }
                 Format::Value(kind) => {
-                    let value = values.next()?;
-                    self.set_scalar(*kind, &index.into_bound_py_any(py)?, &value)?;
+                    self.set_scalar(*kind, index, &values.next()?)?;
                 }
             }
         }
 
         if description.string {
-            let index = Int::from(description.formats.len());
             let encoded = match string {
                 Some(string) => utf8(string)?,
                 None => &[],
             };
-            self.set_string_at(py, &index, encoded)?;
+            self.set_string_at(description.formats.len(), encoded)?;
         }
 
         Ok(())
@@ -1045,7 +776,7 @@ impl TableWriter {
         let description = fields.description();
         let parent = self.start(description.fields)?;
         self.set_each(description, &mut Values::first(values, count), string)?;
-        self.end(values.py(), parent);
+        self.end(parent);
 
         Ok(())
     }
@@ -1155,10 +886,6 @@ fn pack_message<'py>(
     Ok(fits.then_some(bytes))
 }
 
-/// The length of the pure-Python writer's tuple of zeros by their number,
-/// which holds the slots of a table of up to 16 uint32 fields
-const ZEROS_TUPLE: i128 = 16 * 4 + 1;
-
 /// The little-endian bytes of a value that fits in its offset type, the
 /// first of which a slot holds
 #[inline]
@@ -1247,47 +974,41 @@ fn tuple_item<'a, 'py>(tuple: &'a Bound<'py, PyTuple>, index: usize) -> Borrowed
         .expect("the tuple has the item")
 }
 
-/// The alignment of a struct array or nested table, which must be the int
-/// 1, 2, 4 or 8, or `ValueError`
-fn alignment(alignment: &Bound<'_, PyAny>) -> PyResult<usize> {
-    // The type comes first, as in the pure-Python runtime, since 2.0 and
-    // True compare equal to alignments
-    if unsafe { ffi::PyLong_CheckExact(alignment.as_ptr()) } != 0
-        && let Ok(Some(value @ (1 | 2 | 4 | 8))) = crate::python::small(alignment)
-    {
-        return Ok(value.unsigned_abs().try_into().expect("an alignment fits"));
-    }
+/// The error of an offset or item end `value` whose slot lies outside the
+/// table's `len` bytes, which only an index or item that isn't its own has
+#[cold]
+fn slot_outside(value: usize, len: usize) -> PyErr {
+    PyValueError::new_err(format!(
+        "Can't write {value} in a slot outside the table's {len} bytes"
+    ))
+}
 
-    Err(PyValueError::new_err(format!(
-        "An alignment of {} isn't 1, 2, 4 or 8 bytes",
-        alignment.repr()?
-    )))
+/// The alignment of a struct array or nested table, which must be 1, 2, 4
+/// or 8, or `ValueError`
+fn alignment(alignment: usize) -> PyResult<usize> {
+    match alignment {
+        1 | 2 | 4 | 8 => Ok(alignment),
+        _ => Err(PyValueError::new_err(format!(
+            "An alignment of {alignment} isn't 1, 2, 4 or 8 bytes"
+        ))),
+    }
 }
 
 /// The byte length of the header of a table of `fields` fields in `shape`,
 /// as the pure-Python runtime's `header_length()` checks it
-fn header_length(shape: Shape, fields: &Int<'_>) -> PyResult<usize> {
-    let name = shape.offset_type.name();
-
-    let length = fields.mul(shape.size())?.add(shape.header_size())?;
-    if Int::from(shape.max_length()).lt(length.clone())? {
-        // SAFETY: the thread is attached in every method
-        let py = unsafe { Python::assume_attached() };
-        return Err(build_error_from(py, "header_too_long", |keywords| {
-            keywords.set_item("fields", fields.to_object_in(py)?)?;
-            keywords.set_item("offset_type", name)
-        }));
-    }
-
-    // A negative number of fields, as bytearray() rejects it
-    match length {
-        Int::Small(length) if isize::try_from(length).is_ok() => {
-            usize::try_from(length).map_err(|_| PyValueError::new_err("negative count"))
-        }
-        _ => Err(pyo3::exceptions::PyOverflowError::new_err(
-            "cannot fit 'int' into an index-sized integer",
-        )),
-    }
+fn header_length(shape: Shape, fields: usize) -> PyResult<usize> {
+    fields
+        .checked_mul(shape.size())
+        .and_then(|slots| slots.checked_add(shape.header_size()))
+        .filter(|&length| length <= shape.max_length())
+        .ok_or_else(|| {
+            // SAFETY: the thread is attached in every method
+            let py = unsafe { Python::assume_attached() };
+            build_error_from(py, "header_too_long", |keywords| {
+                keywords.set_item("fields", fields)?;
+                keywords.set_item("offset_type", shape.offset_type.name())
+            })
+        })
 }
 
 macro_rules! scalar_setters {
@@ -1295,7 +1016,7 @@ macro_rules! scalar_setters {
         #[pymethods]
         impl TableWriter {
             $(
-                fn $name(&mut self, index: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+                fn $name(&mut self, index: usize, value: &Bound<'_, PyAny>) -> PyResult<()> {
                     self.set_scalar($kind, index, value)
                 }
             )*
@@ -1322,13 +1043,8 @@ macro_rules! array_setters {
         #[pymethods]
         impl TableWriter {
             $(
-                fn $name(
-                    &mut self,
-                    py: Python<'_>,
-                    index: &Bound<'_, PyAny>,
-                    values: &Bound<'_, PyAny>,
-                ) -> PyResult<()> {
-                    self.set_array(py, index, $code, $size, values)
+                fn $name(&mut self, index: usize, values: &Bound<'_, PyAny>) -> PyResult<()> {
+                    self.set_array(index, $code, $size, values)
                 }
             )*
         }
@@ -1359,9 +1075,9 @@ impl TableWriter {
     /// addresses.
     #[new]
     #[pyo3(signature = (fields, layout = None))]
-    fn new(fields: &Bound<'_, PyAny>, layout: Option<Layout>) -> PyResult<Self> {
+    fn new(fields: usize, layout: Option<Layout>) -> PyResult<Self> {
         let shape = shape_of(layout.as_ref());
-        let length = header_length(shape, &Int::new(fields)?)?;
+        let length = header_length(shape, fields)?;
 
         Self::create(shape, length)
     }
@@ -1457,12 +1173,11 @@ impl TableWriter {
         let mut writer = slf.try_borrow_mut()?;
         let len = writer.len();
         if len > writer.shape.max_length() {
-            return Err(writer.too_long(&Int::from(len)));
+            return Err(writer.too_long(len));
         }
-        // Only a negative number of fields leaves no room for the length,
-        // and struct raises its error
-        if writer.shape.sized && writer.pack_slot(&Int::from(0), &Int::from(len)).is_err() {
-            return Err(writer.struct_error(py, &Int::from(0), &Int::from(len)));
+        // The header holds the length's slot
+        if writer.shape.sized {
+            writer.write_slot(0, len);
         }
 
         let buffer = writer.data.pointer.as_ptr().cast();
@@ -1498,23 +1213,13 @@ impl TableWriter {
     /// Raises ``BuildError`` if the table's slots alone are longer than the
     /// layout addresses, as the constructor raises for the root's header,
     /// rather than allocating them.
-    fn start_table<'py>(
-        &mut self,
-        py: Python<'py>,
-        fields: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let slots = Int::new(fields)?.mul(self.size())?;
-        let parent = self.begin().int(py).to_object(py)?;
-        self.data.extend_zeros(self.zeros(&slots)?)?;
-
-        Ok(parent)
+    fn start_table(&mut self, fields: usize) -> PyResult<usize> {
+        self.start(fields)
     }
 
     /// Ends the fields of the table that ``start_table()`` started
-    fn end_table(&mut self, py: Python<'_>, parent: &Bound<'_, PyAny>) -> PyResult<()> {
-        let parent = Mark::from_int(Int::new(parent)?);
-        self.end(py, parent);
-        Ok(())
+    const fn end_table(&mut self, parent: usize) {
+        self.end(parent);
     }
 
     /// Writes the leading fields that ``fields`` describes, from their
@@ -1534,7 +1239,7 @@ impl TableWriter {
         let plan = fields.plan(self.size())?;
         let values = Self::fixed_values(values)?;
 
-        let start = self.slots_start(values.py())?;
+        let start = self.slots.min(self.len());
         if self.write_fixed(plan, start, &values, values.len(), string)? {
             return Ok(());
         }
@@ -1570,8 +1275,7 @@ impl TableWriter {
         }
 
         // The writer's calls, which raise for what doesn't fit
-        let fields_count = Int::from(fixed.description().fields);
-        let length = header_length(shape, &fields_count)?;
+        let length = header_length(shape, fixed.description().fields)?;
         let writer = Bound::new(py, Self::create(shape, length)?)?;
         writer.borrow_mut().set_fields(fields, &tuple, string)?;
         let view = Self::bytes(&writer)?;
@@ -1603,54 +1307,37 @@ impl TableWriter {
     /// that's true, as ``bool()`` takes it, and 0 for each that's false. A
     /// value whose truth can't be taken raises its error, before anything
     /// is written.
-    fn set_bool_array(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        values: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
+    fn set_bool_array(&mut self, index: usize, values: &Bound<'_, PyAny>) -> PyResult<()> {
         // An exact list or tuple of bools by a loop, straight into the bytes:
         // writing 1,000 took 0.85 µs, writer included, where bool_bytes()'s
         // Struct, whose bytes set_uint8_array() then copied, took 4.2 µs, in
         // CPython 3.15
-        let index = Int::new(index)?;
-        if self.set_sequence(py, &index, '?', 1, values)? {
+        if self.set_sequence(index, '?', 1, values)? {
             return Ok(());
         }
 
         // Any other values, whose truth may run Python code, as the
         // pure-Python runtime converts them
+        let py = values.py();
         let elements = objects(py)?.bool_bytes.bind(py).call1((values,))?;
         with_bytes(&elements, |elements| {
-            let count = Int::from(elements.len());
-            self.start_array(py, &index, &count, &count, 1)?;
+            self.start_array(index, elements.len(), elements.len(), 1)?;
             self.data.extend_from_slice(elements)
         })
     }
 
     /// Writes ``string`` as UTF-8. Raises ``UnicodeEncodeError``, a
     /// ``ValueError``, if it has a lone surrogate, which UTF-8 can't encode.
-    fn set_string(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        string: &Bound<'_, PyString>,
-    ) -> PyResult<()> {
+    fn set_string(&mut self, index: usize, string: &Bound<'_, PyString>) -> PyResult<()> {
         let encoded = utf8(string)?;
-        self.set_string_at(py, &Int::new(index)?, encoded)
+        self.set_string_at(index, encoded)
     }
 
     /// Writes a string that's encoded as UTF-8 already, as ``set_string()``
     /// writes it. ``TableBuilder`` encodes a string outside ASCII when it's
     /// set, to count its bytes, and writes them with it.
-    fn _set_encoded_string(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        encoded: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        let index = Int::new(index)?;
-        with_bytes(encoded, |bytes| self.set_string_at(py, &index, bytes))
+    fn _set_encoded_string(&mut self, index: usize, encoded: &Bound<'_, PyAny>) -> PyResult<()> {
+        with_bytes(encoded, |bytes| self.set_string_at(index, bytes))
     }
 
     /// Writes a vector of strings: its count, the end of each string from
@@ -1663,16 +1350,10 @@ impl TableWriter {
     /// ``str``, which is a sequence of its characters, and ``ValueError`` if
     /// iterating ``strings`` gives more or fewer than their ``len()``, each
     /// having written nothing.
-    fn set_string_vector(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        strings: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
+    fn set_string_vector(&mut self, index: usize, strings: &Bound<'_, PyAny>) -> PyResult<()> {
         if strings.is_instance_of::<PyString>() {
             return Err(PyTypeError::new_err(STR_VECTOR_MESSAGE));
         }
-        let index = Int::new(index)?;
 
         // Each string is checked and encoded in order, which raises the
         // error of the first that can't be, as the pure-Python runtime's
@@ -1688,7 +1369,7 @@ impl TableWriter {
         check_items(strings.len()?, items.len())?;
 
         let encoded = items.iter().map(utf8).collect::<PyResult<Vec<_>>>()?;
-        self.set_strings_at(py, &index, &encoded, byte_length)
+        self.set_strings_at(index, &encoded, byte_length)
     }
 
     /// Writes a vector of strings that are encoded as UTF-8 already, as
@@ -1697,12 +1378,9 @@ impl TableWriter {
     /// with it, as ``_set_encoded_string()`` writes a string.
     fn _set_encoded_string_vector(
         &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
+        index: usize,
         strings: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
-        let index = Int::new(index)?;
-
         let mut items = Vec::new();
         let mut byte_length = 0_usize;
         for item in strings.try_iter()? {
@@ -1713,7 +1391,7 @@ impl TableWriter {
         check_items(strings.len()?, items.len())?;
 
         let encoded: Vec<&[u8]> = items.iter().map(PyBytesMethods::as_bytes).collect();
-        self.set_strings_at(py, &index, &encoded, byte_length)
+        self.set_strings_at(index, &encoded, byte_length)
     }
 
     /// Writes field ``index`` as absent: an offset of 0 and no value, which
@@ -1723,29 +1401,18 @@ impl TableWriter {
     /// format whose readers make that check for the field, such as code that
     /// tafla-gen generates from a schema that declares it optional, can leave
     /// it out.
-    fn set_absent(&mut self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<()> {
+    fn set_absent(&mut self, index: usize) -> PyResult<()> {
         // The slots are zeros until they're written, but 0 is written as any
         // offset is, so that an index outside the table raises as it does
         // for the other setters
-        let position = self.slot_of(py, &Int::new(index)?)?;
-        let absent = Int::from(0);
-
-        if self.pack_slot(&position, &absent).is_err() {
-            return Err(self.slot_error(py, &position, &absent));
-        }
-        Ok(())
+        self.set_slot(self.slot_of(index), 0)
     }
 
     /// Writes a struct field from its bytes: its scalars, little-endian, one
     /// after another, without padding. A ``struct.Struct`` with a ``<`` format
     /// packs them.
-    fn set_struct(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        data: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        self.set_struct_at(py, &Int::new(index)?, data)
+    fn set_struct(&mut self, index: usize, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.set_struct_at(index, data)
     }
 
     /// Writes an array of structs of ``size`` bytes each, from their bytes
@@ -1757,23 +1424,19 @@ impl TableWriter {
     /// 2, 4 or 8.
     fn set_struct_array(
         &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
+        index: usize,
         data: &Bound<'_, PyAny>,
-        size: &Bound<'_, PyAny>,
-        alignment: &Bound<'_, PyAny>,
+        size: usize,
+        alignment: usize,
     ) -> PyResult<()> {
-        let index = Int::new(index)?;
-        let size = Int::new(size)?;
-
         // Any buffer, as memoryview() takes it to count its bytes, which must
         // be C-contiguous to be written
         with_buffer(data, ffi::PyBUF_FULL_RO, |view| {
             let byte_length = view.len.unsigned_abs();
-            let count = crate::elements::struct_count(byte_length, &size)?;
+            let count = crate::elements::struct_count(data.py(), byte_length, size)?;
             let alignment = self::alignment(alignment)?;
 
-            self.start_array(py, &index, &count, &Int::from(byte_length), alignment)?;
+            self.start_array(index, count, byte_length, alignment)?;
             if unsafe { ffi::PyBuffer_IsContiguous(view, C_ORDER) } == 0 {
                 return Err(crate::python::not_contiguous());
             }
@@ -1787,58 +1450,29 @@ impl TableWriter {
     /// and ``end_table()``.
     ///
     /// Raises ``ValueError`` if ``alignment`` isn't 1, 2, 4 or 8.
-    fn set_table(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        alignment: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
+    fn set_table(&mut self, index: usize, alignment: usize) -> PyResult<()> {
         let alignment = self::alignment(alignment)?;
-        self.set_table_at(py, &Int::new(index)?, alignment)
+        self.set_table_at(index, alignment)
     }
 
     /// Writes the offset and count of a vector of ``count`` tables, whose
     /// items then follow, each between ``start_table()`` and ``end_table()``
     /// and then ``set_item_end()``. Returns the vector's position, which
     /// ``set_item_end()`` takes.
-    fn set_vector(
-        &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
-        count: &Bound<'_, PyAny>,
-    ) -> PyResult<usize> {
-        let index = Int::new(index)?;
-        let count = Int::new(count)?;
-        self.set_offset(py, &index)?;
-
-        let vector = self.len();
-        let ends = count.mul(self.size())?;
-        self.set_count(&count, &ends)?;
-        // The count fits in the offset type, so its ends do in a usize
-        self.data.extend_zeros(ends.index().unwrap_or(0))?;
-
-        Ok(vector)
+    fn set_vector(&mut self, index: usize, count: usize) -> PyResult<usize> {
+        self.start_vector(index, count)
     }
 
     /// Writes the end of item ``item`` of the vector, which was just
     /// written
-    fn set_item_end(
-        &mut self,
-        py: Python<'_>,
-        vector: &Bound<'_, PyAny>,
-        item: &Bound<'_, PyAny>,
-    ) -> PyResult<()> {
-        let vector = Int::new(vector)?;
-        let position = Int::new(item)?
-            .add(1)?
-            .mul(self.size())?
-            .add(vector.clone())?;
-        let value = Int::from(self.len()).sub(vector)?;
-
-        if self.pack_slot(&position, &value).is_err() {
-            return Err(self.slot_error(py, &position, &value));
-        }
-        Ok(())
+    fn set_item_end(&mut self, vector: usize, item: usize) -> PyResult<()> {
+        let position = item
+            .checked_add(1)
+            .and_then(|end| end.checked_mul(self.size()))
+            .and_then(|slot| slot.checked_add(vector));
+        // A vector past the end, which only one that set_vector() didn't
+        // return gives, wraps to an end that no offset type holds
+        self.set_slot(position, self.len().wrapping_sub(vector))
     }
 
     /// Writes field ``index`` as a vector of tables whose fields ``fields``
@@ -1854,13 +1488,12 @@ impl TableWriter {
     /// Generated code calls it to write a vector of such tables.
     fn set_vector_tables(
         &mut self,
-        py: Python<'_>,
-        index: &Bound<'_, PyAny>,
+        index: usize,
         fields: &Bound<'_, FixedFields>,
         items: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let length = items.len()?;
-        let vector = self.set_vector(py, index, &length.into_bound_py_any(py)?)?;
+        let vector = self.start_vector(index, length)?;
         let fields = fields.get();
         let has_string = fields.description().string;
 
@@ -1869,11 +1502,8 @@ impl TableWriter {
             iterated = item + 1;
             self.write_vector_item(fields, &values?, has_string)?;
 
-            let position = Int::from(vector + (item + 1) * self.size());
-            let end = Int::from(self.len() - vector);
-            if self.pack_slot(&position, &end).is_err() {
-                return Err(self.slot_error(py, &position, &end));
-            }
+            let position = vector + (item + 1) * self.size();
+            self.set_slot(Some(position), self.len() - vector)?;
         }
 
         // A sequence whose len() isn't its number of items has ends over its
@@ -1884,11 +1514,5 @@ impl TableWriter {
             )));
         }
         Ok(())
-    }
-}
-
-impl From<i32> for Int<'_> {
-    fn from(value: i32) -> Self {
-        Self::Small(value.into())
     }
 }

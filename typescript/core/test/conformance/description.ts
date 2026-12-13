@@ -369,7 +369,7 @@ export interface Rejection {
      * too large. It's built up to the step at which the rejected table
      * fails, and finished into `length` bytes where a length is given.
      */
-    neighbour?: { table: RejectionTable; length?: number };
+    neighbour: { table: RejectionTable; length?: number };
 }
 
 export interface Suite {

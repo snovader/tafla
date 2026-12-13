@@ -11,8 +11,8 @@ import org.jspecify.annotations.*;
  * <p>Checks can't tell a value that was corrupted within range from a real one, such as an offset
  * that points at another field. Formats that need that guarantee can add a checksum.</p>
  *
- * <p>{@link #kind()} says what failed, as {@code SPEC.md} names the decode errors, and the
- * accessors that its documentation names give the numbers that describe it, which every
+ * <p>{@link #kind()} says what failed, as the conformance suite names the decode errors, and
+ * the accessors that its documentation names give the numbers that describe it, which every
  * implementation of tafla reports alike. The message words them for a reader.</p>
  *
  * <p>It's unchecked, since a table is read field by field, from accessors that would otherwise

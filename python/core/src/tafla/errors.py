@@ -130,7 +130,9 @@ class DecodeError(ValueError):
         """Returns the error of a read of ``byte_length`` bytes at
         ``position`` that leaves the ``available`` bytes, as every read of
         tafla and of the code that tafla-gen generates raises it. Building it
-        doesn't fail for any position or length, however large.
+        doesn't fail for any position or length, however large. Its
+        arguments are positional, as generated code has always passed them,
+        unlike those of the factories that follow.
         """
         return cls(
             "Read exceeds the supplied buffer: "
@@ -224,9 +226,10 @@ class BuildErrorKind(StrEnum):
 class BuildError(ValueError):
     """Raised when a builder or writer can't write a table: one longer than
     its offset type addresses, or whose fields aren't what the builder was
-    created for. The table is left as it was. ``kind`` says why, and the
-    attributes that its documentation names describe it; the others are
-    ``None``.
+    created for. A ``TableBuilder`` is left as it was; a ``TableWriter``
+    whose setter of anything but a scalar raised may have written part of
+    the field. ``kind`` says why, and the attributes that its documentation
+    names describe it; the others are ``None``.
 
     It's a ``ValueError``, which tafla raised for these before it had its own
     class, so existing handlers keep catching it.
@@ -260,7 +263,7 @@ class BuildError(ValueError):
         # Pickled with its message and its attributes, since the kind is a
         # keyword argument that unpickling, which calls the class with the
         # message alone, wouldn't pass
-        return (_build_error, (self.args, self.__dict__))
+        return (_build_error, (type(self), self.args, self.__dict__))
 
     @property
     def kind(self) -> BuildErrorKind:
@@ -307,6 +310,8 @@ class BuildError(ValueError):
 
     @classmethod
     def version_too_large(cls, *, version: int, offset_type: OffsetType) -> Self:
+        """The error of a layout whose ``version`` is larger than a slot of
+        ``offset_type`` holds"""
         return cls(
             f"Version {describe_int(version)} doesn't fit in a {offset_type} slot",
             kind=BuildErrorKind.VERSION_TOO_LARGE,
@@ -316,6 +321,8 @@ class BuildError(ValueError):
 
     @classmethod
     def header_too_long(cls, *, fields: int, offset_type: OffsetType) -> Self:
+        """The error of a table of ``fields`` fields, whose header is longer
+        than offsets of ``offset_type`` address"""
         return cls(
             f"A header of {describe_int(fields)} fields doesn't fit in "
             f"{offset_type} offsets",
@@ -326,6 +333,8 @@ class BuildError(ValueError):
 
     @classmethod
     def too_many_fields(cls, *, fields: int) -> Self:
+        """The error of a field added to a table whose ``fields`` fields are
+        all set"""
         return cls(
             f"Can't add field {fields + 1} to a table of {fields}",
             kind=BuildErrorKind.TOO_MANY_FIELDS,
@@ -383,9 +392,11 @@ class BuildError(ValueError):
         )
 
 
-def _build_error(args: tuple[object, ...], state: dict[str, object]) -> BuildError:
-    """Unpickles a ``BuildError``"""
-    error = BuildError.__new__(BuildError, *args)
+def _build_error(
+    cls: type[BuildError], args: tuple[object, ...], state: dict[str, object]
+) -> BuildError:
+    """Unpickles a ``BuildError``, or a subclass of it"""
+    error = cls.__new__(cls, *args)
     error.args = args
     error.__dict__.update(state)
     return error

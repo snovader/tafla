@@ -7,8 +7,8 @@ import org.jspecify.annotations.*;
  * type, rather than writing bytes that readers would misread. A field that a builder rejects isn't
  * added, and leaves the builder as it was.
  *
- * <p>{@link #kind()} says what was rejected, as {@code SPEC.md} names the build errors, and the
- * accessors that its documentation names give the numbers that describe it, which every
+ * <p>{@link #kind()} says what was rejected, as the conformance suite names the build errors,
+ * and the accessors that its documentation names give the numbers that describe it, which every
  * implementation of tafla reports alike. The message words them for a reader.</p>
  *
  * <p>It's an {@link IllegalArgumentException}, as the arguments that make a table that can't be
@@ -25,7 +25,8 @@ public final class BuildException extends IllegalArgumentException {
         TOO_MANY_FIELDS,
         /**
          * Field {@link #index()}, from 0, which makes the table {@link #length()} bytes, longer than
-         * the {@link #offsetType()} addresses, or than a Java array holds
+         * the {@link #offsetType()} addresses, or than a Java array holds. A {@link TableSizer},
+         * which checks the length once every field is added, gives the last field's index.
          */
         TOO_LONG,
         /** A table written or nested with {@link #fieldsSet()} of its {@link #fields()} set */
@@ -187,7 +188,10 @@ public final class BuildException extends IllegalArgumentException {
         return fieldsSet;
     }
 
-    /** {@return the index, from 0, of the field that makes the table too long}, for {@link Kind#TOO_LONG} */
+    /**
+     * {@return the index, from 0, of the field that makes the table too long, or of the last field
+     * of a {@link TableSizer}'s table}, for {@link Kind#TOO_LONG}
+     */
     public int index() {
         return index;
     }

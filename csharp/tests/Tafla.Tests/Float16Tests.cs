@@ -196,6 +196,14 @@ public class Float16Tests
             Assert.Equal(expected, reader.GetUInt16(reader.RootOffset(0)));
         });
 
+    /// <summary>
+    /// An array of float16s whose count's byte length passes an int fails to read, as the count of
+    /// the suite's reads, whose length an int holds, does
+    /// </summary>
+    [Fact]
+    public void FailsToReadAnArrayOfFloat16sWhoseByteLengthPassesAnInt() =>
+        Assert.Throws<DecodeException>(() => new TableReader([0xff, 0xff, 0xff, 0x7f, 0, 0]).GetFloat16Array(0));
+
     /// <summary>The position of field <paramref name="index"/> of the root, or of the table nested in root field <paramref name="table"/></summary>
     private static int FieldOf(TableReader reader, int table, int index) =>
         table < 0 ? reader.RootOffset(index) : reader.FieldOffset(reader.RootOffset(table), index);

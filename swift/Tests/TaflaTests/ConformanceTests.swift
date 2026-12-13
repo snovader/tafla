@@ -146,13 +146,10 @@ struct ConformanceTests {
                 _ = try rejection.table.build(to: rejection.fails, finish: false)
             }
 
-            if let neighbour = rejection.neighbour {
-                let built = Result { () throws(BuildError) in
-                    try neighbour.build(to: rejection.fails, finish: rejection.neighbourLength != nil)
-                }
-                #expect(
-                    built.map { $0?.count } == .success(rejection.neighbourLength), "\(rejection.name)'s neighbour")
+            let built = Result { () throws(BuildError) in
+                try rejection.neighbour.build(to: rejection.fails, finish: rejection.neighbourLength != nil)
             }
+            #expect(built.map { $0?.count } == .success(rejection.neighbourLength), "\(rejection.name)'s neighbour")
         }
     }
 

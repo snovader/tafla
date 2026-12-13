@@ -4,6 +4,7 @@ ends and every string at once, which reads what reading each string reads
 and raises where any of them does."""
 
 import struct
+import sys
 import unittest
 from collections.abc import Callable
 
@@ -317,24 +318,12 @@ class TestRejectedStringVectors(unittest.TestCase):
     def test_raises_index_error_for_a_string_outside_the_vector(self) -> None:
         vector = view_of(table_of(["a", "b"]))
 
-        for index in [-3, 2, 2**70]:
+        for index in [-3, 2, sys.maxsize, -sys.maxsize]:
             with (
                 self.subTest(index=index),
                 self.assertRaisesRegex(IndexError, "outside the vector of 2 at 4"),
             ):
                 vector[index]
-
-    def test_raises_decode_error_for_a_string_that_a_negative_position_puts_before_the_bytes(
-        self,
-    ) -> None:
-        """String 1 of a vector at -4 is found from the slots at 0 and 4,
-        which both end it at 0, and so before the bytes"""
-        reader = TableReader(bytes(8))
-
-        with self.assertRaisesRegex(
-            DecodeError, "^Read exceeds the supplied buffer: 0 bytes at -4 of 8$"
-        ):
-            reader.get_string_vector_item(-4, 2, 1)
 
 
 class TestWritingStringVectors(unittest.TestCase):
@@ -406,6 +395,16 @@ class TestWritingStringVectors(unittest.TestCase):
                 with self.assertRaises(BuildError) as raised:
                     builder.set_string_vector(["é" + "a" * (room - 1)])
                 self.assertEqual(raised.exception.length, longest + 1)
+
+                # The builder is left as it was, and takes the longest vector
+                builder.set_string_vector(["a" * room])
+                data = bytes(builder.bytes())
+                reader = TableReader(data, layout)
+                self.assertEqual(len(data), longest)
+                self.assertEqual(reader.get_uint8(reader.root_offset(0)), 7)
+                self.assertEqual(
+                    reader.get_string_vector(reader.root_offset(1)), ["a" * room]
+                )
 
     def test_raises_from_the_writer_for_an_end_too_long_for_the_offset_type(
         self,

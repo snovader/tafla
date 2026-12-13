@@ -74,7 +74,7 @@ public final class TableLayout {
      * format. A layout without a version gains the slot for one, so its header is a slot longer.
      *
      * @throws BuildException if the version is larger than a slot of the offset type holds
-     * @throws IllegalArgumentException if the version is negative
+         * @throws IllegalArgumentException if the version is negative
      */
     public TableLayout withVersion(long version) {
         return new TableLayout(sized, checkedVersion(version, offsetType), offsetType);
@@ -237,7 +237,7 @@ public final class TableLayout {
          * {@return the layout that the options set out}
          *
          * @throws BuildException if the version is larger than a slot of the offset type holds
-     * @throws IllegalArgumentException if the version is negative
+         * @throws IllegalArgumentException if the version is negative
          */
         public TableLayout build() {
             return new TableLayout(

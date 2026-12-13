@@ -642,6 +642,10 @@ TEST(TableBuilder, ARejectedFieldLeavesTheBuilderAsItWas) {
     EXPECT_EQ(
         build_error_of([&] { structs.set_struct_array(std::vector<std::uint8_t>(5, 0), 2, Alignment::one); }).kind(),
         BuildError::Kind::not_whole_structs);
+    // A size of 0, which no bytes are whole structs of, is rejected before anything is recorded too
+    EXPECT_EQ(
+        build_error_of([&] { structs.set_struct_array(std::vector<std::uint8_t>(4, 0), 0, Alignment::one); }).kind(),
+        BuildError::Kind::not_whole_structs);
     const std::vector<std::uint8_t> struct_bytes{1, 2, 3, 4};
     structs.set_struct_array(struct_bytes, 2, Alignment::two);
     EXPECT_EQ(structs.to_bytes().to_vector(), (std::vector<std::uint8_t>{4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}));

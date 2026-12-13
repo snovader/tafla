@@ -226,7 +226,7 @@ to `length` bytes with `"kind": "truncate"`, or with `bytes` written at `at`
 with `"kind": "overwrite"`. Readers read the file rather than apply it.
 
 `error`, when a case has one, is the decode error that reading `field` fails
-with, by its kind and numbers, as `SPEC.md`'s decode errors define them:
+with, by its kind and numbers, which every implementation reports alike:
 
 | `kind`                   | Numbers                                                                               |
 | ------------------------ | ------------------------------------------------------------------------------------- |
@@ -314,7 +314,8 @@ described rather than stored:
 - A `struct[]` holds its structs as their bytes, `bytes`, with their `size`
   and `alignment`, which may be what no struct has, such as a size of 0.
 
-`error` is one of `SPEC.md`'s build errors, by its kind and numbers:
+`error` is the build error, by its kind and numbers, which every
+implementation reports alike:
 
 | `kind`              | Numbers                                                                     |
 | ------------------- | --------------------------------------------------------------------------- |

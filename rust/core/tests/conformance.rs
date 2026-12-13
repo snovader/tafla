@@ -410,12 +410,13 @@ fn test_builders_reject_each_rejection_and_build_its_neighbour() {
         let rejected = rejection_table_of(&case["table"]).build_to(step, false);
         assert_eq!(rejected, Err(build_error_of(&case["error"])), "{name}");
 
-        if let Some(neighbour) = case.get("neighbour") {
-            let length = neighbour["length"].as_u64();
-            let built = rejection_table_of(&neighbour["table"]).build_to(step, length.is_some());
-            let built_length = built.map(|bytes| bytes.map(|bytes| bytes.len() as u64));
-            assert_eq!(built_length, Ok(length), "{name}");
-        }
+        let neighbour = case
+            .get("neighbour")
+            .unwrap_or_else(|| panic!("{name} has no neighbour, which every rejection has"));
+        let length = neighbour["length"].as_u64();
+        let built = rejection_table_of(&neighbour["table"]).build_to(step, length.is_some());
+        let built_length = built.map(|bytes| bytes.map(|bytes| bytes.len() as u64));
+        assert_eq!(built_length, Ok(length), "{name}");
     }
 }
 

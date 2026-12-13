@@ -78,13 +78,14 @@ enum ReadValue: Hashable {
 
 /// A table that a builder can't write, which must fail at `fails` with
 /// `error`, and the largest like it that a builder writes, which must succeed
-/// at that step, and finish as `neighbourLength` bytes when it has one
+/// at that step, and finish as `neighbourLength` bytes when it has one. Every
+/// rejection has a neighbour.
 struct Rejection: Sendable {
     var name: String
     var table: RejectionTable
     var fails: BuildStep
     var error: BuildError
-    var neighbour: RejectionTable?
+    var neighbour: RejectionTable
     var neighbourLength: Int?
 
     init(_ json: JSON) throws {
@@ -92,11 +93,9 @@ struct Rejection: Sendable {
         table = try RejectionTable(json["table"])
         fails = try BuildStep(json["fails"])
         error = try parseBuildError(json["error"])
-        if json.has("neighbour") {
-            let neighbour = try json["neighbour"]
-            self.neighbour = try RejectionTable(neighbour["table"])
-            neighbourLength = neighbour.has("length") ? try neighbour["length"].int : nil
-        }
+        let neighbour = try json["neighbour"]
+        self.neighbour = try RejectionTable(neighbour["table"])
+        neighbourLength = neighbour.has("length") ? try neighbour["length"].int : nil
     }
 }
 
@@ -133,11 +132,12 @@ struct RejectionTable: Sendable {
     }
 
     /// Builds the table up to `step`, and writes its bytes at the step
-    /// `finish`, or when `finish` is true. A table of fewer fields than a
-    /// step's sets them all.
+    /// `finish`, or when `finish` is true, after setting the fields that
+    /// follow the step. A table of fewer fields than a step's sets them all.
     func build(to step: BuildStep, finish: Bool) throws(BuildError) -> [UInt8]? {
         let fieldsSet =
             switch step {
+            case _ where finish: fields.count
             case .constructor: 0
             case .field(let index): min(index + 1, fields.count)
             case .finish: fields.count

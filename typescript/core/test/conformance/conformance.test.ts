@@ -130,10 +130,8 @@ describe('rejections', () => {
             expect(thrown).toBeInstanceOf(BuildError);
             expect((thrown as BuildError).detail).toStrictEqual(error);
 
-            if (neighbour != null) {
-                const built = buildTo(neighbour.table, fails, neighbour.length != null);
-                expect(built?.length).toBe(neighbour.length);
-            }
+            const built = buildTo(neighbour.table, fails, neighbour.length != null);
+            expect(built?.length).toBe(neighbour.length);
         }
     );
 });

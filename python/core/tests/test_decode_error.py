@@ -4,6 +4,7 @@ import unittest
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
+import tafla
 from tafla import DecodeError, DecodeErrorKind, TableReader
 
 
@@ -64,8 +65,13 @@ class TestDecodeError(unittest.TestCase):
                     read(TableReader(data))
                 self.assertEqual(str(raised.exception), message)
 
+    @unittest.skipUnless(
+        tafla.IMPLEMENTATION == "python",
+        "Negative positions lie outside the domain that the native classes share",
+    )
     def test_raises_at_negative_positions_and_sizes(self) -> None:
-        """A negative position would otherwise count from the end"""
+        """A negative position would otherwise count from the end, in the
+        pure-Python classes, which take any int"""
         reader = TableReader(bytes(8))
 
         reads: list[tuple[str, Callable[[], object], int, int]] = [
@@ -86,12 +92,11 @@ class TestDecodeError(unittest.TestCase):
                 (position, byte_length),
             )
 
-    def test_raises_at_positions_beyond_a_c_ssize_t_and_the_digit_limit(
+    def test_raises_at_positions_up_to_the_largest_that_the_classes_take(
         self,
     ) -> None:
-        """struct takes positions as a C ssize_t, and once raised OverflowError
-        for a larger one. Formatting a position of more digits than Python
-        converts, 4,300 by default, once raised ValueError."""
+        """struct takes positions as a C ssize_t, as large as sys.maxsize, and
+        the native classes as a usize"""
         reader = TableReader(bytes(8))
 
         reads: list[tuple[str, Callable[[int], object]]] = [
@@ -106,13 +111,13 @@ class TestDecodeError(unittest.TestCase):
             ("root_offset", reader.root_offset),
             ("field_offset", lambda position: reader.field_offset(position, 0)),
             ("field_offset", lambda index: reader.field_offset(0, index)),
+            ("get_struct", lambda size: reader.get_struct(0, size)),
         ]
 
-        for position in [2**63, 2**100, -(2**100), 2**15000, -(2**15000)]:
+        for position in [2**32, sys.maxsize - 1, sys.maxsize]:
             for name, get in reads:
                 with (
-                    # Reports the bit length, which a failure can format
-                    self.subTest(read=name, bits=position.bit_length()),
+                    self.subTest(read=name, position=position),
                     self.assertRaisesRegex(
                         DecodeError, "Read exceeds the supplied buffer"
                     ),
@@ -122,40 +127,24 @@ class TestDecodeError(unittest.TestCase):
     def test_gives_positions_and_lengths_beyond_64_bits_by_their_bit_length(
         self,
     ) -> None:
-        """Whatever the digit limit, which callers can lower to 640"""
-        reader = TableReader(bytes(8))
-
-        cases: list[tuple[Callable[[], object], str]] = [
-            (
-                lambda: reader.get_uint32(2**64 - 1),
-                "4 bytes at 18446744073709551615 of 8",
-            ),
-            (lambda: reader.get_uint32(2**64), "4 bytes at <65-bit integer> of 8"),
-            (
-                lambda: reader.get_uint32(-(2**64) + 1),
-                "4 bytes at -18446744073709551615 of 8",
-            ),
-            (
-                lambda: reader.get_uint32(-(2**64)),
-                "4 bytes at <negative 65-bit integer> of 8",
-            ),
-            (
-                lambda: reader.get_float64(2**15000),
-                "8 bytes at <15001-bit integer> of 8",
-            ),
-            (
-                lambda: reader.get_struct(0, 2**15000),
-                "<15001-bit integer> bytes at 0 of 8",
-            ),
+        """Whatever the digit limit, which callers can lower to 640, in the
+        message that the pure-Python classes raise"""
+        cases: list[tuple[int, int, str]] = [
+            (2**64 - 1, 4, "4 bytes at 18446744073709551615 of 8"),
+            (2**64, 4, "4 bytes at <65-bit integer> of 8"),
+            (-(2**64) + 1, 4, "4 bytes at -18446744073709551615 of 8"),
+            (-(2**64), 4, "4 bytes at <negative 65-bit integer> of 8"),
+            (2**15000, 8, "8 bytes at <15001-bit integer> of 8"),
+            (0, 2**15000, "<15001-bit integer> bytes at 0 of 8"),
         ]
 
         with _int_max_str_digits(640):
-            for read, range_ in cases:
-                with (
-                    self.subTest(range=range_),
-                    self.assertRaisesRegex(DecodeError, f"Read exceeds .*: {range_}$"),
-                ):
-                    read()
+            for position, byte_length, range_ in cases:
+                with self.subTest(range=range_):
+                    error = DecodeError.out_of_range(position, byte_length, 8)
+                    self.assertEqual(
+                        str(error), f"Read exceeds the supplied buffer: {range_}"
+                    )
 
     def test_gives_the_unicode_decode_error_of_a_string_as_its_cause(self) -> None:
         reader = TableReader(bytes([1, 0, 0, 0, 0x80]))
