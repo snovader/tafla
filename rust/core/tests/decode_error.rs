@@ -342,101 +342,31 @@ impl Reads {
     }
 }
 
-#[test]
-fn test_return_error_outside_slice() {
-    let backing = [0_u8; 32];
-    let reader = TableReader::new(&backing[..8], TableLayout::DEFAULT);
+// The conformance suite's invalid cases and reads give the kinds and numbers
+// of decode errors, which every runtime reports. These examples are Rust's
+// own: its messages and sources, and positions, indexes and sizes as large
+// as a usize.
 
+#[test]
+fn test_describe_out_of_range() {
+    let reader = TableReader::new(&[0; 8], TableLayout::DEFAULT);
+
+    let error = reader.get_i64(usize::MAX).unwrap_err();
     assert_eq!(
-        reader.get_f64(4),
-        Err(DecodeError::OutOfRange {
-            position: 4,
-            byte_length: 8,
-            available: 8
-        })
-    );
-    assert_eq!(
-        reader.get_i64(usize::MAX).unwrap_err().to_string(),
+        error.to_string(),
         format!(
             "Read exceeds the supplied buffer: 8 bytes at {} of 8",
             usize::MAX
         )
     );
-    assert!(reader.get_u32(5).is_err());
-    assert!(reader.get_i8(8).is_err());
-    assert_eq!(reader.get_f16(7), Err(outside(7, 2)));
-    assert_eq!(reader.get_f16(6).map(f32::to_bits), Ok(0));
-    assert_eq!(reader.get_u32(4), Ok(0));
+    assert!(error.source().is_none());
 
     assert!(reader.root_offset(usize::MAX).is_err());
     assert!(reader.field_offset(usize::MAX, usize::MAX).is_err());
-    assert!(reader.field_offset(4, 1).is_err());
-
-    assert_eq!(reader.get_struct(4, 5), Err(outside(4, 5)));
-    assert_eq!(reader.get_struct(4, 4), Ok(&[0; 4][..]));
-}
-
-/// A slice of 8 bytes holding `uint32s`, followed by bytes that a read past
-/// its end would return
-fn slice_of(uint32s: &[u32]) -> Vec<u8> {
-    let mut backing = vec![65; 32];
-    for (i, uint32) in uint32s.iter().enumerate() {
-        backing[4 + i * 4..8 + i * 4].copy_from_slice(&uint32.to_le_bytes());
-    }
-
-    backing
-}
-
-/// An error for a read of `byte_length` bytes at `position` of the 8 bytes
-/// of `slice_of()`
-const fn outside(position: usize, byte_length: u64) -> DecodeError {
-    DecodeError::OutOfRange {
-        position,
-        byte_length,
-        available: 8,
-    }
-}
-
-// The slice holds a vector's count of 1 and its item's end at 13, which is
-// also read as the count of an array, string or array of structs
-#[test]
-fn test_reject_array_string_struct_and_vector_item_outside_slice() {
-    let backing = slice_of(&[1, 13]);
-    let reader = TableReader::new(&backing[4..12], TableLayout::DEFAULT);
-
-    assert_eq!(reader.get_u8_array(4), Err(outside(8, 13)));
-    assert_eq!(reader.get_bool_array(4), Err(outside(8, 13)));
-    assert_eq!(reader.get_str(4), Err(outside(8, 13)));
-    assert_eq!(reader.get_f16_array(4).unwrap_err(), outside(8, 26));
-    assert_eq!(reader.get_f32_array(4).unwrap_err(), outside(8, 52));
-    assert_eq!(reader.get_struct_array(4, 2), Err(outside(8, 26)));
-
-    // The vector's end lies within the slice, and its item doesn't
-    let vector = reader.get_vector(0).unwrap();
-    assert_eq!(vector.get_in_place(0), Some(Err(outside(8, 5))));
-    assert_eq!(vector.iter_in_place().next(), Some(Err(outside(8, 5))));
-    assert_eq!(vector.get(0), Some(Err(outside(8, 5))));
-    assert_eq!(vector.iter().next(), Some(Err(outside(8, 5))));
 }
 
 #[test]
-fn test_reject_vector_whose_ends_lie_outside_slice() {
-    let backing = slice_of(&[3]);
-    let reader = TableReader::new(&backing[4..12], TableLayout::DEFAULT);
-
-    // The count of 3, at 0, has three ends, of 12 bytes from 4
-    assert_eq!(reader.get_vector(0).unwrap_err(), outside(4, 12));
-
-    // The count is checked before any item is found, so an index past it
-    // fails with the decode error too, as in every runtime
-    for index in [0, 3] {
-        let item = reader.get_vector(0).map(|vector| vector.get(index));
-        assert_eq!(item, Err(outside(4, 12)), "Item {index}");
-    }
-}
-
-#[test]
-fn test_reject_vector_item_that_ends_before_it_starts() {
+fn test_describe_vector_item_that_ends_before_it_starts() {
     // A count of 2 puts the first item after the ends, at 12, but it ends
     // at 11
     let bytes = [2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0];
@@ -444,36 +374,25 @@ fn test_reject_vector_item_that_ends_before_it_starts() {
         .get_vector(0)
         .unwrap();
 
-    let error = DecodeError::ItemEndsBeforeStart { start: 12, end: 11 };
-    assert_eq!(vector.get_in_place(0), Some(Err(error.clone())));
-    assert_eq!(vector.iter_in_place().next(), Some(Err(error.clone())));
-    assert_eq!(vector.get(0), Some(Err(error.clone())));
-    assert_eq!(vector.iter().next(), Some(Err(error.clone())));
+    let error = vector.get(0).unwrap().unwrap_err();
     assert_eq!(
         error.to_string(),
         "The vector item at 12 ends before it starts, at 11"
     );
     assert!(error.source().is_none());
+
+    // An index past the count finds no item
     assert_eq!(vector.get_in_place(2), None);
     assert_eq!(vector.get(2), None);
 }
 
+/// Structs as large as a usize make byte lengths past u64 on 64-bit hosts,
+/// which saturate
 #[test]
-fn test_reject_array_whose_byte_length_overflows() {
+fn test_saturate_byte_length_of_structs_as_large_as_a_usize() {
     let bytes = [255, 255, 255, 255, 0, 0, 0, 0];
     let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
 
-    assert_eq!(
-        reader.get_f64_array(0).unwrap_err(),
-        DecodeError::OutOfRange {
-            position: 4,
-            byte_length: 8 * 0xffff_ffff,
-            available: 8
-        }
-    );
-
-    // Structs as large as a usize make byte lengths past u64 on 64-bit
-    // hosts, which saturate
     assert_eq!(
         reader.get_struct_array(0, usize::MAX),
         Err(DecodeError::OutOfRange {
@@ -485,28 +404,14 @@ fn test_reject_array_whose_byte_length_overflows() {
 }
 
 #[test]
-fn test_reject_invalid_utf8() {
-    let cases: [(&str, &[u8]); 4] = [
-        ("a lone continuation byte", &[0x80]),
-        ("a truncated sequence", &[0xe2, 0x82]),
-        ("an overlong encoding", &[0xc0, 0xaf]),
-        ("an encoded surrogate", &[0xed, 0xa0, 0x80]),
-    ];
+fn test_describe_invalid_utf8_with_its_source() {
+    let bytes = [1, 0, 0, 0, 0x80];
 
-    for (name, utf8) in cases {
-        let mut bytes = u32::try_from(utf8.len()).unwrap().to_le_bytes().to_vec();
-        bytes.extend(utf8);
-
-        let error = TableReader::new(&bytes, TableLayout::DEFAULT)
-            .get_str(0)
-            .unwrap_err();
-        assert!(
-            matches!(error, DecodeError::InvalidUtf8 { position: 0, .. }),
-            "{name}"
-        );
-        assert_eq!(error.to_string(), "The string at 0 isn't valid UTF-8");
-        assert!(error.source().is_some(), "{name}");
-    }
+    let error = TableReader::new(&bytes, TableLayout::DEFAULT)
+        .get_str(0)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "The string at 0 isn't valid UTF-8");
+    assert!(error.source().is_some());
 }
 
 #[test]

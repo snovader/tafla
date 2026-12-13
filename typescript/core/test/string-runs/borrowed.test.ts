@@ -160,7 +160,7 @@ describe('messages around the room that the scratch has', () => {
 
     // A message's room is longer than its table, so a table of uint16
     // offsets that's too long for them is written into new bytes
-    it('should throw RangeError for strings that make a table too long for uint16 offsets, as serialize() does', () => {
+    it('should throw BuildError for strings that make a table too long for uint16 offsets, as serialize() does', () => {
         // 21,000 units of 3 bytes and 2,600 bytes of float64s make the
         // table longer than 65,535 bytes
         const fields: RunsFields = {
@@ -174,7 +174,7 @@ describe('messages around the room that the scratch has', () => {
 
         const lent = outcomeOf(() => ShortRuns.serializeBorrowed(fields));
         expect(lent).toMatch(
-            /^RangeError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
+            /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
         );
         expect(lent).toStrictEqual(outcomeOf(() => ShortRuns.serialize(fields)));
     });

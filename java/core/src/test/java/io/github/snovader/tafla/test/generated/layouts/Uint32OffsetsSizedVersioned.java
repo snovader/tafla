@@ -24,9 +24,7 @@ public final class Uint32OffsetsSizedVersioned {
 
         long version = reader.getVersion();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of Uint32OffsetsSizedVersioned, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 

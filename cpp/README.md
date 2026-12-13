@@ -396,11 +396,14 @@ and a failure prints the `RC_PARAMS` that reproduces it.
 - `conformance_test`: the conformance suite in `conformance/`: valid tables
   read back their values and rebuild byte for byte, also through
   `TableSizer` and `TableWriter`, equivalent tables read their valid case's
-  values, and invalid tables fail with a `DecodeError` at their field. So do
-  its cases of presence in `conformance/presence/`, whose absent fields have
-  the offset 0, and whose tables lack the fields that a reader of a later
-  revision knows. Every float16 setter writes each of the suite's
-  conversions as its bytes.
+  values, and invalid tables fail with a `DecodeError` at their field, of
+  the kind and numbers that the suite describes. So do its cases of
+  presence in `conformance/presence/`, whose absent fields have the offset
+  0, and whose tables lack the fields that a reader of a later revision
+  knows. Every float16 setter writes each of the suite's conversions as its
+  bytes, each of its reads at the limits of a getter's bytes returns its
+  value or error, and builders reject each of its rejections with its
+  `BuildError` and build the neighbour beside it.
 - `presence_test`: tables generated as the others' are, with fields left out
   at every depth: they read back at any address, the sizer and writer write
   what the builder writes, into new bytes and into given ones, a reader of
@@ -411,8 +414,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   conformance suite's descriptions, by `tests/common/strategy.cpp`, as Rust's
   tests generate them: they read back their values at any address, follow
   the format's rules, read as values or decode errors cut short, overwritten
-  or arbitrary, and fail with a `BuildError` where they can't be written, with
-  examples of every error.
+  or arbitrary, and fail with a `BuildError` where they can't be written.
+  Examples document the messages of the errors and the limits of `size_t`
+  that the suite can't describe.
 - `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from

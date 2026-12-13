@@ -618,9 +618,11 @@ export class Exact {
 
         const version = this._reader.getVersion();
         if (version !== Exact.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Exact.FORMAT_VERSION} of Exact, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Exact.FORMAT_VERSION
+            });
         }
     }
 
@@ -824,9 +826,12 @@ export class Ranged {
 
         const version = this._reader.getVersion();
         if (version < Ranged.FIRST_VERSION || version > Ranged.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format versions ${Ranged.FIRST_VERSION} to ${Ranged.FORMAT_VERSION} of Ranged, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'version-outside-range',
+                version,
+                first: Ranged.FIRST_VERSION,
+                last: Ranged.FORMAT_VERSION
+            });
         }
         this._version = version;
     }
@@ -1014,9 +1019,11 @@ export class RangedV1 {
 
         const version = this._reader.getVersion();
         if (version !== RangedV1.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${RangedV1.FORMAT_VERSION} of RangedV1, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: RangedV1.FORMAT_VERSION
+            });
         }
     }
 

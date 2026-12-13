@@ -13,6 +13,7 @@ import {
     setUint64Elements
 } from './elements.ts';
 import { encodeInto } from './encoding.ts';
+import { BuildError } from './errors.ts';
 import {
     assertAlignment,
     assertCount,
@@ -67,8 +68,9 @@ export class TableSizer {
      * @param layout - The table's header and offset type, which its readers
      * must use too, with the version that the writer writes to the header
      * when it has one.
-     * @throws {RangeError} If `fields` isn't a non-negative integer, or the
-     * header alone is longer than the layout addresses.
+     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
         this._layout = layout;
@@ -80,8 +82,9 @@ export class TableSizer {
     /**
      * The byte length of the table, with every field added
      *
-     * @throws {RangeError} If the table is too long for its offset type:
-     * longer than 255 bytes, 64 KiB or 4 GiB.
+     * @throws {BuildError} If the table is too long for its offset type:
+     * longer than 255 bytes, 64 KiB or 4 GiB. It names no field, since the
+     * sizer checks the length once every field is added.
      */
     byteLength(): number {
         const length = this._position;
@@ -106,8 +109,10 @@ export class TableSizer {
      *
      * @param bytes - Bytes to write the table into, from their start, which
      * needn't be zero.
-     * @throws {RangeError} If the table is too long for its offset type, or
-     * longer than `bytes`, before anything is written.
+     * @throws {BuildError} If the table is too long for its offset type,
+     * before anything is written.
+     * @throws {RangeError} If it's longer than `bytes`, before anything is
+     * written.
      */
     writer(bytes?: Uint8Array): TableWriter {
         const length = this.byteLength();
@@ -269,9 +274,11 @@ export class TableSizer {
      *
      * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
      * positive one, or `alignment` 1, 2, 4 or 8.
+     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+     * whole number of.
      */
     addStructArray(count: number, size: number, alignment: ElementSize): void {
-        assertStructSize(size);
+        assertStructArraySize(size);
         assertAlignment(alignment);
         this.#addArray(count, size, alignment);
     }
@@ -492,9 +499,11 @@ export class TableWriter {
      * change with the generator.
      *
      * @throws {RangeError} As `TableSizer`'s constructor and its `writer()`
-     * throw: if `fields` isn't a non-negative integer, the header alone is
-     * longer than the layout addresses, `length` is longer than it addresses,
-     * or longer than `bytes`, before writing any of them.
+     * throw: if `fields` isn't a non-negative integer, or `length` is longer
+     * than `bytes`, before writing any of them.
+     * @throws {BuildError} As they throw too: if the header alone is longer
+     * than the layout addresses, or `length` is longer than it addresses,
+     * before writing any of them.
      */
     static tableBytes(
         fields: number,
@@ -517,8 +526,9 @@ export class TableWriter {
      * lengths. It may change with the generator.
      *
      * @throws {RangeError} As `TableSizer`'s constructor throws: if `fields`
-     * isn't a non-negative integer, or the header alone is longer than the
-     * layout addresses.
+     * isn't a non-negative integer.
+     * @throws {BuildError} As it throws too: if the header alone is longer
+     * than the layout addresses.
      */
     static forward(
         bytes: Uint8Array,
@@ -540,6 +550,8 @@ export class TableWriter {
      *
      * @throws {RangeError} If `fields` isn't a non-negative integer, or
      * `bytes` are longer than the layout addresses.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(bytes: Uint8Array, fields: number, layout?: TableLayout);
     constructor(
@@ -566,14 +578,12 @@ export class TableWriter {
     /**
      * Returns the table's bytes.
      *
-     * @throws {RangeError} If the fields didn't fill the bytes, as when they
+     * @throws {BuildError} If the fields didn't fill the bytes, as when they
      * differ from those that the sizer counted.
      */
     bytes(): Uint8Array {
         if (this._position !== this._bytes.length) {
-            throw new RangeError(
-                `The fields wrote ${this._position} of the table's ${this._bytes.length} bytes`
-            );
+            throw notAsSized(this._position, this._bytes.length);
         }
 
         return this._bytes;
@@ -585,7 +595,7 @@ export class TableWriter {
      * table's length, which is where its last field ended, and returns the
      * view of the bytes that holds the table.
      *
-     * @throws {RangeError} As `TableSizer.writer()` throws: if the table is
+     * @throws {BuildError} As `TableSizer.writer()` throws: if the table is
      * too long for the layout's offset type.
      */
     finish(layout: TableLayout): Uint8Array {
@@ -1057,6 +1067,8 @@ export class TableWriter {
      * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
      * positive one, `alignment` 1, 2, 4 or 8, or the array doesn't fit,
      * without writing any of it.
+     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+     * whole number of.
      */
     reserveStructArray(
         index: number,
@@ -1065,7 +1077,7 @@ export class TableWriter {
         alignment: ElementSize
     ): number {
         assertCount(count);
-        assertStructSize(size);
+        assertStructArraySize(size);
         assertAlignment(alignment);
         const elements = this.#arrayElements(count, size, alignment);
 
@@ -1253,7 +1265,7 @@ function newTableBytes(
  * Checks that a table of `length` bytes is no longer than offsets of the
  * layout's type address
  *
- * @throws {RangeError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
+ * @throws {BuildError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
  */
 function assertAddressable(length: number, layout: TableLayout): void {
     if (!(length <= layout.maxLength())) {
@@ -1261,10 +1273,16 @@ function assertAddressable(length: number, layout: TableLayout): void {
     }
 }
 
-function tableLengthError(length: number, layout: TableLayout): RangeError {
-    return new RangeError(
-        `The table's fields make it ${length} bytes, too long for ${layout.offsetType()} offsets`
-    );
+/**
+ * The error of a table too long for its offsets, which is checked once
+ * every field is counted, so that it names no field
+ */
+function tableLengthError(length: number, layout: TableLayout): BuildError {
+    return new BuildError({
+        kind: 'too-long',
+        length,
+        offsetType: layout.offsetType()
+    });
 }
 
 /**
@@ -1349,12 +1367,44 @@ function tooLong(bytes: Uint8Array, end: number): RangeError {
  * aren't a whole number of structs.
  */
 export function structCount(byteLength: number, size: number): number {
-    assertStructSize(size);
-    if (byteLength % size !== 0) {
-        throw new RangeError(
-            `${byteLength} bytes aren't a whole number of ${size}-byte structs`
-        );
+    if (!(Number.isInteger(size) && size > 0 && byteLength % size === 0)) {
+        throw structsError(byteLength, size);
     }
 
     return byteLength / size;
+}
+
+/**
+ * The error that `structCount()` throws: a `RangeError` for a size that no
+ * struct has, and a `BuildError` for bytes that aren't a whole number of
+ * structs, which a size of 0 never divides
+ */
+function structsError(byteLength: number, size: number): RangeError {
+    if (size !== 0) {
+        assertStructSize(size);
+    }
+
+    return new BuildError({
+        kind: 'not-whole-structs',
+        length: byteLength,
+        size
+    });
+}
+
+/**
+ * Checks the size of each struct of an array, which no bytes are a whole
+ * number of when it's 0. Any count of such structs is 0 bytes, which is the
+ * error's length.
+ *
+ * @throws {BuildError} If it's 0.
+ * @throws {RangeError} If it isn't a non-negative integer.
+ */
+function assertStructArraySize(size: number): void {
+    if (!(Number.isInteger(size) && size > 0)) {
+        throw structsError(0, size);
+    }
+}
+
+function notAsSized(written: number, length: number): BuildError {
+    return new BuildError({ kind: 'not-as-sized', written, length });
 }

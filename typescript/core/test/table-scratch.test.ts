@@ -83,7 +83,7 @@ describe('tables written forward', () => {
     );
 
     it.each(['uint8', 'uint16'] as const)(
-        'should write a table as long as %s offsets address, and throw the sizer’s RangeError for one a byte longer',
+        'should write a table as long as %s offsets address, and throw the sizer’s BuildError for one a byte longer',
         (offsetType: OffsetType) => {
             const max = MAX_VALUES[offsetType];
             const size = OFFSET_SIZES[offsetType];
@@ -96,7 +96,7 @@ describe('tables written forward', () => {
 
             expect(writtenInScratch(longest)).toStrictEqual(writeTable(longest));
             expect(outcomeOf(() => writtenInScratch(withBytes(max - 3 * size + 1)))).toBe(
-                `RangeError: The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
+                `BuildError: The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
             );
         }
     );
@@ -137,7 +137,7 @@ describe('tables written forward', () => {
         const forward = errorOf(() => TableWriter.forward(new Uint8Array(8), 255, layout));
 
         expect(forward).toStrictEqual(errorOf(() => new TableSizer(255, layout)));
-        expect(forward).toMatch(/^RangeError: /);
+        expect(forward).toMatch(/^BuildError: /);
     });
 });
 

@@ -9,7 +9,7 @@ from struct import Struct, calcsize, error as StructError
 from typing import Any, cast
 
 from .constants import IS_LITTLE_ENDIAN
-from .errors import describe_int
+from .errors import BuildError, describe_int
 from .float16 import float16_elements
 from .types import TypeCode
 
@@ -177,8 +177,9 @@ def from_little_endian(type_code: TypeCode, view: memoryview) -> memoryview[Any]
 
 def check_struct_size(size: int) -> None:
     """Raises ``ValueError`` if ``size`` is less than 1, which no struct's
-    size is. ``get_struct_array()`` checks the size it's given with it, and so
-    do the writers' ``set_struct_array()``."""
+    size is. ``get_struct_array()`` checks the size it's given with it, and
+    the writers' ``set_struct_array()`` raise ``BuildError`` for one, as
+    ``struct_count()`` does."""
     if size < 1:
         raise ValueError(
             f"A struct's size must be a positive integer, not {describe_int(size)}"
@@ -218,13 +219,9 @@ def str_vector_error() -> TypeError:
 
 def struct_count(byte_length: int, size: int) -> int:
     """Returns the number of structs of ``size`` bytes in ``byte_length``
-    bytes. Raises ``ValueError`` if ``size`` is less than 1, or the bytes
+    bytes. Raises ``BuildError`` if ``size`` is less than 1, or the bytes
     aren't a whole number of structs."""
-    check_struct_size(size)
-    if byte_length % size != 0:
-        raise ValueError(
-            f"{byte_length} bytes aren't a whole number of "
-            f"{describe_int(size)}-byte structs"
-        )
+    if size < 1 or byte_length % size != 0:
+        raise BuildError.not_whole_structs(length=byte_length, size=size)
 
     return byte_length // size

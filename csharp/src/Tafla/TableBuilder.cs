@@ -381,21 +381,20 @@ public sealed partial class TableBuilder
     /// largest scalar.
     /// </summary>
     /// <exception cref="BuildException">
-    /// The bytes aren't a whole number of structs, or as <see cref="SetInt8"/> throws it.
+    /// <paramref name="size"/> is 0, the bytes aren't a whole number of structs, or as
+    /// <see cref="SetInt8"/> throws it.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="size"/> is less than 1, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// <paramref name="size"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
     /// </exception>
     public void SetStructArray(ReadOnlySpan<byte> bytes, int size, int alignment)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
+        // A mistake of the caller before bytes that aren't whole structs, as before the bytes had
+        // their own exception
         TableLayout.CheckAlignment(alignment);
-        if (bytes.Length % size != 0)
-        {
-            throw BuildException.NotWholeStructs(bytes.Length, size);
-        }
+        int count = TableWriter.StructCount(bytes.Length, size);
 
-        bytes.CopyTo(AddCounted(bytes.Length / size, size, alignment));
+        bytes.CopyTo(AddCounted(count, size, alignment));
     }
 
     /// <summary>

@@ -4,29 +4,15 @@
 use std::{fmt::Debug, str::FromStr};
 
 use serde_json::Value;
-use tafla::{Alignment, F16, OffsetType};
+use tafla::{Alignment, BuildError, DecodeError, F16, OffsetType};
 
 use super::description::{Field, Layout, Nested, ScalarType, Source, Table};
 
 /// Returns the table that a case's `table` describes
 pub fn table_of(value: &Value) -> Table {
-    let layout = &value["layout"];
-    let offset_type = match layout["offsetType"].as_str() {
-        Some("uint8") => OffsetType::Uint8,
-        Some("uint16") => OffsetType::Uint16,
-        Some("uint32") => OffsetType::Uint32,
-        other => panic!("{other:?} isn't an offset type"),
-    };
-
     Table {
-        layout: Layout {
-            sized: layout["sized"].as_bool().unwrap(),
-            versioned: layout["versioned"].as_bool().unwrap(),
-            offset_type,
-        },
-        version: value["version"]
-            .as_u64()
-            .map(|version| u32::try_from(version).unwrap()),
+        layout: layout_of(&value["layout"]),
+        version: version_of(value),
         fields: value["fields"]
             .as_array()
             .unwrap()
@@ -39,9 +25,135 @@ pub fn table_of(value: &Value) -> Table {
     }
 }
 
+pub fn layout_of(layout: &Value) -> Layout {
+    Layout {
+        sized: layout["sized"].as_bool().unwrap(),
+        versioned: layout["versioned"].as_bool().unwrap(),
+        offset_type: offset_type_of(&layout["offsetType"]),
+    }
+}
+
+/// Returns the version of a table description, which only a versioned
+/// table has
+pub fn version_of(table: &Value) -> Option<u32> {
+    table["version"]
+        .as_u64()
+        .map(|version| u32::try_from(version).unwrap())
+}
+
+fn offset_type_of(value: &Value) -> OffsetType {
+    match value.as_str() {
+        Some("uint8") => OffsetType::Uint8,
+        Some("uint16") => OffsetType::Uint16,
+        Some("uint32") => OffsetType::Uint32,
+        other => panic!("{other:?} isn't an offset type"),
+    }
+}
+
+/// A decode error as the suite describes it: its kind and its numbers,
+/// which every implementation reports, each in its own words
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeErrorDescription {
+    OutOfRange {
+        position: u64,
+        byte_length: u64,
+        available: u64,
+    },
+    InvalidUtf8 {
+        position: u64,
+    },
+    ItemEndsBeforeStart {
+        position: u64,
+        end: u64,
+    },
+}
+
+impl DecodeErrorDescription {
+    /// Describes an error that a read returns, which is never one of the
+    /// versions that a caller compares
+    pub fn of(error: &DecodeError) -> Self {
+        let number = |value: usize| u64::try_from(value).unwrap();
+
+        match *error {
+            DecodeError::OutOfRange {
+                position,
+                byte_length,
+                available,
+            } => Self::OutOfRange {
+                position: number(position),
+                byte_length,
+                available: number(available),
+            },
+            DecodeError::InvalidUtf8 { position, .. } => Self::InvalidUtf8 {
+                position: number(position),
+            },
+            DecodeError::ItemEndsBeforeStart { start, end } => Self::ItemEndsBeforeStart {
+                position: number(start),
+                end: number(end),
+            },
+            ref other => panic!("A read returned {other:?}"),
+        }
+    }
+}
+
+/// Returns the decode error that an invalid case or a read describes
+pub fn decode_error_of(error: &Value) -> DecodeErrorDescription {
+    let number = |name: &str| error[name].as_u64().unwrap();
+
+    match error["kind"].as_str() {
+        Some("out-of-range") => DecodeErrorDescription::OutOfRange {
+            position: number("position"),
+            byte_length: number("byteLength"),
+            available: number("available"),
+        },
+        Some("invalid-utf8") => DecodeErrorDescription::InvalidUtf8 {
+            position: number("position"),
+        },
+        Some("item-ends-before-start") => DecodeErrorDescription::ItemEndsBeforeStart {
+            position: number("position"),
+            end: number("end"),
+        },
+        other => panic!("{other:?} isn't a kind of decode error"),
+    }
+}
+
+/// Returns the build error that a rejection describes
+pub fn build_error_of(error: &Value) -> BuildError {
+    let count = |name: &str| usize::try_from(error[name].as_u64().unwrap()).unwrap();
+    let offset_type = || offset_type_of(&error["offsetType"]);
+
+    match error["kind"].as_str() {
+        Some("version-too-large") => BuildError::VersionTooLarge {
+            version: u32::try_from(error["version"].as_u64().unwrap()).unwrap(),
+            offset_type: offset_type(),
+        },
+        Some("header-too-long") => BuildError::HeaderTooLong {
+            fields: count("fields"),
+            offset_type: offset_type(),
+        },
+        Some("too-many-fields") => BuildError::TooManyFields {
+            fields: count("fields"),
+        },
+        Some("too-long") => BuildError::TooLong {
+            index: count("index"),
+            length: error["length"].as_u64().unwrap(),
+            offset_type: offset_type(),
+        },
+        Some("incomplete") => BuildError::Incomplete {
+            set: count("set"),
+            fields: count("fields"),
+        },
+        Some("not-whole-structs") => BuildError::NotWholeStructs {
+            length: count("length"),
+            size: count("size"),
+        },
+        other => panic!("{other:?} isn't a kind of build error"),
+    }
+}
+
 /// Returns a field from the JSON that holds 64-bit integers as strings and
 /// the floats that JSON has no number for by name
-fn field_of(field: &Value) -> Field {
+pub fn field_of(field: &Value) -> Field {
     let value = &field["value"];
     let type_name = field["type"].as_str().unwrap();
 
@@ -146,19 +258,22 @@ fn struct_of(types: &[ScalarType], values: &Value) -> Vec<Field> {
 }
 
 fn nested_of(value: &Value) -> Nested {
-    let from = match value["from"].as_str() {
-        Some("builder") => Source::Builder,
-        Some("bytes") => Source::Bytes,
-        other => panic!("Tables can't be nested from {other:?}"),
-    };
-
     Nested {
-        from,
+        from: source_of(value),
         table: table_of(&value["table"]),
     }
 }
 
-fn alignment_of(alignment: u64) -> Alignment {
+/// Returns where a nested table or vector item is nested from
+pub fn source_of(nested: &Value) -> Source {
+    match nested["from"].as_str() {
+        Some("builder") => Source::Builder,
+        Some("bytes") => Source::Bytes,
+        other => panic!("Tables can't be nested from {other:?}"),
+    }
+}
+
+pub fn alignment_of(alignment: u64) -> Alignment {
     match alignment {
         1 => Alignment::One,
         2 => Alignment::Two,
@@ -168,7 +283,7 @@ fn alignment_of(alignment: u64) -> Alignment {
     }
 }
 
-fn elements<T>(value: &Value, element: impl Fn(&Value) -> T) -> Vec<T> {
+pub fn elements<T>(value: &Value, element: impl Fn(&Value) -> T) -> Vec<T> {
     value.as_array().unwrap().iter().map(element).collect()
 }
 

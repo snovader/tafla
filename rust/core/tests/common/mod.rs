@@ -9,6 +9,7 @@ mod build;
 pub mod cases;
 pub mod description;
 pub mod read;
+pub mod rejections;
 pub mod strategy;
 mod write;
 

@@ -37,8 +37,8 @@ class TableReader:
     ``get_bool_array()``, which reads bools into a list.
 
     Every read checks that it stays within the bytes and raises ``DecodeError``
-    otherwise, at any position, however large. The bytes must be C-contiguous,
-    and bytes that aren't raise ``TypeError``.
+    otherwise, at any position from 0 to ``sys.maxsize``. The bytes must be
+    C-contiguous, and bytes that aren't raise ``TypeError``.
 
     Tables are written with ``TableBuilder``, whose ``finalize()`` returns a
     ``TableReader`` that reads the table, or with ``TableWriter``.
@@ -346,7 +346,7 @@ class TableReader:
         try:
             return str(self.__view[start : start + length], "utf-8")
         except UnicodeDecodeError as error:
-            raise DecodeError(f"The string at {position} isn't valid UTF-8") from error
+            raise DecodeError.invalid_utf8(position=position) from error
 
     def get_fields(self, position: int, fields: FixedFields) -> tuple[Any, ...] | None:
         """Returns the values of the fields that ``fields`` describes, of the
@@ -481,9 +481,8 @@ class TableReader:
     def get_vector_item_offset(self, position: int, count: int, index: int) -> int:
         """Returns the position of item ``index`` of the vector at
         ``position``, as ``get_vector_offset()`` does, for a vector whose
-        ``count`` ``get_vector_length()`` returned, which it doesn't read or
-        check again. A view of the vector checks its count once, and passes it
-        for each item.
+        ``count`` ``get_vector_length()`` returned. A view of the vector reads
+        its count once, and passes it for each item.
 
         Raises ``IndexError`` if ``index`` isn't below ``count``, and
         ``DecodeError`` if the item's ends don't lie within the buffer, or the
@@ -747,9 +746,9 @@ class TableReader:
         """Reads string ``index`` of the vector of strings at ``position``,
         from its end and the end of the string before it, without reading
         any other string. It takes the vector's ``count``, which
-        ``get_vector_length()`` returned, and doesn't read or check it again,
-        as ``get_vector_item_offset()`` does, so that reading many strings,
-        as a ``StringVector`` does, reads and checks the count once.
+        ``get_vector_length()`` returned, as ``get_vector_item_offset()``
+        does, so that a ``StringVector`` reads the count once and passes it
+        for each string.
 
         Raises ``IndexError`` if ``index`` isn't below ``count``, and
         ``DecodeError`` if the string's ends or the string don't lie within
@@ -807,9 +806,8 @@ class TableReader:
         """The error for a vector item that starts after it ends, or ends past
         the buffer"""
         if start > end:
-            return DecodeError(
-                f"The vector item at {position + start} ends before it starts, "
-                f"at {position + end}"
+            return DecodeError.item_ends_before_start(
+                position=position + start, end=position + end
             )
 
         return DecodeError.out_of_range(position + start, end - start, self.__length)
@@ -834,4 +832,4 @@ class TableReader:
 def _string_error(start: int) -> DecodeError:
     """The error of a string of a vector of strings, at ``start``, that isn't
     valid UTF-8, whose ``UnicodeDecodeError`` is its cause"""
-    return DecodeError(f"The string at {start} isn't valid UTF-8")
+    return DecodeError.invalid_utf8(position=start)

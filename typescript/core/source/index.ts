@@ -1,5 +1,10 @@
 export { TableReader } from './table-reader.ts';
-export { DecodeError } from './errors.ts';
+export {
+    BuildError,
+    DecodeError,
+    type BuildErrorDetail,
+    type DecodeErrorDetail
+} from './errors.ts';
 export { TableLayout, type TableLayoutOptions } from './layout.ts';
 export { TableBuilder, type TableItem } from './table-builder.ts';
 export { TableSizer, TableWriter } from './table-writer.ts';

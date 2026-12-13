@@ -486,9 +486,11 @@ export class ShortRuns {
 
         const version = this._reader.getVersion();
         if (version !== ShortRuns.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${ShortRuns.FORMAT_VERSION} of ShortRuns, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: ShortRuns.FORMAT_VERSION
+            });
         }
     }
 

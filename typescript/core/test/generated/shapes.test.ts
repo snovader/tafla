@@ -186,11 +186,20 @@ describe.each(SHAPES)('%s', (_, shapes) => {
 
     describe('decode errors', () => {
         it.prop([DOCUMENT_FIELDS, OTHER_VERSIONS])(
-            'should reject a Document of another version with DecodeError',
+            'should reject a Document of another version with an unsupported-version DecodeError',
             (fields, version) => {
                 const bytes = buildTable(describeDocument(fields, version)).bytes();
 
                 expect(() => new shapes.Document(bytes)).toThrow(DecodeError);
+                expect(() => new shapes.Document(bytes)).toThrow(
+                    expect.objectContaining({
+                        detail: {
+                            kind: 'unsupported-version',
+                            version,
+                            supported: shapes.Document.FORMAT_VERSION
+                        }
+                    })
+                );
             }
         );
 
@@ -349,6 +358,16 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 expect(() => shapes.Sample.read(bytes, offset)).toThrow(DecodeError);
             }
         );
+
+        it("should throw an out-of-range DecodeError for the first field of a Sample that the bytes don't hold", () => {
+            const bytes = shapes.Sample.serialize({ key: 1, a: 2.5, b: 3.5 }).subarray(0, 10);
+
+            expect(() => shapes.Sample.read(bytes)).toThrow(
+                expect.objectContaining({
+                    detail: { kind: 'out-of-range', position: 8, byteLength: 4, available: 10 }
+                })
+            );
+        });
     });
 
     describe('reading in place', () => {

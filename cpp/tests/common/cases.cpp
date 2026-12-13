@@ -8,8 +8,6 @@
 
 namespace tafla::test {
 
-namespace {
-
 OffsetType offset_type_of(const std::string& name) {
     if (name == "uint8") {
         return OffsetType::uint8;
@@ -22,6 +20,8 @@ OffsetType offset_type_of(const std::string& name) {
     }
     throw std::invalid_argument("No offset type " + name);
 }
+
+namespace {
 
 ScalarType scalar_type_of(const std::string& name) {
     static const std::pair<const char*, ScalarType> names[] = {
@@ -81,8 +81,14 @@ std::vector<T> plain_array_of(const nlohmann::json& values) {
 }
 
 Nested nested_of(const nlohmann::json& nested) {
+    return {source_of(nested), table_of(nested.at("table"))};
+}
+
+}  // namespace
+
+Source source_of(const nlohmann::json& nested) {
     const auto& from = nested.at("from").get_ref<const std::string&>();
-    return {from == "builder" ? Source::builder : Source::bytes, table_of(nested.at("table"))};
+    return from == "builder" ? Source::builder : Source::bytes;
 }
 
 Alignment alignment_of_bytes(std::uint64_t bytes) {
@@ -195,8 +201,6 @@ Field field_of(const nlohmann::json& field) {
     return scalar_of(scalar_type_of(type), value);
 }
 
-}  // namespace
-
 std::filesystem::path conformance_directory() {
     return TAFLA_CONFORMANCE;
 }
@@ -259,14 +263,13 @@ T integer_of(const nlohmann::json& value) {
 template std::int64_t integer_of<std::int64_t>(const nlohmann::json&);
 template std::uint64_t integer_of<std::uint64_t>(const nlohmann::json&);
 
+Layout layout_of(const nlohmann::json& layout) {
+    return {layout.at("sized").get<bool>(), layout.at("versioned").get<bool>(),
+            offset_type_of(layout.at("offsetType").get<std::string>())};
+}
+
 Table table_of(const nlohmann::json& table) {
-    const auto& layout = table.at("layout");
-    Table result{
-        {layout.at("sized").get<bool>(), layout.at("versioned").get<bool>(),
-         offset_type_of(layout.at("offsetType").get<std::string>())},
-        std::nullopt,
-        {},
-    };
+    Table result{layout_of(table.at("layout")), std::nullopt, {}};
 
     if (table.contains("version")) {
         result.version = table.at("version").get<std::uint32_t>();

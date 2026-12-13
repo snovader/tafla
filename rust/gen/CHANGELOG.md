@@ -248,6 +248,23 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The decode errors that the code generated for TypeScript, JavaScript,
+  Python and Java builds carry their kinds and numbers, from the runtimes'
+  factories, rather than a message alone. A message's reader of another
+  format version throws `'unsupported-version'`, with the header's `version`
+  and the reader's `supported` one, and a reader of a `since` range
+  `'version-outside-range'`, with its `first` and `last`. Their messages are
+  the runtimes', as in Rust, Go and C#: `Unsupported format version 3; the
+  reader reads version 2`, rather than `Expected format version 2 of
+  Document, got 3`. A Python or Java struct's read past its bytes throws
+  `out-of-range`: from `DecodeException.outOfRange()` in Java, and in
+  Python, for bytes that aren't a whole number of structs, from
+  `DecodeError.out_of_range()` at the struct that they end within. The code
+  needs the runtimes with the version kinds. The checks' functions are
+  smaller, since the runtimes build the errors: a JavaScript constructor's
+  bytecode shrank from 103 to 97 bytes in Node 26, and from 140 to 127 for a
+  `since` range, and in Java a constructor's by 8 bytes, 31 for a `since`
+  range, and a struct's `read()` by 29.
 - The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
   message with string fields of its own encodes those strings once, into the
   runtime's string scratch, which gives the table's length, and copies them

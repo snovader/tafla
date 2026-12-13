@@ -833,13 +833,16 @@ impl Generator<'_> {
                 writer.dedent();
                 writer.open(") {");
             }
-            let message = format!(
-                "`Expected format versions ${{{name}.FIRST_VERSION}} to ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
-            );
+            let detail = Expr::Object(vec![
+                ("kind".to_owned(), "'version-outside-range'".to_owned()),
+                ("version".to_owned(), "version".to_owned()),
+                ("first".to_owned(), format!("{name}.FIRST_VERSION")),
+                ("last".to_owned(), format!("{name}.FORMAT_VERSION")),
+            ]);
             writer.statement(
                 &STYLE,
                 "throw ",
-                &call("new DecodeError", vec![text(message)]),
+                &call("new DecodeError", vec![detail]),
                 ";",
             );
             writer.close("}");
@@ -850,13 +853,15 @@ impl Generator<'_> {
             writer.blank();
             writer.line("const version = this._reader.getVersion();");
             writer.open(format!("if (version !== {name}.FORMAT_VERSION) {{"));
-            let message = format!(
-                "`Expected format version ${{{name}.FORMAT_VERSION}} of {name}, got ${{version}}`"
-            );
+            let detail = Expr::Object(vec![
+                ("kind".to_owned(), "'unsupported-version'".to_owned()),
+                ("version".to_owned(), "version".to_owned()),
+                ("supported".to_owned(), format!("{name}.FORMAT_VERSION")),
+            ]);
             writer.statement(
                 &STYLE,
                 "throw ",
-                &call("new DecodeError", vec![text(message)]),
+                &call("new DecodeError", vec![detail]),
                 ";",
             );
             writer.close("}");

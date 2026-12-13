@@ -1218,6 +1218,18 @@ export class DescriptionReader {
     }
 
     /**
+     * Reads a field at `position`, as reading a field of a table reads it
+     *
+     * @throws {DescriptionMismatch} If the field is described as absent and
+     * `position` isn't 0.
+     */
+    readField(position: number, field: FieldDescription): FieldDescription {
+        return field.type === 'absent'
+            ? readAbsent(position, field)
+            : this.#readField(position, field);
+    }
+
+    /**
      * Counts the fields after the table's own that it doesn't hold, of the
      * `missing` fields that a reader of a later revision knows there: a
      * field whose offset would end after the table's first value starts, or

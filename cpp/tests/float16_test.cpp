@@ -38,18 +38,6 @@ std::uint32_t float_bits(Float16 value) {
     return std::bit_cast<std::uint32_t>(value.to_float());
 }
 
-TEST(Float16, RoundsExactValuesToThemselves) {
-    EXPECT_EQ(bits_of(0.0F), 0x0000);
-    EXPECT_EQ(bits_of(1.0F), 0x3c00);
-    EXPECT_EQ(bits_of(-2.0F), 0xc000);
-    EXPECT_EQ(bits_of(0.0999755859375F), 0x2e66);
-}
-
-TEST(Float16, KeepsTheSignOfZero) {
-    EXPECT_EQ(bits_of(-0.0F), 0x8000);
-    EXPECT_EQ(float_bits(Float16::from_bits(0x8000)), 0x8000'0000U);
-}
-
 TEST(Float16, WritesEveryNaNAsTheQuietNaNOfItsSign) {
     const auto quiet = std::numeric_limits<float>::quiet_NaN();
     const auto signalling = std::numeric_limits<float>::signaling_NaN();
@@ -70,60 +58,6 @@ TEST(Float16, WidensNaNsWithTheirSignAndPayload) {
         EXPECT_TRUE(std::isnan(value)) << bits;
         EXPECT_TRUE(same_read_bits<float>(std::bit_cast<std::uint32_t>(value), widened_float16(bits))) << bits;
     }
-}
-
-TEST(Float16, KeepsInfinities) {
-    const auto infinity = std::numeric_limits<float>::infinity();
-    EXPECT_EQ(bits_of(infinity), 0x7c00);
-    EXPECT_EQ(bits_of(-infinity), 0xfc00);
-    EXPECT_EQ(Float16::from_bits(0x7c00).to_float(), infinity);
-    EXPECT_EQ(Float16::from_bits(0xfc00).to_float(), -infinity);
-}
-
-TEST(Float16, RoundsFrom65520ToInfinity) {
-    EXPECT_EQ(bits_of(65504.0F), 0x7bff);
-    EXPECT_EQ(Float16::from_bits(0x7bff).to_float(), 65504.0F);
-
-    // Below halfway from the largest float16 to 2^16, by float's ulp there
-    EXPECT_EQ(bits_of(std::nextafter(65520.0F, 0.0F)), 0x7bff);
-    EXPECT_EQ(bits_of(65520.0F), 0x7c00);
-    EXPECT_EQ(bits_of(-65520.0F), 0xfc00);
-    EXPECT_EQ(bits_of(std::numeric_limits<float>::max()), 0x7c00);
-}
-
-TEST(Float16, RoundsSmallValuesToSubnormalsAndZeros) {
-    // The smallest normal float16, 2^-14, and the largest subnormal
-    EXPECT_EQ(bits_of(0x1p-14F), 0x0400);
-    EXPECT_EQ(bits_of(0x3ffp-24F), 0x03ff);
-    EXPECT_EQ(Float16::from_bits(0x03ff).to_float(), 0x3ffp-24F);
-
-    // The smallest subnormal, 2^-24, and values halfway to it and to 0
-    EXPECT_EQ(bits_of(0x1p-24F), 0x0001);
-    EXPECT_EQ(Float16::from_bits(0x0001).to_float(), 0x1p-24F);
-    EXPECT_EQ(bits_of(0x1p-25F), 0x0000);
-    EXPECT_EQ(bits_of(-0x1p-25F), 0x8000);
-    EXPECT_EQ(bits_of(std::nextafter(0x1p-25F, 1.0F)), 0x0001);
-    EXPECT_EQ(bits_of(0x3p-25F), 0x0002);
-    EXPECT_EQ(bits_of(std::numeric_limits<float>::denorm_min()), 0x0000);
-    EXPECT_EQ(bits_of(-std::numeric_limits<float>::denorm_min()), 0x8000);
-
-    // A subnormal that rounds up to the smallest normal value
-    EXPECT_EQ(bits_of(std::nextafter(0x1p-14F, 0.0F)), 0x0400);
-}
-
-TEST(Float16, RoundsHalfwayToEven) {
-    // 1 + 2^-11 lies halfway from 1 to 1 + 2^-10, and 1 + 3 × 2^-11 from
-    // 1 + 2^-10 to 1 + 2^-9
-    EXPECT_EQ(bits_of(1.0F + 0x1p-11F), 0x3c00);
-    EXPECT_EQ(bits_of(1.0F + 0x3p-11F), 0x3c02);
-    EXPECT_EQ(bits_of(std::nextafter(1.0F + 0x1p-11F, 2.0F)), 0x3c01);
-    EXPECT_EQ(bits_of(2049.0F), 0x6800);
-    EXPECT_EQ(bits_of(2051.0F), 0x6802);
-
-    // Halfway between subnormals, and from the largest to 2^-14
-    EXPECT_EQ(bits_of(0x5p-25F), 0x0002);
-    EXPECT_EQ(bits_of(0x7p-25F), 0x0004);
-    EXPECT_EQ(bits_of(0x7ffp-25F), 0x0400);
 }
 
 TEST(Float16, EveryFloat16WidensAndRoundsBackToItself) {
