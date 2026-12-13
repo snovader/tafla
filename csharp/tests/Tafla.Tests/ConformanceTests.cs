@@ -184,24 +184,22 @@ public class ConformanceTests
         var error = Assert.Throws<BuildException>(() => rejection.Table.BuildTo(rejection.Fails, finish: false));
         Assert.Equal(rejection.Error, BuildError.Of(error));
 
-        if (rejection.Neighbour is { } neighbour)
+        var neighbour = rejection.Neighbour;
+        if (rejection.NeighbourLength is null)
         {
-            if (rejection.NeighbourLength is null)
+            try
             {
-                try
-                {
-                    neighbour.BuildTo(rejection.Fails, finish: false);
-                }
-                catch (BuildException tooLong) when (tooLong.Kind == BuildErrorKind.TooLong)
-                {
-                    Assert.True(tooLong.Length > Array.MaxLength, tooLong.Message);
-                }
+                neighbour.BuildTo(rejection.Fails, finish: false);
             }
-            else
+            catch (BuildException tooLong) when (tooLong.Kind == BuildErrorKind.TooLong)
             {
-                var built = neighbour.BuildTo(rejection.Fails, finish: true);
-                Assert.Equal(rejection.NeighbourLength, built?.LongLength);
+                Assert.True(tooLong.Length > Array.MaxLength, tooLong.Message);
             }
+        }
+        else
+        {
+            var built = neighbour.BuildTo(rejection.Fails, finish: true);
+            Assert.Equal(rejection.NeighbourLength, built?.LongLength);
         }
     }
 

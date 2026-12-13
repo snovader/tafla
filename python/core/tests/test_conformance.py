@@ -142,9 +142,8 @@ class TestConformance(unittest.TestCase):
                     build_to(case["table"], case["fails"], finish=False)
                 self.assertEqual(describe_build_error(raised.exception), case["error"])
 
-                neighbour = case.get("neighbour")
-                if neighbour is None:
-                    continue
+                # Every rejection has a neighbour
+                neighbour = case["neighbour"]
                 length = neighbour.get("length")
                 built = build_to(
                     neighbour["table"], case["fails"], finish=length is not None

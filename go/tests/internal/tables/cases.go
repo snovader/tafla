@@ -26,7 +26,9 @@ type Suite struct {
 	Invalid     []ChangedCase
 	Conversions []Conversion
 	Reads       []Read
-	Rejections  []Rejection
+
+	// The rejections as cases.json holds them, which Rejections describes
+	rejections []jsonRejection
 }
 
 // ValidCase is a valid table, with its description.
@@ -136,15 +138,24 @@ func loadSuite(directory string) (*Suite, error) {
 	for _, read := range suite.Reads {
 		loaded.Reads = append(loaded.Reads, read.read())
 	}
-	for _, rejection := range suite.Rejections {
-		described, err := rejection.rejection()
+	loaded.rejections = suite.Rejections
+
+	return &loaded, nil
+}
+
+// Rejections describes the suite's rejections, whose fills it writes out,
+// the longest of them 64 MiB, so only the test that builds them calls it.
+func (s *Suite) Rejections() ([]Rejection, error) {
+	described := make([]Rejection, 0, len(s.rejections))
+	for _, rejection := range s.rejections {
+		one, err := rejection.rejection()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", rejection.Name, err)
 		}
-		loaded.Rejections = append(loaded.Rejections, described)
+		described = append(described, one)
 	}
 
-	return &loaded, nil
+	return described, nil
 }
 
 // TableOf returns the description of the valid case that an equivalent or

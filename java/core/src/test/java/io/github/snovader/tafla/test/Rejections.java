@@ -5,6 +5,7 @@ import io.github.snovader.tafla.test.FieldDescription.*;
 import jakarta.json.*;
 
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * The tables of the conformance suite's rejections, which a builder can't write, and their
@@ -154,29 +155,56 @@ final class Rejections {
 
     /**
      * Builds the table up to {@code step}: creates its builder, and sets its fields up to and
-     * including {@code step}'s, or all of them when it has fewer, and when {@code finish} is set or
-     * the step is to finish, writes it.
+     * including {@code step}'s, or all of them when it has fewer. When {@code finish} is set, it
+     * then sets the fields after the step, and writes the table, as it does when the step is to
+     * finish.
      *
      * @return the table's bytes, when they're written
-     * @throws BuildException as the builder rejects the table
+     * @throws BuildException as the builder rejects the table at {@code step}, or after it
+     * @throws AssertionError if the builder rejects the table before {@code step}, so that an
+     *     earlier step's error can't pass for the step's
      */
     static Optional<byte[]> buildTo(RejectionTable table, BuildStep step, boolean finish) {
-        var builder = createBuilder(table);
-        if (step instanceof BuildStep.Constructor && !finish) {
+        var fields = table.fields();
+        var at = switch (step) {
+            case BuildStep.Constructor() -> 0;
+            case BuildStep.Field(var field) -> Math.min(field, fields.size());
+            case BuildStep.Finish() -> fields.size();
+        };
+
+        var builder = step instanceof BuildStep.Constructor
+            ? createBuilder(table)
+            : beforeStep(step, () -> createBuilder(table));
+        for (var field : fields.subList(0, at)) {
+            beforeStep(step, () -> {
+                setField(builder, field);
+                return builder;
+            });
+        }
+
+        if (step instanceof BuildStep.Field && at < fields.size()) {
+            setField(builder, fields.get(at));
+        }
+        if (!finish && !(step instanceof BuildStep.Finish)) {
             return Optional.empty();
         }
 
-        var fields = table.fields();
-        var end = step instanceof BuildStep.Field(var field) ? Math.min(field + 1, fields.size()) : fields.size();
-        for (var field : fields.subList(0, end)) {
+        // What follows the step: the fields after a field's, or every field after the constructor
+        var next = step instanceof BuildStep.Field ? Math.min(at + 1, fields.size()) : at;
+        for (var field : fields.subList(next, fields.size())) {
             setField(builder, field);
         }
 
-        if (finish || step instanceof BuildStep.Finish) {
-            return Optional.of(builder.bytes());
-        }
+        return Optional.of(builder.bytes());
+    }
 
-        return Optional.empty();
+    /** {@return what a part of building that comes before {@code step} returns}, which mustn't fail */
+    private static <T> T beforeStep(BuildStep step, Supplier<T> build) {
+        try {
+            return build.get();
+        } catch (BuildException exception) {
+            throw new AssertionError("The builder rejected the table before " + step, exception);
+        }
     }
 
     private static TableBuilder createBuilder(RejectionTable table) {

@@ -1344,7 +1344,8 @@ function structsError(byteLength: number, size: number): RangeError {
 
 /**
  * Checks the size of each struct of an array, which no bytes are a whole
- * number of when it's 0
+ * number of when it's 0. Any count of such structs is 0 bytes, which is the
+ * error's length.
  *
  * @throws {BuildError} If it's 0.
  * @throws {RangeError} If it isn't a non-negative integer.

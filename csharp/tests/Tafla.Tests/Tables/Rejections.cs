@@ -48,7 +48,7 @@ public sealed record Rejection(
     RejectionTable Table,
     BuildStep Fails,
     BuildError Error,
-    RejectionTable? Neighbour,
+    RejectionTable Neighbour,
     long? NeighbourLength
 )
 {
@@ -56,13 +56,10 @@ public sealed record Rejection(
 
     public static Rejection Parse(JsonElement rejection)
     {
-        RejectionTable? neighbour = null;
-        long? length = null;
-        if (rejection.TryGetProperty("neighbour", out var described))
-        {
-            neighbour = RejectionTable.Parse(described.GetProperty("table"));
-            length = described.TryGetProperty("length", out var bytes) ? bytes.GetInt64() : null;
-        }
+        // Every rejection has a neighbour
+        var described = rejection.GetProperty("neighbour");
+        var neighbour = RejectionTable.Parse(described.GetProperty("table"));
+        long? length = described.TryGetProperty("length", out var bytes) ? bytes.GetInt64() : null;
 
         return new Rejection(
             rejection.GetProperty("name").GetString()!,
@@ -110,17 +107,22 @@ public sealed record RejectionTable(Layout Layout, uint Version, int? Count, IRe
         );
 
     /// <summary>
-    /// Builds the table up to <paramref name="step"/>, throwing if a step before it fails, and returns
-    /// the bytes when <paramref name="finish"/> or the step finishes the table. A table of fewer
-    /// fields than a field step's index sets them all. With <paramref name="finish"/>, a step that
-    /// succeeds is followed by the rest.
+    /// Builds the table up to <paramref name="step"/>, and returns the bytes when
+    /// <paramref name="finish"/> or the step finishes the table. A table of fewer fields than a field
+    /// step's index sets them all. With <paramref name="finish"/>, a step that succeeds is followed by
+    /// the rest.
     /// </summary>
+    /// <exception cref="BuildException">The builder rejects the table at the step, or after it.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The builder rejects the table before the step, so that an earlier step's error can't pass for
+    /// the step's.
+    /// </exception>
     public byte[]? BuildTo(BuildStep step, bool finish)
     {
         // The items that vectors repeat, built once, before the builder, as their parents' are
         var repeated = Fields.Select(field => field is RepeatedVector vector ? vector.Item.Nested() : (NestedTable?)null).ToArray();
 
-        var builder = Builder();
+        var builder = step.At == BuildStepKind.Constructor ? Builder() : BeforeStep(step, Builder);
         if (step.At == BuildStepKind.Constructor && !finish)
         {
             return null;
@@ -129,7 +131,20 @@ public sealed record RejectionTable(Layout Layout, uint Version, int? Count, IRe
         var before = step.At == BuildStepKind.Field ? Math.Min(step.Field, Fields.Count) : Fields.Count;
         for (var index = 0; index < before; index++)
         {
-            Fields[index].SetOn(builder, repeated[index]);
+            var field = Fields[index];
+            var item = repeated[index];
+            if (step.At == BuildStepKind.Constructor)
+            {
+                field.SetOn(builder, item);
+            }
+            else
+            {
+                BeforeStep(step, () =>
+                {
+                    field.SetOn(builder, item);
+                    return builder;
+                });
+            }
         }
 
         if (step.At == BuildStepKind.Field)
@@ -151,6 +166,18 @@ public sealed record RejectionTable(Layout Layout, uint Version, int? Count, IRe
         }
 
         return builder.ToArray();
+    }
+
+    private static T BeforeStep<T>(BuildStep step, Func<T> build)
+    {
+        try
+        {
+            return build();
+        }
+        catch (BuildException exception)
+        {
+            throw new InvalidOperationException($"The builder rejected the table before {step}", exception);
+        }
     }
 
     /// <summary>Sets every field, for a parent to nest the builder</summary>

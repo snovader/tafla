@@ -87,7 +87,9 @@ class DecodeError(ValueError):
         """Returns the error of a read of ``byte_length`` bytes at
         ``position`` that leaves the ``available`` bytes, as every read of
         tafla and of the code that tafla-gen generates raises it. Building it
-        doesn't fail for any position or length, however large.
+        doesn't fail for any position or length, however large. Its
+        arguments are positional, as generated code has always passed them,
+        unlike those of the factories that follow.
         """
         return cls(
             "Read exceeds the supplied buffer: "
@@ -237,6 +239,8 @@ class BuildError(ValueError):
 
     @classmethod
     def version_too_large(cls, *, version: int, offset_type: OffsetType) -> Self:
+        """The error of a layout whose ``version`` is larger than a slot of
+        ``offset_type`` holds"""
         return cls(
             f"Version {describe_int(version)} doesn't fit in a {offset_type} slot",
             kind=BuildErrorKind.VERSION_TOO_LARGE,
@@ -246,6 +250,8 @@ class BuildError(ValueError):
 
     @classmethod
     def header_too_long(cls, *, fields: int, offset_type: OffsetType) -> Self:
+        """The error of a table of ``fields`` fields, whose header is longer
+        than offsets of ``offset_type`` address"""
         return cls(
             f"A header of {describe_int(fields)} fields doesn't fit in "
             f"{offset_type} offsets",
@@ -256,6 +262,8 @@ class BuildError(ValueError):
 
     @classmethod
     def too_many_fields(cls, *, fields: int) -> Self:
+        """The error of a field added to a table whose ``fields`` fields are
+        all set"""
         return cls(
             f"Can't add field {fields + 1} to a table of {fields}",
             kind=BuildErrorKind.TOO_MANY_FIELDS,

@@ -389,8 +389,10 @@ public sealed partial class TableBuilder
     /// </exception>
     public void SetStructArray(ReadOnlySpan<byte> bytes, int size, int alignment)
     {
-        int count = TableWriter.StructCount(bytes.Length, size);
+        // A mistake of the caller before bytes that aren't whole structs, as before the bytes had
+        // their own exception
         TableLayout.CheckAlignment(alignment);
+        int count = TableWriter.StructCount(bytes.Length, size);
 
         bytes.CopyTo(AddCounted(count, size, alignment));
     }

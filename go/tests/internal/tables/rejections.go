@@ -2,6 +2,7 @@ package tables
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,15 +11,15 @@ import (
 )
 
 // Rejection is a table that a builder rejects at Fails with Error, beside
-// Neighbour, the nearest table that it builds, which is built up to the same
-// step and, with a NeighbourLength of 0 or more, finished into that many
-// bytes. See conformance/README.md at the root of the repository.
+// Neighbour, the nearest table that it builds, which every rejection has,
+// and which is built up to the same step and, with a NeighbourLength of 0 or
+// more, finished into that many bytes. See conformance/README.md at the root of the repository.
 type Rejection struct {
 	Name            string
 	Table           RejectionTable
 	Fails           BuildStep
 	Error           *tafla.BuildError
-	Neighbour       *RejectionTable
+	Neighbour       RejectionTable
 	NeighbourLength int
 }
 
@@ -120,16 +121,20 @@ func (r jsonRejection) rejection() (Rejection, error) {
 		return Rejection{}, err
 	}
 
-	rejection := Rejection{Name: r.Name, Table: table, Fails: r.Fails, Error: buildError, NeighbourLength: -1}
-	if r.Neighbour != nil {
-		neighbour, err := r.Neighbour.Table.table()
-		if err != nil {
-			return Rejection{}, err
-		}
-		rejection.Neighbour = &neighbour
-		if r.Neighbour.Length != nil {
-			rejection.NeighbourLength = *r.Neighbour.Length
-		}
+	if r.Neighbour == nil {
+		return Rejection{}, errors.New("the rejection has no neighbour")
+	}
+	neighbour, err := r.Neighbour.Table.table()
+	if err != nil {
+		return Rejection{}, err
+	}
+
+	rejection := Rejection{
+		Name: r.Name, Table: table, Fails: r.Fails, Error: buildError,
+		Neighbour: neighbour, NeighbourLength: -1,
+	}
+	if r.Neighbour.Length != nil {
+		rejection.NeighbourLength = *r.Neighbour.Length
 	}
 
 	return rejection, nil
@@ -312,16 +317,22 @@ func isFill(value json.RawMessage) bool {
 }
 
 // BuildTo builds the table up to step, which it returns the error of, after
-// checking that every step before it succeeds. A table of fewer fields than
-// a field step's index sets them all. With finish, a step that succeeds is
-// followed by the rest, and the table's bytes are returned.
+// checking that every step before it succeeds: a step before it that fails
+// returns an error that isn't a build error, so that it can't pass for the
+// step's. A table of fewer fields than a field step's index sets them all.
+// With finish, a step that succeeds is followed by the rest, and the table's
+// bytes are returned.
 func (t RejectionTable) BuildTo(step BuildStep, finish bool) ([]byte, error) {
+	if step.At != "constructor" && step.At != "field" && step.At != "finish" {
+		return nil, fmt.Errorf("%q isn't a step", step.At)
+	}
+
 	builder, err := tafla.NewTableBuilder(t.Count, t.tableLayout())
 	if step.At == "constructor" && (err != nil || !finish) {
 		return nil, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the constructor failed before %+v: %w", step, err)
+		return nil, fmt.Errorf("the constructor failed before %+v: %v", step, err)
 	}
 
 	before := len(t.Fields)
@@ -330,7 +341,7 @@ func (t RejectionTable) BuildTo(step BuildStep, finish bool) ([]byte, error) {
 	}
 	for index, field := range t.Fields[:before] {
 		if err := setRejection(builder, field); err != nil {
-			return nil, fmt.Errorf("field %d failed before %+v: %w", index, step, err)
+			return nil, fmt.Errorf("field %d failed before %+v: %v", index, step, err)
 		}
 	}
 

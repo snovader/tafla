@@ -828,7 +828,7 @@ export class TableBuilder {
         this.#assertSet();
     }
 
-    /** @throws {RangeError} If the table being counted has fields left to set. */
+    /** @throws {BuildError} If the table being counted has fields left to set. */
     #assertSet(): void {
         if (this._count !== this._fields) {
             throw incomplete(this._count, this._fields);

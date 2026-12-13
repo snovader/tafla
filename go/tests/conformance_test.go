@@ -292,19 +292,23 @@ func jsonEqual(t *testing.T, a, b json.RawMessage) bool {
 // its error, and its neighbour, which must succeed at that step, and when
 // it has a length, finish as that many bytes
 func TestConformanceBuildersRejectEachRejectionAndBuildItsNeighbour(t *testing.T) {
-	for _, rejection := range loadSuite(t).Rejections {
+	rejections, err := loadSuite(t).Rejections()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rejection := range rejections {
 		_, err := rejection.Table.BuildTo(rejection.Fails, false)
 		var buildError *tafla.BuildError
 		if !errors.As(err, &buildError) || *buildError != *rejection.Error {
 			t.Errorf("%s: %v rather than %+v", rejection.Name, err, rejection.Error)
 		}
 
-		if rejection.Neighbour == nil {
-			continue
-		}
+		// Only a neighbour without a length, which is past 2 GiB, may be too
+		// long for an int
 		finish := rejection.NeighbourLength >= 0
 		built, err := rejection.Neighbour.BuildTo(rejection.Fails, finish)
-		if err != nil && !tooLongForAnInt(err) {
+		if err != nil && (finish || !tooLongForAnInt(err)) {
 			t.Errorf("%s: the neighbour failed with %v", rejection.Name, err)
 		} else if finish && len(built) != rejection.NeighbourLength {
 			t.Errorf("%s: the neighbour is %d bytes rather than %d", rejection.Name, len(built), rejection.NeighbourLength)

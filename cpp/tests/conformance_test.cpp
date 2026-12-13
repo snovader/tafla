@@ -345,9 +345,7 @@ TEST(Conformance, BuildersRejectEachRejectionAndBuildItsNeighbour) {
             EXPECT_TRUE(has_description(error, rejection.at("error"))) << name;
         }
 
-        if (!rejection.contains("neighbour")) {
-            continue;
-        }
+        // Every rejection has a neighbour, so one without throws here
         const auto& neighbour = rejection.at("neighbour");
         const bool finish = neighbour.contains("length");
         try {

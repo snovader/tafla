@@ -246,18 +246,17 @@ public class ConformanceTest {
         var exception = assertThrows(BuildException.class, () -> Rejections.buildTo(table, step, false));
         assertEquals(description.getJsonObject("error"), Rejections.describe(exception));
 
-        if (description.get("neighbour") instanceof JsonObject neighbour) {
-            var neighbourTable = Rejections.readTable(neighbour.getJsonObject("table"));
-            if (neighbour.get("length") instanceof JsonNumber length) {
-                var bytes = Rejections.buildTo(neighbourTable, step, true).orElseThrow();
-                assertEquals(length.longValueExact(), bytes.length);
-            } else {
-                try {
-                    Rejections.buildTo(neighbourTable, step, false);
-                } catch (BuildException tooLong) {
-                    assertEquals(BuildException.Kind.TOO_LONG, tooLong.kind(), tooLong::getMessage);
-                    assertTrue(tooLong.length() > Integer.MAX_VALUE - 8, tooLong::getMessage);
-                }
+        var neighbour = Objects.requireNonNull(description.getJsonObject("neighbour"), "Every rejection has a neighbour");
+        var neighbourTable = Rejections.readTable(neighbour.getJsonObject("table"));
+        if (neighbour.get("length") instanceof JsonNumber length) {
+            var bytes = Rejections.buildTo(neighbourTable, step, true).orElseThrow();
+            assertEquals(length.longValueExact(), bytes.length);
+        } else {
+            try {
+                Rejections.buildTo(neighbourTable, step, false);
+            } catch (BuildException tooLong) {
+                assertEquals(BuildException.Kind.TOO_LONG, tooLong.kind(), tooLong::getMessage);
+                assertTrue(tooLong.length() > Integer.MAX_VALUE - 8, tooLong::getMessage);
             }
         }
     }
