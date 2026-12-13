@@ -3,7 +3,7 @@ messages or structs, beyond the properties of every message in
 ``test_messages.py`` and of every struct in ``test_structs.py``."""
 
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from functools import partial
 from typing import Any
 
@@ -13,7 +13,7 @@ from hypothesis.strategies import binary, one_of
 from tafla import DecodeError, TableReader
 from tests.generated import SETTINGS
 from tests.generated.byte_strategies import Overwrite, Truncation, corruptions
-from tests.generated.expectations import fields_or_decode_error
+from tests.generated.expectations import until_decode_error
 from tests.generated.messages import REFLECTION, Message
 from tests.generated.shapes.shapes import (
     Item,
@@ -68,8 +68,8 @@ class TestItemList(unittest.TestCase):
             return
 
         self.assertEqual(
-            _until_decode_error(view.iter_field_values()),
-            _until_decode_error(
+            until_decode_error(view.iter_field_values()),
+            until_decode_error(
                 view[index].field_values() for index in range(len(view))
             ),
         )
@@ -128,19 +128,6 @@ class TestSample(unittest.TestCase):
             for name, write in writes.items():
                 with self.subTest(name, values=values), self.assertRaises(ValueError):
                     write()
-
-
-def _until_decode_error(items: Iterator[object]) -> list[object]:
-    """Each item that ``items`` gives, as ``fields_or_decode_error()`` compares
-    it, and then the DecodeError that it raises, if any"""
-    taken: list[object] = []
-    while True:
-        item = fields_or_decode_error(partial(next, items, None))
-        if item is None:
-            return taken
-        taken.append(item)
-        if isinstance(item, str):
-            return taken
 
 
 def _items_by_index(data: bytes) -> list[str]:

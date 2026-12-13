@@ -6,11 +6,12 @@ or ``DecodeError``, reads every field at once as its getters do, writes back
 what it reads, reads its version and rejects every other, and rejects data
 that isn't C-contiguous."""
 
-import sys
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import is_dataclass
 from functools import partial
+from importlib import import_module
+from pathlib import Path
 from typing import Any, get_type_hints
 
 from hypothesis import given, note
@@ -38,6 +39,7 @@ from tests.generated.expectations import (
     assert_values_or_decode_error,
     fields_or_decode_error,
     plain,
+    until_decode_error,
 )
 from tests.generated.fixed_fields.fixed_fields import Overflow
 from tests.generated.messages import MESSAGES, REFLECTION, STRUCTS, Message
@@ -85,12 +87,26 @@ def _bytes_of(data: bytes, where: Slice | Truncation | Overwrite | bytes) -> Any
     return where.apply(bytes(data))
 
 
+_GENERATED = __name__.rpartition(".")[0]
+
+
+def _schema_names() -> list[str]:
+    """The schemas whose generated code lies in a directory of their name
+    beside the tests, but presence, whose messages have tests of their own"""
+    directories = Path(__file__).parent.iterdir()
+    names = [path.name for path in directories if (path / f"{path.name}.py").exists()]
+
+    return sorted(set(names) - {"presence"})
+
+
 class TestTheTables(unittest.TestCase):
     def test_list_every_message_and_struct_of_the_schemas(self) -> None:
         """A message is a class that reads and writes a table, and a struct a
         dataclass. Overflow, which is always too long, has a test of its
         own."""
-        schemas = {sys.modules[message.reader.__module__] for message in MESSAGES}
+        schemas = [
+            import_module(f"{_GENERATED}.{name}.{name}") for name in _schema_names()
+        ]
         generated = [
             value
             for schema in schemas
@@ -346,10 +362,10 @@ def _assert_vector_as_getters(
     # of fixed size, each item when it reaches it, as reading them by index
     # does, so that it reads the items before one that it can't read
     test.assertIn(
-        _until_decode_error(view.iter_field_values()),
+        until_decode_error(view.iter_field_values()),
         [
-            _until_decode_error(read_values(item) for item in view),
-            _until_decode_error(read_values(view[index]) for index in range(len(view))),
+            until_decode_error(read_values(item) for item in view),
+            until_decode_error(read_values(view[index]) for index in range(len(view))),
         ],
         f"{name}.iter_field_values()",
     )
@@ -417,19 +433,6 @@ def _assert_same(
         fields_or_decode_error(lambda: plain(expected())),
         msg,
     )
-
-
-def _until_decode_error(items: Iterator[object]) -> list[object]:
-    """Each item that ``items`` gives, as ``fields_or_decode_error()``
-    compares it, and then the ``DecodeError`` that it raises, if any"""
-    taken: list[object] = []
-    while True:
-        item = fields_or_decode_error(lambda: plain(next(items, None)))
-        if item is None:
-            return taken
-        taken.append(item)
-        if isinstance(item, str):
-            return taken
 
 
 def _writable(value: Any) -> Any:

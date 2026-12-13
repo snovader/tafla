@@ -22,8 +22,8 @@ from tests.generated.reflection import Kinds, Reflection, ViewItems, in_order
 from tests.generated.shapes import shapes
 from tests.tables import Description
 
-# The scalars of every type but float16, as the fields of Scalars, Arrays and
-# Packed are named, but bool_, whose annotation names it
+# The scalars of every type, as the fields of Scalars, Arrays and Packed are
+# named, but bool_, whose annotation names it
 _SCALAR_TYPES = [
     "int8",
     "uint8",
@@ -122,20 +122,15 @@ _FIXED_FIELDS: Kinds = {
     fixed_fields.OverflowFields: {"id": "uint8"},
 }
 
-REFLECTION = Reflection(
-    {
-        **_SHAPES,
-        **{
-            _fields_type: {"id": "uint32", "values": "uint16"}
-            for _fields_type in (
-                getattr(layouts, f"{reader.__name__}Fields")
-                for reader, _, _ in _LAYOUTS
-            )
-        },
-        **_ALL_TYPES,
-        **_FIXED_FIELDS,
-    }
-)
+# The Fields of each message of layouts.tafla, which are all of the same types
+_LAYOUTS_FIELDS: list[type] = [
+    getattr(layouts, f"{reader.__name__}Fields") for reader, _, _ in _LAYOUTS
+]
+_LAYOUTS_KINDS: Kinds = {
+    fields_type: {"id": "uint32", "values": "uint16"} for fields_type in _LAYOUTS_FIELDS
+}
+
+REFLECTION = Reflection({**_SHAPES, **_LAYOUTS_KINDS, **_ALL_TYPES, **_FIXED_FIELDS})
 
 
 @dataclass(frozen=True)
