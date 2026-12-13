@@ -298,14 +298,29 @@ first commits, for code built from its source before the release.
   with a `TableWriter`. A message whose strings may take more than a
   scratch's 64 KiB, at 3 bytes a UTF-16 code unit, is counted and encoded as
   before, by its fields' private `SerializeCounted()`, as are
-  `SerializeInto()`, the strings of nested tables and of vectors' items,
-  and vectors of strings. The bytes and the errors are unchanged, and a
-  field named `serialize_counted` is the property `SerializeCounted_`. C#'s suites, on an Apple M2 Pro with .NET 10, wrote tables of
-  16 strings of up to 1,025 characters in 0.50 to 0.83 of the time, the
-  record, with its string of 16 bytes, in 0.86, and the document of 100
-  rows in 0.90. The document of 100,000 rows, whose one string is 16 of its
-  1.2 MB, took 1.01 of the time, within the run's noise. It needs the
-  runtime with `StringScratch`.
+  `SerializeInto()` and the strings of nested tables and of vectors' items.
+  The bytes and the errors are unchanged, and a field named
+  `serialize_counted` is the property `SerializeCounted_`. C#'s suites, on
+  an Apple M2 Pro with .NET 10, wrote tables of 16 strings of up to 1,025
+  characters in 0.50 to 0.83 of the time, the record, with its string of 16
+  bytes, in 0.86, and the document of 100 rows in 0.90. The document of
+  100,000 rows, whose one string is 16 of its 1.2 MB, took 1.01 of the
+  time, within the run's noise. It needs the runtime with `StringScratch`.
+- The C# that tafla-gen generates encodes a message's vectors of strings
+  once too, its own and those of its nested tables and vectors' items: its
+  `Serialize()` continues the scratch after the message's own strings with
+  the runtime's `StringCursor`, or makes one with `StringCursor.Lazy()`,
+  which a table that holds vectors of strings, in itself or in the tables
+  nested in it, takes by `ref` in its `AddTo()` and `WriteTo()`. It encodes
+  each vector as the sizer adds it, if the most that it may take fits in
+  what's left of the scratch's 64 KiB, and copies it as the writer writes
+  it, after which the vectors are counted and encoded as before. The strings
+  of nested tables are counted as before. `SerializeInto()` and
+  `SerializeCounted()` pass a cursor that counts every vector. The bytes and
+  the errors are unchanged. C#'s lists suite, on an Apple M2 Pro with .NET
+  10, wrote vectors of 10 and 100 strings that fit in 0.68–0.87 of the time,
+  and those of 10,000 strings, which don't, in 0.99–1.06. It needs the
+  runtime with `StringCursor`.
 - The Swift that tafla-gen generates for a versioned message gives the
   version to the message's layout, as `version: formatVersion`, rather than
   to each `TableSizer`, which no longer takes one. It needs the runtime that

@@ -2125,6 +2125,8 @@ public readonly record struct MeasuredFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
+        // The strings are encoded once, into the thread's scratch, and copied into the table
+        var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(8, Measured.TableLayout);
         sizer.AddUInt32();
         if (Ratio is not null)
@@ -2141,17 +2143,18 @@ public readonly record struct MeasuredFields
         }
         if (Names is not null)
         {
-            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Detail is not null)
         {
             sizer.AddTable(alignment: 1);
-            Detail.GetValueOrDefault().AddTo(ref sizer);
+            Detail.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
-        sizer.AddStringVector(Tags.Span);
+        strings.AddStringVector(ref sizer, Tags.Span, global::Tafla.OffsetType.UInt32);
         sizer.AddFloat16();
 
         var writer = sizer.CreateWriter();
+        strings.Rewind();
         writer.SetUInt32(0, Id);
         if (Ratio is null)
         {
@@ -2183,7 +2186,7 @@ public readonly record struct MeasuredFields
         }
         else
         {
-            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Detail is null)
         {
@@ -2192,10 +2195,11 @@ public readonly record struct MeasuredFields
         else
         {
             writer.SetTable(5, alignment: 1);
-            Detail.GetValueOrDefault().WriteTo(ref writer);
+            Detail.GetValueOrDefault().WriteTo(ref writer, ref strings);
         }
-        writer.SetStringVector(6, Tags.Span);
+        strings.SetStringVector(ref writer, 6, Tags.Span, global::Tafla.OffsetType.UInt32);
         writer.SetFloat16(7, Scale);
+        strings.Return();
 
         return writer.Bytes;
     }
@@ -2211,6 +2215,7 @@ public readonly record struct MeasuredFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeInto(byte[] bytes)
     {
+        var strings = default(global::Tafla.StringCursor);
         var sizer = new global::Tafla.TableSizer(8, Measured.TableLayout);
         sizer.AddUInt32();
         if (Ratio is not null)
@@ -2232,7 +2237,7 @@ public readonly record struct MeasuredFields
         if (Detail is not null)
         {
             sizer.AddTable(alignment: 1);
-            Detail.GetValueOrDefault().AddTo(ref sizer);
+            Detail.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
         sizer.AddStringVector(Tags.Span);
         sizer.AddFloat16();
@@ -2278,7 +2283,7 @@ public readonly record struct MeasuredFields
         else
         {
             writer.SetTable(5, alignment: 1);
-            Detail.GetValueOrDefault().WriteTo(ref writer);
+            Detail.GetValueOrDefault().WriteTo(ref writer, ref strings);
         }
         writer.SetStringVector(6, Tags.Span);
         writer.SetFloat16(7, Scale);
@@ -2450,6 +2455,8 @@ public readonly record struct MeasuredV1Fields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
+        // The strings are encoded once, into the thread's scratch, and copied into the table
+        var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(6, MeasuredV1.TableLayout);
         sizer.AddUInt32();
         if (Ratio is not null)
@@ -2466,7 +2473,7 @@ public readonly record struct MeasuredV1Fields
         }
         if (Names is not null)
         {
-            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Detail is not null)
         {
@@ -2475,6 +2482,7 @@ public readonly record struct MeasuredV1Fields
         }
 
         var writer = sizer.CreateWriter();
+        strings.Rewind();
         writer.SetUInt32(0, Id);
         if (Ratio is null)
         {
@@ -2506,7 +2514,7 @@ public readonly record struct MeasuredV1Fields
         }
         else
         {
-            writer.SetStringVector(4, Names.GetValueOrDefault().Span);
+            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Detail is null)
         {
@@ -2517,6 +2525,7 @@ public readonly record struct MeasuredV1Fields
             writer.SetTable(5, alignment: 1);
             Detail.GetValueOrDefault().PutTo(writer.ReserveTableBytes(5));
         }
+        strings.Return();
 
         return writer.Bytes;
     }
@@ -2724,13 +2733,13 @@ public readonly record struct DetailFields
     public global::System.Half? Ratio { get; init; }
 
     /// <summary>Adds a <see cref="Detail"/> to its parent's sizer, after the field or vector that holds it.</summary>
-    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
     {
         var parent = sizer.StartTable(4);
         sizer.AddUInt8();
         if (Names is not null)
         {
-            sizer.AddStringVector(Names.GetValueOrDefault().Span);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Flags is not null)
         {
@@ -2744,7 +2753,7 @@ public readonly record struct DetailFields
     }
 
     /// <summary>Writes a <see cref="Detail"/> where its parent's writer is, after the field or vector that holds it.</summary>
-    internal void WriteTo(ref global::Tafla.TableWriter writer)
+    internal void WriteTo(ref global::Tafla.TableWriter writer, ref global::Tafla.StringCursor strings)
     {
         var parent = writer.StartTable(4);
         writer.SetUInt8(0, Count);
@@ -2754,7 +2763,7 @@ public readonly record struct DetailFields
         }
         else
         {
-            writer.SetStringVector(1, Names.GetValueOrDefault().Span);
+            strings.SetStringVector(ref writer, 1, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
         }
         if (Flags is null)
         {

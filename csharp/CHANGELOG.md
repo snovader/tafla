@@ -102,6 +102,22 @@ commits, for code built from its source before the release.
   The bytes are those that `SetString()` writes. tafla-gen's code wrote
   tables of 16 strings of up to 1,025 characters in 0.50 to 0.83 of the
   time that it took to count them first, on an Apple M2 Pro with .NET 10.
+- `StringCursor`, with which tafla-gen's code encodes a message's vectors of
+  strings once too, its own and those of its nested tables and vectors'
+  items, into a `StringScratch`, after the message's own strings. It's
+  passed by `ref` beside the sizer and the writer: its `AddStringVector()`
+  encodes a vector with its count and ends as the sizer adds it, if the
+  most that it may take, 3 bytes for each code unit, fits in what's left of
+  the scratch's 64 KiB, and after `Rewind()`, its `SetStringVector()` copies
+  it into the table. The first vector that may not fit, and every vector
+  after it, is counted and encoded into the table as before.
+  `StringCursor.Lazy()` rents the thread's scratch only once a vector is
+  encoded, since renting it first made lists of 10,000 strings, of 2.6 MB,
+  take 1.06–1.12 times as long to write, and its default value counts every
+  vector. The bytes and the errors are those of `SetStringVector()`.
+  tafla-gen's code wrote the lists suite's vectors of 10 and 100 strings
+  that fit in 0.68–0.87 of the time, on an Apple M2 Pro with .NET 10, and
+  those of 10,000 strings, which don't, in 0.99–1.06.
 
 ### Changed
 

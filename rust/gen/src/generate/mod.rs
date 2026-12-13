@@ -45,6 +45,9 @@ mod python;
 pub mod reserved;
 #[cfg(feature = "rust")]
 mod rust;
+// The vectors of strings that C#'s generated code encodes into a scratch
+#[cfg(feature = "csharp")]
+mod strings;
 #[cfg(feature = "swift")]
 mod swift;
 #[cfg(feature = "typescript")]

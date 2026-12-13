@@ -468,6 +468,13 @@ public struct TableWriter
     public void SetStruct(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
 
     /// <summary>
+    /// Writes field <paramref name="index"/>, a string or a vector of strings that a
+    /// <see cref="StringCursor"/> encoded, from its bytes as they lie in the table, without padding.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    internal void SetEncoded(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
+
+    /// <summary>
     /// Returns the <paramref name="size"/> bytes of field <paramref name="index"/>, a struct, for the
     /// caller to write every one of them: its scalars, little-endian, one after another.
     /// </summary>
