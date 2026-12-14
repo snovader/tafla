@@ -318,6 +318,10 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StringVector.toArray()` and `TableReader.getStringVector()` now take time
+  linear in the number of strings plus their UTF-8 bytes. Long lists of empty
+  strings and lists with an invalid string near the end could take quadratic
+  time as the reader repeatedly scanned the same ends.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.

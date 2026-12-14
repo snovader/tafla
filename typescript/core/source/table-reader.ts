@@ -779,9 +779,9 @@ export class TableReader {
      * {@link MAX_STRING_RUN} bytes, when a run is more than
      * {@link MIN_STRING_RUN} bytes. A run of ASCII is sliced at every end,
      * and the next run follows it at once, and any other run is sliced by
-     * `#sliceMixed()`, which ends the chunk. An end that lies before the end
-     * of the string before it, or past the bytes, ends the chunk before its
-     * string, which the next chunk reads on its own, and throws for.
+     * `#sliceMixed()`, which ends the chunk. A short run or one that fails
+     * to decode is read a string at a time, in order, so the first invalid
+     * string throws where reading it on its own would.
      */
     #readChunk(
         position: number,
@@ -831,27 +831,31 @@ export class TableReader {
                 end = next;
                 last++;
             }
-            if (
-                !(end - runStart > MIN_STRING_RUN) ||
-                !(position + end <= this._bytes.length)
-            ) {
-                return index;
-            }
 
-            const run = this.#decodeRun(position + runStart, end - runStart);
+            const length = end - runStart;
+            const run =
+                length > MIN_STRING_RUN && position + end <= this._bytes.length
+                    ? this.#decodeRun(position + runStart, length)
+                    : undefined;
             if (run === undefined) {
-                // Not valid UTF-8, which reading each string finds
-                return index;
+                return this.#readIndividually(
+                    position,
+                    index,
+                    last,
+                    runStart,
+                    strings
+                );
             }
 
             // As many characters as bytes, when every character is ASCII
-            if (run.length !== end - runStart) {
+            if (run.length !== length) {
                 return this.#sliceMixed(
                     position,
                     index,
                     last,
                     runStart,
                     run,
+                    length - run.length,
                     strings
                 );
             }
@@ -862,6 +866,31 @@ export class TableReader {
             }
             index = last;
         }
+    }
+
+    /**
+     * Consume all the ends already scanned, even when the run is short.
+     * Empty strings cost no bytes, so restarting the scan after two of
+     * them would read a quadratic number of ends.
+     */
+    #readIndividually(
+        position: number,
+        first: number,
+        last: number,
+        start: number,
+        strings: string[]
+    ): number {
+        let from = start;
+        for (let i = first; i < last; i++) {
+            const end = this.#getSize(position + (i + 1) * this._size);
+            strings[i] = this.#itemString(
+                this.#itemOffset(position, from, end),
+                end - from
+            );
+            from = end;
+        }
+
+        return last;
     }
 
     /**
@@ -891,13 +920,11 @@ export class TableReader {
      * with characters outside ASCII, into `strings`, and returns the index of
      * the string after the last that it read.
      *
-     * A string whose characters in the run are all ASCII is sliced from it,
-     * since its bytes are then those characters, a byte each. Any other
-     * string is read on its own, which checks it as UTF-8 and gives the
-     * length of its characters in the run, so that the strings after it are
-     * found there too. Two strings in a row read on their own end the
-     * strings that it reads, which spares the rest of a list outside ASCII
-     * the search of the run.
+     * Slice strings known to be ASCII, whose characters are a byte each.
+     * Read others on their own to check their UTF-8 and find where the
+     * next string starts in the run. Every non-ASCII character takes more
+     * UTF-8 bytes than UTF-16 code units. Once we've accounted for all
+     * `totalExtraBytes`, the rest is ASCII without searching it.
      */
     #sliceMixed(
         position: number,
@@ -905,32 +932,36 @@ export class TableReader {
         last: number,
         start: number,
         run: string,
+        totalExtraBytes: number,
         strings: string[]
     ): number {
-        // The bytes of the strings read so far, less their characters
-        let wide = 0;
+        let extraBytes = 0;
         let nonAscii = nonAsciiFrom(run, 0);
-        let alone = false;
+        let previousWide = false;
 
         let from = start;
         for (let i = first; i < last; i++) {
             const end = this.#getSize(position + (i + 1) * this._size);
             const length = end - from;
-            const at = from - start - wide;
+            const at = from - start - extraBytes;
 
             if (at + length <= nonAscii) {
                 strings[i] = run.slice(at, at + length);
-                alone = false;
+                previousWide = false;
             } else {
-                if (alone) {
-                    return i;
-                }
-
                 const string = this.#itemString(position + from, length);
                 strings[i] = string;
-                wide += length - string.length;
-                nonAscii = nonAsciiFrom(run, at + string.length);
-                alone = true;
+                extraBytes += length - string.length;
+
+                const isWide = string.length !== length;
+                if (extraBytes === totalExtraBytes) {
+                    nonAscii = run.length;
+                } else if (!previousWide || !isWide) {
+                    // After two strings outside ASCII, resume searching
+                    // only when we read ASCII again.
+                    nonAscii = nonAsciiFrom(run, at + string.length);
+                }
+                previousWide = isWide;
             }
 
             from = end;
