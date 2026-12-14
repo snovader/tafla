@@ -241,9 +241,9 @@ yarn bench:report -- /tmp/tafla-comparison
 go -C ../go/benchmarks run ./cmd/encoding
 ```
 
-The full run takes about 15 minutes. `--processes` sets the processes, and
-`--out` the directory that keeps their runs, which `yarn bench:report` reports
-again from the files:
+The full run takes about 10 minutes, 1 minute 50 seconds a process.
+`--processes` sets the processes, and `--out` the directory that keeps their
+runs, which `yarn bench:report` reports again from the files:
 
 ```sh
 yarn bench:report --processes 3 --out runs -- /tmp/tafla-comparison -run 'document of 100,000 rows'
