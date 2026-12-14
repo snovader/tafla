@@ -262,8 +262,9 @@ yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benc
 dotnet run -c Release --project ../csharp/benchmarks/Tafla.Benchmarks -- encoding
 ```
 
-`--processes` sets the processes, and `--out` the directory that keeps their
-runs, which `yarn bench:report` reports again from the files:
+A process takes about 2 minutes 20 seconds, and the reporter's 5 about 12
+minutes. `--processes` sets the processes, and `--out` the directory that
+keeps their runs, which `yarn bench:report` reports again from the files:
 
 ```sh
 yarn bench:report --processes 3 --out runs -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks --run 'document of 100,000 rows'
