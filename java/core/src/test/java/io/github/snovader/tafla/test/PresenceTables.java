@@ -76,22 +76,6 @@ final class PresenceTables {
         return fields;
     }
 
-    /** {@return the fields of a record of the first version, as {@link #describeRecordV1} describes them} */
-    static List<FieldDescription> readRecordV1(RecordV1 record) {
-        var fields = new ArrayList<>(readFirstVersion(
-            record.id(),
-            record.name(),
-            record.values(),
-            record.valuesView(),
-            scalar(record.hasFlag(), new BoolField(record.flag()), FLAG_DEFAULT),
-            scalar(record.hasTotal(), int64(record.total()), TOTAL_DEFAULT)
-        ));
-        fields.set(3, nullable(record.origin(), point -> table(float64(point.x()), float64(point.y()))));
-        fields.set(5, nullable(record.entries(), entries -> vector(entries.stream().map(PresenceTables::readEntryV1).toList())));
-
-        return fields;
-    }
-
     /**
      * {@return the fields that both versions of a record hold, with the nested table and the vector
      * left for each version to read}, after checking that the view of the values is {@code null}
@@ -140,10 +124,6 @@ final class PresenceTables {
         );
     }
 
-    private static NestedTable readEntryV1(EntryV1 entry) {
-        return vectorItem(uint16(entry.key()), nullable(entry.note(), GeneratedDescriptions::string));
-    }
-
     /** {@return the fields of a sample, its count absent where {@code hasCount()} doesn't find it} */
     static List<FieldDescription> readSample(Sample sample) {
         return List.of(uint32(sample.key()), scalar(sample.hasCount(), uint16(sample.count()), COUNT_DEFAULT));
@@ -165,22 +145,6 @@ final class PresenceTables {
         fields.add(nullable(measured.detail(), PresenceTables::readDetail));
         fields.add(tags == null ? ABSENT : stringVector(List.copyOf(tags)));
         fields.add(scalar(measured.hasScale(), readFloat16(measured.scale()), FLOAT16_ZERO));
-
-        return fields;
-    }
-
-    /** {@return the fields of a measured message of the first version, as {@link #describeMeasuredV1} describes them} */
-    static List<FieldDescription> readMeasuredV1(MeasuredV1 measured) {
-        var fields = new ArrayList<>(readMeasuredFirstVersion(
-            measured.id(),
-            scalar(measured.hasRatio(), readFloat16(measured.ratio()), RATIO_DEFAULT),
-            measured.ratios(),
-            measured.ratiosView(),
-            measured.flags(),
-            measured.flagsView(),
-            measured.names()
-        ));
-        fields.add(nullable(measured.detail(), detail -> table(uint8(detail.count()))));
 
         return fields;
     }
