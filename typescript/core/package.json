@@ -60,9 +60,10 @@
   },
   "scripts": {
     "build": "rm -rf dist && rolldown -c && tsc -p ./tsconfig.dist.json",
-    "prepack": "yarn build"
+    "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {
+    "@snovader/pack": "^0.1.0",
     "fast-check": "^4.11.0",
     "hypotes": "^0.3.1",
     "magic-string": "^1.4.5",
