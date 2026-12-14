@@ -344,24 +344,35 @@ for (const name of namesWith(DIAGNOSTICS, '.tafla')) {
  * Tables nested in pairs, as `tables_in_pairs()` in tests/compile.rs
  * generates them: `T0` of a `uint64`, each table after it of two fields of
  * the one before, up to `T{last}`, of `20 × 2^last - 8` bytes, and a message
- * `Top` of `fields` fields of `T{last}`
+ * `Top` of fields of the types in `top`
  *
  * @param {number} last
- * @param {number} fields
+ * @param {string[]} top
  * @returns {string}
  */
-function tablesInPairs(last, fields) {
+function tablesInPairs(last, top) {
     let source = 'table T0 { x: uint64; }\n';
     for (let index = 1; index <= last; index++) {
         const child = `T${index - 1}`;
         source += `table T${index} { a: ${child}; b: ${child}; }\n`;
     }
-    const top = Array.from(
-        { length: fields },
-        (_, field) => `f${field}: T${last};`
-    );
-    return `${source}message Top { ${top.join(' ')} }\n`;
+    const fields = top.map((fieldType, index) => `f${index}: ${fieldType};`);
+    return `${source}message Top { ${fields.join(' ')} }\n`;
 }
+
+/**
+ * The fields of a `Top` of `tablesInPairs()` up to `T26` whose tables end 4
+ * bytes before `uint32` offsets address no more, where the count of a string
+ * after them begins, as `tables_before_a_string_count()` in tests/compile.rs
+ * lists them: only the count makes the message too long, and only the count
+ * overflows a 32-bit `usize`
+ */
+const TABLES_BEFORE_A_STRING_COUNT = [
+    ...[26, 26, 26, 23, 22, 19, 18, 15, 14, 11, 10, 7, 6, 3, 2, 1, 0, 0].map(
+        index => `T${index}`
+    ),
+    'string'
+];
 
 /**
  * Whether a target's code writes `Top` whole, at positions that the
@@ -416,15 +427,18 @@ const LAYING_OUT = {
 };
 
 // T28 is longer than `uint32` offsets address, and four T26 are too, though
-// each isn't
-for (const [last, fields] of [
-    [28, 1],
-    [26, 4]
+// each isn't, and other tables fit with a string's offset, but not with its
+// count
+for (const [last, top] of [
+    [28, Array(1).fill('T28')],
+    [26, Array(4).fill('T26')],
+    [26, TABLES_BEFORE_A_STRING_COUNT]
 ]) {
-    const source = tablesInPairs(last, fields);
+    const source = tablesInPairs(last, top);
+    const fields = top.length;
 
     for (const target of Object.keys(GOLDEN_ROOTS)) {
-        const what = `T${last} in ${fields} fields for ${target}`;
+        const what = `Top of ${top.join(', ')} for ${target}`;
         // A module of its own, since a trap leaves one unusable
         let response;
         try {

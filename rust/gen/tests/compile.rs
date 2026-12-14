@@ -731,21 +731,23 @@ fn enums_freeze_with_the_global_object_in_javascript_and_typescript() {
 }
 
 /// Tables nested in pairs: `T0` of a `uint64`, each table after it of two
-/// fields of the one before, up to `T{last}`, and a message `Top` of
-/// `fields` fields of `T{last}`. Each table's length is its offsets and its
-/// fields, `s(0) = 12` and `s(i) = 2 × s(i - 1) + 8`, which is
-/// `20 × 2^i - 8`, so `T28` is longer than `uint32` offsets address, and
-/// four `T26` are too, although each is not.
-fn tables_in_pairs(last: usize, fields: usize) -> String {
+/// fields of the one before, up to `T{last}`, and a message `Top` of fields
+/// of the types in `top`. Each table's length is its offsets and its fields,
+/// `s(0) = 12` and `s(i) = 2 × s(i - 1) + 8`, which is `20 × 2^i - 8`, so
+/// `T28` is longer than `uint32` offsets address, and four `T26` are too,
+/// although each is not.
+fn tables_in_pairs(last: usize, top: &[String]) -> String {
     let mut source = "table T0 { x: uint64; }\n".to_owned();
     for index in 1..=last {
         let child = index - 1;
         writeln!(source, "table T{index} {{ a: T{child}; b: T{child}; }}").unwrap();
     }
-    let top: Vec<String> = (0..fields)
-        .map(|field| format!("f{field}: T{last};"))
+    let fields: Vec<String> = top
+        .iter()
+        .enumerate()
+        .map(|(index, field_type)| format!("f{index}: {field_type};"))
         .collect();
-    writeln!(source, "message Top {{ {} }}", top.join(" ")).unwrap();
+    writeln!(source, "message Top {{ {} }}", fields.join(" ")).unwrap();
 
     source
 }
@@ -753,6 +755,25 @@ fn tables_in_pairs(last: usize, fields: usize) -> String {
 /// The byte length of `T{index}` of [`tables_in_pairs()`]
 fn length_in_pairs(index: usize) -> u64 {
     20 * (1 << index) - 8
+}
+
+/// The fields of a `Top` of [`tables_in_pairs()`] up to `T26` whose tables,
+/// each of which is written whole, end 4 bytes before `uint32` offsets
+/// address no more, where the count of a string after them begins: only the
+/// count makes the message too long for its offsets
+fn tables_before_a_string_count() -> Vec<String> {
+    let tables = [
+        26, 26, 26, 23, 22, 19, 18, 15, 14, 11, 10, 7, 6, 3, 2, 1, 0, 0,
+    ];
+    let mut top: Vec<String> = tables.iter().map(|index| format!("T{index}")).collect();
+    top.push("string".to_owned());
+
+    // The offsets, and then the tables
+    let lengths: u64 = tables.into_iter().map(length_in_pairs).sum();
+    let end = 4 * top.len() as u64 + lengths;
+    assert_eq!(end, (1 << 32) - 4);
+
+    top
 }
 
 /// The targets whose generated code lays out fields of fixed size itself
@@ -817,9 +838,16 @@ fn longest_whole_table(target: &str) -> u64 {
 fn tables_longer_than_their_offsets_address_are_written_field_by_field() {
     // `T28` is longer than `uint32` offsets address, so neither it nor `Top`
     // is written whole, while the tables in them are, up to each target's
-    // longest. Four `T26` fit field by field, but not together.
-    for (last, fields) in [(28, 1), (26, 4)] {
-        let source = tables_in_pairs(last, fields);
+    // longest. Four `T26` fit field by field, but not together, and other
+    // tables fit with a string's offset, but not with its count.
+    let pairs = |index: usize, fields: usize| vec![format!("T{index}"); fields];
+    for (last, top) in [
+        (28, pairs(28, 1)),
+        (26, pairs(26, 4)),
+        (26, tables_before_a_string_count()),
+    ] {
+        let source = tables_in_pairs(last, &top);
+        let fields = top.len();
 
         for target in Target::names() {
             let files = generate("pairs.tafla", &source, target, &Options::default());

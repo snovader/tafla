@@ -634,14 +634,15 @@ first commits, for code built from its source before the release.
 - tafla-gen checks every length and position of the fields that it lays out
   itself, which one calculation now gives every target. Its WebAssembly
   module, whose `usize` has 32 bits, wrapped the length of nested tables
-  longer than `uint32` offsets address, and of a message whose fields were
-  each short enough but too long together: generated TypeScript requested
-  too few bytes and wrote the fields at wrapped positions, generated C# did
-  too, and generating C++ trapped. Such tables and messages are now written
-  field by field, as the native command writes them, and fail at run time as
-  too long. Go, like the other targets, counts the count of a string after
-  a message's fixed fields when it decides to write the message whole, so a
-  message that can never fit its offset type is written field by field, and
-  fails with the same error.
+  longer than `uint32` offsets address, of a message whose fields were each
+  short enough but too long together, and of one that only the count of a
+  string after them made too long: generated TypeScript and C# requested too
+  few bytes and wrote the fields at wrapped positions, generated C++ did for
+  the string's count, and generating C++ trapped for the nested tables. Such
+  tables and messages are now written field by field, as the native command
+  writes them, and fail at run time as too long. Go, like the other targets,
+  counts the count of a string after a message's fixed fields when it
+  decides to write the message whole, so a message that can never fit its
+  offset type is written field by field, and fails with the same error.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/rust/gen
