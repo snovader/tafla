@@ -891,8 +891,8 @@ impl Generator<'_> {
             .map(|(field, position)| (property(field), field, position))
             .collect();
         let string = prefix
-            .string()
-            .map(|_| property(&definition.fields[definition.fields.len() - 1]));
+            .has_string()
+            .then(|| property(&definition.fields[definition.fields.len() - 1]));
         Some(WholeMessage {
             prefix,
             fields,

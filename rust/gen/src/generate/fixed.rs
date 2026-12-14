@@ -52,7 +52,35 @@ impl FixedSizes {
     /// fixes, at the positions where a writer puts them, or `None` for a
     /// struct, or when they lie beyond what a `usize` holds
     pub fn prefix(&self, schema: &Schema, definition: &Definition) -> Option<FixedPrefix> {
-        FixedPrefix::lay_out(definition, |field_type| self.field(schema, field_type))
+        let prefix = FixedPrefix::lay_out(definition, |field_type| self.field(schema, field_type))?;
+        // A nested table of only fields of fixed size has an alignment of
+        // 1, so that its parent's writer pads it with nothing
+        for field in &definition.fields[..prefix.positions.len()] {
+            if let FieldType::Table(index) = field.field_type {
+                debug_assert_eq!(schema.table_alignment(index), 1);
+            }
+        }
+
+        Some(prefix)
+    }
+
+    /// What `whole` makes of each message's prefix, by each definition's
+    /// index, and `None` for every other definition, and for a message
+    /// that has no prefix or that `whole` gives nothing for: how a target's
+    /// generated code writes each message whole
+    pub fn whole_messages<'a, T>(
+        &self,
+        schema: &'a Schema,
+        mut whole: impl FnMut(&'a Definition, FixedPrefix) -> Option<T>,
+    ) -> Vec<Option<T>> {
+        schema
+            .definitions
+            .iter()
+            .map(|definition| match definition.kind {
+                Kind::Message(_) => whole(definition, self.prefix(schema, definition)?),
+                Kind::Table | Kind::Struct(_) => None,
+            })
+            .collect()
     }
 }
 
@@ -178,6 +206,11 @@ impl FixedPrefix {
     /// The byte length of the prefix's fields, after the offsets
     pub fn bytes(&self) -> usize {
         self.end - self.start
+    }
+
+    /// Whether the table's only field after the prefix is a required string
+    pub fn has_string(&self) -> bool {
+        self.string
     }
 
     /// Where the count of a required string after the prefix lies, when that

@@ -1734,8 +1734,8 @@ fn serialize_whole(
     let prefix = &whole.prefix;
     let width = prefix.width();
     let string = prefix
-        .string()
-        .map(|_| identifier(&definition.fields[definition.fields.len() - 1].name));
+        .has_string()
+        .then(|| identifier(&definition.fields[definition.fields.len() - 1].name));
 
     // The string's length is checked before it's written in its slot
     if string.is_some() {
@@ -1820,21 +1820,11 @@ struct WholeMessage {
 /// How the generated code writes each message whole, by each definition's
 /// index, and `None` for every other definition
 fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessage>> {
-    let whole = |definition: &Definition| {
-        let prefix = fixed.prefix(schema, definition)?;
+    fixed.whole_messages(schema, |_, prefix| {
         let length = prefix.whole(usize::MAX)?;
         // The array of the bytes after the header is copied on the stack
         (length - prefix.header() <= MAX_LAID_OUT).then_some(WholeMessage { prefix, length })
-    };
-
-    schema
-        .definitions
-        .iter()
-        .map(|definition| match definition.kind {
-            Kind::Message(_) => whole(definition),
-            Kind::Table | Kind::Struct(_) => None,
-        })
-        .collect()
+    })
 }
 
 /// Writes `value`, an expression of an offset type of `width` bytes, into

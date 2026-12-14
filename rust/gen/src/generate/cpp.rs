@@ -415,36 +415,19 @@ struct Whole<'a> {
 /// position of its own. A field added since a version is written as any
 /// other.
 fn whole_messages<'a>(schema: &'a Schema, fixed: &FixedSizes) -> Vec<Option<Whole<'a>>> {
-    let whole = |definition: &'a Definition| {
-        let prefix = fixed.prefix(schema, definition)?;
+    fixed.whole_messages(schema, |definition, prefix| {
         let length = prefix.whole(usize::MAX)?;
         let fields = &definition.fields;
-        // A nested table of only fields of fixed size has an alignment of
-        // 1, so that its parent's writer pads it with nothing
-        for field in &fields[..prefix.positions().len()] {
-            if let FieldType::Table(index) = field.field_type {
-                debug_assert_eq!(schema.table_alignment(index), 1);
-            }
-        }
-
         let string = prefix
-            .string()
-            .map(|_| (fields.len() - 1, &fields[fields.len() - 1]));
+            .has_string()
+            .then(|| (fields.len() - 1, &fields[fields.len() - 1]));
+
         Some(Whole {
             prefix,
             length,
             string,
         })
-    };
-
-    schema
-        .definitions
-        .iter()
-        .map(|definition| match definition.kind {
-            Kind::Message(_) => whole(definition),
-            Kind::Table | Kind::Struct(_) => None,
-        })
-        .collect()
+    })
 }
 
 impl Generator<'_> {

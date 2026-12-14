@@ -371,27 +371,17 @@ struct WholeMessage {
 impl WholeMessage {
     /// Whether a string after its fields ends it
     fn has_string(&self) -> bool {
-        self.prefix.string().is_some()
+        self.prefix.has_string()
     }
 }
 
 /// How the generated code writes each message whole, by each definition's
 /// index, and `None` for every other definition
 fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessage>> {
-    let whole = |definition: &Definition| {
-        let prefix = fixed.prefix(schema, definition)?;
+    fixed.whole_messages(schema, |_, prefix| {
         let length = prefix.whole(usize::MAX)?;
         Some(WholeMessage { prefix, length })
-    };
-
-    schema
-        .definitions
-        .iter()
-        .map(|definition| match definition.kind {
-            Kind::Message(_) => whole(definition),
-            Kind::Table | Kind::Struct(_) => None,
-        })
-        .collect()
+    })
 }
 
 /// Which tables `fields()` reads whole in one call, which allocates in
@@ -1089,7 +1079,7 @@ impl Generator<'_> {
         // Named after the field's index, since its name may be a reserved
         // word
         let prefix = &whole.prefix;
-        let string = prefix.string().map(|_| {
+        let string = prefix.has_string().then(|| {
             let index = definition.fields.len() - 1;
             let field = &definition.fields[index];
             let local = format!("string{index}");
