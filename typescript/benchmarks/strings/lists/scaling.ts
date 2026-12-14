@@ -39,6 +39,10 @@ function groups(length: number): Group[] {
             'sparse',
             Array.from({ length }, (_, i) => (i % 512 === 511 ? 'x' : ''))
         ),
+        group(
+            'pairs',
+            ascii.map((s, i) => (i % 4 < 2 ? s : `é${s.slice(1)}`))
+        ),
         group('ASCII', ascii),
         group(
             'mixed',

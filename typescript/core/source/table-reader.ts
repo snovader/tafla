@@ -869,9 +869,17 @@ export class TableReader {
     }
 
     /**
-     * Consume all the ends already scanned, even when the run is short.
-     * Empty strings cost no bytes, so restarting the scan after two of
-     * them would read a quadratic number of ends.
+     * Reads strings `first` to `last - 1` of the vector of strings at
+     * `position`, which start at `start`, into `strings`, each on its own
+     * and in order, and returns `last`.
+     *
+     * It reads every string whose end `#readChunk()` scanned, even when
+     * their run is short. Empty strings take no bytes of a run, so a scan
+     * that started again two strings later would read a number of ends
+     * quadratic in the count.
+     *
+     * @throws {DecodeError} If a string doesn't lie within the bytes or
+     * isn't valid UTF-8, for the first such string.
      */
     #readIndividually(
         position: number,
@@ -917,14 +925,21 @@ export class TableReader {
     /**
      * Reads strings `first` to `last - 1` of the vector of strings at
      * `position`, which start at `start` and are decoded as `run`, a run
-     * with characters outside ASCII, into `strings`, and returns the index of
-     * the string after the last that it read.
+     * with characters outside ASCII, into `strings`, and returns `last`.
+     * `totalExtraBytes` is the run's bytes less its characters.
      *
-     * Slice strings known to be ASCII, whose characters are a byte each.
-     * Read others on their own to check their UTF-8 and find where the
-     * next string starts in the run. Every non-ASCII character takes more
-     * UTF-8 bytes than UTF-16 code units. Once we've accounted for all
-     * `totalExtraBytes`, the rest is ASCII without searching it.
+     * A string whose characters in the run are all ASCII is sliced from it,
+     * since its bytes are then those characters, a byte each. Any other
+     * string is read on its own, which checks it as UTF-8 and gives the
+     * length of its characters in the run, so that the strings after it are
+     * found there too. After two strings outside ASCII in a row, the run
+     * isn't searched for the next character outside ASCII until a string
+     * of ASCII is read, which spares a list outside ASCII the search.
+     *
+     * A character outside ASCII takes more bytes of UTF-8 than UTF-16 code
+     * units, so once the strings read on their own account for all of
+     * `totalExtraBytes`, the rest of the run is ASCII, and is sliced
+     * without a search.
      */
     #sliceMixed(
         position: number,
@@ -957,8 +972,8 @@ export class TableReader {
                 if (extraBytes === totalExtraBytes) {
                     nonAscii = run.length;
                 } else if (!previousWide || !isWide) {
-                    // After two strings outside ASCII, resume searching
-                    // only when we read ASCII again.
+                    // Not after two strings outside ASCII in a row, when
+                    // the next string is read on its own in any case
                     nonAscii = nonAsciiFrom(run, at + string.length);
                 }
                 previousWide = isWide;

@@ -246,7 +246,7 @@ describe('reading every string at once', () => {
         expect(view.toArray()).toStrictEqual(readEach(view));
     });
 
-    it('should slice an ASCII tail only after the last multibyte character', () => {
+    it('should read strings of ASCII before and after the last multibyte character', () => {
         const tail = Array.from({ length: 500 }, (_, i) => String(i).padStart(16, 'x'));
         const strings = ['a', 'b', '東京', 'é', ...tail, '🌍', '', ...tail];
         const view = viewOf(tableOf(strings));
