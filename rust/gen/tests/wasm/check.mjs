@@ -340,6 +340,143 @@ for (const name of namesWith(DIAGNOSTICS, '.tafla')) {
     }
 }
 
+/**
+ * Tables nested in pairs, as `tables_in_pairs()` in tests/compile.rs
+ * generates them: `T0` of a `uint64`, each table after it of two fields of
+ * the one before, up to `T{last}`, of `20 × 2^last - 8` bytes, and a message
+ * `Top` of `fields` fields of `T{last}`
+ *
+ * @param {number} last
+ * @param {number} fields
+ * @returns {string}
+ */
+function tablesInPairs(last, fields) {
+    let source = 'table T0 { x: uint64; }\n';
+    for (let index = 1; index <= last; index++) {
+        const child = `T${index - 1}`;
+        source += `table T${index} { a: ${child}; b: ${child}; }\n`;
+    }
+    const top = Array.from(
+        { length: fields },
+        (_, field) => `f${field}: T${last};`
+    );
+    return `${source}message Top { ${top.join(' ')} }\n`;
+}
+
+/**
+ * Whether a target's code writes `Top` whole, at positions that the
+ * generator works out, what precedes the length of each nested table that
+ * it writes whole, and the longest of those, as `written_whole()` and
+ * `whole_table_lengths()` in tests/compile.rs check natively
+ *
+ * @type {Record<string, { whole: (code: string, fields: number) => boolean, size?: string, longest: number }>}
+ */
+const LAYING_OUT = {
+    typescript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static readonly SIZE = ',
+        longest: 0xffffffff
+    },
+    javascript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static SIZE = ',
+        longest: 0xffffffff
+    },
+    rust: {
+        whole: (code, fields) =>
+            !code.includes(`TableSizer::new(${fields}, Top::LAYOUT)`),
+        size: 'pub const SIZE: usize = ',
+        longest: 8192
+    },
+    go: {
+        whole: (code, fields) =>
+            code.includes(
+                `tafla.AppendTable(bytes, ${fields}, Top{}.layout(),`
+            ),
+        longest: 0x7fffffff
+    },
+    cpp: {
+        whole: (code, fields) =>
+            !code.includes(
+                `::tafla::TableSizer sizer_(${fields}, Top::LAYOUT)`
+            ),
+        size: 'static constexpr std::size_t SIZE = ',
+        longest: 0xffffffff
+    },
+    csharp: {
+        whole: (code, fields) =>
+            code.includes(
+                `TableWriter.CreateTableBytes(${fields}, Top.TableLayout,`
+            ),
+        size: 'which hold its ',
+        longest: 0x7fffffff
+    }
+};
+
+// T28 is longer than `uint32` offsets address, and four T26 are too, though
+// each isn't
+for (const [last, fields] of [
+    [28, 1],
+    [26, 4]
+]) {
+    const source = tablesInPairs(last, fields);
+
+    for (const target of Object.keys(GOLDEN_ROOTS)) {
+        const what = `T${last} in ${fields} fields for ${target}`;
+        // A module of its own, since a trap leaves one unusable
+        let response;
+        try {
+            response = call(new WebAssembly.Instance(module, {}), [
+                target,
+                'pairs.tafla',
+                source,
+                '',
+                ''
+            ]);
+        } catch (error) {
+            fail(`${what}: ${error}`);
+            continue;
+        }
+        compiles++;
+        if (response.status !== 0) {
+            fail(`${what}: ${response.errors}`);
+            continue;
+        }
+        const layingOut = LAYING_OUT[target];
+        if (layingOut === undefined) {
+            continue;
+        }
+
+        const code = [...response.files.values()][0];
+        if (layingOut.whole(code, fields)) {
+            fail(`${what}: Top is written whole`);
+        }
+        if (layingOut.size !== undefined) {
+            const lengths = code
+                .split(layingOut.size)
+                .slice(1)
+                .map(rest =>
+                    Number(/^[\d_]+/.exec(rest)[0].replaceAll('_', ''))
+                );
+            const expected = [];
+            for (let index = 0; index <= last; index++) {
+                const length = 20 * 2 ** index - 8;
+                if (length > layingOut.longest) {
+                    break;
+                }
+                expected.push(length);
+            }
+            expectEqual(
+                `${what}: the nested tables' lengths`,
+                lengths,
+                expected
+            );
+        }
+    }
+}
+
 const unknown = call(instance, ['cobol', 'point.tafla', '', '', '']);
 if (
     unknown.status !== 1 ||

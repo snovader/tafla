@@ -50,14 +50,14 @@
 
 use std::collections::HashSet;
 
-use super::fixed::FixedSizes;
+use super::fixed::{FixedPrefix, FixedSizes};
 use super::inlining::inlined_tables;
 use super::prose::indefinite_article;
 use super::writer::{CodeWriter, comment_text, escape_outside_code_spans};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Presence, Scalar, ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Presence, Scalar,
+    ScalarValue, Schema,
 };
 
 /// The runtime's header, unless [`Options::runtime`] names another
@@ -267,10 +267,12 @@ pub fn generate(
             .join("::"),
         None => namespace_of(stem),
     };
+    let fixed = FixedSizes::new(schema, MAX_LAID_OUT);
     let generator = Generator {
         schema,
         inlined: inlined_tables(schema, INLINE_FIELDS),
-        fixed: FixedSizes::new(schema, MAX_LAID_OUT),
+        wholes: whole_messages(schema, &fixed),
+        fixed,
         generic: generic_fields(schema, &namespace),
         namespace: namespace.clone(),
     };
@@ -365,6 +367,9 @@ struct Generator<'a> {
     /// fixes, which a message written whole and a vector of them write with
     /// its `to_bytes()`
     fixed: FixedSizes,
+    /// How the generated code writes each message whole, by each
+    /// definition's index, and `None` for every other definition
+    wholes: Vec<Option<Whole<'a>>>,
     /// The fields of each definition that a generic fields struct takes as
     /// views of any items, by their position: its vectors and arrays of
     /// structs
@@ -394,25 +399,52 @@ struct GenericField {
 /// string after them, and they fit in its offset type with the string's
 /// count, so that only the string's length can make it too long
 struct Whole<'a> {
-    /// The width of the message's header slots, offsets and counts
-    width: usize,
-    /// The position of each field of fixed size, after the header and the
-    /// offsets
-    positions: Vec<usize>,
-    /// Where those fields end, and the string's count starts
-    end: usize,
+    /// The message's fields of fixed size, after the header and the offsets,
+    /// which are all of its fields but the string
+    prefix: FixedPrefix,
+    /// The message's length without the string's bytes
+    length: usize,
     /// The string after them, and its index
     string: Option<(usize, &'a Field)>,
 }
 
-impl Whole<'_> {
-    /// The message's length without the string's bytes
-    fn fixed_length(&self) -> usize {
-        match self.string {
-            Some(_) => self.end + self.width,
-            None => self.end,
+/// How the generated code writes each message whole, by each definition's
+/// index, and `None` for every other definition: a message whose fields'
+/// sizes are all fixed but for a string after them, which fit in its offset
+/// type with the string's count. A field that may be left out has no
+/// position of its own. A field added since a version is written as any
+/// other.
+fn whole_messages<'a>(schema: &'a Schema, fixed: &FixedSizes) -> Vec<Option<Whole<'a>>> {
+    let whole = |definition: &'a Definition| {
+        let prefix = fixed.prefix(schema, definition)?;
+        let length = prefix.whole(usize::MAX)?;
+        let fields = &definition.fields;
+        // A nested table of only fields of fixed size has an alignment of
+        // 1, so that its parent's writer pads it with nothing
+        for field in &fields[..prefix.positions().len()] {
+            if let FieldType::Table(index) = field.field_type {
+                debug_assert_eq!(schema.table_alignment(index), 1);
+            }
         }
-    }
+
+        let string = prefix
+            .string()
+            .map(|_| (fields.len() - 1, &fields[fields.len() - 1]));
+        Some(Whole {
+            prefix,
+            length,
+            string,
+        })
+    };
+
+    schema
+        .definitions
+        .iter()
+        .map(|definition| match definition.kind {
+            Kind::Message(_) => whole(definition),
+            Kind::Table | Kind::Struct(_) => None,
+        })
+        .collect()
 }
 
 impl Generator<'_> {
@@ -1027,7 +1059,7 @@ impl Generator<'_> {
                 // copy is. Clang called it out of line once the copy took
                 // up to 16 bytes inline, which made an empty string and
                 // those of more than 16 bytes 3 to 4% slower to write.
-                let inline = if self.whole(definition, layout).is_some() {
+                let inline = if self.wholes[index].is_some() {
                     "TAFLA_ALWAYS_INLINE "
                 } else {
                     ""
@@ -1254,11 +1286,10 @@ impl Generator<'_> {
     /// its fields and then writes them, into new bytes of that length or the
     /// start of the caller's, or writes them whole
     fn serialize(&self, writer: &mut CodeWriter, index: usize, layout: Layout, in_generic: bool) {
-        let definition = self.schema.definition(index);
         let class = self.fields_class(index, in_generic);
         // A generic fields struct has vectors or arrays of structs, so its
         // message is never written whole
-        let whole = self.whole(definition, layout);
+        let whole = self.wholes[index].as_ref();
         // A message written whole writes through its own `bytes_`, a pointer
         let given = if whole.is_some() { "given_" } else { "bytes_" };
 
@@ -1267,13 +1298,7 @@ impl Generator<'_> {
         writer.line(format!(
             "inline ::tafla::Bytes {class}::serialize() const {{"
         ));
-        self.serialize_body(
-            writer,
-            index,
-            layout,
-            whole.as_ref(),
-            (Output::NewBytes, in_generic),
-        );
+        self.serialize_body(writer, index, layout, whole, (Output::NewBytes, in_generic));
         writer.line("}");
 
         writer.blank();
@@ -1285,7 +1310,7 @@ impl Generator<'_> {
             writer,
             index,
             layout,
-            whole.as_ref(),
+            whole,
             (Output::GivenBytes, in_generic),
         );
         writer.line("}");
@@ -1344,56 +1369,6 @@ impl Generator<'_> {
         writer.dedent();
     }
 
-    /// How the generated code writes a message whole, when its fields' sizes
-    /// are all fixed but for a string after them, and they fit in its offset
-    /// type with the string's count
-    fn whole<'a>(&self, definition: &'a Definition, layout: Layout) -> Option<Whole<'a>> {
-        // A field that may be left out has no position of its own. A field
-        // added since a version is written as any other.
-        if definition.fields.iter().any(|field| field.optional) {
-            return None;
-        }
-
-        let width = layout.offset_type.size();
-        let slots = layout.header_slots();
-        let (fixed, string) = match definition.fields.split_last() {
-            Some((last, rest)) if last.field_type == FieldType::String => {
-                (rest, Some((rest.len(), last)))
-            }
-            _ => (definition.fields.as_slice(), None),
-        };
-
-        // The fields follow the header and the offsets
-        let start = (slots + definition.fields.len()).checked_mul(width)?;
-        let (positions, end) = self.lay_out(fixed, start)?;
-        let whole = Whole {
-            width,
-            positions,
-            end,
-            string,
-        };
-        let max = usize::try_from(layout.offset_type.max_value()).unwrap_or(usize::MAX);
-        (whole.fixed_length() <= max).then_some(whole)
-    }
-
-    /// The positions of fields of fixed size, one after another from `start`,
-    /// and where they end, or nothing if a field's size isn't fixed or the
-    /// positions overflow. A nested table of only such fields has an
-    /// alignment of 1, so that its parent's writer pads it with nothing.
-    fn lay_out(&self, fields: &[Field], start: usize) -> Option<(Vec<usize>, usize)> {
-        let mut position = start;
-        let mut positions = Vec::with_capacity(fields.len());
-        for field in fields {
-            let size = self.fixed.field(self.schema, field.field_type)?;
-            if let FieldType::Table(index) = field.field_type {
-                debug_assert_eq!(self.schema.table_alignment(index), 1);
-            }
-            positions.push(position);
-            position = position.checked_add(size)?;
-        }
-        Some((positions, position))
-    }
-
     /// A nested table's `to_bytes()`, which writes the table of only fields
     /// of fixed size whole, at constant positions from its start, as its
     /// parent's writer would write it after its offset
@@ -1405,12 +1380,12 @@ impl Generator<'_> {
             "inline void {name}Fields::to_bytes(std::uint8_t* bytes_) const noexcept {{"
         ));
         writer.indent();
-        let start = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let (positions, _) = self
-            .lay_out(&definition.fields, start)
-            .expect("a table written whole has only fields of fixed size");
-        put_offsets(writer, NESTED_OFFSET_SIZE, 0, &positions);
-        put_fields(writer, &definition.fields, &positions);
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a table written whole has positions within its size");
+        put_offsets(writer, &prefix);
+        put_fields(writer, &definition.fields, prefix.positions());
         writer.dedent();
         writer.line("}");
     }
@@ -2136,8 +2111,9 @@ fn serialize_whole(
     whole: &Whole,
     output: Output,
 ) {
-    let fixed_length = whole.fixed_length();
-    let fields = &definition.fields[..whole.positions.len()];
+    let prefix = &whole.prefix;
+    let width = prefix.width();
+    let fields = &definition.fields[..prefix.positions().len()];
 
     let length = allocate_whole(writer, layout, whole, output);
     if let Output::NewBytes = output {
@@ -2148,37 +2124,32 @@ fn serialize_whole(
     // The header: the length, and then the version
     let mut slot = 0;
     if layout.sized {
-        put_slot(writer, whole.width, slot, length);
-        slot += whole.width;
+        put_slot(writer, width, slot, length);
+        slot += width;
     }
     if let Some(version) = layout.version {
         let version = usize::try_from(version).expect("a version fits in a usize");
-        put_slot(writer, whole.width, slot, SlotValue::Constant(version));
-        slot += whole.width;
+        put_slot(writer, width, slot, SlotValue::Constant(version));
+        slot += width;
     }
+    debug_assert_eq!(slot, prefix.header());
 
     // The string's offset is where its count starts, after the other fields
-    put_offsets(writer, whole.width, slot, &whole.positions);
-    if whole.string.is_some() {
-        let string_slot = slot + whole.positions.len() * whole.width;
-        put_slot(
-            writer,
-            whole.width,
-            string_slot,
-            SlotValue::Constant(whole.end),
-        );
-    }
-    put_fields(writer, fields, &whole.positions);
+    put_offsets(writer, prefix);
+    put_fields(writer, fields, prefix.positions());
 
     if let Some((_, field)) = whole.string {
         let string = identifier(&field.name);
         let size = format!("{string}.size()");
-        put_slot(writer, whole.width, whole.end, SlotValue::Expression(&size));
+        let count = prefix
+            .string()
+            .expect("a string after the fields has a count");
+        put_slot(writer, width, count, SlotValue::Expression(&size));
         // Copied as `TableWriter` copies a string, up to 16 bytes inline, from
         // data that may be null when the string is empty
         writer.line(format!(
             "::tafla::copy_bytes({}, {string}.data(), {string}.size());",
-            at_offset("bytes_", fixed_length)
+            at_offset("bytes_", whole.length)
         ));
     }
 
@@ -2204,7 +2175,7 @@ fn allocate_whole(
     whole: &Whole,
     output: Output,
 ) -> SlotValue<'static> {
-    let fixed_length = whole.fixed_length();
+    let fixed_length = whole.length;
     let Some((index, field)) = whole.string else {
         match output {
             Output::NewBytes => writer.line(format!(
@@ -2262,15 +2233,15 @@ enum SlotValue<'a> {
     Expression(&'a str),
 }
 
-/// The lines that write the offsets of fields at `positions` from the
-/// table's start, into its slots of `width` bytes from `first`
-fn put_offsets(writer: &mut CodeWriter, width: usize, first: usize, positions: &[usize]) {
-    for (index, position) in positions.iter().enumerate() {
+/// The lines that write the offsets of the fields of `prefix`, and of a
+/// string after them, from the table's start, into their slots
+fn put_offsets(writer: &mut CodeWriter, prefix: &FixedPrefix) {
+    for (index, position) in prefix.whole_positions().enumerate() {
         put_slot(
             writer,
-            width,
-            first + index * width,
-            SlotValue::Constant(*position),
+            prefix.width(),
+            prefix.slot(index),
+            SlotValue::Constant(position),
         );
     }
 }
