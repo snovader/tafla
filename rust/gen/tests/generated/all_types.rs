@@ -1,21 +1,18 @@
-//! The code generated from `schemas/all_types.tafla`, which has a field of
-//! every type, writes the tables that `TableBuilder` writes by hand, reads
-//! back what it writes, and reads corrupted and arbitrary bytes as values or
-//! decode errors without panicking. Its structs are written and read at
-//! their fixed sizes, as fields and in arrays. Its enums are written and read
-//! as the integers that store them, whether the schema names them or not.
-//! Its vectors of strings read every string whole as they read each, and a
-//! string that isn't valid UTF-8 fails alone.
+//! `schemas/all_types.tafla`, which has a field of every type: its entries
+//! in the tables of messages and structs, and what holds of its enums, its
+//! arrays of bools and float16s, its views, its alignments, the limit of its
+//! message of `uint16` offsets, and a string that isn't valid UTF-8. Its
+//! enums are written and read as the integers that store them, whether the
+//! schema names them or not.
 
-#[path = "golden/all_types/rust/all_types.rs"]
-mod all_types;
-mod tables;
+#[path = "../golden/all_types/rust/all_types.rs"]
+mod generated;
 
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::ops::Range;
 
-use all_types::{
+use generated::{
     Arrays, ArraysFields, Change, Direction, Documented, Entry, EntryFields, EntryVector, Enums,
     EnumsFields, Extent, Inner, InnerFields, Keywords, KeywordsFields, Labels, LabelsFields, Level,
     Mark, Mask, NarrowStringVectors, NarrowStringVectorsFields, Nested, NestedFields, Outer,
@@ -27,21 +24,149 @@ use proptest::arbitrary::Arbitrary;
 use proptest::array::uniform5;
 use proptest::collection::vec;
 use proptest::prelude::*;
-use tables::{
-    Bits, CASES, Fields, Header, MAX_LENGTH, Value, arbitrary_bytes, arrays, bools, build,
-    check_truncated, expected, float16_bits, float16s, float32s, float64s, integers, overwrites,
-    placements, strings, struct_bytes, table, to_vec, truncations, vector,
-};
-use tafla::{
-    Alignment, BuildError, DecodeError, F16, OffsetType, StringVector, TableLayout, TableReader,
+use tafla::{Alignment, BuildError, DecodeError, F16, OffsetType, TableLayout, TableReader};
+
+use crate::messages::Message;
+use crate::structs::{Struct, structure};
+use crate::tables::{
+    Bits, CASES, Fields, Header, Value, ViewOrder, arrays, bools, build, expected, float16_bits,
+    float16s, float32s, float64s, integers, stored, string_vector, strings, table, to_vec, vector,
+    view_items,
 };
 
-/// The header of every message but `NarrowStringVectors`, none of which has
-/// attributes
-const MESSAGE: Header = Header::new(TableLayout::DEFAULT);
+// The entries of the tables, with the headers of the messages from their
+// attributes in the schema: none has any but `NarrowStringVectors`, of
+// `uint16` offsets
 
-/// The header of `NarrowStringVectors`, of `uint16` offsets
+const DEFAULT: Header = Header::new(TableLayout::DEFAULT);
 const NARROW: Header = Header::new(TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16));
+
+pub const SCALARS: Message<ScalarsFields> = Message {
+    name: "Scalars",
+    header: DEFAULT,
+    versions: None,
+    fields: &[
+        "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32",
+        "float64", "bool", "float16",
+    ],
+    strategy: || scalars().boxed(),
+    serialize: ScalarsFields::serialize,
+    describe: describe_scalars,
+    read: |bytes, _| Ok(read_scalars(&Scalars::new(bytes))),
+};
+
+pub const ARRAYS: Message<OwnedArrays> = Message {
+    name: "Arrays",
+    header: DEFAULT,
+    versions: None,
+    fields: SCALARS.fields,
+    strategy: || owned_arrays().boxed(),
+    serialize: |arrays| arrays.fields().serialize(),
+    describe: |arrays| describe_arrays(&arrays.fields()),
+    read: |bytes, _| Ok(read_arrays(&Arrays::new(bytes))),
+};
+
+pub const NESTED: Message<OwnedNested> = Message {
+    name: "Nested",
+    header: DEFAULT,
+    versions: None,
+    fields: &["label", "outer", "trees"],
+    strategy: || owned_nested().boxed(),
+    serialize: OwnedNested::serialize,
+    describe: |nested| nested.with_fields(describe_nested),
+    read: |bytes, order| Ok(read_nested(&Nested::new(bytes), order)),
+};
+
+pub const RESERVED: Message<OwnedKeywords> = Message {
+    name: "Reserved",
+    header: DEFAULT,
+    versions: None,
+    fields: &["keywords"],
+    strategy: || owned_keywords().boxed(),
+    serialize: |keywords| keywords.fields().serialize(),
+    describe: |keywords| describe_reserved(&keywords.fields()),
+    read: |bytes, _| Ok(read_reserved(&Reserved::new(bytes))),
+};
+
+pub const STRING_VECTORS: Message<OwnedStringVectors> = Message {
+    name: "StringVectors",
+    header: DEFAULT,
+    versions: None,
+    fields: &["id", "tags", "labels", "entries"],
+    strategy: || owned_string_vectors().boxed(),
+    serialize: OwnedStringVectors::serialize,
+    describe: |string_vectors| string_vectors.with_fields(describe_string_vectors),
+    read: |bytes, order| Ok(read_string_vectors(&StringVectors::new(bytes), order)),
+};
+
+pub const NARROW_STRING_VECTORS: Message<OwnedNarrow> = Message {
+    name: "NarrowStringVectors",
+    header: NARROW,
+    versions: None,
+    fields: &["names", "count"],
+    strategy: || owned_narrows().boxed(),
+    serialize: OwnedNarrow::serialize,
+    describe: |narrow| narrow.with_fields(describe_narrow),
+    read: |bytes, order| Ok(read_narrow(&NarrowStringVectors::new(bytes), order)),
+};
+
+pub const STRUCTS: Message<OwnedStructs> = Message {
+    name: "Structs",
+    header: DEFAULT,
+    versions: None,
+    fields: &["packed", "documented", "segment", "segments", "path"],
+    strategy: || owned_structs().boxed(),
+    serialize: |structs| structs.fields().serialize(),
+    describe: |structs| describe_structs(&structs.fields()),
+    read: |bytes, order| Ok(read_structs(&Structs::new(bytes), order)),
+};
+
+pub const ENUMS: Message<OwnedEnums> = Message {
+    name: "Enums",
+    header: DEFAULT,
+    versions: None,
+    fields: &[
+        "level",
+        "levels",
+        "direction",
+        "directions",
+        "unit",
+        "units",
+        "change",
+        "changes",
+        "status",
+        "statuses",
+        "sign",
+        "signs",
+        "mask",
+        "masks",
+        "extent",
+        "extents",
+        "word",
+        "mark",
+        "marks",
+        "steps",
+    ],
+    strategy: || owned_enums().boxed(),
+    serialize: |enums| enums.fields().serialize(),
+    describe: |enums| describe_enums(&enums.fields()),
+    read: |bytes, order| Ok(read_enums(&Enums::new(bytes), order)),
+};
+
+pub const SEGMENT: Struct<Segment> =
+    structure!(Segment, 16, Alignment::Four, segments(), describe_segment);
+pub const POINT: Struct<Point> = structure!(Point, 8, Alignment::Four, points(), describe_point);
+pub const PACKED: Struct<Packed> =
+    structure!(Packed, 45, Alignment::Eight, packeds(), packed_scalars);
+pub const DOCUMENTED: Struct<Documented> = structure!(
+    Documented,
+    7,
+    Alignment::Four,
+    documenteds(),
+    describe_documented
+);
+pub const MARK: Struct<Mark> = structure!(Mark, 24, Alignment::Eight, marks(), describe_mark);
+pub const TURN: Struct<Turn> = structure!(Turn, 9, Alignment::Eight, turns(), describe_turn);
 
 // Reading every field with the generated getters, including those after one
 // that fails
@@ -113,41 +238,6 @@ fn read_keywords(keywords: &Keywords) -> Fields {
     ]
 }
 
-// Reading the vectors and arrays of structs through the views that their
-// getters return
-
-/// Ways to read a view's items: by index from the last, as a reader that
-/// skips items would, and in order with its iterator
-#[derive(Clone, Copy, Debug)]
-enum ViewOrder {
-    FromLast,
-    Iterated,
-}
-
-impl ViewOrder {
-    const ALL: [Self; 2] = [Self::FromLast, Self::Iterated];
-
-    /// The view's items in order, from `get()` or `iter()`
-    fn items<T>(
-        self,
-        len: usize,
-        get: impl Fn(usize) -> Option<T>,
-        iter: impl Iterator<Item = T>,
-    ) -> Vec<T> {
-        match self {
-            Self::FromLast => {
-                let mut items: Vec<T> = (0..len)
-                    .rev()
-                    .map(|index| get(index).expect("an item within the view"))
-                    .collect();
-                items.reverse();
-                items
-            }
-            Self::Iterated => iter.collect(),
-        }
-    }
-}
-
 fn read_nested(nested: &Nested, order: ViewOrder) -> Fields {
     vec![
         nested.label().map(Value::string),
@@ -166,8 +256,7 @@ fn read_tree(tree: &Tree, order: ViewOrder) -> Fields {
 
 /// The value of a vector of trees, or the first error of its items in order
 fn tree_vector(view: TreeVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
-    let trees: Vec<Tree> = order
-        .items(view.len(), |index| view.get(index), view.iter())
+    let trees: Vec<Tree> = view_items!(view, order)
         .into_iter()
         .collect::<Result<_, _>>()?;
 
@@ -178,10 +267,10 @@ fn read_structs(structs: &Structs, order: ViewOrder) -> Fields {
     vec![
         structs
             .packed()
-            .map(|packed| Value::Struct(describe_packed(&packed))),
+            .map(|packed| Value::Struct(packed_scalars(packed))),
         structs.documented().map(|view| {
-            let items = order.items(view.len(), |index| view.get(index), view.iter());
-            struct_array(
+            let items = view_items!(view, order);
+            Value::struct_array(
                 Documented::SIZE,
                 Documented::ALIGNMENT,
                 items.into_iter().map(describe_documented),
@@ -191,8 +280,8 @@ fn read_structs(structs: &Structs, order: ViewOrder) -> Fields {
             .segment()
             .map(|segment| Value::Struct(describe_segment(segment))),
         structs.segments().map(|view| {
-            let items = order.items(view.len(), |index| view.get(index), view.iter());
-            struct_array(
+            let items = view_items!(view, order);
+            Value::struct_array(
                 Segment::SIZE,
                 Segment::ALIGNMENT,
                 items.into_iter().map(describe_segment),
@@ -209,8 +298,8 @@ fn read_path(path: &Path, order: ViewOrder) -> Fields {
         path.start()
             .map(|start| Value::Struct(describe_point(start))),
         path.points().map(|view| {
-            let items = order.items(view.len(), |index| view.get(index), view.iter());
-            struct_array(
+            let items = view_items!(view, order);
+            Value::struct_array(
                 Point::SIZE,
                 Point::ALIGNMENT,
                 items.into_iter().map(describe_point),
@@ -241,8 +330,8 @@ fn read_enums(enums: &Enums, order: ViewOrder) -> Fields {
         enums.word().map(|word| Value::U8(word.0)),
         enums.mark().map(|mark| Value::Struct(describe_mark(mark))),
         enums.marks().map(|view| {
-            let items = order.items(view.len(), |index| view.get(index), view.iter());
-            struct_array(
+            let items = view_items!(view, order);
+            Value::struct_array(
                 Mark::SIZE,
                 Mark::ALIGNMENT,
                 items.into_iter().map(describe_mark),
@@ -262,8 +351,7 @@ fn read_step(step: &Step) -> Fields {
 
 /// The value of a vector of steps, or the first error of its items in order
 fn step_vector(view: StepVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
-    let steps: Vec<Step> = order
-        .items(view.len(), |index| view.get(index), view.iter())
+    let steps: Vec<Step> = view_items!(view, order)
         .into_iter()
         .collect::<Result<_, _>>()?;
 
@@ -305,8 +393,7 @@ fn read_entry(entry: &Entry, order: ViewOrder) -> Fields {
 /// The value of a vector of entries, or the first error of its items in
 /// order
 fn entry_vector(view: EntryVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
-    let entries: Vec<Entry> = order
-        .items(view.len(), |index| view.get(index), view.iter())
+    let entries: Vec<Entry> = view_items!(view, order)
         .into_iter()
         .collect::<Result<_, _>>()?;
 
@@ -318,31 +405,6 @@ fn read_narrow(narrow: &NarrowStringVectors, order: ViewOrder) -> Fields {
         narrow.names().and_then(|names| string_vector(names, order)),
         narrow.count().map(Value::U8),
     ]
-}
-
-/// The value of a vector of strings, or the error of its first string that
-/// fails, read a string at a time in `order`, after checking that reading
-/// them whole with `to_vec()` reads the same
-fn string_vector(view: StringVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
-    let each = order
-        .items(view.len(), |index| view.get(index), view.iter())
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>();
-    assert_eq!(view.to_vec(), each, "to_vec() reads what each string reads");
-
-    each.map(|strings| Value::strings(&strings))
-}
-
-fn struct_array(
-    size: usize,
-    alignment: Alignment,
-    items: impl Iterator<Item = Vec<Value>>,
-) -> Value {
-    Value::StructArray {
-        size,
-        alignment,
-        items: items.collect(),
-    }
 }
 
 // The values of the fields, of their types in the schema
@@ -425,8 +487,8 @@ fn describe_keywords(fields: &KeywordsFields) -> Vec<Value> {
     ]
 }
 
-/// The fields of a `Packed`, which is read whole, to compare by their bits
-fn describe_packed(packed: &Packed) -> Vec<Value> {
+/// The scalars of a `Packed`, its float16 as the `f32` that it holds
+fn packed_scalars(packed: Packed) -> Vec<Value> {
     vec![
         Value::I8(packed.int8),
         Value::U8(packed.uint8),
@@ -439,7 +501,7 @@ fn describe_packed(packed: &Packed) -> Vec<Value> {
         Value::f32(packed.float32),
         Value::f64(packed.float64),
         Value::Bool(packed.bool),
-        Value::f16(packed.float16),
+        Value::F16(Bits(packed.float16)),
     ]
 }
 
@@ -464,7 +526,7 @@ fn describe_point(point: Point) -> Vec<Value> {
 /// largest scalars, and the scalars of a struct within a struct in its place
 fn describe_structs(fields: &StructsFields) -> Vec<Value> {
     vec![
-        Value::Struct(describe_packed(&fields.packed)),
+        Value::Struct(stored(packed_scalars(fields.packed))),
         Value::StructArray {
             size: 7,
             alignment: Alignment::Four,
@@ -543,14 +605,19 @@ fn describe_step(step: &OwnedStep) -> Vec<Value> {
 /// The scalars of a `Mark`, its enums as the integers that store them, and
 /// those of its turn in their place
 fn describe_mark(mark: Mark) -> Vec<Value> {
-    vec![
+    let scalars = vec![
         Value::U8(mark.level.0),
         Value::I16(mark.change.0),
         Value::f32(mark.weight),
         Value::I64(mark.extent.0),
-        Value::I8(mark.turn.direction.0),
-        Value::U64(mark.turn.mask.0),
-    ]
+    ];
+
+    [scalars, describe_turn(mark.turn)].concat()
+}
+
+/// The scalars of a `Turn`, its enums as the integers that store them
+fn describe_turn(turn: Turn) -> Vec<Value> {
+    vec![Value::I8(turn.direction.0), Value::U64(turn.mask.0)]
 }
 
 fn describe_string_vectors(fields: &StringVectorsFields) -> Vec<Value> {
@@ -572,37 +639,6 @@ fn describe_entry(fields: &EntryFields) -> Vec<Value> {
 
 fn describe_narrow(fields: &NarrowStringVectorsFields) -> Vec<Value> {
     vec![Value::strings(fields.names), Value::U8(fields.count)]
-}
-
-/// A `Packed`'s fields little-endian at their offsets, one after another,
-/// written with the standard library rather than the generated code
-fn packed_bytes(packed: &Packed) -> Vec<u8> {
-    [
-        &packed.int8.to_le_bytes()[..],
-        &packed.uint8.to_le_bytes(),
-        &packed.int16.to_le_bytes(),
-        &packed.uint16.to_le_bytes(),
-        &packed.int32.to_le_bytes(),
-        &packed.uint32.to_le_bytes(),
-        &packed.int64.to_le_bytes(),
-        &packed.uint64.to_le_bytes(),
-        &packed.float32.to_le_bytes(),
-        &packed.float64.to_le_bytes(),
-        &[u8::from(packed.bool)],
-        &F16::f32_to_le_bytes(packed.float16),
-    ]
-    .concat()
-}
-
-/// A `Documented`'s fields little-endian at their offsets, as
-/// [`packed_bytes()`] writes a `Packed`'s
-fn documented_bytes(documented: Documented) -> Vec<u8> {
-    [
-        &documented.one.to_le_bytes()[..],
-        &documented.two.to_le_bytes(),
-        &documented.undocumented.to_le_bytes(),
-    ]
-    .concat()
 }
 
 // Arbitrary values of the fields
@@ -642,7 +678,7 @@ fn scalars() -> impl Strategy<Value = ScalarsFields> {
 
 /// The values of an `Arrays`' fields, which `ArraysFields` borrows
 #[derive(Clone, Debug, Default)]
-struct OwnedArrays {
+pub struct OwnedArrays {
     int8: Vec<i8>,
     uint8: Vec<u8>,
     int16: Vec<i16>,
@@ -717,7 +753,7 @@ fn owned_arrays() -> impl Strategy<Value = OwnedArrays> {
 /// A `Tree` that owns its children, rather than borrowing them as
 /// `TreeFields` does
 #[derive(Clone, Debug)]
-struct OwnedTree {
+pub struct OwnedTree {
     value: i32,
     children: Vec<OwnedTree>,
 }
@@ -806,7 +842,7 @@ fn with_levels<R>(
 
 /// The values of a `Nested`'s fields and of the tables it nests
 #[derive(Clone, Debug, Default)]
-struct OwnedNested {
+pub struct OwnedNested {
     label: String,
     count: u32,
     name: String,
@@ -855,7 +891,7 @@ fn owned_nested() -> impl Strategy<Value = OwnedNested> {
 
 /// The values of a `Keywords`' fields, which a `Reserved` nests
 #[derive(Clone, Debug)]
-struct OwnedKeywords {
+pub struct OwnedKeywords {
     /// `class`, `default`, `in`, `match` and `self`
     bytes: [u8; 5],
     r#type: String,
@@ -924,7 +960,7 @@ fn segments() -> impl Strategy<Value = Segment> {
 
 /// The values of a `Structs`' fields, whose arrays it borrows
 #[derive(Clone, Debug)]
-struct OwnedStructs {
+pub struct OwnedStructs {
     packed: Packed,
     documented: Vec<Documented>,
     segment: Segment,
@@ -1019,31 +1055,38 @@ where
     )
 }
 
+fn turns() -> impl Strategy<Value = Turn> {
+    let enums = (
+        enum_integers(i8::MIN, i8::MAX, &DIRECTIONS),
+        enum_integers(0, u64::MAX, &MASKS),
+    );
+
+    enums.prop_map(|(direction, mask)| Turn {
+        direction: Direction(direction),
+        mask: Mask(mask),
+    })
+}
+
 fn marks() -> impl Strategy<Value = Mark> {
     let enums = (
         enum_integers(0, u8::MAX, &LEVELS),
         enum_integers(i16::MIN, i16::MAX, &CHANGES),
         enum_integers(i64::MIN, i64::MAX, &EXTENTS),
-        enum_integers(i8::MIN, i8::MAX, &DIRECTIONS),
-        enum_integers(0, u64::MAX, &MASKS),
     );
 
-    (enums, float32s()).prop_map(|((level, change, extent, direction, mask), weight)| Mark {
+    (enums, float32s(), turns()).prop_map(|((level, change, extent), weight, turn)| Mark {
         level: Level(level),
         change: Change(change),
         weight,
         extent: Extent(extent),
-        turn: Turn {
-            direction: Direction(direction),
-            mask: Mask(mask),
-        },
+        turn,
     })
 }
 
 /// The values of a `Step`'s fields, whose string `StepFields` borrows. An
 /// `Enums` is written from these, as items of the caller's own type.
 #[derive(Clone, Debug)]
-struct OwnedStep {
+pub struct OwnedStep {
     level: Level,
     mark: Mark,
     name: String,
@@ -1071,7 +1114,7 @@ fn owned_steps() -> impl Strategy<Value = OwnedStep> {
 
 /// The values of an `Enums`' fields, whose arrays and steps it borrows
 #[derive(Clone, Debug)]
-struct OwnedEnums {
+pub struct OwnedEnums {
     level: Level,
     levels: Vec<u8>,
     direction: Direction,
@@ -1174,7 +1217,7 @@ fn owned_enums() -> impl Strategy<Value = OwnedEnums> {
 
 /// The values of a `StringVectors`' fields and of the tables it nests
 #[derive(Clone, Debug)]
-struct OwnedStringVectors {
+pub struct OwnedStringVectors {
     id: u32,
     tags: Vec<String>,
     labels: Vec<String>,
@@ -1235,12 +1278,20 @@ fn owned_string_vectors() -> impl Strategy<Value = OwnedStringVectors> {
 
 /// The values of a `NarrowStringVectors`' fields
 #[derive(Clone, Debug)]
-struct OwnedNarrow {
+pub struct OwnedNarrow {
     names: Vec<String>,
     count: u8,
 }
 
 impl OwnedNarrow {
+    /// Writes the `NarrowStringVectors`
+    // `NarrowStringVectorsFields::serialize` itself isn't general enough over
+    // the fields' lifetimes, which clippy doesn't see
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    fn serialize(&self) -> Result<Vec<u8>, BuildError> {
+        self.with_fields(|fields| fields.serialize())
+    }
+
     /// Calls `f` with the fields, which borrow a list of the names
     fn with_fields<R>(&self, f: impl FnOnce(&NarrowStringVectorsFields<'_>) -> R) -> R {
         let names = as_strs(&self.names);
@@ -1262,125 +1313,8 @@ fn as_strs(strings: &[String]) -> Vec<&str> {
     strings.iter().map(String::as_str).collect()
 }
 
-/// Bytes too short for a struct of `size` bytes
-fn shorter_than(size: usize) -> impl Strategy<Value = Vec<u8>> {
-    vec(any::<u8>(), 0..size)
-}
-
-/// Bytes to follow a struct's
-fn after() -> impl Strategy<Value = Vec<u8>> {
-    vec(any::<u8>(), 1..=MAX_LENGTH)
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
-
-    // Round trips
-
-    #[test]
-    fn scalars_read_back_every_scalar_type_wherever_their_bytes_lie(
-        fields in scalars(),
-        placement in placements(),
-    ) {
-        let bytes = placement.place(&fields.serialize()?);
-
-        let read = read_scalars(&Scalars::new(bytes.bytes()));
-        prop_assert_eq!(read, expected(describe_scalars(&fields)));
-    }
-
-    #[test]
-    fn arrays_read_back_an_array_of_every_scalar_type_wherever_their_bytes_lie(
-        arrays in owned_arrays(),
-        placement in placements(),
-    ) {
-        let fields = arrays.fields();
-        let bytes = placement.place(&fields.serialize()?);
-
-        let read = read_arrays(&Arrays::new(bytes.bytes()));
-        prop_assert_eq!(read, expected(describe_arrays(&fields)));
-    }
-
-    #[test]
-    fn nested_reads_back_its_nested_tables_and_trees_wherever_its_bytes_lie(
-        nested in owned_nested(),
-        placement in placements(),
-    ) {
-        nested.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = placement.place(&fields.serialize()?);
-
-            for order in ViewOrder::ALL {
-                let read = read_nested(&Nested::new(bytes.bytes()), order);
-                prop_assert_eq!(read, expected(describe_nested(fields)), "{:?}", order);
-            }
-            Ok(())
-        })?;
-    }
-
-    #[test]
-    fn reserved_reads_back_the_fields_named_after_keywords_wherever_its_bytes_lie(
-        keywords in owned_keywords(),
-        placement in placements(),
-    ) {
-        let fields = keywords.fields();
-        let bytes = placement.place(&fields.serialize()?);
-
-        let read = read_reserved(&Reserved::new(bytes.bytes()));
-        prop_assert_eq!(read, expected(describe_reserved(&fields)));
-    }
-
-    #[test]
-    fn structs_read_back_its_structs_in_place_in_arrays_and_within_structs_wherever_its_bytes_lie(
-        structs in owned_structs(),
-        placement in placements(),
-    ) {
-        let fields = structs.fields();
-        let bytes = placement.place(&fields.serialize()?);
-
-        for order in ViewOrder::ALL {
-            let read = read_structs(&Structs::new(bytes.bytes()), order);
-            prop_assert_eq!(read, expected(describe_structs(&fields)), "{:?}", order);
-        }
-    }
-
-    #[test]
-    fn enums_read_back_any_integer_of_their_types_named_or_not_wherever_their_bytes_lie(
-        enums in owned_enums(),
-        placement in placements(),
-    ) {
-        let fields = enums.fields();
-        let bytes = placement.place(&fields.serialize()?);
-
-        for order in ViewOrder::ALL {
-            let read = read_enums(&Enums::new(bytes.bytes()), order);
-            prop_assert_eq!(read, expected(describe_enums(&fields)), "{:?}", order);
-        }
-    }
-
-    #[test]
-    fn string_vectors_read_back_every_string_wherever_their_bytes_lie(
-        string_vectors in owned_string_vectors(),
-        narrow in owned_narrows(),
-        placement in placements(),
-    ) {
-        string_vectors.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = placement.place(&fields.serialize()?);
-
-            for order in ViewOrder::ALL {
-                let read = read_string_vectors(&StringVectors::new(bytes.bytes()), order);
-                prop_assert_eq!(read, expected(describe_string_vectors(fields)), "{:?}", order);
-            }
-            Ok(())
-        })?;
-        narrow.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = placement.place(&fields.serialize()?);
-
-            for order in ViewOrder::ALL {
-                let read = read_narrow(&NarrowStringVectors::new(bytes.bytes()), order);
-                prop_assert_eq!(read, expected(describe_narrow(fields)), "{:?}", order);
-            }
-            Ok(())
-        })?;
-    }
 
     #[test]
     fn scalars_reads_any_byte_of_its_bool_but_0_as_true(fields in scalars(), byte in 2..=u8::MAX) {
@@ -1407,276 +1341,6 @@ proptest! {
         let overwritten = OwnedEnums { level: Level(level), extent: Extent(extent), ..enums };
         let read = read_enums(&Enums::new(&bytes), ViewOrder::Iterated);
         prop_assert_eq!(read, expected(describe_enums(&overwritten.fields())));
-    }
-
-    // Tables built by hand
-
-    #[test]
-    fn scalars_are_written_as_table_builder_writes_them(fields in scalars()) {
-        prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_scalars(&fields)));
-    }
-
-    #[test]
-    fn arrays_are_written_as_table_builder_writes_them(arrays in owned_arrays()) {
-        let fields = arrays.fields();
-
-        prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_arrays(&fields)));
-    }
-
-    #[test]
-    fn nested_is_written_as_table_builder_writes_it(nested in owned_nested()) {
-        nested.with_fields(|fields| -> Result<(), TestCaseError> {
-            prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_nested(fields)));
-            Ok(())
-        })?;
-    }
-
-    #[test]
-    fn reserved_is_written_as_table_builder_writes_it(keywords in owned_keywords()) {
-        let fields = keywords.fields();
-
-        prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_reserved(&fields)));
-    }
-
-    #[test]
-    fn structs_is_written_as_table_builder_writes_it(structs in owned_structs()) {
-        let fields = structs.fields();
-
-        prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_structs(&fields)));
-    }
-
-    #[test]
-    fn enums_are_written_as_table_builder_writes_their_integers(enums in owned_enums()) {
-        let fields = enums.fields();
-
-        prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_enums(&fields)));
-    }
-
-    #[test]
-    fn string_vectors_are_written_as_table_builder_writes_them(
-        string_vectors in owned_string_vectors(),
-        narrow in owned_narrows(),
-    ) {
-        string_vectors.with_fields(|fields| -> Result<(), TestCaseError> {
-            prop_assert_eq!(fields.serialize(), build(MESSAGE, &describe_string_vectors(fields)));
-            Ok(())
-        })?;
-        narrow.with_fields(|fields| -> Result<(), TestCaseError> {
-            prop_assert_eq!(fields.serialize(), build(NARROW, &describe_narrow(fields)));
-            Ok(())
-        })?;
-    }
-
-    // Decode errors
-
-    #[test]
-    fn corrupted_scalars_read_as_values_or_decode_errors(
-        fields in scalars(),
-        overwrite in overwrites(),
-    ) {
-        let bytes = fields.serialize()?;
-        let written = describe_scalars(&fields);
-
-        for truncated in truncations(&bytes) {
-            check_truncated(Ok(read_scalars(&Scalars::new(truncated))), &written)?;
-        }
-
-        // Any values can be read from overwritten bytes, as long as no getter
-        // panics
-        read_scalars(&Scalars::new(&overwrite.apply(&bytes)));
-    }
-
-    #[test]
-    fn corrupted_arrays_read_as_values_or_decode_errors(
-        arrays in owned_arrays(),
-        overwrite in overwrites(),
-    ) {
-        let fields = arrays.fields();
-        let bytes = fields.serialize()?;
-        let written = describe_arrays(&fields);
-
-        for truncated in truncations(&bytes) {
-            check_truncated(Ok(read_arrays(&Arrays::new(truncated))), &written)?;
-        }
-
-        read_arrays(&Arrays::new(&overwrite.apply(&bytes)));
-    }
-
-    #[test]
-    fn a_corrupted_nested_reads_as_values_or_decode_errors(
-        nested in owned_nested(),
-        overwrite in overwrites(),
-    ) {
-        nested.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = fields.serialize()?;
-            let written = describe_nested(fields);
-
-            for order in ViewOrder::ALL {
-                for truncated in truncations(&bytes) {
-                    check_truncated(Ok(read_nested(&Nested::new(truncated), order)), &written)?;
-                }
-
-                read_nested(&Nested::new(&overwrite.apply(&bytes)), order);
-            }
-            Ok(())
-        })?;
-    }
-
-    #[test]
-    fn a_corrupted_reserved_reads_as_values_or_decode_errors(
-        keywords in owned_keywords(),
-        overwrite in overwrites(),
-    ) {
-        let fields = keywords.fields();
-        let bytes = fields.serialize()?;
-        let written = describe_reserved(&fields);
-
-        for truncated in truncations(&bytes) {
-            check_truncated(Ok(read_reserved(&Reserved::new(truncated))), &written)?;
-        }
-
-        read_reserved(&Reserved::new(&overwrite.apply(&bytes)));
-    }
-
-    #[test]
-    fn a_corrupted_structs_reads_as_values_or_decode_errors(
-        structs in owned_structs(),
-        overwrite in overwrites(),
-    ) {
-        let fields = structs.fields();
-        let bytes = fields.serialize()?;
-        let written = describe_structs(&fields);
-
-        for order in ViewOrder::ALL {
-            for truncated in truncations(&bytes) {
-                check_truncated(Ok(read_structs(&Structs::new(truncated), order)), &written)?;
-            }
-
-            read_structs(&Structs::new(&overwrite.apply(&bytes)), order);
-        }
-    }
-
-    #[test]
-    fn corrupted_enums_read_as_values_or_decode_errors(
-        enums in owned_enums(),
-        overwrite in overwrites(),
-    ) {
-        let fields = enums.fields();
-        let bytes = fields.serialize()?;
-        let written = describe_enums(&fields);
-
-        for order in ViewOrder::ALL {
-            for truncated in truncations(&bytes) {
-                check_truncated(Ok(read_enums(&Enums::new(truncated), order)), &written)?;
-            }
-
-            // An enum reads any integer of its type, so no overwritten byte
-            // of one is an error
-            read_enums(&Enums::new(&overwrite.apply(&bytes)), order);
-        }
-    }
-
-    #[test]
-    fn corrupted_string_vectors_read_as_values_or_decode_errors(
-        string_vectors in owned_string_vectors(),
-        narrow in owned_narrows(),
-        overwrite in overwrites(),
-    ) {
-        string_vectors.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = fields.serialize()?;
-            let written = describe_string_vectors(fields);
-
-            for order in ViewOrder::ALL {
-                for truncated in truncations(&bytes) {
-                    let read = read_string_vectors(&StringVectors::new(truncated), order);
-                    check_truncated(Ok(read), &written)?;
-                }
-
-                read_string_vectors(&StringVectors::new(&overwrite.apply(&bytes)), order);
-            }
-            Ok(())
-        })?;
-        narrow.with_fields(|fields| -> Result<(), TestCaseError> {
-            let bytes = fields.serialize()?;
-            let written = describe_narrow(fields);
-
-            for order in ViewOrder::ALL {
-                for truncated in truncations(&bytes) {
-                    let read = read_narrow(&NarrowStringVectors::new(truncated), order);
-                    check_truncated(Ok(read), &written)?;
-                }
-
-                read_narrow(&NarrowStringVectors::new(&overwrite.apply(&bytes)), order);
-            }
-            Ok(())
-        })?;
-    }
-
-    #[test]
-    fn arbitrary_bytes_read_as_any_message_or_decode_errors(bytes in arbitrary_bytes()) {
-        read_scalars(&Scalars::new(&bytes));
-        read_arrays(&Arrays::new(&bytes));
-        read_reserved(&Reserved::new(&bytes));
-        for order in ViewOrder::ALL {
-            read_nested(&Nested::new(&bytes), order);
-            read_structs(&Structs::new(&bytes), order);
-            read_enums(&Enums::new(&bytes), order);
-            read_string_vectors(&StringVectors::new(&bytes), order);
-            read_narrow(&NarrowStringVectors::new(&bytes), order);
-        }
-    }
-
-    // Views
-
-    #[test]
-    fn views_read_corrupted_bytes_alike_by_index_and_in_order(
-        nested in owned_nested(),
-        structs in owned_structs(),
-        overwrite in overwrites(),
-    ) {
-        use ViewOrder::{FromLast, Iterated};
-        let nested = nested.serialize()?;
-        let structs = structs.fields().serialize()?;
-
-        for bytes in truncations(&nested).chain([&overwrite.apply(&nested)[..]]) {
-            let nested = Nested::new(bytes);
-            prop_assert_eq!(read_nested(&nested, FromLast), read_nested(&nested, Iterated));
-        }
-        for bytes in truncations(&structs).chain([&overwrite.apply(&structs)[..]]) {
-            let structs = Structs::new(bytes);
-            prop_assert_eq!(read_structs(&structs, FromLast), read_structs(&structs, Iterated));
-        }
-    }
-
-    #[test]
-    fn string_vectors_read_corrupted_bytes_alike_by_index_and_in_order(
-        string_vectors in owned_string_vectors(),
-        overwrite in overwrites(),
-    ) {
-        use ViewOrder::{FromLast, Iterated};
-        let bytes = string_vectors.serialize()?;
-
-        for bytes in truncations(&bytes).chain([&overwrite.apply(&bytes)[..]]) {
-            let read = StringVectors::new(bytes);
-            prop_assert_eq!(
-                read_string_vectors(&read, FromLast),
-                read_string_vectors(&read, Iterated)
-            );
-        }
-    }
-
-    #[test]
-    fn views_read_arbitrary_bytes_alike_by_index_and_in_order(bytes in arbitrary_bytes()) {
-        use ViewOrder::{FromLast, Iterated};
-        let (nested, structs) = (Nested::new(&bytes), Structs::new(&bytes));
-
-        prop_assert_eq!(read_nested(&nested, FromLast), read_nested(&nested, Iterated));
-        prop_assert_eq!(read_structs(&structs, FromLast), read_structs(&structs, Iterated));
-        let string_vectors = StringVectors::new(&bytes);
-        prop_assert_eq!(
-            read_string_vectors(&string_vectors, FromLast),
-            read_string_vectors(&string_vectors, Iterated)
-        );
     }
 
     #[test]
@@ -1706,135 +1370,14 @@ proptest! {
         prop_assert_eq!(tags.iter().len(), tags.len());
     }
 
-    // The structs
-
-    #[test]
-    fn packed_is_written_in_45_bytes_at_fixed_offsets_and_read_back_wherever_they_lie(
-        packed in packeds(),
-        placement in placements(),
-    ) {
-        let bytes = packed.to_bytes();
-        prop_assert_eq!(Packed::SIZE, 45);
-        prop_assert_eq!(bytes.to_vec(), packed_bytes(&packed));
-
-        let read = Packed::read(placement.place(&bytes).bytes())?;
-        prop_assert_eq!(describe_packed(&read), describe_packed(&packed));
-
-        // The float16 that it was rounded to, widened exactly
-        let float16 = F16::from_f32(packed.float16).to_f32();
-        prop_assert_eq!(read.float16.to_bits(), float16.to_bits());
-    }
-
-    #[test]
-    fn packed_is_read_from_the_start_of_longer_bytes(packed in packeds(), after in after()) {
-        let bytes = [&packed.to_bytes()[..], &after].concat();
-
-        let read = Packed::read(&bytes)?;
-        prop_assert_eq!(describe_packed(&read), describe_packed(&packed));
-    }
-
     #[test]
     fn packed_reads_any_byte_of_its_bool_but_0_as_true(packed in packeds(), byte in 2..=u8::MAX) {
-        let mut bytes = packed_bytes(&Packed { bool: false, ..packed });
+        let mut bytes = Packed { bool: false, ..packed }.to_bytes();
         bytes[42] = byte;
 
         let read = Packed::read(&bytes)?;
-        prop_assert_eq!(describe_packed(&read), describe_packed(&Packed { bool: true, ..packed }));
-    }
-
-    #[test]
-    fn packed_fails_to_read_from_fewer_than_45_bytes(bytes in shorter_than(Packed::SIZE)) {
-        let read = Packed::read(&bytes);
-        prop_assert!(matches!(read, Err(DecodeError::OutOfRange { .. })), "{:?}", read);
-    }
-
-    #[test]
-    fn documented_is_written_in_7_bytes_at_fixed_offsets_and_read_back_wherever_they_lie(
-        documented in documenteds(),
-        placement in placements(),
-    ) {
-        let bytes = documented.to_bytes();
-        prop_assert_eq!(Documented::SIZE, 7);
-        prop_assert_eq!(bytes.to_vec(), documented_bytes(documented));
-
-        let read = Documented::read(placement.place(&bytes).bytes())?;
-        prop_assert_eq!(read, documented);
-    }
-
-    #[test]
-    fn documented_is_read_from_the_start_of_longer_bytes(
-        documented in documenteds(),
-        after in after(),
-    ) {
-        let bytes = [&documented.to_bytes()[..], &after].concat();
-
-        prop_assert_eq!(Documented::read(&bytes)?, documented);
-    }
-
-    #[test]
-    fn documented_fails_to_read_from_fewer_than_7_bytes(bytes in shorter_than(Documented::SIZE)) {
-        let read = Documented::read(&bytes);
-        prop_assert!(matches!(read, Err(DecodeError::OutOfRange { .. })), "{:?}", read);
-    }
-
-    #[test]
-    fn structs_are_written_one_after_another_as_arrays_aligned_to_their_largest_scalar_hold_them(
-        structs in owned_structs(),
-    ) {
-        let packed = [structs.packed, structs.packed];
-        prop_assert_eq!(Packed::ALIGNMENT, Alignment::Eight);
-        prop_assert_eq!(Packed::array_to_bytes(&packed), [packed_bytes(&packed[0]), packed_bytes(&packed[1])].concat());
-
-        prop_assert_eq!(Documented::ALIGNMENT, Alignment::Four);
-        let documented: Vec<u8> = structs.documented.iter().copied().flat_map(documented_bytes).collect();
-        prop_assert_eq!(Documented::array_to_bytes(&structs.documented), documented);
-
-        prop_assert_eq!((Segment::SIZE, Segment::ALIGNMENT), (16, Alignment::Four));
-        let segments: Vec<u8> = structs.segments.iter().flat_map(|segment| struct_bytes(&describe_segment(*segment))).collect();
-        prop_assert_eq!(Segment::array_to_bytes(&structs.segments), segments);
-
-        prop_assert_eq!((Point::SIZE, Point::ALIGNMENT), (8, Alignment::Four));
-        let points: Vec<u8> = structs.points.iter().flat_map(|point| struct_bytes(&describe_point(*point))).collect();
-        prop_assert_eq!(Point::array_to_bytes(&structs.points), points);
-    }
-
-    #[test]
-    fn a_segment_is_read_back_from_its_bytes_wherever_they_lie(
-        segment in segments(),
-        placement in placements(),
-    ) {
-        let bytes = segment.to_bytes();
-        prop_assert_eq!(bytes.to_vec(), struct_bytes(&describe_segment(segment)));
-
-        let read = Segment::read(placement.place(&bytes).bytes())?;
-        prop_assert_eq!(describe_segment(read), describe_segment(segment));
-        prop_assert_eq!(describe_segment(Segment::from_bytes(&bytes)), describe_segment(segment));
-    }
-
-    #[test]
-    fn a_mark_is_written_as_the_integers_of_its_enums_in_24_bytes_and_read_back_wherever_they_lie(
-        mark in marks(),
-        placement in placements(),
-    ) {
-        let bytes = mark.to_bytes();
-        prop_assert_eq!((Mark::SIZE, Mark::ALIGNMENT), (24, Alignment::Eight));
-        prop_assert_eq!(bytes.to_vec(), struct_bytes(&describe_mark(mark)));
-        prop_assert_eq!(Mark::array_to_bytes(&[mark, mark]), [bytes, bytes].concat());
-
-        let read = Mark::read(placement.place(&bytes).bytes())?;
-        prop_assert_eq!(describe_mark(read), describe_mark(mark));
-        prop_assert_eq!(describe_mark(Mark::from_bytes(&bytes)), describe_mark(mark));
-    }
-
-    #[test]
-    fn a_turn_of_enums_is_read_from_its_9_bytes_within_a_mark(mark in marks()) {
-        let mark_bytes = mark.to_bytes();
-        let bytes = &mark_bytes[15..];
-        prop_assert_eq!((Turn::SIZE, Turn::ALIGNMENT), (9, Alignment::Eight));
-        prop_assert_eq!(&mark.turn.to_bytes()[..], bytes);
-        prop_assert_eq!(Turn::array_to_bytes(&[mark.turn, mark.turn]), [bytes, bytes].concat());
-
-        prop_assert_eq!(Turn::read(bytes), Ok(mark.turn));
+        let expected = stored(packed_scalars(Packed { bool: true, ..packed }));
+        prop_assert_eq!(packed_scalars(read), expected);
     }
 
     #[test]
@@ -1845,12 +1388,6 @@ proptest! {
         prop_assert_eq!(mark.change, Change(i16::from_le_bytes([bytes[1], bytes[2]])));
         prop_assert_eq!(mark.turn.direction, Direction(i8::from_le_bytes([bytes[15]])));
         prop_assert_eq!(mark.to_bytes(), bytes);
-    }
-
-    #[test]
-    fn a_mark_fails_to_read_from_fewer_than_24_bytes(bytes in shorter_than(Mark::SIZE)) {
-        let read = Mark::read(&bytes);
-        prop_assert!(matches!(read, Err(DecodeError::OutOfRange { .. })), "{:?}", read);
     }
 }
 
