@@ -5,10 +5,10 @@ import {
     DecodeError,
     StringVector,
     TableBuilder,
+    TableLayout,
     TableReader,
     TableSizer,
-    type DecodeErrorDetail,
-    type TableLayout
+    type DecodeErrorDetail
 } from 'tafla';
 import { STRINGS } from './conformance/arbitraries.ts';
 
@@ -139,8 +139,8 @@ function readEach(view: StringVector): string[] {
     return Array.from({ length: view.length() }, (_, index) => view.get(index));
 }
 
-function expectFailure(bytes: Uint8Array, detail: DecodeErrorDetail): void {
-    const view = viewOf(bytes);
+function expectFailure(bytes: Uint8Array, detail: DecodeErrorDetail, layout?: TableLayout): void {
+    const view = viewOf(bytes, layout);
     expect(readOrError(() => readEach(view))).toStrictEqual(detail);
     expect(readOrError(() => view.toArray())).toStrictEqual(detail);
 }
@@ -243,8 +243,48 @@ describe('reading every string at once', () => {
         const strings = Array.from({ length: 8192 }, (_, i) => items[i % items.length]);
         const view = viewOf(tableOf(strings));
 
-        expect(view.toArray()).toStrictEqual(readEach(view));
+        const all = view.toArray();
+        expect(all).toStrictEqual(strings);
+        expect(all).toStrictEqual(readEach(view));
     });
+
+    it.each(['uint8', 'uint16'] as const)(
+        'should read and reject a run of strings whose ends are %s',
+        offsetType => {
+            const layout = TableLayout.create({ offsetType });
+            const strings = [
+                ...new Array<string>(60).fill(''),
+                'a',
+                'y'.repeat(20),
+                'é',
+                '東',
+                '',
+                'z'.repeat(20),
+                'tail'.repeat(5)
+            ];
+            const bytes = tableOf(strings, layout);
+            const view = viewOf(bytes, layout);
+
+            const all = view.toArray();
+            expect(all).toStrictEqual(strings);
+            expect(all).toStrictEqual(readEach(view));
+
+            // The last string starts 20 bytes before the end
+            const position = bytes.length - 20;
+            bytes[bytes.length - 1] = 0xff;
+            expectFailure(bytes, { kind: 'invalid-utf8', position }, layout);
+            expectFailure(
+                bytes.subarray(0, -1),
+                {
+                    kind: 'out-of-range',
+                    position,
+                    byteLength: 20,
+                    available: bytes.length - 1
+                },
+                layout
+            );
+        }
+    );
 
     it('should read strings of ASCII before and after the last multibyte character', () => {
         const tail = Array.from({ length: 500 }, (_, i) => String(i).padStart(16, 'x'));

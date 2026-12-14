@@ -738,7 +738,9 @@ export class TableReader {
      * `#readChunk()` describes: a string of ASCII and the strings after it,
      * up to {@link MAX_STRING_RUN} bytes, are decoded as one run, which is
      * sliced at their ends. Each string reads as reading it on its own with
-     * `getStringVectorItem()` would, and a string that wouldn't read throws.
+     * `getStringVectorItem()` would. The first string that wouldn't read
+     * throws the error that reading it on its own throws, whatever the
+     * strings after it hold.
      * A string of more than 12 characters sliced from a run keeps the run
      * alive while it's held, as V8 slices strings, which is why a run is
      * bounded.
@@ -940,6 +942,14 @@ export class TableReader {
      * units, so once the strings read on their own account for all of
      * `totalExtraBytes`, the rest of the run is ASCII, and is sliced
      * without a search.
+     *
+     * In Node 26, without the second, 1,000 strings of 16 characters of
+     * ASCII after four with two outside ASCII took 1.73–2.15 times as long.
+     * Without the first, 10,000 strings of 16 characters in which 20 outside
+     * ASCII follow every two of ASCII took 1.21–1.22 times as long, and a
+     * list that alternates two of ASCII with two outside it 0.91 times,
+     * since the string of ASCII after two outside it is read on its own
+     * rather than sliced.
      */
     #sliceMixed(
         position: number,
