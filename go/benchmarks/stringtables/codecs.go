@@ -24,8 +24,8 @@ type Codec interface {
 	Deserialize(bytes []byte) (Strings, error)
 }
 
-// Codecs are every library, in the order that the report lists them, and
-// tafla's codec again, an A/A pair that shows the harness's noise.
+// Codecs are every library, in the order that the report lists them. The
+// harness adds an A/A copy of tafla's, the first.
 func Codecs() []Codec {
 	return []Codec{
 		Tafla{name: "tafla"},
@@ -34,7 +34,6 @@ func Codecs() []Codec {
 		Protobuf{},
 		VTProtobuf{},
 		MessagePack{},
-		Tafla{name: "tafla A/A"},
 	}
 }
 

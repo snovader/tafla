@@ -20,13 +20,12 @@ type Codec interface {
 	ReadLast(bytes []byte) (string, error)
 }
 
-// Codecs are every way, in the order that the report lists them, the vector
-// of strings twice, an A/A pair that shows the harness's noise.
+// Codecs are every way, in the order that the report lists them. The
+// harness adds an A/A copy of the vector of strings, the first.
 func Codecs() []Codec {
 	return []Codec{
 		StringList{name: "tafla-gen [string]"},
 		NameList{},
-		StringList{name: "tafla-gen [string] A/A"},
 	}
 }
 

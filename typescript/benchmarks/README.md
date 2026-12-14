@@ -6,7 +6,8 @@ own, `yarn bench:compare` compares the package with other JavaScript libraries,
 `yarn bench:lists` and `yarn bench:list-layouts` how they write and read lists
 of strings, `yarn bench:builders` times `TableBuilder` writing tables of nested
 tables, and `yarn bench:presence` times optional fields and fields that later
-versions append. Run them from `typescript/`.
+versions append. Run them from `typescript/`. `yarn bench:report` prints the
+tables of another language's suite, as [Reporting](#reporting) describes.
 
 ## Getters and setters
 
@@ -1050,3 +1051,65 @@ parentheses. A third process of each, without `--no-heap`, counted the bytes:
   to 1.08 times `Plain` (1.06 to 1.07), for their offsets and checks. `Ranged`
   wrote as fast as `Exact`, 1.10 to 1.12 times against 1.11 times (1.10 to 1.11
   against 1.13 to 1.15).
+
+## Reporting
+
+`yarn bench:report` prints the Markdown tables of a suite of another language,
+whose harness times its variants as benk does: interleaved, in an order that
+rotates, with an A/A copy of each group's first variant. The harness writes
+every round as JSON, and the reporter compares them with benk's
+`groupResultOf()`, as benk compares its own rounds, so that each language's
+tables follow the TypeScript suite's rules. Go's suites write their rounds so,
+as `go/benchmarks/README.md` describes.
+
+```sh
+uptime
+yarn bench:report -- <command> [arguments...]
+yarn bench:report [--processes n] [--out dir] -- <command> [arguments...]
+yarn bench:report <run.json>...
+```
+
+The first two run the command in 5 processes, or `--processes`, one after
+another, each with `--json <path>` added to its arguments. The command's own
+output goes to stderr, and the tables to stdout. `--out` keeps the runs in a
+directory, and a temporary one keeps them otherwise, whose path the reporter
+prints. The last reports runs that were written before.
+
+A process has one placement of the code and the heap, which all of its rounds
+share, so its rounds, and its A/A copy, can't show how a ratio varies between
+processes. On 2026-12-13, Go's and C#'s comparisons ran in four processes each:
+within a process, the A/A copy's median round was within about 1% of its
+variant's. Between processes, a ratio moved by a median of 2.8% in Go and 1.6%
+in C#, by more than 5% for 29 of 99 ratios in Go and 14 of 121 in C#, and by up
+to 19% and 73%. So the reporter runs several processes, and gives each ratio's
+range over them, as benk's `--processes` does.
+
+For each first variant of a suite's groups, it prints three tables:
+
+1. Each variant's time per call, by the round that its group leads with, the
+   median over the processes, and its ratio to the first variant's, the median
+   of the processes' ratios. A group leads with its fastest round where every
+   call takes under 1 µs and allocates under 1 KiB, and with its median round
+   otherwise, as the comparison's [Method](#method) describes. With 2 processes,
+   which have no median, the ratio is the first process's.
+2. The range of each ratio over the processes, or with one process, a 95%
+   interval of it from the process's rounds.
+3. The bytes that a call allocates in the first process, and the allocations
+   that ask for them, where the harness counts them.
+
+After the tables, notes name each variant whose rounds fell into two modes, or
+took longer at one position of the round, in a process, and each process whose
+group led with the other round.
+
+A run is a JSON object of these fields, which `benchmarks/report/runs.ts` types:
+
+| Field                                          | What it has                                                                                                           |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `schema`                                       | 1, which changes when a field does.                                                                                   |
+| `suite`                                        | The suite's name, such as `comparison`.                                                                               |
+| `runtime`                                      | The language's runtime, its `name`, `version`, `platform`, `arch` and `cpus`.                                         |
+| `options`                                      | The `rounds` that the run asked for, at least, its `warmupRounds`, and its `sampleTime`, of a round, in milliseconds. |
+| `load`                                         | The machine's load, as `uptime` prints it, before the first group and after the last.                                 |
+| `groups`                                       | Each group's rounds, as benk's `RecordedGroup`: its `name` and its `variants`, the first variant first.               |
+| `groups[].variants[]`                          | A variant's `name`, `aa` for the first variant's A/A copy, `repetitions`, `samples` in nanoseconds and `positions`.   |
+| `groups[].variants[].heapBytes`, `allocations` | The bytes and the allocations of a call, where the harness counts them.                                               |

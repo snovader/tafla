@@ -1,17 +1,16 @@
 // Command comparison times tafla's codecs and the libraries that it's
-// compared with on every workload, interleaved, and prints each benchmark's
-// fastest call, its ratio to tafla's, the median call and what a call
-// allocates. README.md describes the method.
+// compared with on every workload, interleaved, with an A/A copy of tafla's,
+// and writes every round as JSON with -json, which
+// typescript/benchmarks/report compares in tables of each call's time, its
+// ratio to tafla's and what a call allocates. README.md describes the method.
 //
-//	go run ./cmd/comparison [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick]
+//	go run ./cmd/comparison [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick] [-json path]
 package main
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"time"
 
@@ -41,18 +40,8 @@ type benchmark struct {
 }
 
 func main() {
-	run := flag.String("run", "", "a regular expression of the benchmarks to run")
-	rounds := flag.Int("rounds", 30, "the timed rounds of each benchmark")
-	warmup := flag.Int("warmup", 3, "the warm-up rounds of each benchmark")
-	sample := flag.Duration("sample", 20*time.Millisecond, "the time of a round of a variant")
-	quick := flag.Bool("quick", false, "runs every benchmark briefly, to check that it works")
-	flag.Parse()
-
-	options := harness.Options{Rounds: *rounds, WarmupRounds: *warmup, SampleTime: *sample}
-	if *quick {
-		options = harness.Options{Rounds: 2, WarmupRounds: 0, SampleTime: time.Millisecond}
-	}
-	selected := regexp.MustCompile(*run)
+	command := harness.ParseFlags()
+	options, selected := command.Options, command.Selected
 
 	benchmarks, err := benchmarks()
 	if err != nil {
@@ -61,24 +50,26 @@ func main() {
 	}
 
 	fmt.Printf("%s on %s/%s, %d CPUs\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Printf("Start: %s", harness.Uptime())
+	fmt.Printf("Start: %s\n", harness.Uptime())
 	started := time.Now()
 
-	var results []harness.Result
+	run := harness.NewRun("comparison", options)
 	for _, benchmark := range benchmarks {
 		if !selected.MatchString(benchmark.name) {
 			continue
 		}
 
 		measurements := harness.Measure(benchmark.variants, options)
-		results = append(results, harness.Result{Name: benchmark.name, Measurements: measurements})
-		fmt.Fprintf(os.Stderr, "%s: %s\n", benchmark.name, harness.Summary(measurements))
+		run.Add(harness.Result{Name: benchmark.name, Measurements: measurements})
 	}
 
-	fmt.Printf("End: %s", harness.Uptime())
+	fmt.Printf("End: %s\n", harness.Uptime())
 	fmt.Printf("Took %s, %d rounds of %s after %d warm-up rounds\n\n",
 		time.Since(started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
-	harness.Report(results)
+	if err := run.Finish(command.JSON); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	keepResults()
 }

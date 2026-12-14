@@ -174,19 +174,22 @@ their codecs return as an error, since every workload has it.
 
 ## Method
 
-`cmd/comparison` times each benchmark's variants, one per library,
-interleaved, in `harness/`: every round runs each variant once, in
-alternating order, and the fastest round counts. Load
-from other processes then slows every variant alike, and only for some
-rounds. A round of a variant repeats its call for about 20 ms, counted from
-its first calls and then again from its fastest of 3 warm-up rounds, and the
-report takes the fastest of 30 rounds, per call. It prints the median round
-too, which load moves away from the fastest.
+`cmd/comparison` times each benchmark's variants, one per library, and an
+A/A copy of the first, tafla's, interleaved, in `harness/`: every round runs
+each variant once, in an order that rotates, so that each variant takes each
+position, and follows each other variant, equally often, as benk orders the
+TypeScript suite's. Load from other processes then slows every variant
+alike, and only for some rounds, and so does what a variant leaves to the
+next. A round of a variant repeats its call for about 20 ms, counted from its
+first calls and then again from its fastest of 3 warm-up rounds, and a
+benchmark runs whole rotations of at least 30 rounds.
 
 - Every variant has a timing loop of its own, a closure that calls its
   library's method, so that nothing is shared between their loops; Go has no
   JIT feedback to share. Each call goes through the codec's interface, an
-  indirect call of about a nanosecond, which the variants share.
+  indirect call of about a nanosecond, which the variants share. The A/A copy
+  runs the first variant's loop again, and its ratio to the first shows the
+  harness's noise within a process.
 - Each round starts after a garbage collection, as `go test`'s benchmarks
   do, so that one variant's garbage isn't collected in another's round, and
   the collections that a variant's allocations cause within its round count
@@ -206,21 +209,52 @@ too, which load moves away from the fastest.
 `go test -bench` would run one benchmark after another, so a burst of load
 could slow one library's benchmark and not another's.
 
+The commands print each variant's fastest round as they go, and with
+`-json <path>` write every round to a file. The reporter that every
+language's suites share, in `typescript/benchmarks/report/`, compares the
+rounds with benk, as the TypeScript suite's, and prints the tables: each
+group's time by its fastest round where every call takes under 1 µs and
+allocates under 1 KiB, and by its median round otherwise, each ratio to the
+group's first variant, and each ratio's range over several processes. A
+process has one placement of the code and the heap, which all of its rounds
+share, so the rounds of one process, and its A/A copy, can't show how a
+ratio varies between processes: on 2026-12-13, in four processes, a ratio of
+the comparison moved by a median of 2.8% between them, and by up to 19%.
+[Reporting](../../typescript/benchmarks/README.md#reporting) describes the
+reporter.
+
+Until 2026-12-14, the harness ran the variants in alternating order, and
+reported the fastest round of one process. The results below are from it.
+In four processes, the rotating order agreed with the alternating order:
+their ratio was 1.000 at the median, and no benchmark took longer in one
+order in every process.
+
 ## Running
+
+Run each command through the reporter, from `typescript/`, which runs it in
+5 processes, one after another, and prints the tables:
 
 ```sh
 uptime
-go run ./cmd/comparison
-go run ./cmd/encoding
+go -C ../go/benchmarks build -o /tmp/tafla-comparison ./cmd/comparison
+yarn bench:report -- /tmp/tafla-comparison
+go -C ../go/benchmarks run ./cmd/encoding
 ```
 
-The full run takes about a minute and a half. `-run` takes a regular expression of the
-benchmarks to run, `-rounds`, `-warmup` and `-sample` change the method, and
-`-quick` runs every benchmark briefly, to check that it works, as CI does.
+The full run takes about 15 minutes. `--processes` sets the processes, and
+`--out` the directory that keeps their runs, which `yarn bench:report` reports
+again from the files:
 
 ```sh
-go run ./cmd/comparison -run 'document of 100,000 rows'
+yarn bench:report --processes 3 --out runs -- /tmp/tafla-comparison -run 'document of 100,000 rows'
+yarn bench:report runs/*.json
 ```
+
+`-run` takes a regular expression of the benchmarks to run, `-rounds`,
+`-warmup` and `-sample` change the method, and `-quick` runs every benchmark
+briefly, to check that it works, as CI does. Building the command first
+times the same binary in every process, rather than one that `go run`
+builds for each.
 
 After changing `schemas/`, regenerate the libraries' code, with `flatc` and
 `protoc`, and `protoc-gen-go` and `protoc-gen-go-vtproto` from `go install`:
@@ -455,8 +489,8 @@ which [Lists of strings](#lists-of-strings) times:
 - **tafla** writes a table of 16 string fields with a `TableBuilder`'s
   `SetString()`, and reads each with `TableReader.GetString()`, finding it
   with `Uint32Offsets()`, as the comparison's codec reads the record. Its
-  strings share the bytes. **tafla A/A** is the same codec in loops of its
-  own, an A/A pair that shows the harness's noise.
+  strings share the bytes. The harness adds **tafla A/A**, the same codec
+  again, an A/A pair that shows the harness's noise.
 - **tafla-gen**'s code of `strings.tafla`, in `generated/strings/`, writes
   the same table from its generated fields, which the codec creates in each
   call, with `MarshalBinary()`, which counts it with a `TableSizer` and writes
@@ -493,13 +527,14 @@ protobuf's, vtprotobuf's and msgpack's codecs fail for bytes of 15 strings.
 A tafla table doesn't hold the number of its fields, which its schema gives,
 so tafla's codecs read a table of 15 strings as they read any other bytes.
 The method is the comparison's, with its harness and its options, and the
-report is the comparison's tables, with each shape's encoded size after
-them.
+reporter prints the comparison's tables. The command prints each shape's
+encoded size, which the reporter passes to stderr.
 
 ```sh
 uptime
-go run ./cmd/strings
-go run ./cmd/strings -run '× 256 chars'
+go -C ../go/benchmarks build -o /tmp/tafla-strings ./cmd/strings
+yarn bench:report -- /tmp/tafla-strings
+yarn bench:report -- /tmp/tafla-strings -run '× 256 chars'
 ```
 
 `-quick` runs every benchmark briefly, as CI does.
@@ -705,7 +740,7 @@ those that the TypeScript suite generates. The code is generated from
   does, and reads every string through the vector's view's `All()` and each
   item's getter, and the last through the view's `Get()`.
 - **tafla-gen `[string]` A/A**, the vector of strings again, an A/A pair
-  that shows the harness's noise.
+  that shows the harness's noise, which the harness adds.
 
 Each list is serialized, deserialized into a slice of its strings, and read
 for its last string, which both layouts find without reading the others.
@@ -713,16 +748,17 @@ Before timing, every way must read back every string of every list, in
 order, and its last string, and the tests check too that tafla-gen's vector
 of strings is the one that `TableBuilder.SetStringVector()` writes. The
 method is the comparison's, with its harness and its options, and the
-report is the comparison's tables, with each list's encoded size after them.
+reporter prints the comparison's tables. The command prints each list's
+encoded size, which the reporter passes to stderr.
 
 ```sh
 uptime
-go run ./cmd/lists
-go run ./cmd/lists -run '10,000 × '
+go -C ../go/benchmarks build -o /tmp/tafla-lists ./cmd/lists
+yarn bench:report -- /tmp/tafla-lists
+yarn bench:report -- /tmp/tafla-lists -run '10,000 × '
 ```
 
-The full run takes about a minute; `-quick` runs every benchmark briefly, as
-CI does.
+`-quick` runs every benchmark briefly, as CI does.
 
 ### Results
 
@@ -860,9 +896,10 @@ The vector of 100,000 tables of a uint32 takes longest, and runs only with
 
 ```sh
 uptime
-go run ./cmd/nesting
-go run ./cmd/nesting -long
-go run ./cmd/nesting -long -run 'vector of'
+go -C ../go/benchmarks build -o /tmp/tafla-nesting ./cmd/nesting
+yarn bench:report -- /tmp/tafla-nesting
+yarn bench:report -- /tmp/tafla-nesting -long
+yarn bench:report -- /tmp/tafla-nesting -long -run 'vector of'
 ```
 
 With the long shape, the run took about 15 seconds before the shapes that
