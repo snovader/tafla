@@ -50,9 +50,10 @@
   "scripts": {
     "build": "rm -rf dist && yarn build:wasm && tsc -p ./tsconfig.dist.json",
     "build:wasm": "node --no-strip-types --import @snovader/node-hooks/register build-wasm.ts",
-    "prepack": "yarn build"
+    "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {
+    "@snovader/pack": "^0.1.0",
     "hypotes": "^0.3.1",
     "typescript": "^7.0.2"
   }
