@@ -7,7 +7,8 @@ comparison in `typescript/benchmarks/`, with the same values, so that the
 languages' numbers compare. `Tafla.Benchmarks` and its tests,
 `Tafla.Benchmarks.Tests`, are projects of their own, which reference the
 runtime, so that the runtime depends on none of their packages. Run the
-commands below from `csharp/`. `-- strings` runs the suite of strings
+commands below from `csharp/`, and those of `yarn bench:report` from
+`typescript/`. `-- strings` runs the suite of strings
 instead, which [its section](#strings) describes, `-- lists` the suite of
 lists of strings, which [its own](#lists-of-strings) describes, and
 `-- builders` the suite of nested builders, which
@@ -171,24 +172,14 @@ their codecs throw for, since every workload has it.
 ## Method
 
 `Harness.cs` times each benchmark's variants, one per library, interleaved,
-as the other comparisons do: every round runs each variant once, in
-alternating order, and the fastest round counts. Load from other processes
-then slows every variant alike, and only for some rounds. A round of a
-variant repeats its call for about 20 ms, counted from its first calls and
-then again from its fastest of 3 warm-up rounds, and the report takes the
-fastest of 30 rounds, per call. It prints the median round too, which load
-moves away from the fastest.
-
-Alternating keeps each benchmark's first and last variants at the ends of
-every round, and the others in the middle, where the TypeScript comparison
-found that a variant's position can move its time. Here it didn't: in two
-runs of each order, interleaved, a rotating order, which puts each variant
-in every position, moved the variants at the ends by a median of +0.5% and
-those in the middle by −0.2%, where two runs of the same order differed by
-up to 2% for 70% of the variants. The largest moves, of 21% to 34%, were
-the reads that copy the document of 100,000 rows into new arrays, at the
-ends and in the middle alike, which vary from run to run, as the results
-describe.
+as the other comparisons do: every round runs each variant once, in an order
+that rotates, so that each variant takes each position, and follows each
+other variant, equally often, as benk orders the TypeScript suite's. Load
+from other processes then slows every variant alike, and only for some
+rounds, and so does what a variant leaves to the next. A round of a variant
+repeats its call for about 20 ms, counted from its first calls and then again
+from its fastest of 3 warm-up rounds, and a benchmark runs whole rotations of
+at least 30 rounds.
 
 - Before the rounds, 4 tiering passes call each variant 40 times, with a
   pause of 250 ms after each, so that tiered compilation promotes the loops
@@ -237,23 +228,55 @@ describe.
   `Tafla.Benchmarks.Tests`, which checks every codec on every workload, every
   benchmark's variants, and the workloads' values.
 
+The command prints each benchmark's fastest rounds as it goes, and with
+`--json <path>` writes every round to a file. The reporter that every
+language's suites share, in `typescript/benchmarks/report/`, compares the
+rounds with benk, as the TypeScript suite's, and prints the tables: each
+group's time by its fastest round where every call takes under 1 µs and
+allocates under 1 KiB, and by its median round otherwise, each ratio to the
+group's first variant, and each ratio's range over several processes. A
+process has one placement of the code and the heap, which all of its rounds
+share, so the rounds of one process, and its A/A copy, can't show how a
+ratio varies between processes: on 2026-12-13, in four processes, a ratio of
+the comparison moved by a median of 1.6% between them, and by up to 73%,
+protobuf's read of the document of 100,000 rows, as the results describe.
+[Reporting](../../typescript/benchmarks/README.md#reporting) describes the
+reporter.
+
+Until 2026-12-14, the harness ran the variants in alternating order, and
+reported the fastest round of one process. The results below are from it.
+In four processes, the rotating order agreed with the alternating order but
+for two benchmarks of the document of 100,000 rows, tafla's write and
+tafla-gen's read, which took 4% to 11% longer in alternating order in every
+process.
+
 ## Running
+
+Run the comparison through the reporter, from `typescript/`, which runs it in
+5 processes, one after another, and prints the tables:
 
 ```sh
 uptime
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- encoding
+dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
+yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks
+dotnet run -c Release --project ../csharp/benchmarks/Tafla.Benchmarks -- encoding
 ```
 
-The full run takes about 2 minutes. `--run` takes a regular expression of the
-benchmarks to run, `--rounds`, `--warmup`, `--sample` (in milliseconds) and
-`--tiering` change the method, `--quick` runs every benchmark briefly, to
-check that it works, as CI does, `--tsv` writes every measurement to a file,
-to compare runs, and `--markdown` writes one run's tables, in the form of
-those below.
+`--processes` sets the processes, and `--out` the directory that keeps their
+runs, which `yarn bench:report` reports again from the files:
 
 ```sh
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run 'document of 100,000 rows'
+yarn bench:report --processes 3 --out runs -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks --run 'document of 100,000 rows'
+yarn bench:report runs/*.json
+```
+
+`--run` takes a regular expression of the benchmarks to run, `--rounds`,
+`--warmup`, `--sample` (in milliseconds) and `--tiering` change the method,
+and `--quick` runs every benchmark briefly, to check that it works, as CI
+does, from `csharp/`:
+
+```sh
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --quick
 ```
 
 After changing `workloads.tafla`, `lists.tafla` or `strings.tafla`,
@@ -607,13 +630,14 @@ encoded sizes after the timings.
 
 ```sh
 uptime
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings
+dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
+yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks strings
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings --quick
 ```
 
 `--run`, `--rounds` and the comparison's other options apply to it too, and
 `--quick` runs each benchmark briefly, to check that it works, as CI does.
-A full run takes about 6 minutes.
+A process takes about 6 minutes, and the reporter's 5 half an hour.
 
 ### Results
 
@@ -870,13 +894,14 @@ tiering passes, and each codec's operation is marked `NoInlining`.
 
 ```sh
 uptime
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- lists
+dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
+yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks lists
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- lists --quick
 ```
 
 `--run`, `--rounds` and the comparison's other options apply to it too, and
 `--quick` runs each benchmark briefly, to check that it works, as CI does.
-A full run takes about 2 minutes, an estimate from the method's rounds and
+A process takes about 2 minutes, an estimate from the method's rounds and
 pauses, and the quick run 10 seconds.
 
 ### Results
@@ -1034,17 +1059,20 @@ suite runs with the comparison's harness and method, the fastest of 30
 rounds after 3 warm-up rounds and 4 tiering passes, each row with its
 **A/A** copy, and each way of writing a shape is marked `NoInlining`. The
 two rows of a shape are timed together: every round runs both ways and
-their A/A copies, in alternating order, so that load slows them alike.
-Each stays a row of its own in the report, with its A/A copy's ratio to
-it.
+their A/A copies, in rotating order, so that load slows them alike. They are
+one group of the report, named after the shape, whose variants are the
+ways, **builders** and **in place**, as the other languages name them, and
+whose A/A copy is that of **builders**. **in place A/A** is a variant of its
+own.
 
 The long rows, those of the vector of 100,000 tables of a uint32, run only
 with `--long`.
 
 ```sh
 uptime
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --long
+dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
+yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks builders
+yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks builders --long
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --quick
 ```
 

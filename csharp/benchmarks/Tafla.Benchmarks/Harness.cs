@@ -11,26 +11,33 @@ namespace Tafla.Benchmarks;
 /// result in <see cref="Sink"/>, so that the JIT can't leave the work out, and a check of the result
 /// that a call stored, which <see cref="Comparison.Check"/> runs before the variant is timed. Each
 /// variant's loop is a method of its own, so that dynamic PGO profiles its calls apart from the
-/// others'.
+/// others'. <paramref name="IsCopy"/> marks the A/A copy of a benchmark's first variant.
 /// </summary>
-internal sealed record Variant(string Name, Action<long> Loop, Func<bool> Check);
+internal sealed record Variant(string Name, Action<long> Loop, Func<bool> Check, bool IsCopy = false);
 
 /// <summary>
-/// A variant's fastest and median round, in nanoseconds per call, and the bytes that a call
-/// allocates on the managed heap.
+/// A variant's rounds: its calls in each, its time per call in each, in nanoseconds, and its position
+/// in each, from 0, in the rounds' order, and the bytes that a call allocates on the managed heap.
 /// </summary>
-internal sealed record Measurement(string Name, double Fastest, double Median, double Bytes);
+internal sealed record Measurement(string Name, bool IsCopy, long Repetitions, double[] Samples, int[] Positions, double Bytes)
+{
+    /// <summary>The fastest round's time per call, in nanoseconds</summary>
+    public double Fastest => Samples.Min();
+}
 
 /// <summary>How long each variant runs.</summary>
 internal sealed record HarnessOptions(int Rounds, int WarmupRounds, TimeSpan SampleTime, int TieringPasses);
 
 /// <summary>
 /// Times variants of a benchmark, or of a batch of benchmarks, interleaved, as the other languages'
-/// comparisons do: every round runs each variant once, in alternating order, and the fastest round
-/// counts. Load from other processes then slows every variant alike, and only for some rounds. Each
-/// variant's sample, in every round, starts after a full garbage collection, so that one variant's
-/// garbage doesn't slow another, and the collections that a variant's allocations cause within its
-/// sample count as its own.
+/// comparisons do: every round runs each variant once, in an order that rotates, so that each variant
+/// takes each position, and follows each other variant, equally often, as benk's <c>rotation()</c>
+/// orders them. Load from other processes then slows every variant alike, and only for some rounds,
+/// and so does what a variant leaves to the next, such as the garbage of a long call that allocates.
+/// Each variant's sample, in every round, starts after a full garbage collection, so that one
+/// variant's garbage doesn't slow another, and the collections that a variant's allocations cause
+/// within its sample count as its own. It keeps every round, which the shared reporter of
+/// <c>typescript/benchmarks/report</c> compares, as benk compares its own.
 /// </summary>
 internal static class Harness
 {
@@ -43,31 +50,67 @@ internal static class Harness
     /// </summary>
     private static readonly TimeSpan TieringPause = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>
+    /// Times the variants in whole rotations of at least <see cref="HarnessOptions.Rounds"/> rounds,
+    /// after calibrating each and warming them up, and then counts what each one's calls allocate.
+    /// </summary>
     public static Measurement[] Measure(IReadOnlyList<Variant> variants, HarnessOptions options)
     {
         Tier(variants, options.TieringPasses);
+        var orders = Rotation(variants.Count);
 
         var repetitions = variants.Select(variant => Calibrate(variant, options.SampleTime)).ToArray();
         if (options.WarmupRounds > 0)
         {
-            var warm = Rounds(variants, repetitions, options.WarmupRounds);
+            var (warm, _) = Rounds(variants, repetitions, orders, options.WarmupRounds);
             for (var index = 0; index < variants.Count; index++)
             {
                 repetitions[index] = RepetitionsOf(warm[index].Min(), options.SampleTime);
             }
         }
 
-        var timed = Rounds(variants, repetitions, options.Rounds);
+        var count = (options.Rounds + orders.Length - 1) / orders.Length * orders.Length;
+        var (samples, positions) = Rounds(variants, repetitions, orders, count);
 
         var measurements = new Measurement[variants.Count];
         for (var index = 0; index < variants.Count; index++)
         {
-            var samples = timed[index].Order().ToArray();
-            var bytes = Allocated(variants[index], repetitions[index]);
-            measurements[index] = new Measurement(variants[index].Name, samples[0], samples[samples.Length / 2], bytes);
+            var variant = variants[index];
+            var bytes = Allocated(variant, repetitions[index]);
+            measurements[index] = new Measurement(variant.Name, variant.IsCopy, repetitions[index], samples[index], positions[index], bytes);
         }
 
         return measurements;
+    }
+
+    /// <summary>
+    /// The orders of <paramref name="count"/> variants, one a round, as a balanced Latin square,
+    /// Williams' design, as benk's <c>rotation()</c> gives them: over its rounds, every variant takes
+    /// every position equally often, and runs straight after every other variant equally often. The
+    /// first order is 0, 1, count − 1, 2, count − 2, …, and each next one adds 1 to every variant's
+    /// number, modulo count. With an odd count, the orders run in reverse as well.
+    /// </summary>
+    internal static int[][] Rotation(int count)
+    {
+        var first = new int[count];
+        for (var position = 1; position < count; position++)
+        {
+            var step = (position + 1) / 2;
+            first[position] = position % 2 == 1 ? step : count - step;
+        }
+
+        var orders = new List<int[]>();
+        for (var shift = 0; shift < count; shift++)
+        {
+            orders.Add([.. first.Select(variant => (variant + shift) % count)]);
+        }
+
+        if (count % 2 == 1)
+        {
+            orders.AddRange([.. orders.Select(order => order.Reverse().ToArray())]);
+        }
+
+        return [.. orders];
     }
 
     /// <summary>
@@ -92,23 +135,32 @@ internal static class Harness
     }
 
     /// <summary>
-    /// Runs rounds of the variants, each once a round, in alternating order, and returns each one's
-    /// time per call in every round, in nanoseconds
+    /// Runs <paramref name="count"/> rounds of the variants, each once a round, in the orders of a
+    /// rotation, one after another, and returns each one's time per call in every round, in
+    /// nanoseconds, and its position in every round
     /// </summary>
-    private static List<double>[] Rounds(IReadOnlyList<Variant> variants, long[] repetitions, int count)
+    private static (double[][] Samples, int[][] Positions) Rounds(
+        IReadOnlyList<Variant> variants,
+        long[] repetitions,
+        int[][] orders,
+        int count
+    )
     {
-        var samples = variants.Select(_ => new List<double>(count)).ToArray();
+        var samples = variants.Select(_ => new double[count]).ToArray();
+        var positions = variants.Select(_ => new int[count]).ToArray();
 
         for (var round = 0; round < count; round++)
         {
-            for (var position = 0; position < variants.Count; position++)
+            var order = orders[round % orders.Length];
+            for (var position = 0; position < order.Length; position++)
             {
-                var index = round % 2 == 0 ? position : variants.Count - 1 - position;
-                samples[index].Add(PerCall(variants[index], repetitions[index]));
+                var index = order[position];
+                samples[index][round] = PerCall(variants[index], repetitions[index]);
+                positions[index][round] = position;
             }
         }
 
-        return samples;
+        return (samples, positions);
     }
 
     /// <summary>Returns the time per call of <paramref name="n"/> calls, in nanoseconds, after a full collection</summary>

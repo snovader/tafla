@@ -1,0 +1,72 @@
+namespace Tafla.Benchmarks.Tests;
+
+// The harness runs each variant once a round, in an order that rotates, so that over whole rotations
+// each variant takes each position, and follows each other variant, equally often
+public class HarnessTests
+{
+    private static readonly HarnessOptions Options = new(Rounds: 5, WarmupRounds: 0, SampleTime: TimeSpan.FromMilliseconds(0.01), TieringPasses: 0);
+
+    public static TheoryData<int> Counts() => [1, 2, 3, 4, 5, 6, 7, 8];
+
+    [Theory]
+    [MemberData(nameof(Counts))]
+    public void RotatesTheOrderOfEachRound(int count)
+    {
+        var measurements = Harness.Measure(Variants(count), Options);
+
+        var rounds = measurements[0].Samples.Length;
+        var orders = count % 2 == 0 ? count : 2 * count;
+        Assert.Equal(0, rounds % orders);
+        Assert.True(rounds >= Options.Rounds);
+        Assert.All(measurements, measurement => Assert.Equal(rounds, measurement.Positions.Length));
+
+        var order = new int[rounds][];
+        for (var round = 0; round < rounds; round++)
+        {
+            order[round] = new int[count];
+            for (var variant = 0; variant < count; variant++)
+            {
+                order[round][measurements[variant].Positions[round]] = variant;
+            }
+
+            Assert.Equal(Enumerable.Range(0, count), order[round].Order());
+        }
+
+        for (var variant = 0; variant < count; variant++)
+        {
+            var positions = measurements[variant].Positions.CountBy(position => position).Select(pair => pair.Value);
+            Assert.All(positions, times => Assert.Equal(rounds / count, times));
+        }
+
+        var followers = order.SelectMany(round => round.Zip(round.Skip(1))).CountBy(pair => pair).Select(pair => pair.Value).ToList();
+        Assert.Equal(count * (count - 1), followers.Count);
+        Assert.All(followers, times => Assert.Equal(followers[0], times));
+    }
+
+    [Fact]
+    public void KeepsEveryRound()
+    {
+        var measurements = Harness.Measure(Variants(3), Options);
+
+        Assert.All(measurements, measurement => Assert.All(measurement.Samples, sample => Assert.True(sample >= 0)));
+        Assert.All(measurements, measurement => Assert.True(measurement.Repetitions >= 1));
+        Assert.Equal(["0", "1", "2"], measurements.Select(measurement => measurement.Name));
+    }
+
+    [Fact]
+    public void ReportsABatchAsOneGroupWithTheFirstRowsCopy()
+    {
+        var batch = Builders.All(includeLong: false).Where(benchmark => benchmark.Batch == "chain of 10").ToList();
+
+        var result = Batch.Measure(batch, Options);
+
+        Assert.Equal("chain of 10", result.Name);
+        Assert.Equal(
+            [("builders", false), ("builders A/A", true), ("in place", false), ("in place A/A", false)],
+            result.Measurements.Select(measurement => (measurement.Name, measurement.IsCopy))
+        );
+    }
+
+    private static Variant[] Variants(int count) =>
+        [.. Enumerable.Range(0, count).Select(index => new Variant(index.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => { }, () => true))];
+}
