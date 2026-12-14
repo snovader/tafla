@@ -606,6 +606,21 @@ deserialized into an array of its strings, and, where the library can find a
 string without reading the others, read for its last string. Before timing,
 every codec must read back every string.
 
+`strings/lists/scaling.ts` compares `toArray()` with a loop of `get(i)` on a
+`StringVector` built and checked before timing. The lists double from 2,048 to
+16,384 strings. Lists of empty strings and lists with one byte every 512 strings
+keep the payload within 32 bytes as the number of ends grows. Lists of `pairs`
+have 16 characters per string, and alternate two strings of ASCII with two that
+start outside it, so that every run has strings outside ASCII in a row. The
+controls have 16 characters per string, with a character outside ASCII in none,
+every tenth or every string. A separate `ASCII tail` group measures 1,000
+strings of 16 bytes after two ASCII strings and two multibyte strings.
+
+```sh
+uptime
+yarn bench:list-scaling --rounds 41 --no-heap
+```
+
 `yarn bench:list-layouts` times the layouts that a list of strings could have in
 a table, each written and read by hand in `strings/lists/layouts.ts` with the
 same code for the UTF-8, so that their times differ by the layout alone: the
