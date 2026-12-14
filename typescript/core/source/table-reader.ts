@@ -944,10 +944,10 @@ export class TableReader {
      * without a search.
      *
      * In Node 26, without the second, 1,000 strings of 16 characters of
-     * ASCII after four with two outside ASCII took 1.73–2.15 times as long.
+     * ASCII after four with two outside ASCII took 1.80 times as long.
      * Without the first, 10,000 strings of 16 characters in which 20 outside
-     * ASCII follow every two of ASCII took 1.21–1.22 times as long, and a
-     * list that alternates two of ASCII with two outside it 0.91 times,
+     * ASCII follow every two of ASCII took 1.22 times as long, and a list
+     * that alternates two of ASCII with two outside it 0.90–0.91 times,
      * since the string of ASCII after two outside it is read on its own
      * rather than sliced.
      */
