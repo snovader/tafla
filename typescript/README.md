@@ -10,8 +10,8 @@ tafla-gen, the schema compiler in `rust/gen`, whose WebAssembly module it runs.
 This is a Yarn project with its release in `.yarn/releases`, so `yarn` runs the
 pinned version from here. Run the commands below from this directory. Yarn
 installs a version of a package only a day after it's published, except of
-`@snovader/*` and `hypotes`, which `.yarnrc.yml` approves with
-`npmPreapprovedPackages`.
+`@snovader/*`, `hypotes` and `rolldown-plugin-inline-functions`, which
+`.yarnrc.yml` approves with `npmPreapprovedPackages`.
 
 ```sh
 yarn install
