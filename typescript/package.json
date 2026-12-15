@@ -40,6 +40,7 @@
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
     "rolldown": "^1.5.0",
+    "rolldown-plugin-inline-functions": "^0.1.0",
     "tsrs": "^7.1.0-rc.3",
     "typescript": "^7.0.2"
   }

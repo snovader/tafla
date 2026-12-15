@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { defineConfig, type BuildOptions } from 'rolldown';
+import { inlineFunctions } from 'rolldown-plugin-inline-functions';
 
 /**
  * Bundles the package's modules into one module at `file`, as it's published
@@ -24,6 +25,7 @@ export function bundleOptions(file: string): BuildOptions {
     return {
         input: join(import.meta.dirname, 'source/index.ts'),
         platform: 'neutral',
+        plugins: [inlineFunctions()],
         // As `tsconfig.dist.json` compiles the declarations
         transform: { target: 'es2022' },
         optimization: { inlineConst: { mode: 'all', pass: 1 } },

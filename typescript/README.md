@@ -124,3 +124,31 @@ it and imports the build to read back a table. It also checks that
 `TableBuilder`'s `writeField()` and `#writeFields()` take more bytecode than
 V8's limit for inlining, 460 bytes, so that V8 compiles each on its own, as
 `core/source/table-builder.ts` describes.
+
+### Inlining scalar and array operations
+
+The build inlines the helpers marked `/* @inline */` into the functions that
+forward to them, with
+[rolldown-plugin-inline-functions](https://github.com/snovader/rolldown-plugin-inline-functions),
+before Rolldown strips types and inlines constants. Its README describes what a
+helper and its callers may look like, and the build fails for a marked helper
+that it can't inline.
+
+Each numeric setter in `TableBuilder` records its field directly, with each
+array setter reading the length of its own inputs. Each numeric setter in
+`TableWriter` calls its scalar store or array element writer directly. The
+standalone scalar writes in `utils.ts` also call their stores directly and
+retain the separate bounds check for 64-bit writes.
+
+The standalone 64-bit reads and stores each copy two 32-bit words and call their
+own `DataView` method. The scalar getters in `TableReader` also call their
+`DataView` methods directly. The multibyte array getters and element writers
+each have their own typed array constructor calls, even in a program that reads
+and writes many types. The big-endian tests run the same helpers from source
+without the transform. `yarn package:check` checks that the bundle contains none
+of the helpers.
+
+A copy of a private method first reads `#inlineBrand`, an empty private method
+that the plugin adds to the class, so that a call with another receiver still
+throws `TypeError`. It also reads an imported constant that it's passed, such as
+`SIZEOF_16`, into a local constant.

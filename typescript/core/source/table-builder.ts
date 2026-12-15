@@ -220,35 +220,35 @@ export class TableBuilder {
     }
 
     setInt8(value: number): void {
-        this.#addField(INT8, value, SIZEOF_8);
+        this.#setScalar(value, INT8, SIZEOF_8);
     }
 
     setUint8(value: number): void {
-        this.#addField(UINT8, value, SIZEOF_8);
+        this.#setScalar(value, UINT8, SIZEOF_8);
     }
 
     setInt16(value: number): void {
-        this.#addField(INT16, value, SIZEOF_16);
+        this.#setScalar(value, INT16, SIZEOF_16);
     }
 
     setUint16(value: number): void {
-        this.#addField(UINT16, value, SIZEOF_16);
+        this.#setScalar(value, UINT16, SIZEOF_16);
     }
 
     setInt32(value: number): void {
-        this.#addField(INT32, value, SIZEOF_32);
+        this.#setScalar(value, INT32, SIZEOF_32);
     }
 
     setUint32(value: number): void {
-        this.#addField(UINT32, value, SIZEOF_32);
+        this.#setScalar(value, UINT32, SIZEOF_32);
     }
 
     setInt64(value: bigint): void {
-        this.#addField(INT64, value, SIZEOF_64);
+        this.#setScalar(value, INT64, SIZEOF_64);
     }
 
     setUint64(value: bigint): void {
-        this.#addField(UINT64, value, SIZEOF_64);
+        this.#setScalar(value, UINT64, SIZEOF_64);
     }
 
     /**
@@ -256,21 +256,21 @@ export class TableBuilder {
      * as `TableWriter.setFloat16()` writes it
      */
     setFloat16(value: number): void {
-        this.#addField(FLOAT16, value, SIZEOF_16);
+        this.#setScalar(value, FLOAT16, SIZEOF_16);
     }
 
     setFloat32(value: number): void {
-        this.#addField(FLOAT32, value, SIZEOF_32);
+        this.#setScalar(value, FLOAT32, SIZEOF_32);
     }
 
     setFloat64(value: number): void {
-        this.#addField(FLOAT64, value, SIZEOF_64);
+        this.#setScalar(value, FLOAT64, SIZEOF_64);
     }
 
-    // The array setters compute their byte lengths each for one element
-    // type, so that the length loads see that type's inputs only. Converting
-    // 27,028 floats from a number[] took 15-20 µs, against 3.5-5 µs to copy a
-    // Float32Array, in Node and d8.
+    /* @inline */
+    #setScalar(value: number | bigint, kind: number, size: ElementSize): void {
+        this.#addField(kind, value, size);
+    }
 
     /**
      * Sets an array field. An `Int8Array` is copied as bytes; any other
@@ -278,7 +278,7 @@ export class TableBuilder {
      * `new Int8Array(values)` would, which takes several times as long.
      */
     setInt8Array(values: ArrayLike<number> | Int8Array): void {
-        this.#addArray(INT8_ARRAY, values, values.length, SIZEOF_8);
+        this.#setArray(values, INT8_ARRAY, SIZEOF_8);
     }
 
     /**
@@ -287,7 +287,7 @@ export class TableBuilder {
      * `new Uint8Array(values)` would, which takes several times as long.
      */
     setUint8Array(values: ArrayLike<number> | Uint8Array): void {
-        this.#addArray(UINT8_ARRAY, values, values.length, SIZEOF_8);
+        this.#setArray(values, UINT8_ARRAY, SIZEOF_8);
     }
 
     /**
@@ -296,12 +296,7 @@ export class TableBuilder {
      * `new Int16Array(values)` would, which takes several times as long.
      */
     setInt16Array(values: ArrayLike<number> | Int16Array): void {
-        this.#addArray(
-            INT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, INT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -310,12 +305,7 @@ export class TableBuilder {
      * `new Uint16Array(values)` would, which takes several times as long.
      */
     setUint16Array(values: ArrayLike<number> | Uint16Array): void {
-        this.#addArray(
-            UINT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, UINT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -324,12 +314,7 @@ export class TableBuilder {
      * `new Int32Array(values)` would, which takes several times as long.
      */
     setInt32Array(values: ArrayLike<number> | Int32Array): void {
-        this.#addArray(
-            INT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, INT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -338,12 +323,7 @@ export class TableBuilder {
      * `new Uint32Array(values)` would, which takes several times as long.
      */
     setUint32Array(values: ArrayLike<number> | Uint32Array): void {
-        this.#addArray(
-            UINT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, UINT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -352,12 +332,7 @@ export class TableBuilder {
      * `new BigInt64Array(values)` would, which takes several times as long.
      */
     setInt64Array(values: ArrayLike<bigint> | BigInt64Array): void {
-        this.#addArray(
-            INT64_ARRAY,
-            values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
-        );
+        this.#setArray(values, INT64_ARRAY, SIZEOF_64);
     }
 
     /**
@@ -366,12 +341,7 @@ export class TableBuilder {
      * `new BigUint64Array(values)` would, which takes several times as long.
      */
     setUint64Array(values: ArrayLike<bigint> | BigUint64Array): void {
-        this.#addArray(
-            UINT64_ARRAY,
-            values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
-        );
+        this.#setArray(values, UINT64_ARRAY, SIZEOF_64);
     }
 
     /**
@@ -381,12 +351,7 @@ export class TableBuilder {
      * a value.
      */
     setFloat16Array(values: ArrayLike<number> | Float16Array): void {
-        this.#addArray(
-            FLOAT16_ARRAY,
-            values,
-            values.length * SIZEOF_16,
-            SIZEOF_16
-        );
+        this.#setArray(values, FLOAT16_ARRAY, SIZEOF_16);
     }
 
     /**
@@ -395,12 +360,7 @@ export class TableBuilder {
      * `new Float32Array(values)` would, which takes several times as long.
      */
     setFloat32Array(values: ArrayLike<number> | Float32Array): void {
-        this.#addArray(
-            FLOAT32_ARRAY,
-            values,
-            values.length * SIZEOF_32,
-            SIZEOF_32
-        );
+        this.#setArray(values, FLOAT32_ARRAY, SIZEOF_32);
     }
 
     /**
@@ -409,11 +369,22 @@ export class TableBuilder {
      * `new Float64Array(values)` would, which takes several times as long.
      */
     setFloat64Array(values: ArrayLike<number> | Float64Array): void {
+        this.#setArray(values, FLOAT64_ARRAY, SIZEOF_64);
+    }
+
+    // Inlining gives each setter its own length load. Rolldown then folds
+    // the size check, leaving just values.length for 8-bit elements.
+    /* @inline */
+    #setArray(
+        values: ArrayLike<number> | ArrayLike<bigint>,
+        kind: number,
+        elementSize: ElementSize
+    ): void {
         this.#addArray(
-            FLOAT64_ARRAY,
+            kind,
             values,
-            values.length * SIZEOF_64,
-            SIZEOF_64
+            elementSize === 1 ? values.length : values.length * elementSize,
+            elementSize
         );
     }
 

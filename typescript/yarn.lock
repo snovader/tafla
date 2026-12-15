@@ -1436,6 +1436,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"rolldown-plugin-inline-functions@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "rolldown-plugin-inline-functions@npm:0.1.0"
+  peerDependencies:
+    rolldown: ^1.0.0
+  checksum: 10c0/e2fc481a1facf1a22bc5ddc683c248aba77592b970a5f48c6e267247b4a71daeffa388fb027c5ceb8d44f202c2c5ba5244cff84dc24f8d06303ecee08387c828
+  languageName: node
+  linkType: hard
+
 "rolldown@npm:^1.5.0":
   version: 1.5.0
   resolution: "rolldown@npm:1.5.0"
@@ -1521,6 +1530,7 @@ __metadata:
     oxfmt: "npm:^0.82.0"
     oxlint: "npm:^1.97.0"
     rolldown: "npm:^1.5.0"
+    rolldown-plugin-inline-functions: "npm:^0.1.0"
     tsrs: "npm:^7.1.0-rc.3"
     typescript: "npm:^7.0.2"
   languageName: unknown
