@@ -14,7 +14,7 @@ use proptest::{
     sample::{Index, select},
 };
 use tafla::{
-    Alignment, BuildError, ByteBuffer, NestedTable, OffsetType, TableBuilder, TableLayout,
+    Alignment, BuildError, NestedTable, OffsetType, TableBuilder, TableLayout, TableReader,
 };
 
 proptest! {
@@ -133,12 +133,12 @@ proptest! {
         prop_assert_eq!(&from_borrowed, &from_bytes);
         prop_assert_eq!(&from_owned, &from_bytes);
 
-        let buffer = ByteBuffer::new(&from_bytes, layout);
-        let nested = buffer.root_offset(1)?;
+        let reader = TableReader::new(&from_bytes, layout);
+        let nested = reader.root_offset(1)?;
         prop_assert_eq!(nested % 8, 0);
         prop_assert_eq!(&from_bytes[nested..nested + bytes.len()], bytes.as_slice());
 
-        let vector = buffer.get_vector(buffer.root_offset(2)?)?;
+        let vector = reader.get_vector(reader.root_offset(2)?)?;
         let items = vector.iter().collect::<Result<Vec<_>, _>>()?;
         prop_assert_eq!(items, [bytes.as_slice(); 2]);
     }
@@ -146,7 +146,10 @@ proptest! {
     /// Tables nested from builders and recorded in place, with
     /// `set_table_with()` and `set_vector_with()`, write the bytes that their
     /// builders write, and fail as they fail, for tables of any offset type
-    /// and of short ones, whose limits the fields reach. Nesting every table
+    /// and of short ones, whose limits the fields reach. A vector whose
+    /// count and items' ends alone make its table too long fails before its
+    /// items, where its builders fail for them or count them too. Nesting
+    /// every table
     /// as one that's written in place records most of them in place, and
     /// the tables as they're generated mix them with tables from bytes and
     /// builders of other layouts.
@@ -157,8 +160,41 @@ proptest! {
     ) {
         let table = if nested_in_place { table.nested_in_place() } else { table };
 
-        prop_assert_eq!(table.to_bytes_in_place(), table.to_bytes());
+        let in_place = table.to_bytes_in_place();
+        let from_builders = table.to_bytes();
+
+        if !fails_before_its_items(&in_place, &from_builders) {
+            prop_assert_eq!(in_place, from_builders);
+        }
     }
+}
+
+/// Whether a table recorded in place failed for a vector whose count and
+/// items' ends alone make its table too long, which fails before its items
+/// are recorded: with that length, where its builders failed for the vector
+/// with its items too, which is longer, or for an item of it first
+fn fails_before_its_items(
+    in_place: &Result<Vec<u8>, BuildError>,
+    from_builders: &Result<Vec<u8>, BuildError>,
+) -> bool {
+    let (
+        Err(BuildError::TooLong {
+            index,
+            length,
+            offset_type,
+        }),
+        Err(BuildError::TooLong {
+            index: builder_index,
+            length: builder_length,
+            offset_type: builder_offset_type,
+        }),
+    ) = (in_place, from_builders)
+    else {
+        return false;
+    };
+
+    let same_field = index == builder_index && offset_type == builder_offset_type;
+    !same_field || length < builder_length
 }
 
 /// A parent of `before` bytes in a `uint8[]`, the table at alignment 8, and a
@@ -225,6 +261,10 @@ enum LongField {
     NestedBytes,
     /// A table of bytes, nested from its builder
     NestedBuilder,
+    /// A vector of one string
+    VectorString,
+    /// A vector of empty strings, each an end of its own
+    EmptyStrings,
 }
 
 fn long_field() -> impl Strategy<Value = LongField> {
@@ -237,6 +277,8 @@ fn long_field() -> impl Strategy<Value = LongField> {
         LongField::Item,
         LongField::NestedBytes,
         LongField::NestedBuilder,
+        LongField::VectorString,
+        LongField::EmptyStrings,
     ])
 }
 
@@ -262,6 +304,8 @@ impl LongField {
                 nested: nested(Source::Builder, bytes()),
                 alignment: None,
             },
+            Self::VectorString => Field::StringVector(vec!["a".repeat(units)]),
+            Self::EmptyStrings => Field::StringVector(vec![String::new(); units]),
         }
     }
 
@@ -270,7 +314,7 @@ impl LongField {
         match self {
             Self::Floats => 8,
             Self::Structs => 3,
-            Self::EmptyItems => width,
+            Self::EmptyItems | Self::EmptyStrings => width,
             _ => 1,
         }
     }
@@ -285,214 +329,140 @@ const fn nested(from: Source, fields: Vec<Field>) -> Nested {
             layout: Layout::headerless(OffsetType::Uint32),
             version: None,
             fields,
+            missing: None,
         },
     }
 }
 
-#[test]
-fn test_reject_field_beyond_count() {
-    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    builder.set_u8(1).unwrap();
-    let bytes = builder.to_bytes().unwrap();
-
-    let error = builder.set_u8(2).unwrap_err();
-    assert_eq!(error, BuildError::TooManyFields { fields: 1 });
-    assert_eq!(error.to_string(), "Can't add field 2 to a table of 1");
-    assert_eq!(builder.to_bytes().unwrap(), bytes);
-}
+// The conformance suite's rejections give the kinds and numbers of the
+// errors of tables that builders reject, which every runtime reports, and
+// the neighbouring tables that they build. These examples are Rust's own:
+// its messages, and counts as large as a usize.
 
 #[test]
-fn test_reject_writing_before_every_field_is_set() {
-    for set in 0..5 {
-        let mut builder = TableBuilder::new(set + 1, TableLayout::DEFAULT).unwrap();
-        for _ in 0..set {
-            builder.set_u8(1).unwrap();
-        }
-
-        let error = builder.to_bytes().unwrap_err();
-        assert_eq!(
-            error,
-            BuildError::Incomplete {
-                set,
-                fields: set + 1
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!("Only {set} of the table's {} fields were set", set + 1)
-        );
-    }
-}
-
-#[test]
-fn test_reject_field_that_makes_table_too_long() {
-    for (offset_type, max) in [(OffsetType::Uint8, 0xff), (OffsetType::Uint16, 0xffff)] {
-        let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-        let width = offset_type.size();
-
-        // Two offsets, the array's length prefix and bytes, and then one byte
-        let bytes = vec![0; max - 3 * width - 1];
-        let mut fits = TableBuilder::new(2, layout).unwrap();
-        fits.set_u8_array(&bytes).unwrap();
-        fits.set_u8(7).unwrap();
-
-        let table = fits.to_bytes().unwrap();
-        let buffer = ByteBuffer::new(&table, layout);
-        assert_eq!(table.len(), max);
-        assert_eq!(buffer.get_u8(buffer.root_offset(1).unwrap()).unwrap(), 7);
-
-        let bytes = vec![0; max - 3 * width];
-        let mut too_long = TableBuilder::new(2, layout).unwrap();
-        too_long.set_u8_array(&bytes).unwrap();
-
-        let error = too_long.set_u8(7).unwrap_err();
-        assert_eq!(
-            error,
+fn test_describe_build_errors() {
+    let cases = [
+        (
+            BuildError::VersionTooLarge {
+                version: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "Version 256 doesn't fit in a uint8 slot",
+        ),
+        (
+            BuildError::HeaderTooLong {
+                fields: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "A header of 256 fields doesn't fit in uint8 offsets",
+        ),
+        (
+            BuildError::TooManyFields { fields: 1 },
+            "Can't add field 2 to a table of 1",
+        ),
+        (
             BuildError::TooLong {
                 index: 1,
-                length: max as u64 + 1,
-                offset_type,
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "Field 2 makes the table {} bytes, too long for {offset_type} offsets",
-                max + 1
-            )
-        );
-    }
-}
-
-#[test]
-fn test_reject_bytes_that_arent_whole_structs() {
-    let cases = [
-        (5, 2, "5 bytes aren't a whole number of 2-byte structs"),
-        (4, 0, "A struct can't be 0 bytes"),
-        (0, 0, "A struct can't be 0 bytes"),
+                length: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "Field 2 makes the table 256 bytes, too long for uint8 offsets",
+        ),
+        (
+            BuildError::Incomplete { set: 2, fields: 3 },
+            "Only 2 of the table's 3 fields were set",
+        ),
+        (
+            BuildError::NotWholeStructs { length: 5, size: 2 },
+            "5 bytes aren't a whole number of 2-byte structs",
+        ),
+        (
+            BuildError::NotWholeStructs { length: 4, size: 0 },
+            "A struct can't be 0 bytes",
+        ),
     ];
 
-    for (length, size, message) in cases {
-        let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-        let error = builder
-            .set_struct_array(vec![0; length], size, Alignment::One)
-            .unwrap_err();
-        assert_eq!(error, BuildError::NotWholeStructs { length, size });
+    for (error, message) in cases {
         assert_eq!(error.to_string(), message);
-
-        // The builder was left as it was
-        builder
-            .set_struct_array(&[1, 2, 3, 4], 2, Alignment::Two)
-            .unwrap();
-        assert_eq!(
-            builder.to_bytes().unwrap(),
-            [4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4]
-        );
     }
 }
 
+/// A field that a builder rejects leaves it as it was, whatever the error
 #[test]
-fn test_reject_header_too_long() {
-    for (offset_type, max) in [(OffsetType::Uint8, 0xff), (OffsetType::Uint16, 0xffff)] {
-        let width = offset_type.size();
+fn test_a_rejected_field_leaves_the_builder_as_it_was() {
+    let mut full = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    full.set_u8(1).unwrap();
+    let bytes = full.to_bytes().unwrap();
+    assert_eq!(full.set_u8(2), Err(BuildError::TooManyFields { fields: 1 }));
+    assert_eq!(full.to_bytes().unwrap(), bytes);
 
-        for sized in [false, true] {
-            let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-            let layout = if sized { layout.sized() } else { layout };
-            let fields = max / width - usize::from(sized);
+    let mut structs = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    assert_eq!(
+        structs.set_struct_array(&[0; 5], 2, Alignment::One),
+        Err(BuildError::NotWholeStructs { length: 5, size: 2 })
+    );
+    structs
+        .set_struct_array(&[1, 2, 3, 4], 2, Alignment::Two)
+        .unwrap();
+    assert_eq!(
+        structs.to_bytes().unwrap(),
+        [4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4]
+    );
 
-            assert!(TableBuilder::new(fields, layout).is_ok());
-            assert_eq!(
-                TableBuilder::new(fields + 1, layout).unwrap_err(),
-                BuildError::HeaderTooLong {
-                    fields: fields + 1,
-                    offset_type
-                }
-            );
-        }
-    }
-
-    assert!(matches!(
-        TableBuilder::new(usize::MAX, TableLayout::DEFAULT),
-        Err(BuildError::HeaderTooLong { .. })
-    ));
-}
-
-// A table of 4 GiB can't be allocated in a test, but a vector that nests a
-// builder of 64 MiB 64 times is that long without allocating more
-#[test]
-#[cfg_attr(miri, ignore = "allocates 64 MiB")]
-fn test_reject_table_of_32_bit_offsets_past_4_gib_before_writing() {
-    let bytes = vec![0; 1 << 26];
-    let mut nested = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    nested.set_u8_array(&bytes).unwrap();
-
-    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    let error = builder.set_vector(vec![&nested; 64]).unwrap_err();
-    assert!(matches!(error, BuildError::TooLong { index: 0, length, .. } if length > 1 << 32));
-
-    builder.set_vector(vec![&nested; 63]).unwrap();
-}
-
-#[test]
-fn test_reject_version_too_large_for_slot() {
-    for (offset_type, version) in [(OffsetType::Uint8, 0x100), (OffsetType::Uint16, 0x1_0000)] {
-        let layout = TableLayout::DEFAULT
-            .with_offset_type(offset_type)
-            .versioned();
-
-        let error = TableBuilder::versioned(1, layout, version).unwrap_err();
-        assert_eq!(
-            error,
-            BuildError::VersionTooLarge {
-                version,
-                offset_type
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!("Version {version} doesn't fit in a {offset_type} slot")
-        );
-        assert!(TableBuilder::versioned(1, layout, version - 1).is_ok());
-    }
-}
-
-#[test]
-fn test_reject_incomplete_nested_builder() {
     let mut incomplete = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
     incomplete.set_u8(1).unwrap();
-
-    let mut parent = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
-    let error = BuildError::Incomplete { set: 1, fields: 2 };
-    assert_eq!(parent.set_table(&incomplete).unwrap_err(), error);
-
-    let bytes = [0];
-    let items = [tafla::NestedTable::from(&bytes), (&incomplete).into()];
-    assert_eq!(parent.set_vector(items).unwrap_err(), error);
-
-    // The parent was left as it was
     let mut nested = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
     nested.set_u8(1).unwrap();
     nested.set_u8(2).unwrap();
+
+    let mut parent = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    let error = BuildError::Incomplete { set: 1, fields: 2 };
+    assert_eq!(parent.set_table(&incomplete), Err(error));
+    let byte = [0];
+    let items = [tafla::NestedTable::from(&byte), (&incomplete).into()];
+    assert_eq!(parent.set_vector(items), Err(error));
     parent.set_table(&nested).unwrap();
     parent.set_vector([&nested]).unwrap();
 
     let table = parent.to_bytes().unwrap();
-    let buffer = ByteBuffer::new(&table, TableLayout::DEFAULT);
-    let position = buffer.root_offset(0).unwrap();
+    let reader = TableReader::new(&table, TableLayout::DEFAULT);
+    let position = reader.root_offset(0).unwrap();
     assert_eq!(position, 8);
-    assert_eq!(
-        buffer
-            .get_u8(buffer.field_offset(position, 1).unwrap())
-            .unwrap(),
-        2
-    );
+    let field = reader.field_offset(position, 1).unwrap();
+    assert_eq!(reader.get_u8(field).unwrap(), 2);
 
-    let vector = buffer.get_vector(buffer.root_offset(1).unwrap()).unwrap();
+    let vector = reader.get_vector(reader.root_offset(1).unwrap()).unwrap();
     assert_eq!(
         vector.iter().collect::<Result<Vec<_>, _>>(),
         Ok(vec![&nested.to_bytes().unwrap()[..]])
     );
+}
+
+#[test]
+fn test_reject_header_of_usize_max_fields() {
+    assert_eq!(
+        TableBuilder::new(usize::MAX, TableLayout::DEFAULT).unwrap_err(),
+        BuildError::HeaderTooLong {
+            fields: usize::MAX,
+            offset_type: OffsetType::Uint32
+        }
+    );
+}
+
+#[test]
+fn test_write_the_layouts_version() {
+    const FIRST: TableLayout<true> = TableLayout::DEFAULT.sized().with_version(1);
+    const SECOND: TableLayout<true> = FIRST.with_version(2);
+
+    assert_eq!(SECOND.version(), 2);
+    assert!(SECOND.is_sized());
+    assert!(SECOND.is_versioned());
+
+    let bytes = TableBuilder::new(0, SECOND).unwrap().to_bytes().unwrap();
+
+    // A reader reads a table of any version, whatever its layout's
+    assert_eq!(TableReader::new(&bytes, FIRST).version(), Ok(2));
+    assert_eq!(TableReader::new(&bytes, SECOND).version(), Ok(2));
 }
 
 /// The values of the items of the vector in the examples below
@@ -641,5 +611,74 @@ fn test_reject_vector_count_too_long_before_recording_items() {
             length: 1 + 301,
             offset_type: OffsetType::Uint8
         })
+    );
+}
+
+/// A vector recorded in place whose count and items' ends alone make its
+/// table too long reports that length, since its items aren't recorded,
+/// where a vector of their builders reports the length with its items
+#[test]
+fn test_vector_too_long_before_its_items_reports_its_length_without_them() {
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint8);
+    let string = "a".repeat(249);
+    let mut builder = TableBuilder::new(2, layout).unwrap();
+    builder.set_str(string.as_str()).unwrap();
+    let mut item = TableBuilder::new(1, layout).unwrap();
+    item.set_u8(1).unwrap();
+
+    // 2 offsets, a count and 249 bytes, and a vector of a count and 3 ends,
+    // and of 3 items of an offset and a byte
+    assert_eq!(
+        builder.set_vector_with(3, 1, |_, item| item.set_u8(1)),
+        Err(BuildError::TooLong {
+            index: 1,
+            length: 256,
+            offset_type: OffsetType::Uint8
+        })
+    );
+    assert_eq!(
+        builder.set_vector([&item, &item, &item]),
+        Err(BuildError::TooLong {
+            index: 1,
+            length: 262,
+            offset_type: OffsetType::Uint8
+        })
+    );
+}
+
+/// A builder borrows its values only until its last use, as the borrow
+/// checker allows of a type without a `Drop` of its own: what it borrows,
+/// and the builders that it nests by reference, may be declared after it,
+/// and so dropped before it. An explicit `Drop`, which a builder doesn't
+/// have, so that `into_bytes()` frees its records instead, would make them
+/// outlive it, and this test wouldn't compile.
+#[test]
+fn test_what_a_builder_borrows_may_be_declared_after_it() {
+    let mut parent = TableBuilder::new(4, TableLayout::DEFAULT).unwrap();
+    let string = String::from("borrowed");
+    let values = vec![1_u32, 2];
+    let table = [0_u8; 4];
+    let mut nested = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    nested.set_str(string.as_str()).unwrap();
+
+    parent.set_str(string.as_str()).unwrap();
+    parent.set_u32_array(&values).unwrap();
+    parent.set_table(&table).unwrap();
+    parent.set_table(&nested).unwrap();
+    let bytes = parent.to_bytes().unwrap();
+
+    let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
+    let nested = reader.root_offset(3).unwrap();
+    assert_eq!(
+        reader.get_str(reader.root_offset(0).unwrap()),
+        Ok("borrowed")
+    );
+    let read = reader
+        .get_u32_array(reader.root_offset(1).unwrap())
+        .unwrap();
+    assert_eq!(read.to_cow().as_ref(), [1, 2]);
+    assert_eq!(
+        reader.get_str(reader.field_offset(nested, 0).unwrap()),
+        Ok("borrowed")
     );
 }

@@ -1,0 +1,7 @@
+// The strings suite's table, a vector of strings, as the TypeScript strings
+// suite's, from which `flatc --swift` generates
+// ../Sources/GeneratedFlatBuffers/strings_generated.swift, as README.md
+// describes
+namespace fbs;
+
+table Strings { items: [string]; }

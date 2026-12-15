@@ -1,34 +1,35 @@
-import { describe, expect } from 'vitest';
-import { fc, it } from '@fast-check/vitest';
+import { describe, expect } from 'hypotes';
+import { fc, it } from 'hypotes/fast-check';
 import { DecodeError } from 'tafla';
 import {
+    corruptionOf,
+    sliceOf,
     BYTE_OFFSETS,
     CORRUPTIONS,
-    corruptionOf,
-    SLICES,
-    sliceOf
+    SLICES
 } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
 import { buildTable } from '../conformance/tables.ts';
 import { expectValuesOrDecodeError, withPlainArrays } from './expectations.ts';
 import {
-    DOCUMENT_FIELDS,
-    DOCUMENT_LAYOUT,
     describeDocument,
     describeItemList,
     describePoint,
-    ITEM_LIST_FIELDS,
-    type ItemList,
-    POINT_FIELDS,
     readDocument,
     readItem,
     readItemList,
     readPoint,
     readSample,
+    sampleBytes,
+    DOCUMENT_FIELDS,
+    DOCUMENT_LAYOUT,
+    ITEM_LIST_FIELDS,
+    LONG_ITEM_LIST_FIELDS,
+    POINT_FIELDS,
     SAMPLE_FIELDS,
     SHAPES,
-    sampleBytes
-} from './shapesTables.ts';
+    type ItemList
+} from './shapes-tables.ts';
 
 // The code generated from schemas/shapes.tafla, in TypeScript and in
 // JavaScript, writes and reads tables with tafla
@@ -87,6 +88,15 @@ describe.each(SHAPES)('%s', (_, shapes) => {
 
         it.prop([ITEM_LIST_FIELDS])(
             'should write the bytes of an ItemList that TableBuilder writes',
+            fields => {
+                const byHand = buildTable(describeItemList(fields)).bytes();
+
+                expect(shapes.ItemList.serialize(fields)).toStrictEqual(byHand);
+            }
+        );
+
+        it.prop([LONG_ITEM_LIST_FIELDS])(
+            'should write the bytes of an ItemList whose items it writes through a DataView that TableBuilder writes',
             fields => {
                 const byHand = buildTable(describeItemList(fields)).bytes();
 
@@ -172,11 +182,20 @@ describe.each(SHAPES)('%s', (_, shapes) => {
 
     describe('decode errors', () => {
         it.prop([DOCUMENT_FIELDS, OTHER_VERSIONS])(
-            'should reject a Document of another version with DecodeError',
+            'should reject a Document of another version with an unsupported-version DecodeError',
             (fields, version) => {
                 const bytes = buildTable(describeDocument(fields, version)).bytes();
 
                 expect(() => new shapes.Document(bytes)).toThrow(DecodeError);
+                expect(() => new shapes.Document(bytes)).toThrow(
+                    expect.objectContaining({
+                        detail: {
+                            kind: 'unsupported-version',
+                            version,
+                            supported: shapes.Document.FORMAT_VERSION
+                        }
+                    })
+                );
             }
         );
 
@@ -335,6 +354,16 @@ describe.each(SHAPES)('%s', (_, shapes) => {
                 expect(() => shapes.Sample.read(bytes, offset)).toThrow(DecodeError);
             }
         );
+
+        it("should throw an out-of-range DecodeError for the first field of a Sample that the bytes don't hold", () => {
+            const bytes = shapes.Sample.serialize({ key: 1, a: 2.5, b: 3.5 }).subarray(0, 10);
+
+            expect(() => shapes.Sample.read(bytes)).toThrow(
+                expect.objectContaining({
+                    detail: { kind: 'out-of-range', position: 8, byteLength: 4, available: 10 }
+                })
+            );
+        });
     });
 
     describe('reading in place', () => {

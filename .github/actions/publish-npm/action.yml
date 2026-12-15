@@ -1,0 +1,53 @@
+name: "Publish to npm"
+description: >-
+  Publishes the package that a build job packed with yarn and uploaded, as
+  it was tested, rather than packing it again. yarn pack applied the
+  package's publishConfig to the manifest in the tarball, as yarn npm publish
+  would, but kept publishConfig, whose exports and imports npm warns are no
+  config of its own. npm exchanges the job's OIDC token for one that
+  publishes, as the package's trusted publisher on npm allows, and attests
+  the tarball's provenance. npm can only trust a publisher for a package that
+  exists, so a token, if the job passes the NPM_TOKEN secret, publishes when
+  the exchange fails, as the first release needs. The job needs id-token:
+  write, and runs in the workflow that the trusted publisher names, since the
+  token names the workflow of the job rather than an action's.
+
+inputs:
+  artifact:
+    description: "The artifact that holds the package's tarball"
+    required: true
+  token:
+    description: "An npm token, for a package without a trusted publisher"
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download the package
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/npm
+
+    # Node's npm, which trusted publishing needs from 11.5.1 on
+    - name: Setup Node
+      uses: ./.github/actions/prepare-node-environment
+
+    # npm reads the token from the environment, rather than the file
+    - name: Publish to npm
+      shell: bash
+      env:
+        NPM_TOKEN: ${{ inputs.token }}
+      run: |
+        if [[ -n "$NPM_TOKEN" ]]; then
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+          echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+        fi
+
+        tarballs=("$RUNNER_TEMP"/npm/*.tgz)
+        if ((${#tarballs[@]} != 1)); then
+          echo "::error::The artifact holds ${#tarballs[@]} tarballs, rather than one"
+          exit 1
+        fi
+        npm publish "${tarballs[0]}" --provenance --access public

@@ -2,10 +2,11 @@
 suite's ``cases.json``, which ``tests/tables.py`` builds and reads.
 
 They cover every layout, element type and kind of field: integers at their
-limits, 64-bit ones included; floats of both widths with -0.0, NaN and the
-infinities, and float32s that are exact; strings with characters outside the
+limits, 64-bit ones included; floats of every width with -0.0, NaN and the
+infinities, and float16s and float32s that are exact; strings with characters outside the
 Basic Multilingual Plane and U+FEFF, but no lone surrogates, which
-``set_string()`` rejects; structs of one to four scalars of any type, alone and
+``set_string()`` rejects, alone and in vectors of strings, empty too; arrays
+of bools, empty too; structs of one to four scalars of any type, alone and
 in arrays, empty too; nested tables from builders and from bytes, with and
 without an alignment; and vectors of tables of any layout.
 
@@ -17,6 +18,7 @@ type.
 
 import struct
 import sys
+from collections.abc import Callable
 from functools import cache, partial
 from math import inf, nan
 from typing import Any, Literal
@@ -58,6 +60,7 @@ MAX_DEPTH = 2
 MAX_FIELDS = 6
 MAX_ELEMENTS = 8
 MAX_ITEMS = 3
+MAX_STRINGS = 6
 MAX_STRUCT_SCALARS = 4
 MAX_STRUCTS = 4
 
@@ -65,6 +68,13 @@ MAX_STRUCTS = 4
 _MAX_TABLE_PADDING = 7
 
 _FLOAT32_MAX: float = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
+
+# The largest and smallest finite magnitudes of each float width
+_FLOAT_LIMITS: dict[int, tuple[float, float]] = {
+    16: (65504.0, 2.0**-24),
+    32: (_FLOAT32_MAX, 2.0**-149),
+    64: (sys.float_info.max, 2.0**-1074),
+}
 
 
 def _integers(bits: int, *, signed: bool) -> SearchStrategy[int]:
@@ -76,13 +86,12 @@ def _integers(bits: int, *, signed: bool) -> SearchStrategy[int]:
     return one_of(integers(low, high), sampled_from([low, high]))
 
 
-def _floats(width: Literal[32, 64]) -> SearchStrategy[float | str]:
+def _floats(width: Literal[16, 32, 64]) -> SearchStrategy[float | str]:
     """Floats exact at ``width``, as JSON holds them, half of them the edge
     cases that Hypothesis otherwise draws less often: the zeros, the
     infinities, NaN, and the largest and smallest finite magnitudes. Any NaN is
     named, and written as the quiet NaN."""
-    largest = _FLOAT32_MAX if width == 32 else sys.float_info.max
-    smallest = 2.0**-149 if width == 32 else 2.0**-1074
+    largest, smallest = _FLOAT_LIMITS[width]
     edges = [0.0, -0.0, inf, -inf, nan, largest, -largest, smallest, -smallest]
 
     return one_of(floats(width=width), sampled_from(edges)).map(to_json_number)
@@ -98,6 +107,7 @@ SCALAR_VALUES: dict[str, SearchStrategy[Any]] = {
     "uint32": _integers(32, signed=False),
     "int64": _integers(64, signed=True).map(str),
     "uint64": _integers(64, signed=False).map(str),
+    "float16": _floats(16),
     "float32": _floats(32),
     "float64": _floats(64),
 }
@@ -139,8 +149,18 @@ ARRAY_FIELDS: SearchStrategy[Description] = one_of(
     ]
 )
 
+# Arrays of bools, empty too
+BOOL_ARRAY_FIELDS: SearchStrategy[Description] = fixed_dictionaries(
+    {"type": just("bool[]"), "value": lists(booleans(), max_size=MAX_ELEMENTS)}
+)
+
 STRING_FIELDS: SearchStrategy[Description] = fixed_dictionaries(
     {"type": just("string"), "value": STRINGS}
+)
+
+# Vectors of strings, empty too, and of empty strings
+STRING_VECTOR_FIELDS: SearchStrategy[Description] = fixed_dictionaries(
+    {"type": just("string[]"), "value": lists(STRINGS, max_size=MAX_STRINGS)}
 )
 
 # A struct's scalars are described as scalar fields are
@@ -169,6 +189,10 @@ def _struct_arrays(types: list[str]) -> SearchStrategy[Description]:
 STRUCT_ARRAY_FIELDS: SearchStrategy[Description] = STRUCT_TYPES.flatmap(_struct_arrays)
 
 
+# The strategy of a table's fields, from the levels of tables that may be nested
+# below it and its offset type
+type FieldLists = Callable[[int, OffsetType], SearchStrategy[list[Description]]]
+
 LAYOUTS: SearchStrategy[Description] = fixed_dictionaries(
     {
         "sized": booleans(),
@@ -186,9 +210,11 @@ def tables(
     header: bool = True,
     offset_types: tuple[OffsetType, ...] = OFFSET_TYPES,
     parent_offset_type: OffsetType | None = None,
+    field_lists: FieldLists | None = None,
 ) -> Description:
     """Descriptions of tables with up to ``depth`` levels of tables nested
     below them. ``header=False`` leaves out the size and version slots.
+    ``field_lists`` draws the fields, by default of every kind.
 
     The offset type is drawn first, from ``offset_types`` and more often the
     parent's, so that the table's own nested tables can share it and be read in
@@ -203,7 +229,7 @@ def tables(
     else:
         drawn = draw(sampled_from((parent_offset_type, *offset_types)))
 
-    fields = draw(_field_lists(depth, drawn))
+    fields = draw((field_lists or _field_lists)(depth, drawn))
 
     drawn_size = offset_size_of(drawn)
     wider = [each for each in offset_types if offset_size_of(each) >= drawn_size]
@@ -248,9 +274,11 @@ def _field_lists(
     kinds = [
         SCALAR_FIELDS,
         ARRAY_FIELDS,
+        BOOL_ARRAY_FIELDS,
         STRING_FIELDS,
         STRUCT_FIELDS,
         STRUCT_ARRAY_FIELDS,
+        STRING_VECTOR_FIELDS,
     ]
     if depth > 0:
         kinds += [
@@ -319,6 +347,13 @@ def _longest_field_length(field: Description, offset_size: int) -> int:
 
     if kind == "string":
         return offset_size + len(field["value"].encode())
+
+    if kind == "bool[]":
+        return offset_size + len(field["value"])
+    if kind == "string[]":
+        strings = field["value"]
+        utf8 = sum(len(string.encode()) for string in strings)
+        return offset_size * (1 + len(strings)) + utf8
 
     if kind == "struct":
         return struct_of(scalar["type"] for scalar in field["fields"]).size
