@@ -3,15 +3,17 @@ name: Caches
 # Deletes the caches that no run will restore, so that the repository's 10 GB
 # of caches keep those that runs do, rather than evicting the least recently
 # used: the caches of closed pull requests, and on main, all but the newest of
-# each cache that a run saves anew under its commit, as C++'s ccache and
-# CodeQL's default setup do. The other workflows save caches only on main.
+# each cache that a run saves anew under its commit or a file's hash, as C++'s
+# ccache and fetched dependencies and CodeQL's default setup do. The other
+# workflows save caches only on main.
 
 on:
   schedule:
     # Daily at 03:41 UTC, off the hour that most scheduled workflows start
     - cron: "41 3 * * *"
 
-  # A run of C++ on main saves each build's ccache
+  # A run of C++ on main saves each build's ccache, and the fetched
+  # dependencies
   workflow_run:
     # GitHub reads each name as a filter pattern, in which + repeats the
     # preceding character. Unescaped, "C++" fails to parse, and every
@@ -63,7 +65,7 @@ jobs:
             | (
                 map(select(.ref as $ref | any($closed[]; . as $prefix | $ref | startswith($prefix)))),
                 (
-                  map(select(.ref == "refs/heads/main" and (.key | test("^(ccache|codeql)-"))))
+                  map(select(.ref == "refs/heads/main" and (.key | test("^(ccache|fetchcontent|codeql)-"))))
                   | group_by(.key | sub("-[0-9a-f]{40,64}(-[0-9]+)*$"; ""))
                   | map(sort_by(.createdAt) | .[:-1][])
                 )

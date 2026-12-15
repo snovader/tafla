@@ -1,14 +1,17 @@
 //! Strategies of table descriptions in the conformance suite's shape: tables
 //! of every layout, with fields of every type holding values across their
 //! range, and tables nested in them, from builders and from bytes, to a
-//! bounded depth.
+//! bounded depth, and tables with fields left out, as a format that lets
+//! fields be absent writes them.
 //!
 //! Tables follow the rules of the format and the builder's documentation:
 //! a version fits in its slot, a table nested with `set_table()` has no
 //! header, and a table and the tables in it fit in their offset types.
 
+use std::iter;
+
 use proptest::{char, collection::vec, num, option, prelude::*, sample::select};
-use tafla::{Alignment, OffsetType};
+use tafla::{Alignment, F16, OffsetType};
 
 use super::description::{
     Field, Layout, Nested, ScalarType, Source, Table, struct_alignment, struct_size, struct_types,
@@ -28,6 +31,67 @@ pub fn table() -> BoxedStrategy<Table> {
 /// Tables of the layouts that `layouts` generates
 pub fn tables(layouts: impl Strategy<Value = Layout> + 'static) -> BoxedStrategy<Table> {
     tables_of(layouts.boxed(), DEPTH, false, &Values::new())
+}
+
+/// Tables of any layout with fields left out, at every depth, as a format
+/// that lets them be absent writes them: each field in turn is absent when
+/// the next of a cycle of choices says so. A vector holds every item, whose
+/// fields may be absent.
+pub fn presence_table() -> BoxedStrategy<Table> {
+    (table(), vec(any::<bool>(), 1..=24))
+        .prop_map(|(table, absences)| {
+            let mut absences = absences.into_iter().cycle();
+            with_absences(table, &mut absences)
+        })
+        .boxed()
+}
+
+/// Tables of any layout, with fields left out a quarter of the time
+pub fn any_table() -> BoxedStrategy<Table> {
+    prop_oneof![3 => table(), 1 => presence_table()].boxed()
+}
+
+/// Tables of at least one field, with fields left out as in
+/// [`presence_table()`] but for the root's first, as a table of a format
+/// whose later revisions append fields holds it
+pub fn revised_table() -> BoxedStrategy<Table> {
+    let tables = table().prop_filter("a table of fields", |table| !table.fields.is_empty());
+
+    (tables, vec(any::<bool>(), 1..=24))
+        .prop_map(|(table, absences)| {
+            let mut absences = iter::once(false).chain(absences.into_iter().cycle());
+            with_absences(table, &mut absences)
+        })
+        .boxed()
+}
+
+/// The table with each field left out when the next of `absences` says so,
+/// and the fields of the tables nested in those that it keeps. Absent fields
+/// take no bytes, so the table still fits its offset type.
+fn with_absences(mut table: Table, absences: &mut impl Iterator<Item = bool>) -> Table {
+    let within = |nested: Nested, absences: &mut _| Nested {
+        from: nested.from,
+        table: with_absences(nested.table, absences),
+    };
+
+    let mut fields = Vec::with_capacity(table.fields.len());
+    for field in table.fields {
+        fields.push(match field {
+            _ if absences.next() == Some(true) => Field::Absent,
+            Field::Table { nested, alignment } => Field::Table {
+                nested: within(nested, absences),
+                alignment,
+            },
+            Field::Vector(items) => {
+                let items = items.into_iter().map(|item| within(item, absences));
+                Field::Vector(items.collect())
+            }
+            field => field,
+        });
+    }
+    table.fields = fields;
+
+    table
 }
 
 /// Layouts of any header and offset type
@@ -50,8 +114,8 @@ pub fn offset_type() -> impl Strategy<Value = OffsetType> + Clone {
     select(OFFSET_TYPES.to_vec())
 }
 
-/// The most fields, array elements, characters, structs in an array and
-/// vector items that a table holds. A table of `uint8` offsets, or nested in
+/// The most fields, array elements, characters, structs in an array,
+/// vector items and strings in a vector of them that a table holds. A table of `uint8` offsets, or nested in
 /// one, holds few enough to fit in its 255 bytes more often than not, and
 /// others hold enough for `uint16` lengths and offsets past 255.
 #[derive(Clone, Copy)]
@@ -61,6 +125,7 @@ struct Limits {
     characters: usize,
     structs: usize,
     items: usize,
+    strings: usize,
 }
 
 impl Limits {
@@ -72,6 +137,7 @@ impl Limits {
                 characters: 6,
                 structs: 2,
                 items: 2,
+                strings: 3,
             }
         } else {
             Self {
@@ -80,6 +146,7 @@ impl Limits {
                 characters: 16,
                 structs: 6,
                 items: 4,
+                strings: 6,
             }
         }
     }
@@ -140,6 +207,7 @@ fn tables_of(
                 layout,
                 version,
                 fields,
+                missing: None,
             })
         })
         .boxed()
@@ -177,8 +245,8 @@ fn field(
     .boxed()
 }
 
-/// Scalars, arrays, strings and structs, which hold values rather than
-/// tables
+/// Scalars, arrays, strings, structs and vectors of strings, which hold
+/// values rather than tables
 fn value(limits: Limits) -> BoxedStrategy<Field> {
     let elements = 0..=limits.elements;
 
@@ -191,6 +259,7 @@ fn value(limits: Limits) -> BoxedStrategy<Field> {
         1 => scalar(ScalarType::U32),
         1 => scalar(ScalarType::I64),
         1 => scalar(ScalarType::U64),
+        1 => scalar(ScalarType::F16),
         1 => scalar(ScalarType::F32),
         1 => scalar(ScalarType::F64),
         1 => vec(int8(), elements.clone()).prop_map(Field::I8Array),
@@ -201,12 +270,15 @@ fn value(limits: Limits) -> BoxedStrategy<Field> {
         1 => vec(uint32(), elements.clone()).prop_map(Field::U32Array),
         1 => vec(int64(), elements.clone()).prop_map(Field::I64Array),
         1 => vec(uint64(), elements.clone()).prop_map(Field::U64Array),
+        1 => vec(float16_bits(), elements.clone()).prop_map(Field::F16Array),
         1 => vec(float32(), elements.clone()).prop_map(Field::F32Array),
-        1 => vec(float64(), elements).prop_map(Field::F64Array),
+        1 => vec(float64(), elements.clone()).prop_map(Field::F64Array),
+        1 => vec(any::<bool>(), elements).prop_map(Field::BoolArray),
         // Each as likely as three types of number
         3 => string(limits.characters).prop_map(Field::String),
         3 => struct_field(),
         3 => struct_array(limits.structs),
+        3 => vec(string(limits.characters), 0..=limits.strings).prop_map(Field::StringVector),
     ]
     .boxed()
 }
@@ -222,6 +294,7 @@ fn scalar(scalar: ScalarType) -> BoxedStrategy<Field> {
         ScalarType::U32 => uint32().prop_map(Field::U32).boxed(),
         ScalarType::I64 => int64().prop_map(Field::I64).boxed(),
         ScalarType::U64 => uint64().prop_map(Field::U64).boxed(),
+        ScalarType::F16 => float16().prop_map(Field::F16).boxed(),
         ScalarType::F32 => float32().prop_map(Field::F32).boxed(),
         ScalarType::F64 => float64().prop_map(Field::F64).boxed(),
     }
@@ -275,6 +348,35 @@ integers!(
     int32: i32, uint32: u32,
     int64: i64, uint64: u64
 );
+
+/// Float16s of every class and sign, as the scalar setters write them:
+/// those that `float16_bits()` generates, with every NaN the quiet NaN of
+/// its sign, since the setters take the `f32` that a float16 widens to
+fn float16() -> impl Strategy<Value = F16> {
+    float16_bits().prop_map(|value| F16::from_f32(value.to_f32()))
+}
+
+/// Float16s of any bits, as arrays hold them, NaNs with any payload among
+/// them, and -0, NaN, the infinities and the limits more often than chance
+fn float16_bits() -> impl Strategy<Value = F16> {
+    let special = vec![
+        0x8000, // -0
+        0x7e00, // NaN
+        0xfe00, // NaN with its sign bit set
+        0x7c00, // Infinity
+        0xfc00, // -Infinity
+        0xfbff, // The least finite value
+        0x7bff, // The largest
+        0x0400, // The smallest normal value
+        0x0001, // The smallest subnormal value
+    ];
+
+    prop_oneof![
+        1 => select(special),
+        3 => any::<u16>(),
+    ]
+    .prop_map(F16::from_bits)
+}
 
 /// Floats of every class and sign, NaNs with any payload among them, and
 /// -0, NaN, the infinities and the limits more often than chance
@@ -417,20 +519,23 @@ fn longest(field: &Field, width: u64) -> u64 {
     let array = |len: usize, size: u64| size - 1 + width + len as u64 * size;
 
     match field {
+        Field::Absent => 0,
         Field::I8(_) | Field::U8(_) | Field::Bool(_) => 1,
-        Field::I16(_) | Field::U16(_) => 2,
+        Field::I16(_) | Field::U16(_) | Field::F16(_) => 2,
         Field::I32(_) | Field::U32(_) | Field::F32(_) => 4,
         Field::I64(_) | Field::U64(_) | Field::F64(_) => 8,
         Field::I8Array(values) => array(values.len(), 1),
         Field::U8Array(values) => array(values.len(), 1),
         Field::I16Array(values) => array(values.len(), 2),
         Field::U16Array(values) => array(values.len(), 2),
+        Field::F16Array(values) => array(values.len(), 2),
         Field::I32Array(values) => array(values.len(), 4),
         Field::U32Array(values) => array(values.len(), 4),
         Field::F32Array(values) => array(values.len(), 4),
         Field::I64Array(values) => array(values.len(), 8),
         Field::U64Array(values) => array(values.len(), 8),
         Field::F64Array(values) => array(values.len(), 8),
+        Field::BoolArray(values) => array(values.len(), 1),
         Field::String(string) => width + string.len() as u64,
         Field::Struct(scalars) => struct_size(struct_types(scalars)) as u64,
         Field::StructArray { types, items } => {
@@ -445,6 +550,13 @@ fn longest(field: &Field, width: u64) -> u64 {
             width
                 + items
                     .map(|item| width + longest_table(&item.table))
+                    .sum::<u64>()
+        }
+        Field::StringVector(strings) => {
+            let strings = strings.iter();
+            width
+                + strings
+                    .map(|string| width + string.len() as u64)
                     .sum::<u64>()
         }
     }

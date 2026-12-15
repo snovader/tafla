@@ -1,20 +1,26 @@
 //! The native implementation of the classes of tafla's Python runtime that
 //! the code that tafla-gen generates uses: `TableLayout`, `FixedFields`,
-//! `TableWriter` and `ByteBuffer`, with the pure-Python classes' API,
-//! conversions and errors. `tafla` imports them from this module, `_native`,
+//! `TableWriter`, `TableReader` and `StringVector`, with the pure-Python
+//! classes' API and conversions. For calls within the contract that
+//! `tests/test_implementations.py` states, they write the same bytes, read
+//! the same values and raise the same exception classes; outside it, they
+//! only stay within the bytes, and don't reproduce what the pure-Python
+//! classes do. `tafla` imports them from this module, `_native`,
 //! unless it's missing or `TAFLA_PUREPYTHON` is set, and the pure-Python
 //! classes otherwise.
 //!
-//! Reads go through the Rust runtime's `ByteBuffer`, for its bounds checks.
+//! Reads go through the Rust runtime's `TableReader`, for its bounds checks.
 //! Writes append to bytes that grow, as the pure-Python `TableWriter`'s
 //! `bytearray` does, which the Rust runtime's writer doesn't, since it writes
 //! into the length that a sizer counted.
 
 mod elements;
 mod fixed_fields;
+mod float16;
 mod layout;
 mod python;
 mod reader;
+mod string_vector;
 mod values;
 mod writer;
 
@@ -64,7 +70,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<layout::TableLayout>()?;
     module.add_class::<fixed_fields::FixedFields>()?;
     module.add_class::<writer::TableWriter>()?;
-    module.add_class::<reader::ByteBuffer>()?;
+    module.add_class::<reader::TableReader>()?;
+    module.add_class::<string_vector::StringVector>()?;
     #[cfg(feature = "test-hooks")]
     module.add_function(wrap_pyfunction!(
         test_hooks::_set_little_endian_host,

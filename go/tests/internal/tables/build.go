@@ -7,12 +7,7 @@ import (
 // Builder starts a builder of the table's layout, version and number of
 // fields, with no field set.
 func (t Table) Builder() (*tafla.TableBuilder, error) {
-	layout := t.Layout.TableLayout()
-	if t.Layout.Versioned {
-		return tafla.NewVersionedTableBuilder(len(t.Fields), layout, t.Version)
-	}
-
-	return tafla.NewTableBuilder(len(t.Fields), layout)
+	return tafla.NewTableBuilder(len(t.Fields), t.TableLayout())
 }
 
 // Build builds the table, which keeps its values.
@@ -79,6 +74,7 @@ type Target interface {
 	SetUint32(value uint32) error
 	SetInt64(value int64) error
 	SetUint64(value uint64) error
+	SetFloat16(value float32) error
 	SetFloat32(value float32) error
 	SetFloat64(value float64) error
 	SetInt8Array(values []int8) error
@@ -89,9 +85,13 @@ type Target interface {
 	SetUint32Array(values []uint32) error
 	SetInt64Array(values []int64) error
 	SetUint64Array(values []uint64) error
+	SetFloat16Array(values []tafla.Float16) error
 	SetFloat32Array(values []float32) error
 	SetFloat64Array(values []float64) error
+	SetBoolArray(values []bool) error
 	SetString(value string) error
+	SetStringVector(values []string) error
+	SetAbsent() error
 	SetStruct(bytes []byte) error
 	SetStructArray(bytes []byte, size int, alignment tafla.Alignment) error
 	SetTable(table tafla.NestedTable) error
@@ -106,10 +106,11 @@ var (
 	_ Target = tafla.Item{}
 )
 
-// Set sets a field on builder, which keeps its value, or the bytes of
-// structs.
-func Set(builder *tafla.TableBuilder, field Field) error {
-	return set(builder, field, nil)
+// Set sets a field on a builder, or an item of a table that one records in
+// place, which keeps its value, or the bytes of structs, with the tables
+// nested in it from their builders or their bytes.
+func Set(target Target, field Field) error {
+	return set(target, field, nil)
 }
 
 // set sets a field on target, as Set does, and records the tables nested in
@@ -132,6 +133,8 @@ func set(target Target, field Field, inPlace func(Nested) bool) error {
 		return target.SetInt64(int64(value))
 	case Uint64:
 		return target.SetUint64(uint64(value))
+	case Float16:
+		return target.SetFloat16(float32(value))
 	case Float32:
 		return target.SetFloat32(float32(value))
 	case Float64:
@@ -154,12 +157,20 @@ func set(target Target, field Field, inPlace func(Nested) bool) error {
 		return target.SetInt64Array(value)
 	case Uint64Array:
 		return target.SetUint64Array(value)
+	case Float16Array:
+		return target.SetFloat16Array(value)
 	case Float32Array:
 		return target.SetFloat32Array(value)
 	case Float64Array:
 		return target.SetFloat64Array(value)
+	case BoolArray:
+		return target.SetBoolArray(value)
 	case String:
 		return target.SetString(string(value))
+	case StringVector:
+		return target.SetStringVector(value)
+	case Absent:
+		return target.SetAbsent()
 	case Struct:
 		return target.SetStruct(StructBytes(value))
 	case StructArray:

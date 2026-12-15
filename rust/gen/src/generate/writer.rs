@@ -103,7 +103,7 @@ impl CodeWriter {
 pub enum Expr {
     Text(String),
     Call(String, Vec<Expr>),
-    /// An object literal of `key: value` entries, which Biome hugs
+    /// An object literal of `key: value` entries, which oxfmt hugs
     #[cfg(feature = "typescript")]
     Object(Vec<(String, String)>),
 }
@@ -128,11 +128,22 @@ impl Expr {
             Self::Object(entries) => {
                 let entries: Vec<String> = entries
                     .iter()
-                    .map(|(key, value)| format!("{key}: {value}"))
+                    .map(|(key, value)| object_entry(key, value))
                     .collect();
                 format!("{{ {} }}", entries.join(", "))
             }
         }
+    }
+}
+
+/// An entry of an object literal, in shorthand when its value is the variable
+/// that its key names
+#[cfg(feature = "typescript")]
+fn object_entry(key: &str, value: &str) -> String {
+    if key == value {
+        key.to_owned()
+    } else {
+        format!("{key}: {value}")
     }
 }
 
@@ -173,13 +184,17 @@ impl Style {
                     } else {
                         ""
                     };
-                    lines.push(format!("{}{key}: {value}{comma}", self.indent));
+                    lines.push(format!(
+                        "{}{}{comma}",
+                        self.indent,
+                        object_entry(key, value)
+                    ));
                 }
                 lines.push(format!("}}{suffix}"));
                 lines
             }
             Expr::Call(callee, arguments) => {
-                // Hug a lone object, as Prettier and Biome do
+                // Hug a lone object, as Prettier and oxfmt do
                 #[cfg(feature = "typescript")]
                 if let [Expr::Object(_)] = arguments.as_slice() {
                     return self.render(

@@ -1,7 +1,7 @@
 """How tests compare what the generated code reads with what it wrote, as
 descriptions of ``tests/tables.py``, and read bytes that may be corrupted."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from dataclasses import astuple, is_dataclass
 from struct import pack
@@ -61,6 +61,20 @@ def fields_or_decode_error(read: Callable[[], object]) -> object:
         return _bits(read())
     except DecodeError as error:
         return f"DecodeError: {error}"
+
+
+def until_decode_error(items: Iterator[object]) -> list[object]:
+    """Each item that ``items`` gives, as ``fields_or_decode_error()``
+    compares it and ``plain()`` holds it, and then the ``DecodeError`` that
+    it raises, if any"""
+    taken: list[object] = []
+    while True:
+        item = fields_or_decode_error(lambda: plain(next(items, None)))
+        if item is None:
+            return taken
+        taken.append(item)
+        if isinstance(item, str):
+            return taken
 
 
 def _bits(value: Any) -> Any:

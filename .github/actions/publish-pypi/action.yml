@@ -1,0 +1,32 @@
+name: "Publish to PyPI"
+description: >-
+  Publishes the distributions that build jobs uploaded and tested, from every
+  artifact whose name matches a pattern. PyPI trusts the workflow as a
+  publisher, pending one for a project's first release, so the job needs no
+  token, but needs id-token: write, and runs in the workflow that the
+  publisher names, since the token names the workflow of the job rather than
+  an action's.
+
+inputs:
+  pattern:
+    description: "The pattern of the artifacts' names, such as pypi-*"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download the distributions
+      uses: actions/download-artifact@v8
+      with:
+        pattern: ${{ inputs.pattern }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/pypi
+
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+
+    - name: Publish to PyPI
+      shell: bash
+      run: uv publish --trusted-publishing always "$RUNNER_TEMP"/pypi/*
