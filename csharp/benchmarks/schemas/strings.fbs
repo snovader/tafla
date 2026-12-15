@@ -1,0 +1,9 @@
+// The strings suite's table, a vector of strings, as the TypeScript strings
+// suite's, from which `flatc --csharp` generates
+// ../Tafla.Benchmarks/Generated/Tafla/Benchmarks/FlatBuffers/Strings.cs, as
+// ../README.md describes.
+namespace Tafla.Benchmarks.FlatBuffers;
+
+table Strings { items: [string]; }
+
+root_type Strings;

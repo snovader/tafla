@@ -50,7 +50,12 @@ assert tafla.IMPLEMENTATION == '$implementation', tafla.IMPLEMENTATION
 assert 'site-packages' in tafla.__file__, tafla.__file__
 print(sys.version, tafla.IMPLEMENTATION, tafla.__file__)
 "
-        uv run --isolated --no-project --python "$version" \
+        # CI selects Hypothesis's ci profile, as GitHub's runners do but the
+        # Alpine container that tests musl's wheels doesn't: no deadline, the
+        # same examples on every run, and no too_slow health check. The tests
+        # check the wheel here, and musl's and free-threaded Pythons take some
+        # examples past the default deadline of 200 ms.
+        CI=true uv run --isolated --no-project --python "$version" \
             --with "$wheel" --with "hypothesis>=6.170.15" \
             python -I -m unittest discover -s "$root/core/tests" -t "$root/core"
         echo "::endgroup::"

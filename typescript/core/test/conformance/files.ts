@@ -7,6 +7,12 @@ export const SUITE_DIRECTORY = new URL(
     import.meta.url
 );
 
+/**
+ * The directory of the cases of presence, which only the implementations
+ * that read absent and missing fields read
+ */
+export const PRESENCE_DIRECTORY = new URL('presence/', SUITE_DIRECTORY);
+
 export interface SuiteFiles {
     /** The text of `cases.json` */
     json: string;
@@ -30,7 +36,7 @@ export function writeSuite(suite: Suite): SuiteFiles {
         ...suite.invalid
     ]) {
         const bytes = valid.get(name);
-        if (bytes === undefined) {
+        if (bytes == null) {
             throw new Error(`There's no valid case ${name}`);
         }
 
@@ -101,7 +107,7 @@ function isFlat(value: object): boolean {
  * such as U+FEFF, and readers can't mistake its encoding
  */
 function escapeNonAscii(json: string): string {
-    return json.replace(
+    return json.replaceAll(
         /[\u007f-￿]/g,
         character =>
             `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`

@@ -2,18 +2,42 @@ use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyList, PyMemoryView, PySlice, PyString, PyTuple};
-use pyo3::{IntoPyObjectExt, ffi, intern};
+use pyo3::{ffi, intern};
 
 use crate::elements::check_struct_size;
 use crate::fixed_fields::{FixedFields, Plan};
 use crate::layout::{Layout, Shape, shape_of};
 use crate::little_endian_host;
 use crate::python::{
-    Int, contiguous_error, core_error, decode_error, objects, out_of_range, small, with_buffer,
+    contiguous_error, core_error, invalid_utf8, item_ends_before_start, objects, out_of_range,
+    with_buffer,
 };
 use crate::values;
 
-/// The buffer that a `ByteBuffer` reads, held while it lives. It's requested
+/// The index of a vector's item, which callers give as any int, as they
+/// give a sequence's. One beyond an `isize` is clamped to it, which lies
+/// outside any vector, so that the getter raises `IndexError` once it has
+/// read the vector, as for any index outside it. Anything but an int raises
+/// `TypeError`.
+#[derive(Clone, Copy)]
+pub struct ItemIndex(pub isize);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for ItemIndex {
+    type Error = PyErr;
+
+    #[inline]
+    fn extract(object: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let index = unsafe { ffi::PyNumber_AsSsize_t(object.as_ptr(), std::ptr::null_mut()) };
+        if index == -1
+            && let Some(error) = PyErr::take(object.py())
+        {
+            return Err(error);
+        }
+        Ok(Self(index))
+    }
+}
+
+/// The buffer that a `TableReader` reads, held while it lives. It's requested
 /// as plain bytes, which C-contiguous buffers of any shape and format export,
 /// and which leaves the request without pointers into itself, so it can move.
 struct Held(ffi::Py_buffer);
@@ -26,7 +50,7 @@ unsafe impl Sync for Held {}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        // The ByteBuffer is dropped by its deallocation, with the thread
+        // The TableReader is dropped by its deallocation, with the thread
         // attached
         unsafe { ffi::PyBuffer_Release(&raw mut self.0) };
     }
@@ -35,16 +59,17 @@ impl Drop for Held {
 /// Reads a table within the supplied bytes, in the table layout it was
 /// written in, whose multi-byte values are little-endian. Array reads return
 /// views of the bytes on a little-endian host, whatever their alignment, and
-/// copies in the host's byte order on a big-endian host.
+/// copies in the host's byte order on a big-endian host, but
+/// ``get_bool_array()``, which reads bools into a list.
 ///
 /// Every read checks that it stays within the bytes and raises ``DecodeError``
-/// otherwise, at any position, however large. The bytes must be C-contiguous,
-/// and bytes that aren't raise ``TypeError``.
+/// otherwise, at any position from 0 to ``sys.maxsize``. The bytes must be
+/// C-contiguous, and bytes that aren't raise ``TypeError``.
 ///
 /// Tables are written with ``TableBuilder``, whose ``finalize()`` returns a
-/// ``ByteBuffer`` that reads the table, or with ``TableWriter``.
-#[pyclass(frozen, module = "tafla._native", name = "ByteBuffer")]
-pub struct ByteBuffer {
+/// ``TableReader`` that reads the table, or with ``TableWriter``.
+#[pyclass(frozen, module = "tafla._native", name = "TableReader")]
+pub struct TableReader {
     held: Held,
     shape: Shape,
     /// The view of the bytes that `bytes()` returns and reads slice, created
@@ -53,7 +78,7 @@ pub struct ByteBuffer {
     view: PyOnceLock<Py<PyAny>>,
 }
 
-impl ByteBuffer {
+impl TableReader {
     /// The bytes, which no Python code may run while they're borrowed, so
     /// that nothing changes them
     #[inline]
@@ -67,54 +92,23 @@ impl ByteBuffer {
     }
 
     #[inline]
-    fn core(&self) -> tafla::ByteBuffer<'_> {
-        tafla::ByteBuffer::new(self.bytes_slice(), self.shape.core())
+    fn core(&self) -> tafla::TableReader<'_> {
+        tafla::TableReader::new(self.bytes_slice(), self.shape.core())
     }
 
     #[inline]
-    const fn size(&self) -> usize {
+    pub(crate) const fn size(&self) -> usize {
         self.shape.size()
     }
 
-    /// The position of a read of `length` bytes, which must be non-negative,
-    /// as `struct` reads the scalars
+    /// Reads the length or offset at `position`
     #[inline]
-    fn position(&self, position: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
-        if let Some(position) = small(position)?
-            && let Ok(position) = usize::try_from(position)
-        {
-            return Ok(position);
-        }
-        Err(self.outside(position, length))
-    }
-
-    #[cold]
-    fn outside(&self, position: &Bound<'_, PyAny>, length: usize) -> PyErr {
-        let py = position.py();
-        match Int::new(position) {
-            Ok(position) => out_of_range(py, &position, &Int::from(length), self.available()),
-            Err(error) => error,
-        }
-    }
-
-    /// Reads the length, offset or item end at `position`
-    #[inline]
-    fn read_size(&self, py: Python<'_>, position: &Int<'_>) -> PyResult<usize> {
-        let size = self.size();
-        let Some(at) = position.index() else {
-            return Err(out_of_range(
-                py,
-                position,
-                &Int::from(size),
-                self.available(),
-            ));
-        };
-
+    fn read_size(&self, py: Python<'_>, position: usize) -> PyResult<usize> {
         let core = self.core();
-        let read = match size {
-            1 => core.get_u8(at).map(usize::from),
-            2 => core.get_u16(at).map(usize::from),
-            _ => core.get_u32(at).map(|size| size as usize),
+        let read = match self.size() {
+            1 => core.get_u8(position).map(usize::from),
+            2 => core.get_u16(position).map(usize::from),
+            _ => core.get_u32(position).map(|size| size as usize),
         };
         read.map_err(|error| core_error(py, &error))
     }
@@ -157,90 +151,157 @@ impl ByteBuffer {
             return view.call_method1(intern!(py, "cast"), (code,));
         }
 
-        let swapped = objects(py)?.array.bind(py).call1((code,))?;
+        // Float16s, which the array module has only from Python 3.15, are
+        // swapped as uint16s, and then viewed as float16s
+        let float16 = code.to_cow()? == "e";
+        let array_code = if float16 { intern!(py, "H") } else { code };
+        let swapped = objects(py)?.array.bind(py).call1((array_code,))?;
         swapped.call_method1(intern!(py, "frombytes"), (view,))?;
         swapped.call_method0(intern!(py, "byteswap"))?;
-        Ok(unsafe {
+        let elements = unsafe {
             Bound::from_owned_ptr_or_err(py, ffi::PyMemoryView_FromObject(swapped.as_ptr()))?
-        })
+        };
+        if float16 {
+            let bytes = elements.call_method1(intern!(py, "cast"), ("B",))?;
+            return bytes.call_method1(intern!(py, "cast"), (code,));
+        }
+        Ok(elements)
     }
 
     fn array<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
         code: &Bound<'py, PyString>,
         item_size: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let at = self.position(position, self.size())?;
         let bytes = self
             .core()
-            .get_struct_array(at, item_size)
+            .get_struct_array(position, item_size)
             .map_err(|error| core_error(py, &error))?;
         let start = self.offset_of(bytes);
 
         self.elements(py, code, start, start + bytes.len())
     }
 
-    /// The position of item `index` of the vector of `count` items at
-    /// `position`, as the pure-Python runtime finds it from the item's ends
-    fn item_offset<'py>(
+    /// The bytes of item `index` of the vector of `count` items at
+    /// `position`, which `get_vector_length()` returned, from its end and
+    /// the end of the item before it. Raises `IndexError` if `index` isn't
+    /// from 0 to below `count`, as generated code's `__getitem__()` leaves
+    /// an index from the end that's before the first item.
+    pub(crate) fn item(
+        &self,
+        py: Python<'_>,
+        position: usize,
+        count: usize,
+        index: isize,
+    ) -> PyResult<&[u8]> {
+        let vector = self
+            .core()
+            .get_vector(position)
+            .map_err(|error| core_error(py, &error))?;
+        let item = usize::try_from(index)
+            .ok()
+            .filter(|&index| index < count)
+            .and_then(|index| vector.get(index));
+        let Some(item) = item else {
+            return Err(PyIndexError::new_err(format!(
+                "Item {index} is outside the vector of {count} at {position}"
+            )));
+        };
+        item.map_err(|error| core_error(py, &error))
+    }
+
+    /// Decodes string `index` of the vector of `count` strings at
+    /// `position`, as `item()` finds it
+    pub(crate) fn string_item<'py>(
         &self,
         py: Python<'py>,
-        position: &Int<'py>,
-        count: &Int<'py>,
-        index: &Int<'py>,
-    ) -> PyResult<Int<'py>> {
-        if index.is_negative()? || !index.lt(count.clone())? {
-            return Err(PyIndexError::new_err(format!(
-                "Item {} is outside the vector of {} at {}",
-                index.describe()?,
-                count.display()?,
-                position.display()?
-            )));
-        }
+        position: usize,
+        count: usize,
+        index: isize,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let bytes = self.item(py, position, count, index)?;
+        decode_utf8(py, bytes, self.offset_of(bytes))
+    }
 
-        let size = self.size();
-        let start = if matches!(index, Int::Small(0)) {
-            count.add(1)?.mul(size)?
-        } else {
-            Int::from(self.read_size(py, &position.add(index.mul(size)?)?)?)
+    /// Reads every string of the vector of strings at `at`, as
+    /// `get_string_vector()` reads them
+    pub(crate) fn strings_at<'py>(
+        &self,
+        py: Python<'py>,
+        at: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let vector = self
+            .core()
+            .get_vector(at)
+            .map_err(|error| core_error(py, &error))?;
+
+        // The list first, since creating it may run the garbage collector,
+        // and with it Python code, which creating the strings doesn't. Each
+        // string is decoded by CPython, which checks it as UTF-8 on its own,
+        // from the bounds that the Rust runtime reads and checks one after
+        // another.
+        let list = unsafe {
+            Bound::from_owned_ptr_or_err(py, ffi::PyList_New(vector.len().cast_signed()))?
+                .cast_into_unchecked::<PyList>()
         };
-        let end = Int::from(self.read_size(py, &position.add(index.add(1)?.mul(size)?)?)?);
-
-        if end.lt(start.clone())? || Int::from(self.available()).lt(position.add(end.clone())?)? {
-            return Err(item_error(py, position, &start, &end, self.available()));
+        for (index, item) in vector.iter().enumerate() {
+            let bytes = item.map_err(|error| core_error(py, &error))?;
+            let string = decode_utf8(py, bytes, self.offset_of(bytes))?;
+            list_set(&list, index, string)?;
         }
-        position.add(start)
+
+        Ok(list)
     }
 }
 
-/// The error of a vector item that starts after it ends, or ends past the
+/// Decodes `bytes`, a string at `start` in a reader's bytes, as UTF-8, or
+/// raises the pure-Python runtime's `DecodeError` for them, whose cause is
+/// the `UnicodeDecodeError`. Creating a `str` runs no Python code, so the
+/// bytes stay borrowed.
+#[inline]
+fn decode_utf8<'py>(py: Python<'py>, bytes: &[u8], start: usize) -> PyResult<Bound<'py, PyAny>> {
+    let string = unsafe {
+        ffi::PyUnicode_DecodeUTF8(
+            bytes.as_ptr().cast(),
+            bytes.len().cast_signed(),
+            c"strict".as_ptr(),
+        )
+    };
+    if string.is_null() {
+        return Err(string_error(py, start));
+    }
+
+    Ok(unsafe { Bound::from_owned_ptr(py, string) })
+}
+
+/// The error of a string of a vector of strings, at `start`, that isn't
+/// valid UTF-8, whose `UnicodeDecodeError` `CPython` has just raised
+#[cold]
+fn string_error(py: Python<'_>, start: usize) -> PyErr {
+    let cause = PyErr::fetch(py);
+    let error = invalid_utf8(py, start);
+    error.set_cause(py, Some(cause));
+    error
+}
+
+/// The error of the vector item from `start` to `end`, from the vector's
+/// `position`, that starts after it ends, or ends past the `available`
 /// bytes
 #[cold]
 fn item_error(
     py: Python<'_>,
-    position: &Int<'_>,
-    start: &Int<'_>,
-    end: &Int<'_>,
+    position: usize,
+    start: usize,
+    end: usize,
     available: usize,
 ) -> PyErr {
-    let build = || -> PyResult<PyErr> {
-        let from = position.add(start.clone())?;
-        if end.lt(start.clone())? {
-            let to = position.add(end.clone())?;
-            return Ok(decode_error(
-                py,
-                format!(
-                    "The vector item at {} ends before it starts, at {}",
-                    from.display()?,
-                    to.display()?
-                ),
-            ));
-        }
-        Ok(out_of_range(py, &from, &end.sub(start.clone())?, available))
-    };
-    build().unwrap_or_else(|error| error)
+    let from = position + start;
+    if end < start {
+        return item_ends_before_start(py, from, position + end);
+    }
+    out_of_range(py, from, end - start, available)
 }
 
 /// The bytes of `source`, held as plain bytes, or `TypeError` if they
@@ -256,10 +317,10 @@ fn hold(source: &Bound<'_, PyAny>) -> PyResult<Held> {
     Ok(Held(unsafe { held.assume_init() }))
 }
 
-/// A one-dimensional view of the bytes of `source`, which a `ByteBuffer`
+/// A one-dimensional view of the bytes of `source`, which a `TableReader`
 /// holds, as the pure-Python runtime views them: `memoryview(source)`, cast
 /// to bytes if it's of another format or shape. A memoryview is one that
-/// the `ByteBuffer` created of its own, which it views them through.
+/// the `TableReader` created of its own, which it views them through.
 fn byte_view(source: Bound<'_, PyAny>) -> PyResult<Bound<'_, PyAny>> {
     let py = source.py();
     if source.is_exact_instance_of::<pyo3::types::PyBytes>()
@@ -287,11 +348,10 @@ fn byte_view(source: Bound<'_, PyAny>) -> PyResult<Bound<'_, PyAny>> {
 macro_rules! scalar_getters {
     ($($name:ident: $core:ident -> $type:ty),* $(,)?) => {
         #[pymethods]
-        impl ByteBuffer {
+        impl TableReader {
             $(
-                fn $name(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<$type> {
-                    let at = self.position(position, size_of::<$type>())?;
-                    self.core().$core(at).map_err(|error| core_error(py, &error))
+                fn $name(&self, py: Python<'_>, position: usize) -> PyResult<$type> {
+                    self.core().$core(position).map_err(|error| core_error(py, &error))
                 }
             )*
         }
@@ -313,11 +373,11 @@ scalar_getters!(
 macro_rules! array_getters {
     ($($name:ident: $code:literal, $size:literal),* $(,)?) => {
         #[pymethods]
-        impl ByteBuffer {
+        impl TableReader {
             $(
                 /// Reads the array at ``position``: a view of the buffer on a
                 /// little-endian host, and a copy on a big-endian host.
-                fn $name<'py>(&self, py: Python<'py>, position: &Bound<'_, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+                fn $name<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyAny>> {
                     self.array(py, position, intern!(py, $code), $size)
                 }
             )*
@@ -333,12 +393,13 @@ array_getters!(
     get_uint32_array: "I", 4,
     get_int64_array: "q", 8,
     get_uint64_array: "Q", 8,
+    get_float16_array: "e", 2,
     get_float32_array: "f", 4,
     get_float64_array: "d", 8,
 );
 
 #[pymethods]
-impl ByteBuffer {
+impl TableReader {
     /// Reads ``bytes`` in ``layout``, which must be the layout that the
     /// table was written in.
     ///
@@ -371,9 +432,9 @@ impl ByteBuffer {
 
     /// Returns the values of the fields that ``fields`` describes whole, a
     /// message's, of the message in ``data``, in the layout that ``fields``
-    /// was created with, as ``ByteBuffer(data, layout).get_fields(0,
+    /// was created with, as ``TableReader(data, layout).get_fields(0,
     /// fields)`` returns them, or ``None`` as it does, without creating a
-    /// ``ByteBuffer``. It returns ``None`` too if ``version`` isn't the one
+    /// ``TableReader``. It returns ``None`` too if ``version`` isn't the one
     /// that the header holds, for the reader's constructor to raise for.
     ///
     /// Raises ``TypeError`` if ``data`` isn't C-contiguous, if ``fields`` has
@@ -394,25 +455,25 @@ impl ByteBuffer {
         let held = hold(data)?;
         let fixed = fields.get();
         let shape = fixed.shape()?;
-        if version.is_some() && !shape.versioned {
+        if version.is_some() && !shape.versioned() {
             return Err(PyTypeError::new_err("The table has no version"));
         }
-        let buffer = Self {
+        let reader = Self {
             held,
             shape,
             view: PyOnceLock::new(),
         };
 
         if let Some(version) = version {
-            let layout = shape.core().versioned();
-            let Ok(found) = tafla::ByteBuffer::new(buffer.bytes_slice(), layout).version() else {
+            let layout = shape.core().with_version(0);
+            let Ok(found) = tafla::TableReader::new(reader.bytes_slice(), layout).version() else {
                 return Ok(None);
             };
             if !version.eq(found)? {
                 return Ok(None);
             }
         }
-        buffer.fields_at(py, fixed.plan(shape.size())?, 0)
+        reader.fields_at(py, fixed.plan(shape.size())?, 0)
     }
 
     fn bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
@@ -426,57 +487,49 @@ impl ByteBuffer {
     /// Returns the version that the table's header carries after its
     /// length. It's as wide as the header's other slots.
     ///
-    /// Raises ``TypeError`` if the buffer's layout isn't versioned.
+    /// Raises ``TypeError`` if the reader's layout isn't versioned.
     fn get_version(&self, py: Python<'_>) -> PyResult<u32> {
-        if !self.shape.versioned {
+        if !self.shape.versioned() {
             return Err(PyTypeError::new_err("The table has no version"));
         }
-        tafla::ByteBuffer::new(self.bytes_slice(), self.shape.core().versioned())
+        tafla::TableReader::new(self.bytes_slice(), self.shape.core().with_version(0))
             .version()
             .map_err(|error| core_error(py, &error))
     }
 
     /// Returns the position of field ``index`` of the root table.
-    fn root_offset(&self, py: Python<'_>, index: &Bound<'_, PyAny>) -> PyResult<usize> {
-        let slot = Int::new(index)?
-            .mul(self.size())?
-            .add(self.shape.header_size())?;
-        self.read_size(py, &slot)
+    fn root_offset(&self, py: Python<'_>, index: usize) -> PyResult<usize> {
+        // Rust's layout here has no version, whose slot the header holds
+        let slot = index
+            .saturating_mul(self.size())
+            .saturating_add(self.shape.header_size());
+        self.read_size(py, slot)
     }
 
     /// Returns the position of field ``index`` of a nested table, which has
     /// no header and stores its field offsets from its own start.
     /// ``table_position`` is the nested table's position, which is the offset
     /// of the field that holds it.
-    fn field_offset<'py>(
-        &self,
-        py: Python<'py>,
-        table_position: &Bound<'py, PyAny>,
-        index: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        // Without an int's arithmetic in the common case, of a position and
-        // an index within the bytes
-        if let (Some(table), Some(index)) = (small(table_position)?, small(index)?)
-            && let (Ok(table), Ok(index)) = (usize::try_from(table), usize::try_from(index))
-            && let Some(slot) = index
-                .checked_mul(self.size())
-                .and_then(|slot| slot.checked_add(table))
-        {
-            let offset = self.read_size(py, &Int::from(slot))?;
-            return (table as u64 + offset as u64).into_bound_py_any(py);
-        }
-
-        let table = Int::new(table_position)?;
-        let slot = Int::new(index)?.mul(self.size())?.add(table.clone())?;
-        let offset = self.read_size(py, &slot)?;
-        table.add(offset)?.to_object(py)
+    fn field_offset(&self, py: Python<'_>, table_position: usize, index: usize) -> PyResult<usize> {
+        self.core()
+            .field_offset(table_position, index)
+            .map_err(|error| core_error(py, &error))
     }
 
-    fn get_float32(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<f64> {
-        let at = self.position(position, 4)?;
+    /// Reads the float16 at ``position``, widened exactly to a float, as
+    /// ``struct`` widens it.
+    fn get_float16(&self, py: Python<'_>, position: usize) -> PyResult<f64> {
         let bits = self
             .core()
-            .get_u32(at)
+            .get_u16(position)
+            .map_err(|error| core_error(py, &error))?;
+        values::read_f16(py, bits.to_le_bytes())
+    }
+
+    fn get_float32(&self, py: Python<'_>, position: usize) -> PyResult<f64> {
+        let bits = self
+            .core()
+            .get_u32(position)
             .map_err(|error| core_error(py, &error))?;
         values::read_f32(py, bits.to_le_bytes())
     }
@@ -485,16 +538,53 @@ impl ByteBuffer {
     fn get_uint8_array<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let at = self.position(position, self.size())?;
         let bytes = self
             .core()
-            .get_u8_array(at)
+            .get_u8_array(position)
             .map_err(|error| core_error(py, &error))?;
         let start = self.offset_of(bytes);
 
         self.slice(py, start, start + bytes.len())
+    }
+
+    /// Reads the array of bools at ``position``, a ``uint8`` array whose
+    /// bytes are true when they aren't 0, into a new list.
+    /// ``get_uint8_array()`` reads the same bytes in place.
+    fn get_bool_array<'py>(
+        &self,
+        py: Python<'py>,
+        position: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let (start, length) = self
+            .core()
+            .get_u8_array(position)
+            .map(|bytes| (self.offset_of(bytes), bytes.len()))
+            .map_err(|error| core_error(py, &error))?;
+
+        // A loop fills the list with True and False, which took 1.0 µs for
+        // 1,000 bools, where a Struct's unpack of the bytes' view took 3.3 µs
+        // and list(map(bool, view)) 17.6 µs, in CPython 3.15. The list is
+        // created before the bytes are read, since creating it may run the
+        // garbage collector, and with it Python code, and True and False
+        // create no objects.
+        let list = unsafe {
+            Bound::from_owned_ptr_or_err(py, ffi::PyList_New(length.cast_signed()))?
+                .cast_into_unchecked::<PyList>()
+        };
+        for (index, &byte) in self.bytes_slice()[start..start + length].iter().enumerate() {
+            let bool = unsafe {
+                if byte == 0 {
+                    ffi::Py_False()
+                } else {
+                    ffi::Py_True()
+                }
+            };
+            list_set_bool(&list, index, bool)?;
+        }
+
+        Ok(list)
     }
 
     /// Returns a view of the ``size`` bytes of the struct at ``position``,
@@ -502,20 +592,16 @@ impl ByteBuffer {
     fn get_struct<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
-        size: &Bound<'_, PyAny>,
+        position: usize,
+        size: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let position = Int::new(position)?;
-        let size = Int::new(size)?;
-        let available = self.available();
-        if let (Some(at), Some(length)) = (position.index(), size.index())
-            && let Some(end) = at.checked_add(length)
-            && end <= available
-        {
-            return self.slice(py, at, end);
-        }
+        let bytes = self
+            .core()
+            .get_struct(position, size)
+            .map_err(|error| core_error(py, &error))?;
+        let start = self.offset_of(bytes);
 
-        Err(out_of_range(py, &position, &size, available))
+        self.slice(py, start, start + bytes.len())
     }
 
     /// Returns a view of the structs of the array at ``position``, each of
@@ -526,37 +612,24 @@ impl ByteBuffer {
     fn get_struct_array<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
-        size: &Bound<'py, PyAny>,
+        position: usize,
+        size: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let size = Int::new(size)?;
-        check_struct_size(&size)?;
+        check_struct_size(size)?;
+        let bytes = self
+            .core()
+            .get_struct_array(position, size)
+            .map_err(|error| core_error(py, &error))?;
+        let start = self.offset_of(bytes);
 
-        let at = self.position(position, self.size())?;
-        let count = self.read_size(py, &Int::from(at))?;
-        let byte_length = size.mul(count)?;
-        let start = at + self.size();
-        let available = self.available();
-        if let Some(length) = byte_length.index()
-            && let Some(end) = start.checked_add(length)
-            && end <= available
-        {
-            return self.slice(py, start, end);
-        }
-
-        Err(out_of_range(py, &Int::from(start), &byte_length, available))
+        self.slice(py, start, start + bytes.len())
     }
 
     /// Raises ``DecodeError`` if the string isn't valid UTF-8.
-    fn get_string<'py>(
-        &self,
-        py: Python<'py>,
-        position: &Bound<'_, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let at = self.position(position, self.size())?;
+    fn get_string<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyAny>> {
         let bytes = self
             .core()
-            .get_u8_array(at)
+            .get_u8_array(position)
             .map_err(|error| core_error(py, &error))?;
 
         let string = unsafe {
@@ -568,7 +641,7 @@ impl ByteBuffer {
         };
         if string.is_null() {
             let cause = PyErr::fetch(py);
-            let error = decode_error(py, format!("The string at {at} isn't valid UTF-8"));
+            let error = invalid_utf8(py, position);
             error.set_cause(py, Some(cause));
             return Err(error);
         }
@@ -588,15 +661,10 @@ impl ByteBuffer {
     fn get_fields<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
         fields: &Bound<'_, FixedFields>,
     ) -> PyResult<Option<Bound<'py, PyTuple>>> {
         let plan = fields.get().plan(self.size())?;
-        let Some(position) = small(position)?.and_then(|position| usize::try_from(position).ok())
-        else {
-            return Ok(None);
-        };
-
         self.fields_at(py, plan, position)
     }
 
@@ -605,11 +673,10 @@ impl ByteBuffer {
     /// Raises ``DecodeError`` if the count or the ends after it don't lie
     /// within the buffer. Every item has an end, so a count that the bytes
     /// can't hold fails before anything is allocated for it.
-    fn get_vector_length(&self, py: Python<'_>, position: &Bound<'_, PyAny>) -> PyResult<usize> {
-        let at = self.position(position, self.size())?;
+    pub(crate) fn get_vector_length(&self, py: Python<'_>, position: usize) -> PyResult<usize> {
         let vector = self
             .core()
-            .get_vector(at)
+            .get_vector(position)
             .map_err(|error| core_error(py, &error))?;
         Ok(vector.len())
     }
@@ -621,37 +688,33 @@ impl ByteBuffer {
     /// Raises ``DecodeError`` if the count or the ends after it don't lie
     /// within the buffer, which is checked before ``index``, or the item
     /// doesn't, and ``IndexError`` if the vector has no item ``index``.
-    fn get_vector_offset<'py>(
+    fn get_vector_offset(
         &self,
-        py: Python<'py>,
-        position: &Bound<'py, PyAny>,
-        index: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+        py: Python<'_>,
+        position: usize,
+        index: ItemIndex,
+    ) -> PyResult<usize> {
         let count = self.get_vector_length(py, position)?;
-        let position = Int::new(position)?;
-        self.item_offset(py, &position, &Int::from(count), &Int::new(index)?)?
-            .to_object(py)
+        self.get_vector_item_offset(py, position, count, index)
     }
 
     /// Returns the position of item ``index`` of the vector at
     /// ``position``, as ``get_vector_offset()`` does, for a vector whose
-    /// ``count`` ``get_vector_length()`` returned, which it doesn't read or
-    /// check again. A view of the vector checks its count once, and passes it
-    /// for each item.
+    /// ``count`` ``get_vector_length()`` returned. A view of the vector reads
+    /// its count once, and passes it for each item.
     ///
     /// Raises ``IndexError`` if ``index`` isn't below ``count``, and
     /// ``DecodeError`` if the item's ends don't lie within the buffer, or the
     /// item doesn't.
-    fn get_vector_item_offset<'py>(
+    fn get_vector_item_offset(
         &self,
-        py: Python<'py>,
-        position: &Bound<'py, PyAny>,
-        count: &Bound<'py, PyAny>,
-        index: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let position = Int::new(position)?;
-        self.item_offset(py, &position, &Int::new(count)?, &Int::new(index)?)?
-            .to_object(py)
+        py: Python<'_>,
+        position: usize,
+        count: usize,
+        index: ItemIndex,
+    ) -> PyResult<usize> {
+        let item = self.item(py, position, count, index.0)?;
+        Ok(self.offset_of(item))
     }
 
     /// Returns the position of every item of the vector at ``position``,
@@ -660,9 +723,8 @@ impl ByteBuffer {
     fn get_vector_offsets<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let at = self.position(position, self.size())?;
         let count = self.get_vector_length(py, position)?;
 
         // Created before the items are read, since creating it may run
@@ -672,7 +734,7 @@ impl ByteBuffer {
             let slots = unsafe {
                 std::slice::from_raw_parts_mut(view.buf.cast::<u8>(), view.len.unsigned_abs())
             };
-            Ok(self.fill_offsets(at, slots))
+            Ok(self.fill_offsets(position, slots))
         })?;
         read.map_err(|error| core_error(py, &error))?;
 
@@ -696,14 +758,13 @@ impl ByteBuffer {
     fn get_vector_fields<'py>(
         &self,
         py: Python<'py>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
         fields: &Bound<'_, FixedFields>,
     ) -> PyResult<Option<Bound<'py, PyList>>> {
         // Every item's position first, as get_vector_offsets() reads them
-        let at = self.position(position, self.size())?;
         let offsets = self
             .core()
-            .get_vector(at)
+            .get_vector(position)
             .and_then(|vector| {
                 vector
                     .iter_in_place()
@@ -742,38 +803,31 @@ impl ByteBuffer {
     /// items, without reading them all at once.
     fn iter_vector_fields(
         slf: &Bound<'_, Self>,
-        position: &Bound<'_, PyAny>,
+        position: usize,
         fields: &Bound<'_, FixedFields>,
         read: Bound<'_, PyAny>,
     ) -> PyResult<VectorFields> {
-        let py = slf.py();
-        let buffer = slf.get();
-        let count = buffer.get_vector_length(py, position)?;
-        let at = buffer.position(position, buffer.size())?;
-        fields.get().plan(buffer.size())?;
+        let reader = slf.get();
+        let count = reader.get_vector_length(slf.py(), position)?;
+        fields.get().plan(reader.size())?;
 
         Ok(VectorFields {
-            buffer: slf.clone().unbind(),
+            reader: slf.clone().unbind(),
             fields: fields.clone().unbind(),
             read: read.unbind(),
-            position: at,
+            position,
             count,
             index: 0,
-            start: (count + 1) * buffer.size(),
+            start: (count + 1) * reader.size(),
         })
     }
 
     /// Returns the bytes of every item of the vector at ``position``, as
     /// views of the buffer.
-    fn get_vector<'py>(
-        &self,
-        py: Python<'py>,
-        position: &Bound<'_, PyAny>,
-    ) -> PyResult<Bound<'py, PyList>> {
-        let at = self.position(position, self.size())?;
+    fn get_vector<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyList>> {
         let vector = self
             .core()
-            .get_vector(at)
+            .get_vector(position)
             .map_err(|error| core_error(py, &error))?;
         let items = vector
             .iter()
@@ -787,9 +841,50 @@ impl ByteBuffer {
         }
         Ok(list)
     }
+
+    /// Reads every string of the vector of strings at ``position``, in
+    /// order.
+    ///
+    /// A vector of strings is laid out as a vector of tables is: its count,
+    /// the end of each string from the vector's position, and then the
+    /// strings' UTF-8, one after another, so the ends are read and checked
+    /// as ``get_vector()`` reads a vector's. Each string reads as reading it
+    /// on its own with ``get_string_vector_item()`` would.
+    ///
+    /// Raises ``DecodeError`` if the count, the ends or the strings don't
+    /// lie within the buffer, a string ends before it starts, or one isn't
+    /// valid UTF-8: the error that reading the strings one after another
+    /// with ``get_string_vector_item()`` raises first.
+    fn get_string_vector<'py>(
+        &self,
+        py: Python<'py>,
+        position: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.strings_at(py, position)
+    }
+
+    /// Reads string ``index`` of the vector of strings at ``position``,
+    /// from its end and the end of the string before it, without reading
+    /// any other string. It takes the vector's ``count``, which
+    /// ``get_vector_length()`` returned, as ``get_vector_item_offset()``
+    /// does, so that a ``StringVector`` reads the count once and passes it
+    /// for each string.
+    ///
+    /// Raises ``IndexError`` if ``index`` isn't below ``count``, and
+    /// ``DecodeError`` if the string's ends or the string don't lie within
+    /// the buffer, it ends before it starts, or it isn't valid UTF-8.
+    fn get_string_vector_item<'py>(
+        &self,
+        py: Python<'py>,
+        position: usize,
+        count: usize,
+        index: ItemIndex,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.string_item(py, position, count, index.0)
+    }
 }
 
-impl ByteBuffer {
+impl TableReader {
     /// The values of the fields of `plan`, of the table at `position`, as
     /// `get_fields()` returns them, or `None`
     fn fields_at<'py>(
@@ -886,12 +981,12 @@ impl ByteBuffer {
 }
 
 /// An iterator over the values of a vector's items, which
-/// ``ByteBuffer.iter_vector_fields()`` returns. It's for one thread at a
+/// ``TableReader.iter_vector_fields()`` returns. It's for one thread at a
 /// time: in free-threaded Python, a call while another thread's call to it
 /// runs raises ``RuntimeError``.
 #[pyclass(module = "tafla._native", name = "VectorFieldsIterator")]
 pub struct VectorFields {
-    buffer: Py<ByteBuffer>,
+    reader: Py<TableReader>,
     fields: Py<FixedFields>,
     /// What reads an item that `get_fields()` can't, from its position
     read: Py<PyAny>,
@@ -926,13 +1021,13 @@ impl VectorFields {
 impl VectorFields {
     /// The values of the next item, after reading its end
     fn next_item<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let buffer = self.buffer.get();
-        let size = buffer.size();
-        let available = buffer.available();
+        let reader = self.reader.get();
+        let size = reader.size();
+        let available = reader.available();
 
         // The ends lie within the bytes, which the iterator checked first
         let slot = self.position + (self.index + 1) * size;
-        let end = read_slot(&buffer.bytes_slice()[slot..], size);
+        let end = read_slot(&reader.bytes_slice()[slot..], size);
         let start = self.start;
         if start > end
             || self
@@ -940,21 +1035,14 @@ impl VectorFields {
                 .checked_add(end)
                 .is_none_or(|end| end > available)
         {
-            let position = Int::from(self.position);
-            return Err(item_error(
-                py,
-                &position,
-                &Int::from(start),
-                &Int::from(end),
-                available,
-            ));
+            return Err(item_error(py, self.position, start, end, available));
         }
         self.index += 1;
         self.start = end;
 
         let offset = self.position + start;
         let plan = self.fields.get().plan(size)?;
-        match buffer.fields_at(py, plan, offset)? {
+        match reader.fields_at(py, plan, offset)? {
             Some(values) => Ok(values.into_any()),
             None => self.read.bind(py).call1((offset,)),
         }
@@ -978,6 +1066,20 @@ fn read_slot(bytes: &[u8], size: usize) -> usize {
     }
 }
 
+/// Sets item `index` of a list that was just created
+#[inline]
+fn list_set(list: &Bound<'_, PyList>, index: usize, value: Bound<'_, PyAny>) -> PyResult<()> {
+    #[cfg(not(Py_LIMITED_API))]
+    unsafe {
+        ffi::PyList_SET_ITEM(list.as_ptr(), index.cast_signed(), value.into_ptr());
+    }
+    #[cfg(Py_LIMITED_API)]
+    if unsafe { ffi::PyList_SetItem(list.as_ptr(), index.cast_signed(), value.into_ptr()) } != 0 {
+        return Err(PyErr::fetch(list.py()));
+    }
+    Ok(())
+}
+
 /// Sets item `index` of a tuple that was just created
 #[inline]
 fn tuple_set(tuple: &Bound<'_, PyAny>, index: usize, value: Bound<'_, PyAny>) -> PyResult<()> {
@@ -988,6 +1090,23 @@ fn tuple_set(tuple: &Bound<'_, PyAny>, index: usize, value: Bound<'_, PyAny>) ->
     #[cfg(Py_LIMITED_API)]
     if unsafe { ffi::PyTuple_SetItem(tuple.as_ptr(), index.cast_signed(), value.into_ptr()) } != 0 {
         return Err(PyErr::fetch(tuple.py()));
+    }
+    Ok(())
+}
+
+/// Sets item `index` of a list that was just created to `True` or `False`,
+/// borrowed from the interpreter
+#[inline]
+fn list_set_bool(list: &Bound<'_, PyList>, index: usize, bool: *mut ffi::PyObject) -> PyResult<()> {
+    // The list holds a reference of its own, which these calls steal
+    let bool = unsafe { ffi::Py_NewRef(bool) };
+    #[cfg(not(Py_LIMITED_API))]
+    unsafe {
+        ffi::PyList_SET_ITEM(list.as_ptr(), index.cast_signed(), bool);
+    }
+    #[cfg(Py_LIMITED_API)]
+    if unsafe { ffi::PyList_SetItem(list.as_ptr(), index.cast_signed(), bool) } != 0 {
+        return Err(PyErr::fetch(list.py()));
     }
     Ok(())
 }

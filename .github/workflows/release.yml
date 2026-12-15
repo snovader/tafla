@@ -3,11 +3,13 @@ name: Release
 # Publishes one of tafla's packages, each of which has a version of its own,
 # as RELEASING.md describes. A manual run on main names the package and its
 # version, checks the package and builds its artifacts, publishes them, and
-# then tags the commit <package>/v<version>. Each registry has jobs that check
-# its language and build its artifacts, which a dry run uploads to the
-# workflow run, and a job that publishes them. The Go module is published by
-# its tag, go/v<version>, which its publish job pushes once the module has
-# built, and from which the Go module proxy builds it.
+# then tags the commit <package>/v<version>. The workflow of the package's
+# language checks it, called from a job here. Each registry has jobs that
+# build its artifacts and test them as their users would, which a dry run
+# uploads to the workflow run, and a job that publishes them. The Go module
+# and the Swift package are published by their tags, go/v<version> and
+# <version>, which their publish jobs push once the package has built from the
+# tag, and from which the Go module proxy and SwiftPM build them.
 #
 # A dry run builds without publishing: a manual run does, unless it's on main
 # with dry_run turned off, and so does a pull request, for each package whose
@@ -31,8 +33,10 @@ on:
           - rust
           - tafla-gen
           - go
+          - swift
+          - csharp
       version:
-        description: "Its version, which must be its manifest's. The Go module records none, so this is its version."
+        description: "Its version, which must be its manifest's. The Go module and the Swift package record none, so this is their version."
         type: string
         required: true
       dry_run:
@@ -67,6 +71,7 @@ jobs:
       packages: ${{ steps.dispatch.outputs.packages || steps.pull_request.outputs.packages }}
       publish: ${{ steps.dispatch.outputs.publish || 'false' }}
       go_version: ${{ steps.dispatch.outputs.go_version || steps.pull_request.outputs.go_version }}
+      swift_version: ${{ steps.dispatch.outputs.swift_version || steps.pull_request.outputs.swift_version }}
     steps:
       # A pull request's checkout is the merge of its branch into main, which
       # it compares with its first parent, main
@@ -91,7 +96,9 @@ jobs:
             exit 1
           fi
 
-          if [[ "$PACKAGE" != go ]]; then
+          # The Go module and the Swift package record no version, since their
+          # tags are their versions
+          if [[ "$PACKAGE" != go && "$PACKAGE" != swift ]]; then
             own=$(scripts/version.sh "$PACKAGE")
             if [[ "$own" != "$VERSION" ]]; then
               echo "::error::The run releases $PACKAGE $VERSION, but $PACKAGE's version is $own"
@@ -108,6 +115,7 @@ jobs:
             echo "packages=$(jq -cn '$ARGS.positional' --args "$PACKAGE")"
             echo "publish=$publish"
             echo "go_version=$VERSION"
+            echo "swift_version=$VERSION"
           } >> "$GITHUB_OUTPUT"
           echo "Package: $PACKAGE $VERSION, publish: $publish"
 
@@ -117,7 +125,8 @@ jobs:
         if: steps.dispatch.outputs.publish == 'true'
         uses: ./.github/actions/release-tag
         with:
-          tag: ${{ inputs.package }}/v${{ inputs.version }}
+          package: ${{ inputs.package }}
+          version: ${{ inputs.version }}
 
       # A pull request builds each package whose version it changes, which a
       # release of the version would build, and every package when it changes
@@ -133,7 +142,7 @@ jobs:
           cp scripts/version.sh "$base/scripts/version.sh"
 
           packages=()
-          for package in typescript python java rust tafla-gen; do
+          for package in typescript python java rust tafla-gen csharp; do
             version=$(scripts/version.sh "$package")
             base_version=$("$base/scripts/version.sh" "$package" 2> /dev/null || true)
             if [[ "$version" != "$base_version" ]]; then
@@ -153,13 +162,27 @@ jobs:
           }
 
           if touches .github/workflows/release.yml .github/actions/release-tag/action.yml scripts/version.sh; then
-            packages=(typescript python java rust tafla-gen go)
+            packages=(typescript python java rust tafla-gen go swift csharp)
           fi
+          # The workflow that checks each package, which the release calls
+          for package in typescript python java rust go swift csharp; do
+            if touches ".github/workflows/$package.yml"; then
+              packages+=("$package")
+            fi
+          done
           if touches python/scripts/test-wheels.sh; then
             packages+=(python)
           fi
+          if touches python/gen/pyproject.toml python/scripts/test-gen-wheels.sh; then
+            packages+=(tafla-gen)
+          fi
           if touches go/go.mod; then
             packages+=(go)
+          fi
+          # Either of the Swift package's manifests, which its release checks
+          # against each other
+          if touches Package.swift swift/Package.swift; then
+            packages+=(swift)
           fi
 
           # The Go module has no version until its release names one, so its
@@ -167,17 +190,161 @@ jobs:
           # module path ends with from 2 on
           major=$(sed -nE 's#^module github\.com/snovader/tafla/go/v([0-9]+)$#\1#p' go/go.mod)
 
+          # The Swift package has no version until its release names one
+          # either, and its dry run takes 0.0.0
           {
             echo "packages=$(jq -cn '$ARGS.positional' --args "${packages[@]}")"
             echo "go_version=${major:-0}.0.0"
+            echo "swift_version=0.0.0"
           } >> "$GITHUB_OUTPUT"
           echo "Packages: ${packages[*]:-none}"
+
+  # Checks
+
+  # Each language's workflow checks the packages of its language, with every
+  # job, whatever paths the change touches, but its benchmarks, which check
+  # only that the benchmarks run. The jobs that build a package's artifacts
+  # and publish them wait for its checks. A called workflow's jobs can't ask
+  # for more permissions than its caller grants, and each workflow's changes
+  # job asks to read a pull request's files, though a call skips its filter.
+  #
+  # tafla-gen's packages are checked by Rust's workflow, which tests the
+  # generator, its golden files and its distribution on PyPI, and by
+  # TypeScript's, Java's and C#'s, which test its packages for npm, Maven
+  # Central and NuGet.
+
+  checks-typescript:
+    name: Checks (TypeScript)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'typescript') || contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/typescript.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-python:
+    name: Checks (Python)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'python')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/python.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-java:
+    name: Checks (Java)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'java') || contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/java.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-rust:
+    name: Checks (Rust)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'rust') || contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/rust.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-go:
+    name: Checks (Go)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'go')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/go.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-swift:
+    name: Checks (Swift)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'swift')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/swift.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  checks-csharp:
+    name: Checks (C#)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.packages), 'csharp') || contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/csharp.yml
+    with:
+      all_paths: true
+      skip_benchmarks: true
+
+  # tafla-gen's WebAssembly module
+
+  # Builds the generator's WebAssembly module once, for each package that runs
+  # it, @tafla/gen on npm and the jar on Maven Central, whose build and publish
+  # jobs download it, and checks that it has no imports and generates the
+  # golden files
+  gen-wasm:
+    name: tafla-gen (WebAssembly module)
+    needs: [plan, checks-rust]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: wasm32-unknown-unknown
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: rust -> target
+          cache-key: wasm
+
+      - name: Setup Node
+        uses: ./.github/actions/prepare-node-environment
+
+      - name: Build the module
+        run: cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm
+
+      - name: Check that the module has no imports and generates the golden files
+        run: node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+
+      - name: Upload the module
+        uses: actions/upload-artifact@v7
+        with:
+          name: gen-wasm
+          path: rust/target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
+          if-no-files-found: error
 
   # npm
 
   npm-build:
-    name: npm (check and pack)
-    needs: plan
+    name: npm (pack)
+    needs: [plan, checks-typescript]
     if: contains(fromJSON(needs.plan.outputs.packages), 'typescript')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -191,21 +358,6 @@ jobs:
       - name: Prepare dependencies
         uses: ./.github/actions/prepare-node-dependencies
 
-      - name: Run format check
-        run: yarn format:check
-
-      - name: Run lint check
-        run: yarn lint:check
-
-      - name: Run type check
-        run: yarn typecheck
-
-      - name: Check the package
-        run: yarn package:check
-
-      - name: Run tests
-        run: yarn test
-
       - name: Pack the package
         run: yarn workspace tafla pack --out "$RUNNER_TEMP/npm/%s-%v.tgz"
 
@@ -216,9 +368,11 @@ jobs:
           path: ${{ runner.temp }}/npm/
           if-no-files-found: error
 
+  # Publishes the tarball that npm-build packed, with a trusted publisher or,
+  # for the first release, an NPM_TOKEN secret
   npm-publish:
     name: npm (publish)
-    needs: [plan, npm-build]
+    needs: [plan, checks-typescript, npm-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'typescript'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -229,38 +383,91 @@ jobs:
       contents: read
       # Trusted publishing and provenance
       id-token: write
+    steps:
+      # The actions that publish
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to npm
+        uses: ./.github/actions/publish-npm
+        with:
+          artifact: npm
+          token: ${{ secrets.NPM_TOKEN }}
+
+  # Packs @tafla/gen, the npm package that runs the generator's WebAssembly
+  # module, with the module that gen-wasm built. The TypeScript workflow checks
+  # the package's command and API against a build.
+  npm-gen-build:
+    name: npm (pack @tafla/gen)
+    needs: [plan, checks-typescript, checks-rust, gen-wasm]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
-        working-directory: typescript/core
+        working-directory: typescript
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
+        with:
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
+
       - name: Prepare dependencies
         uses: ./.github/actions/prepare-node-dependencies
 
-      # Yarn exchanges the workflow's OIDC token for one that publishes, as
-      # the package's trusted publisher on npm allows. npm can only trust a
-      # publisher for a package that exists, so an NPM_TOKEN secret, if set,
-      # publishes instead, as the first release needs.
-      - name: Publish to npm
+      - name: Pack the package
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [[ -n "$NPM_TOKEN" ]]; then
-            export YARN_NPM_AUTH_TOKEN="$NPM_TOKEN"
-          fi
-          yarn npm publish --provenance --access public
+          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
+        run: yarn workspace @tafla/gen pack --out "$RUNNER_TEMP/npm-gen/%s-%v.tgz"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-gen
+          path: ${{ runner.temp }}/npm-gen/
+          if-no-files-found: error
+
+  # Publishes the tarball that npm-gen-build packed, as npm-publish publishes
+  # the runtime's
+  npm-gen-publish:
+    name: npm (publish @tafla/gen)
+    needs: [plan, checks-typescript, checks-rust, npm-gen-build]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@tafla/gen/v/${{ inputs.version }}
+    permissions:
+      contents: read
+      # Trusted publishing and provenance
+      id-token: write
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to npm
+        uses: ./.github/actions/publish-npm
+        with:
+          artifact: npm-gen
+          token: ${{ secrets.NPM_TOKEN }}
 
   # PyPI
 
-  # Checks both implementations of the Python runtime, and builds the
-  # distributions that install anywhere: the source distribution, which builds
-  # the native classes with Rust, and the pure-Python wheel, which pip installs
-  # where no native wheel fits
+  # Builds the distributions that install anywhere, and tests them: the source
+  # distribution, which builds the native classes with Rust, and the
+  # pure-Python wheel, which pip installs where no native wheel fits
   pypi-build:
-    name: PyPI (check and build)
-    needs: plan
+    name: PyPI (build)
+    needs: [plan, checks-python]
     if: contains(fromJSON(needs.plan.outputs.packages), 'python')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -271,50 +478,20 @@ jobs:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Rust builds the native classes, which uv installs with the workspace
+      # Rust builds the native classes
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: clippy, rustfmt
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
           cache-key: release
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           python-version: "3.14"
           working-directory: python
-
-      - name: Run format check
-        run: uv run --locked ruff format --check
-
-      - name: Run lint check
-        run: uv run --locked ruff check
-
-      - name: Run type check
-        run: uv run --locked ty check
-
-      - name: Run format check of the native classes
-        working-directory: python/core/native
-        run: cargo fmt --check
-
-      - name: Run lint check of the native classes
-        working-directory: python/core/native
-        run: PYO3_PYTHON="$(uv python find 3.14)" cargo clippy --all-targets -- -D warnings
-
-      - name: Run the native classes' Rust tests
-        working-directory: python/core/native
-        run: PYO3_PYTHON="$(uv python find 3.14)" cargo test
-
-      - name: Run tests with the native classes
-        run: uv run --locked python -m unittest discover -s core/tests -t core
-
-      - name: Run tests with the pure-Python classes
-        env:
-          TAFLA_PUREPYTHON: "1"
-        run: uv run --locked python -m unittest discover -s core/tests -t core
 
       # And a wheel from the source distribution, as pip builds one where no
       # wheel fits, to check that it builds
@@ -347,10 +524,11 @@ jobs:
   # Builds the native wheels for a platform, and tests each on its own: abi3
   # for CPython 3.14 and later, cp314t for free-threaded 3.14, and abi3t for
   # 3.15 and later, free-threaded or not. maturin-action builds Linux's in a
-  # manylinux or musllinux container, and the others on the runner.
+  # manylinux or musllinux container, and the others on the runner: for glibc,
+  # manylinux_2_28.
   pypi-wheels:
     name: PyPI (native wheels, ${{ matrix.name }})
-    needs: plan
+    needs: [plan, checks-python]
     if: contains(fromJSON(needs.plan.outputs.packages), 'python')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -358,23 +536,20 @@ jobs:
       # Every platform's wheels build, so that one failure shows all of them
       fail-fast: false
       matrix:
-        include:
+        # The platforms of PyPI's wheels, which pypi-gen-wheels builds for too
+        include: &wheel-platforms
           - name: Linux x86_64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            manylinux: "2_28"
           - name: Linux aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            manylinux: "2_28"
           - name: Linux x86_64, musl
             runner: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            manylinux: musllinux_1_2
           - name: Linux aarch64, musl
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            manylinux: musllinux_1_2
           - name: macOS arm64
             runner: macos-latest
             target: aarch64-apple-darwin
@@ -388,12 +563,15 @@ jobs:
       run:
         shell: bash
         working-directory: python
+    env:
+      # Linux's alone
+      MANYLINUX: ${{ contains(matrix.target, '-linux-') && (endsWith(matrix.target, '-musl') && 'musllinux_1_2' || '2_28') || '' }}
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           working-directory: python
@@ -433,7 +611,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3 }} --features pyo3/abi3-py314
 
       - name: Build the cp314t wheel, for free-threaded CPython 3.14
@@ -442,7 +620,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.cp314t }}
 
       - name: Build the abi3t wheel, for free-threaded CPython 3.15 and later
@@ -451,7 +629,7 @@ jobs:
           maturin-version: v1.16.0
           working-directory: python/core
           target: ${{ matrix.target }}
-          manylinux: ${{ matrix.manylinux }}
+          manylinux: ${{ env.MANYLINUX }}
           args: --release --locked --out ../dist --interpreter ${{ steps.pythons.outputs.abi3t }} --features pyo3/abi3t-py315
 
       # musl's run in Alpine, with uv's musl builds of CPython
@@ -477,7 +655,7 @@ jobs:
   # tested
   pypi-publish:
     name: PyPI (publish)
-    needs: [plan, pypi-build, pypi-wheels]
+    needs: [plan, checks-python, pypi-build, pypi-wheels]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'python'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -489,30 +667,156 @@ jobs:
       # Trusted publishing
       id-token: write
     steps:
-      - name: Download the distributions
-        uses: actions/download-artifact@v8
+      # The action that publishes
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to PyPI
+        uses: ./.github/actions/publish-pypi
         with:
           pattern: pypi-*
-          merge-multiple: true
-          path: dist
+
+  # tafla-gen's distribution on PyPI holds the generator's command, the binary
+  # of the crate in rust/gen, without any Python. Rust's workflow checks the
+  # crate, and the distribution.
+
+  # Builds the source distribution, and a wheel from it, as pip builds one
+  # where no wheel fits, to check that it builds
+  pypi-gen-build:
+    name: PyPI (tafla-gen, build)
+    needs: [plan, checks-rust]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: python/gen
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      # Without a cache, since the wheel builds from the source distribution,
+      # in a directory of uv's
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache: false
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+          python-version: "3.14"
+
+      - name: Build the source distribution, and a wheel from it
+        run: uv build --out-dir "$RUNNER_TEMP/build"
+
+      - name: Test the wheel
+        run: ../scripts/test-gen-wheels.sh "$RUNNER_TEMP/build"
+
+      # PyPI rejects the wheel that the source distribution built on the
+      # runner, which isn't a manylinux wheel. pypi-gen-wheels builds those.
+      - name: Upload the source distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: tafla-gen-pypi-sdist
+          path: ${{ runner.temp }}/build/*.tar.gz
+          if-no-files-found: error
+
+  # Builds the wheel that holds the command for a platform, with the Rust
+  # workspace's lock file, and tests it. One wheel serves every Python, since
+  # the command links none. maturin-action builds Linux's in a manylinux or
+  # musllinux container, and the others on the runner. For glibc, it chooses
+  # the manylinux, as auto asks.
+  pypi-gen-wheels:
+    name: PyPI (tafla-gen, wheel, ${{ matrix.name }})
+    needs: [plan, checks-rust]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      # Every platform's wheel builds, so that one failure shows all of them
+      fail-fast: false
+      matrix:
+        include: *wheel-platforms
+    defaults:
+      run:
+        shell: bash
+        working-directory: python
+    env:
+      MANYLINUX: ${{ contains(matrix.target, '-linux-') && (endsWith(matrix.target, '-musl') && 'musllinux_1_2' || 'auto') || '' }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
 
-      # PyPI trusts this workflow as a publisher, pending one for the first
-      # release, so the job needs no token
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          maturin-version: v1.16.0
+          working-directory: python/gen
+          target: ${{ matrix.target }}
+          manylinux: ${{ env.MANYLINUX }}
+          args: --release --locked --out dist
+
+      # musl's runs in Alpine
+      - name: Test the wheel
+        env:
+          MUSL: ${{ endsWith(matrix.target, '-musl') }}
+        run: |
+          if [[ "$MUSL" == true ]]; then
+            docker run --rm -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$PWD" \
+              ghcr.io/astral-sh/uv:0.13.7-alpine scripts/test-gen-wheels.sh gen/dist
+          else
+            scripts/test-gen-wheels.sh gen/dist
+          fi
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: tafla-gen-pypi-wheel-${{ matrix.target }}
+          path: python/gen/dist/*.whl
+          if-no-files-found: error
+
+  # Publishes the distributions that pypi-gen-build and pypi-gen-wheels built
+  # and tested, in a release of tafla-gen, beside crates-publish
+  pypi-gen-publish:
+    name: PyPI (tafla-gen, publish)
+    needs: [plan, checks-rust, pypi-gen-build, pypi-gen-wheels]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/tafla-gen/${{ inputs.version }}/
+    permissions:
+      contents: read
+      # Trusted publishing
+      id-token: write
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
       - name: Publish to PyPI
-        run: uv publish --trusted-publishing always dist/*
+        uses: ./.github/actions/publish-pypi
+        with:
+          pattern: tafla-gen-pypi-*
 
   # crates.io
 
-  # Checks the Rust workspace, which holds the runtime, tafla, and the
-  # generator, tafla-gen, and packages both, for a release of either
+  # Packages the runtime, tafla, and the generator, tafla-gen, which the Rust
+  # workspace holds, for a release of either
   crates-build:
-    name: crates.io (check and package)
-    needs: plan
+    name: crates.io (package)
+    needs: [plan, checks-rust]
     if: contains(fromJSON(needs.plan.outputs.packages), 'rust') || contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -526,19 +830,9 @@ jobs:
       - name: Setup Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-          components: rustfmt, clippy
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: rust -> target
           cache-key: release
-
-      - name: Run formatting check
-        run: cargo fmt --all -- --check
-
-      - name: Run lint check
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Run tests
-        run: cargo test
 
       # Packages tafla-gen against the tafla that it packages first, rather
       # than one on crates.io, and builds both from their packages
@@ -556,7 +850,7 @@ jobs:
   # Rust runtime, or tafla-gen
   crates-publish:
     name: crates.io (publish)
-    needs: [plan, crates-build]
+    needs: [plan, checks-rust, crates-build]
     if: needs.plan.outputs.publish == 'true' && (inputs.package == 'rust' || inputs.package == 'tafla-gen')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -606,9 +900,10 @@ jobs:
 
   # Maven Central
 
+  # Publishes the library to a local repository
   maven-build:
-    name: Maven Central (check and build)
-    needs: plan
+    name: Maven Central (build)
+    needs: [plan, checks-java]
     if: contains(fromJSON(needs.plan.outputs.packages), 'java')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -627,9 +922,6 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
-
-      - name: Run Gradle build
-        run: ./gradlew build javadoc
 
       # Publishing requires a signature, so the dry run signs with a key of its
       # own, which nothing trusts, and checks the signatures
@@ -657,7 +949,7 @@ jobs:
 
   maven-publish:
     name: Maven Central (publish)
-    needs: [plan, maven-build]
+    needs: [plan, checks-java, maven-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'java'
     runs-on: ubuntu-latest
     # Waits for the Central Portal to validate the deployment
@@ -665,12 +957,43 @@ jobs:
     environment:
       name: maven-central
       url: https://central.sonatype.com/artifact/io.github.snovader.tafla/tafla/${{ inputs.version }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      # Builds the library again, from the commit that maven-build built,
+      # since the deployment is signed with the release's key
+      - name: Publish to Maven Central
+        uses: ./.github/actions/publish-maven
+        with:
+          project: core
+          username: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          signing-key: ${{ secrets.SIGNING_KEY }}
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
+
+  # Builds the jar that runs the generator's WebAssembly module, which gen-wasm
+  # built, compiled to classes of the JVM, and publishes it to a local
+  # repository. Java's workflow runs the jar's command against the generator's
+  # golden files.
+  maven-gen-build:
+    name: Maven Central (build tafla-gen)
+    needs: [plan, checks-java, checks-rust, gen-wasm]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: java
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
+
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
+        with:
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
 
       - name: Setup Java
         uses: actions/setup-java@v6
@@ -681,22 +1004,71 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      # Uploads a signed deployment to the Central Portal, and publishes it
-      # once the portal has validated it. Without a key, signing fails rather
-      # than publishing unsigned artifacts.
-      - name: Publish to Maven Central
+      # As the runtime's dry run: signed with a key of its own, which nothing
+      # trusts, and its signatures checked
+      - name: Publish to a local repository, signed with a throwaway key
         env:
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
-        run: ./gradlew :core:publishToMavenCentral
+          TAFLA_GEN_WASM: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase dry-run \
+            --quick-gen-key "tafla dry run <dry-run@example.invalid>" rsa3072 sign never
+
+          ORG_GRADLE_PROJECT_signingInMemoryKey="$(gpg --batch --pinentry-mode loopback --passphrase dry-run --armor --export-secret-keys)" \
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=dry-run \
+            ./gradlew :gen:publishToMavenLocal -Dmaven.repo.local="$RUNNER_TEMP/maven"
+
+          for signature in "$RUNNER_TEMP"/maven/io/github/snovader/tafla/tafla-gen/*/*.asc; do
+            gpg --batch --verify "$signature" "${signature%.asc}"
+          done
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@v7
+        with:
+          name: maven-gen
+          path: ${{ runner.temp }}/maven/io/github/snovader/tafla/
+          if-no-files-found: error
+
+  maven-gen-publish:
+    name: Maven Central (publish tafla-gen)
+    needs: [plan, checks-java, checks-rust, gen-wasm, maven-gen-build]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
+    runs-on: ubuntu-latest
+    # Waits for the Central Portal to validate the deployment
+    timeout-minutes: 60
+    environment:
+      name: maven-central
+      url: https://central.sonatype.com/artifact/io.github.snovader.tafla/tafla-gen/${{ inputs.version }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      # The module that maven-gen-build's jar ran
+      - name: Download the generator's module
+        uses: actions/download-artifact@v8
+        with:
+          name: gen-wasm
+          path: ${{ runner.temp }}/gen-wasm
+
+      # As the runtime is published, with the same account and key
+      - name: Publish to Maven Central
+        uses: ./.github/actions/publish-maven
+        with:
+          project: gen
+          generator-module: ${{ runner.temp }}/gen-wasm/tafla_gen.wasm
+          username: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          password: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          signing-key: ${{ secrets.SIGNING_KEY }}
+          signing-password: ${{ secrets.SIGNING_PASSWORD }}
 
   # Go module proxy
 
+  # Builds the module from a tag, as the module proxy will, and tests it as a
+  # module that requires it would
   go-build:
-    name: Go module proxy (check and zip)
-    needs: plan
+    name: Go module proxy (build and zip)
+    needs: [plan, checks-go]
     if: contains(fromJSON(needs.plan.outputs.packages), 'go')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -704,64 +1076,19 @@ jobs:
       run:
         working-directory: go
     env:
-      # Only the steps that set GOPROXY download modules, so that the others
-      # build from what go.mod and go.sum name. They leave -mod at readonly,
-      # its default, so that a requirement or a hash that's missing fails
-      # rather than being written.
+      # Nothing downloads: the module requires nothing, and the go command
+      # fetches it from the checkout
       GOPROXY: "off"
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
 
-      # Without a cache, so that every dependency comes from the proxy, as it
-      # will for a module that requires tafla's
+      # Without a cache, as for a module that requires tafla's
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
-
-      - name: Install staticcheck
-        env:
-          GOPROXY: https://proxy.golang.org,direct
-        run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
-
-      # Checks each download's hash against go.sum, and then that the module
-      # cache still holds what was downloaded. The runtime's module requires
-      # nothing, and the tests' module requires their library.
-      - name: Download and verify the dependencies
-        working-directory: go/tests
-        env:
-          GOPROXY: https://proxy.golang.org,direct
-        run: |
-          go mod download
-          go mod verify
-
-      - name: Run formatting check
-        run: test -z "$(gofmt -l . | tee /dev/stderr)"
-
-      - name: Run vet
-        run: go vet ./...
-
-      - name: Run staticcheck
-        run: staticcheck ./...
-
-      - name: Run tests
-        run: go test ./...
-
-      # The conformance suite, the property tests and the generated code, in
-      # a module of their own
-      - name: Run vet on the tests
-        working-directory: go/tests
-        run: go vet ./...
-
-      - name: Run staticcheck on the tests
-        working-directory: go/tests
-        run: staticcheck ./...
-
-      - name: Run the tests' module
-        working-directory: go/tests
-        run: go test ./...
 
       # The go command builds the module from a tag, as the module proxy will
       # from the pushed one: git fetches https://github.com/snovader/tafla
@@ -821,7 +1148,7 @@ jobs:
   # the module has built from it.
   go-publish:
     name: Go module proxy (publish)
-    needs: [plan, go-build]
+    needs: [plan, checks-go, go-build]
     if: needs.plan.outputs.publish == 'true' && inputs.package == 'go'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -840,11 +1167,12 @@ jobs:
       - name: Push the tag go/v<version>
         uses: ./.github/actions/release-tag
         with:
-          tag: go/v${{ inputs.version }}
+          package: go
+          version: ${{ inputs.version }}
           push: true
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
@@ -855,21 +1183,479 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: go mod download -json "github.com/snovader/tafla/go@v$VERSION"
 
+  # Swift package
+
+  # Builds the Swift package from a tag, as a dependency of a package that
+  # requires it, on Linux with the Swift of its tools version and the latest
+  # release, and on macOS. SwiftPM resolves a package from the manifest at the
+  # root of its repository, which declares the library of swift/ alone, so the
+  # job checks it against swift/Package.swift, from which Swift's workflow
+  # tests the package.
+  swift-build:
+    name: Swift package (build, ${{ matrix.name }})
+    needs: [plan, checks-swift]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'swift')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    # None on macOS
+    container: ${{ matrix.container }}
+    strategy:
+      # Every platform builds, so that one failure shows all of them
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux, Swift 6.2
+            runner: ubuntu-latest
+            container: swift:6.2-noble
+          - name: Linux, Swift 6.4
+            runner: ubuntu-latest
+            container: swift:6.4-noble
+          - name: macOS
+            runner: macos-26
+    defaults:
+      run:
+        working-directory: swift
+    env:
+      VERSION: ${{ needs.plan.outputs.swift_version }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      # A container runs as another user than the one that owns the checkout,
+      # whose repository git then refuses to read, to tag or to clone from
+      - name: Trust the checkout
+        if: matrix.container
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/.git"
+
+      - name: Print the Swift version
+        run: swift --version
+
+      # The library that the root's manifest declares, with the products and
+      # platforms that a package that depends on it sees, must be the one that
+      # swift/Package.swift declares and the tests test. jq is on the macOS
+      # runner, rather than in the Swift images.
+      - name: Check the root's manifest against the package's
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          library() {
+            swift package --package-path "$1" dump-package |
+              jq -S 'del(.packageKind, .dependencies)
+                | .products |= map(select(.type | has("library")))
+                | .targets |= map(select(.name == "Tafla") | del(.path))'
+          }
+          diff -u <(library swift) <(library .)
+
+      # SwiftPM builds the package from a tag, as it will from the pushed one:
+      # git fetches https://github.com/snovader/tafla.git from the checkout,
+      # where this step tags the commit without pushing the tag
+      - name: Tag the commit in the checkout
+        run: git tag "$VERSION"
+
+      # In a package that depends on tafla's by its URL, as a user's would, and
+      # on macOS from the earliest macOS that it supports: SwiftPM resolves the
+      # version from the tag and loads the root's manifest, which the shallow
+      # checkout holds, and the package builds the library, writes a table and
+      # reads it back
+      - name: Build the package from its tag
+        run: |
+          mkdir -p "$RUNNER_TEMP/consumer/Sources/Consumer"
+          cd "$RUNNER_TEMP/consumer"
+
+          cat > Package.swift <<EOF
+          // swift-tools-version:6.2
+
+          import PackageDescription
+
+          let package = Package(
+              name: "consumer",
+              platforms: [.macOS(.v12)],
+              dependencies: [
+                  .package(url: "https://github.com/snovader/tafla.git", exact: "$VERSION")
+              ],
+              targets: [
+                  .executableTarget(name: "Consumer", dependencies: [.product(name: "Tafla", package: "tafla")])
+              ]
+          )
+          EOF
+
+          cat > Sources/Consumer/main.swift <<'EOF'
+          import Tafla
+
+          func readBack() throws {
+              var builder = try TableBuilder(fields: 2)
+              try builder.setString("Europe/Stockholm")
+              try builder.setFloat32Array([21.75, 18.5])
+              let bytes = try builder.bytes()[...]
+
+              let reader = TableReader(bytes.span.bytes)
+              let timeZone = try reader.string(at: reader.rootOffset(0))
+              let values = Array(try reader.float32Array(at: reader.rootOffset(1)))
+              precondition(timeZone == "Europe/Stockholm" && values == [21.75, 18.5])
+          }
+
+          try readBack()
+          EOF
+
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="url.file://$GITHUB_WORKSPACE/.git.insteadOf"
+          export GIT_CONFIG_VALUE_0=https://github.com/snovader/tafla.git
+          swift run Consumer
+
+  # Pushes the tag that publishes the package, <version>, from which SwiftPM
+  # resolves it, and resolves it from GitHub, as a user's package would. Unlike
+  # an upload, the tag can't be taken back once a package has resolved it, since
+  # SwiftPM records the commit of each version that it resolves, so the job
+  # pushes it only once the package has built from it.
+  swift-publish:
+    name: Swift package (publish)
+    needs: [plan, checks-swift, swift-build]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'swift'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: swift:6.4-noble
+    environment:
+      name: swift-package
+      url: https://github.com/snovader/tafla/tree/${{ inputs.version }}
+    permissions:
+      # Pushes the tag
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      # The container runs as another user than the one that owns the checkout
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Push the tag <version>
+        uses: ./.github/actions/release-tag
+        with:
+          package: swift
+          version: ${{ inputs.version }}
+          push: true
+
+      - name: Resolve the package from GitHub
+        run: |
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          cat > Package.swift <<EOF
+          // swift-tools-version:6.2
+
+          import PackageDescription
+
+          let package = Package(
+              name: "consumer",
+              dependencies: [
+                  .package(url: "https://github.com/snovader/tafla.git", exact: "$VERSION")
+              ]
+          )
+          EOF
+          swift package resolve
+
+  # NuGet
+
+  # Packs the C# runtime, with its symbols in a .snupkg, and tests the package
+  # as a project that uses it would, as the C# workflow does
+  nuget-build:
+    name: NuGet (pack)
+    needs: [plan, checks-csharp]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'csharp')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: csharp
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      TESTINGPLATFORM_TELEMETRY_OPTOUT: "true"
+      # Restores the tests' packages as their lock file locks them, and maps
+      # the paths that the assembly and its symbols record, so that the commit
+      # builds the same assembly wherever the same SDK builds it
+      ContinuousIntegrationBuild: "true"
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Pack the package
+        run: dotnet pack src/Tafla
+
+      - name: Test the package
+        run: scripts/test-package.sh
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget
+          path: csharp/artifacts/package/release/
+          if-no-files-found: error
+
+  # Publishes the package, and its symbols, that nuget-build built and tested.
+  # The NUGET_USER secret names the owner of the trusted publishing policy, so
+  # the job needs no API key.
+  nuget-publish:
+    name: NuGet (publish)
+    needs: [plan, checks-csharp, nuget-build]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'csharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: nuget
+      url: https://www.nuget.org/packages/Tafla/${{ inputs.version }}
+    permissions:
+      contents: read
+      # Trusted publishing
+      id-token: write
+    steps:
+      # The action that publishes
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to NuGet
+        uses: ./.github/actions/publish-nuget
+        with:
+          artifact: nuget
+          package: Tafla
+          version: ${{ inputs.version }}
+          user: ${{ secrets.NUGET_USER }}
+
+  # Builds the tafla-gen command that the package Tafla.Gen packs for a host,
+  # on a runner of the host, and runs it there. Linux's are built for musl,
+  # which links them statically, and run in Alpine too.
+  nuget-gen-commands:
+    name: NuGet (tafla-gen for ${{ matrix.host }})
+    needs: [plan, checks-csharp, checks-rust]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      # Every host's command builds, so that one failure shows all of them
+      fail-fast: false
+      matrix:
+        # The hosts whose commands Tafla.Gen holds, which nuget-gen-test tests
+        # the package on too
+        include: &nuget-gen-hosts
+          - host: linux-x64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+          - host: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - host: osx-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+          - host: osx-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - host: win-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - host: win-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+        working-directory: csharp
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        if: runner.os != 'macOS'
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          target: ${{ matrix.target }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-workspaces: rust -> target
+          cache-key: nuget-gen-${{ matrix.target }}
+          # scripts/build-gen.sh sets the flags of the build
+          rustflags: ""
+
+      # On macOS, the action first installs a bash with Homebrew, which has
+      # no bottle of it for Intel: there brew warns that it doesn't support
+      # the host and compiles bash, in seven minutes, and fails the job when
+      # a download of its sources does. So macOS's runners use the rustup
+      # that they have, and build without a cache, in a minute. Use the action
+      # again once it has actions-rust-lang/setup-rust-toolchain#110, which
+      # runs on macOS's own bash.
+      - name: Setup Rust toolchain on macOS
+        if: runner.os == 'macOS'
+        working-directory: rust
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Build the command
+        env:
+          TARGET: ${{ matrix.target }}
+          HOST: ${{ matrix.host }}
+        run: |
+          host=$(scripts/build-gen.sh "$TARGET")
+          if [[ "$host" != "$HOST" ]]; then
+            echo "::error::scripts/build-gen.sh built $TARGET for $host, not $HOST"
+            exit 1
+          fi
+
+      - name: Run the command
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          "artifacts/tafla-gen/$HOST/tafla-gen" --version
+          if [[ "$HOST" == linux-* ]]; then
+            docker run --rm -v "$PWD/artifacts/tafla-gen/$HOST:/tafla-gen:ro" alpine:3 /tafla-gen/tafla-gen --version
+          fi
+
+      - name: Upload the command
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-gen-command-${{ matrix.host }}
+          path: csharp/artifacts/tafla-gen/
+          if-no-files-found: error
+
+  # Packs Tafla.Gen with every host's command, and the runtime's package,
+  # whose API the generated code calls
+  nuget-gen-build:
+    name: NuGet (pack Tafla.Gen)
+    needs: [plan, checks-csharp, checks-rust, nuget-gen-commands]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: csharp
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      ContinuousIntegrationBuild: "true"
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download the commands
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nuget-gen-command-*
+          path: csharp/artifacts/tafla-gen
+          merge-multiple: true
+
+      # Fails unless every host has its command
+      - name: Pack the packages
+        run: |
+          dotnet pack src/Tafla
+          dotnet pack src/Tafla.Gen
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuget-gen
+          path: csharp/artifacts/package/release/*.nupkg
+          if-no-files-found: error
+
+  # Tests the package as a project that uses it would, on each host whose
+  # command it holds, so that a project there finds its host's command and
+  # runs it
+  nuget-gen-test:
+    name: NuGet (test Tafla.Gen on ${{ matrix.host }})
+    needs: [plan, nuget-gen-build]
+    if: contains(fromJSON(needs.plan.outputs.packages), 'tafla-gen')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *nuget-gen-hosts
+    defaults:
+      run:
+        shell: bash
+        working-directory: csharp
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download the packages
+        uses: actions/download-artifact@v8
+        with:
+          name: nuget-gen
+          path: csharp/artifacts/package/release
+
+      - name: Test the package
+        run: scripts/test-gen-package.sh
+
+  # Publishes the package Tafla.Gen that nuget-gen-build packed and every host
+  # tested, for a release of tafla-gen, as nuget-publish publishes the
+  # runtime's
+  nuget-gen-publish:
+    name: NuGet (publish Tafla.Gen)
+    needs: [plan, checks-csharp, checks-rust, nuget-gen-build, nuget-gen-test]
+    if: needs.plan.outputs.publish == 'true' && inputs.package == 'tafla-gen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: nuget
+      url: https://www.nuget.org/packages/Tafla.Gen/${{ inputs.version }}
+    permissions:
+      contents: read
+      # Trusted publishing
+      id-token: write
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/actions
+
+      - name: Publish to NuGet
+        uses: ./.github/actions/publish-nuget
+        with:
+          artifact: nuget-gen
+          package: Tafla.Gen
+          version: ${{ inputs.version }}
+          user: ${{ secrets.NUGET_USER }}
+
   # Tags the commit that a package was published from <package>/v<version>,
   # once its publish job has succeeded, in a job of its own, so that the jobs
-  # that run the registries' tools can't push. Go's publish job pushes its
-  # tag itself, since the tag publishes the module.
+  # that run the registries' tools can't push. Go's and Swift's publish jobs
+  # push their tags themselves, since a tag publishes each.
   tag:
     name: Tag the release
-    needs: [plan, npm-publish, pypi-publish, crates-publish, maven-publish]
+    needs: [plan, npm-publish, npm-gen-publish, pypi-publish, pypi-gen-publish, crates-publish, maven-publish, maven-gen-publish, nuget-publish, nuget-gen-publish]
     # The other packages' publish jobs are skipped, so the job checks the
-    # result of the released package's
+    # result of the released package's, and of each registry's for tafla-gen
     if: >-
       !cancelled() && needs.plan.outputs.publish == 'true' && (
         (inputs.package == 'typescript' && needs.npm-publish.result == 'success') ||
         (inputs.package == 'python' && needs.pypi-publish.result == 'success') ||
         (inputs.package == 'java' && needs.maven-publish.result == 'success') ||
-        ((inputs.package == 'rust' || inputs.package == 'tafla-gen') && needs.crates-publish.result == 'success')
+        (inputs.package == 'rust' && needs.crates-publish.result == 'success') ||
+        (inputs.package == 'tafla-gen' && needs.crates-publish.result == 'success' && needs.npm-gen-publish.result == 'success' && needs.pypi-gen-publish.result == 'success' && needs.maven-gen-publish.result == 'success' && needs.nuget-gen-publish.result == 'success') ||
+        (inputs.package == 'csharp' && needs.nuget-publish.result == 'success')
       )
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -883,5 +1669,6 @@ jobs:
       - name: Push the tag ${{ inputs.package }}/v<version>
         uses: ./.github/actions/release-tag
         with:
-          tag: ${{ inputs.package }}/v${{ inputs.version }}
+          package: ${{ inputs.package }}
+          version: ${{ inputs.version }}
           push: true

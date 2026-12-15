@@ -53,19 +53,20 @@ func LayoutsOf(offsetTypes *rapid.Generator[tafla.OffsetType]) *rapid.Generator[
 }
 
 // limits are the most fields, array elements, characters, structs in an
-// array and vector items that a table holds. A table of uint8 offsets, or
-// nested in one, holds few enough to fit in its 255 bytes more often than
-// not, and others hold enough for uint16 lengths and offsets past 255.
+// array, vector items and strings in a vector of strings that a table holds.
+// A table of uint8 offsets, or nested in one, holds few enough to fit in its
+// 255 bytes more often than not, and others hold enough for uint16 lengths
+// and offsets past 255.
 type limits struct {
-	fields, elements, characters, structs, items int
+	fields, elements, characters, structs, items, strings int
 }
 
 func limitsOf(small bool) limits {
 	if small {
-		return limits{fields: 5, elements: 6, characters: 6, structs: 2, items: 2}
+		return limits{fields: 5, elements: 6, characters: 6, structs: 2, items: 2, strings: 3}
 	}
 
-	return limits{fields: 8, elements: 24, characters: 16, structs: 6, items: 4}
+	return limits{fields: 8, elements: 24, characters: 16, structs: 6, items: 4, strings: 6}
 }
 
 // drawTable draws a table of layouts whose fields hold tables depth deep, and
@@ -105,11 +106,11 @@ func drawField(t *rapid.T, offsetType tafla.OffsetType, depth int, small bool) F
 	})
 }
 
-// drawValue draws a scalar, array, string or struct, which hold values rather
-// than tables
+// drawValue draws a scalar, array, string, vector of strings or struct,
+// which hold values rather than tables
 func drawValue(t *rapid.T, limits limits) Field {
 	elements := limits.elements
-	choices := make([]choice[Field], 0, 23)
+	choices := make([]choice[Field], 0, 26)
 	for _, scalar := range ScalarTypes {
 		choices = append(choices, choice[Field]{1, func(t *rapid.T) Field { return drawScalar(t, scalar) }})
 	}
@@ -123,10 +124,13 @@ func drawValue(t *rapid.T, limits limits) Field {
 		choice[Field]{1, func(t *rapid.T) Field { return Uint32Array(drawSlice(t, elements, uint32s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Int64Array(drawSlice(t, elements, int64s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Uint64Array(drawSlice(t, elements, uint64s)) }},
+		choice[Field]{1, func(t *rapid.T) Field { return Float16Array(drawSlice(t, elements, float16s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Float32Array(drawSlice(t, elements, float32s)) }},
 		choice[Field]{1, func(t *rapid.T) Field { return Float64Array(drawSlice(t, elements, float64s)) }},
+		choice[Field]{1, func(t *rapid.T) Field { return BoolArray(drawSlice(t, elements, bools)) }},
 		// Each as likely as three types of number
 		choice[Field]{3, func(t *rapid.T) Field { return String(drawString(t, limits.characters)) }},
+		choice[Field]{3, func(t *rapid.T) Field { return DrawStringVector(t, limits.strings, limits.characters) }},
 		choice[Field]{3, func(t *rapid.T) Field { return Struct(drawScalars(t, drawStructTypes(t))) }},
 		choice[Field]{3, func(t *rapid.T) Field { return drawStructArray(t, limits.structs) }},
 	)
@@ -157,6 +161,8 @@ func drawScalar(t *rapid.T, scalar ScalarType) Field {
 		return Int64(int64s(t))
 	case Uint64Type:
 		return Uint64(uint64s(t))
+	case Float16Type:
+		return Float16(float16Scalars(t))
 	case Float32Type:
 		return Float32(float32s(t))
 	default:
@@ -211,6 +217,7 @@ func drawInteger[T any](t *rapid.T, lowest, highest T, any *rapid.Generator[T]) 
 	})
 }
 
+func bools(t *rapid.T) bool   { return rapid.Bool().Draw(t, "bool") }
 func int8s(t *rapid.T) int8   { return drawInteger(t, math.MinInt8, math.MaxInt8, rapid.Int8()) }
 func uint8s(t *rapid.T) uint8 { return drawInteger(t, 0, math.MaxUint8, rapid.Uint8()) }
 func int16s(t *rapid.T) int16 { return drawInteger(t, math.MinInt16, math.MaxInt16, rapid.Int16()) }
@@ -248,6 +255,41 @@ func float32s(t *rapid.T) float32 {
 	})
 
 	return math.Float32frombits(bits)
+}
+
+// float16s draws float16s as float32s draws float32s: of every class and
+// sign, NaNs with any payload among them, from any bits, which an array
+// writes unconverted
+func float16s(t *rapid.T) tafla.Float16 {
+	special := []tafla.Float16{
+		0x8000, // -0
+		0x7e00, // NaN
+		0xfe00, // NaN of the other sign
+		0x7c00, // infinity
+		0xfc00, // -infinity
+		0xfbff, // the most negative
+		0x7bff, // the largest
+		0x0400, // the smallest normal
+		1,      // the smallest subnormal
+	}
+
+	return weighted(t, "float16", []choice[tafla.Float16]{
+		{1, func(t *rapid.T) tafla.Float16 { return rapid.SampledFrom(special).Draw(t, "special") }},
+		{3, func(t *rapid.T) tafla.Float16 { return tafla.Float16(rapid.Uint16().Draw(t, "bits")) }},
+	})
+}
+
+// float16Scalars draws float16s as float16s does, as the float32s that set
+// a float16 field, which hold them exactly, and a NaN as the quiet NaN of
+// its sign, which a setter writes for any NaN, and which reads back as
+// itself
+func float16Scalars(t *rapid.T) float32 {
+	bits := float16s(t)
+	if bits&0x7c00 == 0x7c00 && bits&0x3ff != 0 {
+		bits = bits&0x8000 | 0x7e00
+	}
+
+	return bits.Float32()
 }
 
 // float64s draws floats like float32s, as float64s
@@ -302,6 +344,12 @@ func drawString(t *rapid.T, most int) string {
 	return string(runes)
 }
 
+// DrawStringVector draws a vector of up to most strings of up to characters
+// characters each, as drawString draws them: empty too, and of empty strings.
+func DrawStringVector(t *rapid.T, most, characters int) StringVector {
+	return StringVector(drawSlice(t, most, func(t *rapid.T) string { return drawString(t, characters) }))
+}
+
 // drawNestedTable draws a table nested with SetTable, which has no header,
 // from its builder or bytes, aligned by default or explicitly. It's read in
 // place when its offsets are as wide as its parent's, as they are more often
@@ -337,6 +385,53 @@ func drawNested(t *rapid.T, layouts *rapid.Generator[Layout], depth int, small b
 		From:  rapid.SampledFrom([]Source{FromBuilder, FromBytes}).Draw(t, "from"),
 		Table: drawTable(t, layouts, depth, small),
 	}
+}
+
+// WithAbsences returns the table with fields left out, at every depth, as
+// the cases of presence leave them out: each field in turn, the root's and
+// then those of each table nested in it, is absent when the next of
+// absences, which repeat, says so. An absent field takes no bytes, so the
+// table fits in its offset type when it did.
+func WithAbsences(table Table, absences []bool) Table {
+	next := 0
+	isAbsent := func() bool {
+		absent := absences[next%len(absences)]
+		next++
+		return absent
+	}
+
+	var within func(table Table) Table
+	nested := func(nested Nested) Nested {
+		return Nested{From: nested.From, Table: within(nested.Table)}
+	}
+	field := func(field Field) Field {
+		if isAbsent() {
+			return Absent{}
+		}
+
+		switch value := field.(type) {
+		case TableField:
+			return TableField{Nested: nested(value.Nested), Alignment: value.Alignment}
+		case Vector:
+			items := make(Vector, len(value))
+			for index, item := range value {
+				items[index] = nested(item)
+			}
+			return items
+		default:
+			return field
+		}
+	}
+	within = func(table Table) Table {
+		fields := make([]Field, len(table.Fields))
+		for index, value := range table.Fields {
+			fields[index] = field(value)
+		}
+		table.Fields = fields
+		return table
+	}
+
+	return within(table)
 }
 
 // choice is a way to draw a value, with its weight among the others
@@ -400,9 +495,11 @@ func longest(field Field, width uint64) uint64 {
 	}
 
 	switch value := field.(type) {
+	case Absent:
+		return 0
 	case Int8, Uint8, Bool:
 		return 1
-	case Int16, Uint16:
+	case Int16, Uint16, Float16:
 		return 2
 	case Int32, Uint32, Float32:
 		return 4
@@ -416,6 +513,8 @@ func longest(field Field, width uint64) uint64 {
 		return array(len(value), 2)
 	case Uint16Array:
 		return array(len(value), 2)
+	case Float16Array:
+		return array(len(value), 2)
 	case Int32Array:
 		return array(len(value), 4)
 	case Uint32Array:
@@ -428,8 +527,16 @@ func longest(field Field, width uint64) uint64 {
 		return array(len(value), 8)
 	case Float64Array:
 		return array(len(value), 8)
+	case BoolArray:
+		return array(len(value), 1)
 	case String:
 		return width + uint64(len(value))
+	case StringVector:
+		length := (uint64(len(value)) + 1) * width
+		for _, string := range value {
+			length += uint64(len(string))
+		}
+		return length
 	case Struct:
 		return uint64(StructSize(StructTypes(value)))
 	case StructArray:

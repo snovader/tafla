@@ -8,8 +8,6 @@
 
 namespace tafla::test {
 
-namespace {
-
 OffsetType offset_type_of(const std::string& name) {
     if (name == "uint8") {
         return OffsetType::uint8;
@@ -23,12 +21,14 @@ OffsetType offset_type_of(const std::string& name) {
     throw std::invalid_argument("No offset type " + name);
 }
 
+namespace {
+
 ScalarType scalar_type_of(const std::string& name) {
     static const std::pair<const char*, ScalarType> names[] = {
-        {"int8", ScalarType::int8},       {"uint8", ScalarType::uint8},   {"int16", ScalarType::int16},
-        {"uint16", ScalarType::uint16},   {"int32", ScalarType::int32},   {"uint32", ScalarType::uint32},
-        {"int64", ScalarType::int64},     {"uint64", ScalarType::uint64}, {"float32", ScalarType::float32},
-        {"float64", ScalarType::float64},
+        {"int8", ScalarType::int8},       {"uint8", ScalarType::uint8},     {"int16", ScalarType::int16},
+        {"uint16", ScalarType::uint16},   {"int32", ScalarType::int32},     {"uint32", ScalarType::uint32},
+        {"int64", ScalarType::int64},     {"uint64", ScalarType::uint64},   {"float16", ScalarType::float16},
+        {"float32", ScalarType::float32}, {"float64", ScalarType::float64},
     };
     for (const auto& [type_name, type] : names) {
         if (name == type_name) {
@@ -56,6 +56,8 @@ Field scalar_of(ScalarType type, const nlohmann::json& value) {
             return {integer_of<std::int64_t>(value)};
         case ScalarType::uint64:
             return {integer_of<std::uint64_t>(value)};
+        case ScalarType::float16:
+            return {float16_of(value)};
         case ScalarType::float32:
             return {static_cast<float>(float_of(value))};
         case ScalarType::float64:
@@ -79,8 +81,14 @@ std::vector<T> plain_array_of(const nlohmann::json& values) {
 }
 
 Nested nested_of(const nlohmann::json& nested) {
+    return {source_of(nested), table_of(nested.at("table"))};
+}
+
+}  // namespace
+
+Source source_of(const nlohmann::json& nested) {
     const auto& from = nested.at("from").get_ref<const std::string&>();
-    return {from == "builder" ? Source::builder : Source::bytes, table_of(nested.at("table"))};
+    return from == "builder" ? Source::builder : Source::bytes;
 }
 
 Alignment alignment_of_bytes(std::uint64_t bytes) {
@@ -104,6 +112,13 @@ Field field_of(const nlohmann::json& field) {
 
     if (type == "bool") {
         return {Bool{value.get<bool>()}};
+    }
+    if (type == "bool[]") {
+        Bools bools(value.size());
+        for (std::size_t index = 0; index < bools.size(); ++index) {
+            bools[index] = value.at(index).get<bool>();
+        }
+        return {std::move(bools)};
     }
     if (type == "int8[]") {
         return {plain_array_of<std::int8_t>(value)};
@@ -129,6 +144,9 @@ Field field_of(const nlohmann::json& field) {
     if (type == "uint64[]") {
         return {array_of<std::uint64_t>(value, integer_of<std::uint64_t>)};
     }
+    if (type == "float16[]") {
+        return {array_of<Float16>(value, float16_of)};
+    }
     if (type == "float32[]") {
         return {array_of<float>(value,
                                 [](const nlohmann::json& element) { return static_cast<float>(float_of(element)); })};
@@ -138,6 +156,9 @@ Field field_of(const nlohmann::json& field) {
     }
     if (type == "string") {
         return {value.get<std::string>()};
+    }
+    if (type == "string[]") {
+        return {StringVectorField{plain_array_of<std::string>(value)}};
     }
     if (type == "struct") {
         Struct structure;
@@ -174,13 +195,18 @@ Field field_of(const nlohmann::json& field) {
         }
         return {vector};
     }
+    if (type == "absent") {
+        return {Absent{}};
+    }
     return scalar_of(scalar_type_of(type), value);
 }
 
-}  // namespace
-
 std::filesystem::path conformance_directory() {
     return TAFLA_CONFORMANCE;
+}
+
+std::filesystem::path presence_directory() {
+    return conformance_directory() / "presence";
 }
 
 std::vector<std::uint8_t> read_file(const std::filesystem::path& path) {
@@ -197,6 +223,10 @@ nlohmann::json read_json(const std::filesystem::path& path) {
         throw std::runtime_error("Can't read " + path.string());
     }
     return nlohmann::json::parse(file);
+}
+
+Float16 float16_of(const nlohmann::json& value) {
+    return Float16(static_cast<float>(float_of(value)));
 }
 
 double float_of(const nlohmann::json& value) {
@@ -233,14 +263,13 @@ T integer_of(const nlohmann::json& value) {
 template std::int64_t integer_of<std::int64_t>(const nlohmann::json&);
 template std::uint64_t integer_of<std::uint64_t>(const nlohmann::json&);
 
+Layout layout_of(const nlohmann::json& layout) {
+    return {layout.at("sized").get<bool>(), layout.at("versioned").get<bool>(),
+            offset_type_of(layout.at("offsetType").get<std::string>())};
+}
+
 Table table_of(const nlohmann::json& table) {
-    const auto& layout = table.at("layout");
-    Table result{
-        {layout.at("sized").get<bool>(), layout.at("versioned").get<bool>(),
-         offset_type_of(layout.at("offsetType").get<std::string>())},
-        std::nullopt,
-        {},
-    };
+    Table result{layout_of(table.at("layout")), std::nullopt, {}};
 
     if (table.contains("version")) {
         result.version = table.at("version").get<std::uint32_t>();
@@ -248,15 +277,18 @@ Table table_of(const nlohmann::json& table) {
     for (const auto& field : table.at("fields")) {
         result.fields.push_back(field_of(field));
     }
+    if (table.contains("missing")) {
+        result.missing = table.at("missing").get<std::size_t>();
+    }
     return result;
 }
 
-std::vector<ValidCase> valid_cases(const nlohmann::json& suite) {
+std::vector<ValidCase> valid_cases(const nlohmann::json& suite, const std::filesystem::path& directory) {
     std::vector<ValidCase> cases;
     for (const auto& valid : suite.at("valid")) {
         cases.push_back({
             valid.at("name").get<std::string>(),
-            read_file(conformance_directory() / valid.at("file").get<std::string>()),
+            read_file(directory / valid.at("file").get<std::string>()),
             table_of(valid.at("table")),
         });
     }

@@ -1,12 +1,19 @@
-export { ByteBuffer } from './byteBuffer.ts';
-export { DecodeError } from './errors.ts';
+export { TableReader } from './table-reader.ts';
+export {
+    BuildError,
+    DecodeError,
+    type BuildErrorDetail,
+    type DecodeErrorDetail
+} from './errors.ts';
 export { TableLayout, type TableLayoutOptions } from './layout.ts';
-export { TableBuilder, type TableItem } from './tableBuilder.ts';
-export { TableSizer, TableWriter } from './tableWriter.ts';
-export { StructWriter } from './structWriter.ts';
+export { TableBuilder, type TableItem } from './table-builder.ts';
+export { TableSizer, TableWriter } from './table-writer.ts';
+export { StringVector } from './string-vector.ts';
+export { StructWriter } from './struct-writer.ts';
 export { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
 export type { OffsetSize, OffsetType } from './types.ts';
 export {
+    readFloat16,
     readFloat32,
     readFloat64,
     readInt8,
@@ -17,6 +24,8 @@ export {
     readUint16,
     readUint32,
     readUint64,
+    viewOf,
+    writeFloat16,
     writeFloat32,
     writeFloat64,
     writeInt8,
@@ -26,5 +35,14 @@ export {
     writeUint8,
     writeUint16,
     writeUint32,
-    writeUint64
+    writeUint64,
+    writeUtf8
 } from './utils.ts';
+export { utf8Length } from './encoding.ts';
+export {
+    copyScratchStrings,
+    encodeScratchString,
+    encodeScratchUtf8,
+    holdsScratchStrings,
+    takeStringScratch
+} from './string-scratch.ts';

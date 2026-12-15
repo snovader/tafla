@@ -15,7 +15,8 @@ void add_nested(const Table& table, TableSizer& sizer) {
     sizer.end_table(parent);
 }
 
-void write_nested(const Table& table, TableWriter& writer) {
+template <bool Checked>
+void write_nested(const Table& table, BasicTableWriter<Checked>& writer) {
     const auto parent = writer.start_table(table.fields.size());
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
         write_field(table.fields[index], writer, index);
@@ -26,7 +27,7 @@ void write_nested(const Table& table, TableWriter& writer) {
 Field field_in_place(const Field& field, const Layout& layout);
 
 Nested in_place(const Nested& nested, const Layout& layout) {
-    Nested result{Source::builder, {layout, std::nullopt, {}}};
+    Nested result{Source::builder, {layout, std::nullopt, {}, nested.table.missing}};
     for (const auto& field : nested.table.fields) {
         result.table.fields.push_back(field_in_place(field, layout));
     }
@@ -50,7 +51,8 @@ Field field_in_place(const Field& field, const Layout& layout) {
 }
 
 /// Writes the table's fields, in order
-void write_fields(const Table& table, TableWriter& writer) {
+template <bool Checked>
+void write_fields(const Table& table, BasicTableWriter<Checked>& writer) {
     for (std::size_t index = 0; index < table.fields.size(); ++index) {
         write_field(table.fields[index], writer, index);
     }
@@ -72,7 +74,7 @@ TableSizer sizer_of(const Table& table) {
     const auto fields = table.fields.size();
 
     if (table.layout.versioned) {
-        return {fields, layout.versioned(), table.version.value()};
+        return {fields, layout.with_version(table.version.value())};
     }
     return {fields, layout};
 }
@@ -106,9 +108,21 @@ std::size_t write_into(const Table& table, std::span<std::uint8_t> bytes) {
     return writer.finish_into();
 }
 
+Bytes write_unchecked(const Table& table) {
+    auto writer = sized_of(table).unchecked_writer();
+    write_fields(table, writer);
+    return writer.finish();
+}
+
+std::size_t write_unchecked_into(const Table& table, std::span<std::uint8_t> bytes) {
+    auto writer = sized_of(table).unchecked_writer(bytes);
+    write_fields(table, writer);
+    return writer.finish_into();
+}
+
 Table nested_in_place(const Table& table) {
     const auto layout = Layout::headerless(table.layout.offset_type);
-    Table result{table.layout, table.version, {}};
+    Table result{table.layout, table.version, {}, table.missing};
     for (const auto& field : table.fields) {
         result.fields.push_back(field_in_place(field, layout));
     }
@@ -135,6 +149,8 @@ void add_field(const Field& field, TableSizer& sizer) {
                 sizer.add_int64();
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 sizer.add_uint64();
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                sizer.add_float16();
             } else if constexpr (std::is_same_v<T, float>) {
                 sizer.add_float32();
             } else if constexpr (std::is_same_v<T, double>) {
@@ -155,16 +171,24 @@ void add_field(const Field& field, TableSizer& sizer) {
                 sizer.add_int64_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 sizer.add_uint64_array(value.size());
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                sizer.add_float16_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 sizer.add_float32_array(value.size());
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 sizer.add_float64_array(value.size());
+            } else if constexpr (std::is_same_v<T, Bools>) {
+                sizer.add_bool_array(value.size());
             } else if constexpr (std::is_same_v<T, std::string>) {
                 sizer.add_string(value);
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                sizer.add_string_vector(value.views());
             } else if constexpr (std::is_same_v<T, Struct>) {
                 sizer.add_struct(struct_size(struct_types(value.scalars)));
             } else if constexpr (std::is_same_v<T, StructArray>) {
                 sizer.add_struct_array(value.items.size(), struct_size(value.types), struct_alignment(value.types));
+            } else if constexpr (std::is_same_v<T, Absent>) {
+                // An absent field takes no bytes but its offset
             } else if constexpr (std::is_same_v<T, TableField>) {
                 sizer.add_table(field.alignment());
                 add_nested(value.nested.table, sizer);
@@ -179,7 +203,8 @@ void add_field(const Field& field, TableSizer& sizer) {
         field.value);
 }
 
-void write_field(const Field& field, TableWriter& writer, std::size_t index) {
+template <bool Checked>
+void write_field(const Field& field, BasicTableWriter<Checked>& writer, std::size_t index) {
     std::visit(
         [&writer, &field, index](const auto& value) {
             using T = std::decay_t<decltype(value)>;
@@ -199,6 +224,8 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
                 writer.set_int64(index, value);
             } else if constexpr (std::is_same_v<T, std::uint64_t>) {
                 writer.set_uint64(index, value);
+            } else if constexpr (std::is_same_v<T, Float16>) {
+                writer.set_float16(index, value);
             } else if constexpr (std::is_same_v<T, float>) {
                 writer.set_float32(index, value);
             } else if constexpr (std::is_same_v<T, double>) {
@@ -221,17 +248,25 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
                 writer.set_int64_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<std::uint64_t>>) {
                 writer.set_uint64_array(index, value);
+            } else if constexpr (std::is_same_v<T, std::vector<Float16>>) {
+                writer.set_float16_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<float>>) {
                 writer.set_float32_array(index, value);
             } else if constexpr (std::is_same_v<T, std::vector<double>>) {
                 writer.set_float64_array(index, value);
+            } else if constexpr (std::is_same_v<T, Bools>) {
+                writer.set_bool_array(index, value);
             } else if constexpr (std::is_same_v<T, std::string>) {
                 writer.set_string(index, value);
+            } else if constexpr (std::is_same_v<T, StringVectorField>) {
+                writer.set_string_vector(index, value.views());
             } else if constexpr (std::is_same_v<T, Struct>) {
                 writer.set_struct(index, struct_bytes(value.scalars));
             } else if constexpr (std::is_same_v<T, StructArray>) {
                 writer.set_struct_array(index, struct_array_bytes(value), struct_size(value.types),
                                         struct_alignment(value.types));
+            } else if constexpr (std::is_same_v<T, Absent>) {
+                writer.set_absent(index);
             } else if constexpr (std::is_same_v<T, TableField>) {
                 writer.set_table(index, field.alignment());
                 write_nested(value.nested.table, writer);
@@ -246,5 +281,8 @@ void write_field(const Field& field, TableWriter& writer, std::size_t index) {
         },
         field.value);
 }
+
+template void write_field(const Field& field, TableWriter& writer, std::size_t index);
+template void write_field(const Field& field, BasicTableWriter<false>& writer, std::size_t index);
 
 }  // namespace tafla::test

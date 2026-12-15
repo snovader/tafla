@@ -3,28 +3,57 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
-use crate::diagnostic::Diagnostic;
-use crate::generate::reserved;
+use crate::diagnostic::{Diagnostic, Span};
+use crate::generate::reserved::{self, Declared};
 use crate::model::{
-    Definition, Field, FieldType, Kind, Layout, OffsetType, Scalar, Schema, StructLayout,
-    strongly_connected_components,
+    Definition, Enum, EnumValue, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
+    Schema, StructLayout, strongly_connected_components,
 };
-use crate::naming::camel_case;
-use crate::parser::{Attribute, AttributeValue, Declaration, FieldDeclaration, Keyword, Name};
+use crate::naming::{camel_case, pascal_case};
+use crate::parser::{
+    Attribute, AttributeValue, Declaration, Declarations, EnumDeclaration, FieldDeclaration,
+    Keyword, Literal, LiteralKind, Name,
+};
+
+/// What a schema declares by each name: a message, table or struct, by its
+/// index among them, or an enum, by its index among the enums
+#[derive(Default)]
+struct Names<'a> {
+    definitions: HashMap<&'a str, usize>,
+    /// With the enum's underlying type, when it names an integer type
+    enums: HashMap<&'a str, (usize, Option<Scalar>)>,
+    /// Where each name is declared, for an error that points at the
+    /// declaration that takes a name of the generated code
+    spans: HashMap<&'a str, Span>,
+}
+
+impl Names<'_> {
+    /// Where `name` is declared, if the schema declares it
+    fn span(&self, name: &str) -> Option<Span> {
+        self.spans.get(name).copied()
+    }
+}
 
 /// Checks every declaration and returns all the errors found, in source order
-pub fn check(declarations: &[Declaration]) -> Result<Schema, Vec<Diagnostic>> {
+pub fn check(schema: &Declarations) -> Result<Schema, Vec<Diagnostic>> {
+    let declarations = schema.declarations.as_slice();
     let mut errors = Vec::new();
-    let indices = index_names(declarations, &mut errors);
+    let names = index_names(schema, &mut errors);
 
+    let enums: Vec<Enum> = schema
+        .enums
+        .iter()
+        .map(|declaration| check_enum(declaration, &mut errors))
+        .collect();
     let mut definitions: Vec<Definition> = declarations
         .iter()
-        .map(|declaration| check_declaration(declaration, declarations, &indices, &mut errors))
+        .map(|declaration| check_declaration(declaration, declarations, &names, &mut errors))
         .collect();
 
-    check_fields_declarations(declarations, &indices, &mut errors);
-    check_view_declarations(&definitions, declarations, &indices, &mut errors);
-    check_go_functions(&definitions, declarations, &indices, &mut errors);
+    check_fields_declarations(declarations, &names, &mut errors);
+    check_view_declarations(&definitions, &names, &mut errors);
+    check_go_functions(&definitions, &names, &mut errors);
+    check_go_constants(&definitions, &schema.enums, &names, &mut errors);
 
     if errors.is_empty() {
         check_cycles(&definitions, declarations, &mut errors);
@@ -41,50 +70,289 @@ pub fn check(declarations: &[Declaration]) -> Result<Schema, Vec<Diagnostic>> {
     }
 
     if errors.is_empty() {
-        Ok(Schema::new(definitions))
+        Ok(Schema::new(definitions, enums))
     } else {
         errors.sort_by_key(|error| error.span.start);
         Err(errors)
     }
 }
 
-fn index_names<'a>(
-    declarations: &'a [Declaration],
-    errors: &mut Vec<Diagnostic>,
-) -> HashMap<&'a str, usize> {
-    let mut indices = HashMap::new();
+fn index_names<'a>(schema: &'a Declarations, errors: &mut Vec<Diagnostic>) -> Names<'a> {
+    let mut names = Names::default();
+    let mut enums = schema.enums.iter().enumerate().peekable();
 
-    for (index, declaration) in declarations.iter().enumerate() {
-        let name = &declaration.name;
-        if !is_pascal_case(&name.text) {
-            errors.push(Diagnostic::new(
-                format!("`{}` should be PascalCase", name.text),
-                name.span,
-            ));
+    // The definitions and the enums are each in source order: taking the
+    // enums declared before each definition first indexes a name at its
+    // first declaration, so that the later one is the one declared twice
+    for (index, declaration) in schema.declarations.iter().enumerate() {
+        while let Some((index, enumeration)) = enums
+            .next_if(|(_, enumeration)| enumeration.name.span.start < declaration.name.span.start)
+        {
+            index_enum(index, enumeration, &mut names, errors);
         }
-        if Scalar::from_name(&name.text).is_some() || name.text == "string" {
-            errors.push(Diagnostic::new(
-                format!("`{}` is a built-in type", name.text),
-                name.span,
-            ));
+        if check_declared_name(&declaration.name, Declared::Definition, &mut names, errors) {
+            names.definitions.insert(&declaration.name.text, index);
         }
-        check_reserved_name(name, errors);
-        if indices.insert(name.text.as_str(), index).is_some() {
+    }
+    for (index, enumeration) in enums {
+        index_enum(index, enumeration, &mut names, errors);
+    }
+
+    names
+}
+
+/// Indexes an enum by its name, with its underlying type, when it's the
+/// first declaration of the name
+fn index_enum<'a>(
+    index: usize,
+    declaration: &'a EnumDeclaration,
+    names: &mut Names<'a>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    if check_declared_name(&declaration.name, Declared::Enum, names, errors) {
+        let underlying = integer_type(&declaration.underlying.text);
+        names
+            .enums
+            .insert(&declaration.name.text, (index, underlying));
+    }
+}
+
+/// Checks the name of a message, table, struct or enum, which share their
+/// names, and whether it's the first declaration of the name, which the name
+/// then stands for. `declared` says which it names, since an enum can't take
+/// some names that the others can.
+fn check_declared_name<'a>(
+    name: &'a Name,
+    declared: Declared,
+    names: &mut Names<'a>,
+    errors: &mut Vec<Diagnostic>,
+) -> bool {
+    if !is_pascal_case(&name.text) {
+        errors.push(Diagnostic::new(
+            format!("`{}` should be PascalCase", name.text),
+            name.span,
+        ));
+    }
+    if Scalar::from_name(&name.text).is_some() || name.text == "string" {
+        errors.push(Diagnostic::new(
+            format!("`{}` is a built-in type", name.text),
+            name.span,
+        ));
+    }
+    check_reserved_name(name, declared, errors);
+
+    match names.spans.entry(&name.text) {
+        Entry::Vacant(entry) => {
+            entry.insert(name.span);
+            true
+        }
+        Entry::Occupied(_) => {
             errors.push(Diagnostic::new(
                 format!("`{}` is declared twice", name.text),
                 name.span,
             ));
+            false
         }
     }
-
-    indices
 }
 
-/// Checks that a declaration doesn't take a name that a target's generated
-/// code imports or relies on, such as `List` in Java, which every target
-/// declares it beside
-fn check_reserved_name(name: &Name, errors: &mut Vec<Diagnostic>) {
-    let targets = reserved::targets_using(&name.text);
+/// Checks an enum: that its underlying type is an integer type, and that its
+/// values are `snake_case`, at least one, each of a name and an integer of
+/// its own, which its underlying type holds
+fn check_enum(declaration: &EnumDeclaration, errors: &mut Vec<Diagnostic>) -> Enum {
+    let name = &declaration.name.text;
+    let underlying = check_underlying_type(&declaration.underlying, errors);
+
+    // An enum without values names nothing, and would be written as an
+    // empty type in each language
+    if declaration.values.is_empty() {
+        errors.push(
+            Diagnostic::new(format!("`{name}` has no values"), declaration.name.span)
+                .with_help("enums name at least one value"),
+        );
+    }
+
+    if let Some(scalar) = underlying {
+        check_java_enum_size(declaration, scalar, errors);
+    }
+    check_value_names(declaration, errors);
+    check_value_integers(declaration, underlying, errors);
+
+    let values = declaration.values.iter().map(|value| EnumValue {
+        name: value.name.text.clone(),
+        docs: value.docs.clone(),
+        value: value.value,
+    });
+    Enum {
+        name: name.clone(),
+        docs: declaration.docs.clone(),
+        // An enum of another type has its error, and no schema
+        underlying: underlying.unwrap_or(Scalar::Uint8),
+        values: values.collect(),
+    }
+}
+
+/// The most slots of a Java class's constant pool that an enum's constants
+/// take, of the pool's 65,534. The rest hold the class's own entries, such as
+/// its name and its constructor's: 17 of them from javac 26 with `-g`.
+const MAX_JAVA_ENUM_SLOTS: usize = 65_500;
+
+/// Checks that Java can declare a class of an enum's constants. Each takes a
+/// slot of the constant pool for its name and one for its integer, or two
+/// for a `long`, as a parameter does: a `uint32`, `int64` or `uint64`.
+fn check_java_enum_size(
+    declaration: &EnumDeclaration,
+    scalar: Scalar,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let slots_per_value = 1 + java_parameter_slots(FieldType::Scalar(scalar));
+    let limit = MAX_JAVA_ENUM_SLOTS / slots_per_value;
+
+    if declaration.values.len() > limit {
+        errors.push(
+            Diagnostic::new(
+                format!(
+                    "`{}` has too many values for a Java class",
+                    declaration.name.text
+                ),
+                declaration.name.span,
+            )
+            .with_help(format!(
+                "an enum of `{}` can declare at most {limit} values to fit in a Java constant pool",
+                scalar.name()
+            )),
+        );
+    }
+}
+
+/// The integer type that an enum names after its colon, or `None`, with an
+/// error, for any other name
+fn check_underlying_type(name: &Name, errors: &mut Vec<Diagnostic>) -> Option<Scalar> {
+    if let Some(scalar) = integer_type(&name.text) {
+        return Some(scalar);
+    }
+
+    let message = if Scalar::from_name(&name.text).is_some() || name.text == "string" {
+        format!("an enum can't be stored as `{}`", name.text)
+    } else {
+        format!("`{}` isn't an integer type", name.text)
+    };
+    errors.push(
+        Diagnostic::new(message, name.span)
+            .with_help("an enum is stored as an integer type, `int8` to `uint64`"),
+    );
+    None
+}
+
+/// The integer type of a name, or `None` for any other name
+fn integer_type(name: &str) -> Option<Scalar> {
+    Scalar::from_name(name).filter(|scalar| scalar.integer_range().is_some())
+}
+
+/// Checks that an enum's values are `snake_case` and declared once, and that
+/// no two share a name without their underscores, as
+/// [`check_field_names()`] checks fields
+fn check_value_names(declaration: &EnumDeclaration, errors: &mut Vec<Diagnostic>) {
+    let mut names = HashSet::new();
+    // Each camelCase name, with the value that takes it first
+    let mut camel_case_names = HashMap::new();
+
+    for value in &declaration.values {
+        let name = &value.name;
+        let snake_case = is_snake_case(&name.text);
+        if !snake_case {
+            errors.push(Diagnostic::new(
+                format!("`{}` should be snake_case", name.text),
+                name.span,
+            ));
+        }
+        if !names.insert(name.text.as_str()) {
+            errors.push(Diagnostic::new(
+                format!(
+                    "`{}` is declared twice in `{}`",
+                    name.text, declaration.name.text
+                ),
+                name.span,
+            ));
+            continue;
+        }
+
+        // A name that isn't snake_case has its error already
+        if !snake_case {
+            continue;
+        }
+        match camel_case_names.entry(camel_case(&name.text)) {
+            Entry::Vacant(entry) => {
+                entry.insert(name.text.as_str());
+            }
+            Entry::Occupied(entry) => errors.push(
+                Diagnostic::new(
+                    format!(
+                        "`{}` and `{}` are both `{}` in camelCase",
+                        name.text,
+                        entry.get(),
+                        entry.key()
+                    ),
+                    name.span,
+                )
+                .with_help(
+                    "TypeScript, JavaScript, Go, Swift and C# name values without underscores",
+                ),
+            ),
+        }
+    }
+}
+
+/// Checks that each of an enum's values fits in its underlying type, when
+/// that's an integer type, and that no two values are the same integer, so
+/// that an integer has at most one name
+fn check_value_integers(
+    declaration: &EnumDeclaration,
+    underlying: Option<Scalar>,
+    errors: &mut Vec<Diagnostic>,
+) {
+    // Each integer, with the value that takes it first
+    let mut integers = HashMap::new();
+
+    for value in &declaration.values {
+        if let Some(scalar) = underlying
+            && let Some((least, greatest)) = scalar.integer_range()
+            && !(least..=greatest).contains(&value.value)
+        {
+            errors.push(
+                Diagnostic::new(
+                    format!("{} doesn't fit in `{}`", value.value, scalar.name()),
+                    value.span,
+                )
+                .with_help(format!("`{}` holds {least} to {greatest}", scalar.name())),
+            );
+        }
+
+        match integers.entry(value.value) {
+            Entry::Vacant(entry) => {
+                entry.insert(value.name.text.as_str());
+            }
+            Entry::Occupied(entry) => errors.push(
+                Diagnostic::new(
+                    format!(
+                        "`{}` and `{}` are both {}",
+                        value.name.text,
+                        entry.get(),
+                        value.value
+                    ),
+                    value.span,
+                )
+                .with_help("each value of an enum is an integer of its own"),
+            ),
+        }
+    }
+}
+
+/// Checks that a declaration of `declared` doesn't take a name that a
+/// target's generated code imports or relies on, such as `List` in Java,
+/// which every target declares it beside
+fn check_reserved_name(name: &Name, declared: Declared, errors: &mut Vec<Diagnostic>) {
+    let targets = reserved::targets_using(&name.text, declared);
     let Some((last, others)) = targets.split_last() else {
         return;
     };
@@ -109,7 +377,7 @@ fn check_reserved_name(name: &Name, errors: &mut Vec<Diagnostic>) {
 fn check_declaration(
     declaration: &Declaration,
     declarations: &[Declaration],
-    indices: &HashMap<&str, usize>,
+    names: &Names,
     errors: &mut Vec<Diagnostic>,
 ) -> Definition {
     let kind = match declaration.keyword {
@@ -148,9 +416,11 @@ fn check_declaration(
     check_field_names(declaration, errors);
 
     let mut fields = Vec::with_capacity(declaration.fields.len());
+    let mut presence = Presence::of(declaration, kind);
+    presence.check_optional(errors);
 
     for field in &declaration.fields {
-        if let Some(field_type) = resolve_type(field, declarations, indices, errors) {
+        if let Some((field_type, enumeration)) = resolve_type(field, declarations, names, errors) {
             if matches!(kind, Kind::Struct(_))
                 && !matches!(field_type, FieldType::Scalar(_) | FieldType::Struct(_))
             {
@@ -164,10 +434,15 @@ fn check_declaration(
                 name: field.name.text.clone(),
                 docs: field.docs.clone(),
                 field_type,
+                enumeration,
+                optional: field.optional.is_some(),
+                since: presence.since(field, errors),
+                default: check_default(field, field_type, errors),
             });
         }
     }
 
+    check_presence_names(declaration, &fields, errors);
     check_view_names(declaration, &fields, errors);
     check_java_parameters(declaration, &fields, errors);
 
@@ -180,8 +455,8 @@ fn check_declaration(
 }
 
 /// Checks that a definition's fields are `snake_case` and declared once, and
-/// that no two share a name in `camelCase`, which TypeScript, JavaScript and
-/// Java name them in
+/// that no two share a name in `camelCase`, which TypeScript, JavaScript,
+/// Java and Swift name them in
 fn check_field_names(declaration: &Declaration, errors: &mut Vec<Diagnostic>) {
     let mut names = HashSet::new();
     // Each camelCase name, with the field that takes it first
@@ -225,7 +500,7 @@ fn check_field_names(declaration: &Declaration, errors: &mut Vec<Diagnostic>) {
                     ),
                     name.span,
                 )
-                .with_help("TypeScript, JavaScript and Java name fields in camelCase"),
+                .with_help("TypeScript, JavaScript, Java and Swift name fields in camelCase"),
             ),
         }
     }
@@ -274,7 +549,9 @@ pub const MAX_JAVA_PARAMETER_SLOTS: usize = 254;
 
 /// Checks that Java can declare a record of a definition's fields: it reads a
 /// struct into a record of its fields, and writes a message or table from a
-/// `Fields` record of them, whose constructors take every field
+/// `Fields` record of them, whose constructors take every field. An optional
+/// scalar is boxed there, so that `null` leaves it out, which takes one slot,
+/// as every reference does.
 fn check_java_parameters(
     declaration: &Declaration,
     fields: &[Field],
@@ -282,7 +559,13 @@ fn check_java_parameters(
 ) {
     let slots: usize = fields
         .iter()
-        .map(|field| java_parameter_slots(field.field_type))
+        .map(|field| {
+            if field.optional {
+                1
+            } else {
+                java_parameter_slots(field.field_type)
+            }
+        })
         .sum();
 
     if slots > MAX_JAVA_PARAMETER_SLOTS {
@@ -317,17 +600,17 @@ pub const fn java_parameter_slots(field_type: FieldType) -> usize {
 /// `<Name>FieldValues`, which Python declares as the tuple of its values
 fn check_fields_declarations(
     declarations: &[Declaration],
-    indices: &HashMap<&str, usize>,
+    names: &Names,
     errors: &mut Vec<Diagnostic>,
 ) {
     for declaration in declarations {
         let name = &declaration.name.text;
         let fields = format!("{name}Fields");
-        if let Some(&clash) = indices.get(fields.as_str()) {
+        if let Some(clash) = names.span(&fields) {
             errors.push(
                 Diagnostic::new(
                     format!("`{fields}` clashes with the fields of `{name}`"),
-                    declarations[clash].name.span,
+                    clash,
                 )
                 .with_help(format!(
                     "the generated code declares `{fields}` to write `{name}` from"
@@ -338,12 +621,12 @@ fn check_fields_declarations(
         // Python's tuple of a message's or a table's values
         let values = format!("{name}FieldValues");
         if declaration.keyword != Keyword::Struct
-            && let Some(&clash) = indices.get(values.as_str())
+            && let Some(clash) = names.span(&values)
         {
             errors.push(
                 Diagnostic::new(
                     format!("`{values}` clashes with the field values of `{name}`"),
-                    declarations[clash].name.span,
+                    clash,
                 )
                 .with_help(format!(
                     "Python's generated code declares `{values}` as the tuple of `{name}`'s values"
@@ -358,8 +641,7 @@ fn check_fields_declarations(
 /// code declares beside the tables and structs that they hold
 fn check_view_declarations(
     definitions: &[Definition],
-    declarations: &[Declaration],
-    indices: &HashMap<&str, usize>,
+    names: &Names,
     errors: &mut Vec<Diagnostic>,
 ) {
     let mut views = HashSet::new();
@@ -375,17 +657,17 @@ fn check_view_declarations(
     for (suffix, kind, index) in items {
         let item = &definitions[index].name;
         let view = format!("{item}{suffix}");
-        let Some(&clash) = indices.get(view.as_str()) else {
+        let Some(clash) = names.span(&view) else {
             continue;
         };
-        if !views.insert(clash) {
+        if !views.insert(clash.start) {
             continue;
         }
 
         errors.push(
             Diagnostic::new(
                 format!("`{view}` clashes with the view of {kind} of `{item}`"),
-                declarations[clash].name.span,
+                clash,
             )
             .with_help(format!(
                 "the generated code declares `{view}` to read {kind} of `{item}` lazily"
@@ -398,37 +680,21 @@ fn check_view_declarations(
 /// the code generated for Go declares beside a message or a struct, in the
 /// package of the schema's declarations: `New<Message>`, which reads a
 /// message, a versioned message's `<Message>VersionOf` and
-/// `<Message>FormatVersion`, and `Read<Struct>`, which reads a struct
-fn check_go_functions(
-    definitions: &[Definition],
-    declarations: &[Declaration],
-    indices: &HashMap<&str, usize>,
-    errors: &mut Vec<Diagnostic>,
-) {
+/// `<Message>FormatVersion`, the `<Message>FirstVersion` of a message that
+/// reads versions since another, and `Read<Struct>`, which reads a struct
+fn check_go_functions(definitions: &[Definition], names: &Names, errors: &mut Vec<Diagnostic>) {
     for definition in definitions {
         let name = &definition.name;
-        let functions = match definition.kind {
-            Kind::Message(layout) => {
-                let mut functions = vec![(format!("New{name}"), "read")];
-                if layout.version.is_some() {
-                    functions.push((format!("{name}VersionOf"), "read the version of"));
-                    functions.push((format!("{name}FormatVersion"), "hold the version of"));
-                }
-                functions
-            }
-            Kind::Struct(_) => vec![(format!("Read{name}"), "read")],
-            Kind::Table => continue,
-        };
 
-        for (function, purpose) in functions {
-            let Some(&clash) = indices.get(function.as_str()) else {
+        for (function, purpose) in go_functions(definition) {
+            let Some(clash) = names.span(&function) else {
                 continue;
             };
 
             errors.push(
                 Diagnostic::new(
                     format!("`{function}` clashes with a name of the code generated for `{name}`"),
-                    declarations[clash].name.span,
+                    clash,
                 )
                 .with_help(format!(
                     "the code generated for Go declares `{function}` to {purpose} `{name}`"
@@ -438,13 +704,133 @@ fn check_go_functions(
     }
 }
 
+/// The functions and constants that the code generated for Go declares
+/// beside a definition, each with what it does to the definition
+fn go_functions(definition: &Definition) -> Vec<(String, &'static str)> {
+    let name = &definition.name;
+    match definition.kind {
+        Kind::Message(layout) => {
+            let mut functions = vec![(format!("New{name}"), "read")];
+            if layout.version.is_some() {
+                functions.push((format!("{name}VersionOf"), "read the version of"));
+                functions.push((format!("{name}FormatVersion"), "hold the version of"));
+            }
+            if layout.since.is_some() {
+                functions.push((
+                    format!("{name}FirstVersion"),
+                    "hold the first readable version of",
+                ));
+            }
+            functions
+        }
+        Kind::Struct(_) => vec![(format!("Read{name}"), "read")],
+        Kind::Table => Vec::new(),
+    }
+}
+
+/// The types that the code generated for Go declares beside the definitions,
+/// each with the name of the definition that it's declared for:
+/// `<Table>Fields`, which writes a message or a table, and the view of the
+/// items of a vector or of an array of structs, `<Table>Vector` or
+/// `<Struct>Array`
+fn go_types(definitions: &[Definition]) -> Vec<(String, &str)> {
+    let fields = definitions
+        .iter()
+        .filter(|definition| !definition.is_struct())
+        .map(|definition| (format!("{}Fields", definition.name), &definition.name));
+    let views = definitions
+        .iter()
+        .flat_map(|definition| &definition.fields)
+        .filter_map(|field| match field.field_type {
+            FieldType::Vector(index) => Some(("Vector", index)),
+            FieldType::StructArray(index) => Some(("Array", index)),
+            _ => None,
+        })
+        .map(|(suffix, index)| {
+            let item = &definitions[index].name;
+            (format!("{item}{suffix}"), item)
+        });
+
+    fields
+        .chain(views)
+        .map(|(name, definition)| (name, definition.as_str()))
+        .collect()
+}
+
+/// Checks that no value of an enum takes a name of Go's package, where the
+/// code generated for Go declares each value as the constant
+/// `<Enum><Value>`, such as `ColorDarkRed` for `dark_red` of `Color`: a
+/// declaration's, a function's, constant's or type's that Go declares beside
+/// a definition, or another value's, as `b_c` of `A` and `c` of `AB`
+fn check_go_constants(
+    definitions: &[Definition],
+    enums: &[EnumDeclaration],
+    names: &Names,
+    errors: &mut Vec<Diagnostic>,
+) {
+    // Each name that Go declares beside the declarations, with what it is
+    let mut declared: HashMap<String, String> = definitions
+        .iter()
+        .flat_map(|definition| {
+            go_functions(definition)
+                .into_iter()
+                .map(|(function, _)| (function, definition.name.as_str()))
+        })
+        .chain(go_types(definitions))
+        .map(|(name, definition)| (name, format!("of the code generated for `{definition}`")))
+        .collect();
+
+    for declaration in enums {
+        let name = &declaration.name.text;
+
+        for value in &declaration.values {
+            // A name that isn't snake_case has its error already
+            if !is_snake_case(&value.name.text) {
+                continue;
+            }
+            let constant = format!("{name}{}", pascal_case(&value.name.text));
+            let help = format!(
+                "the code generated for Go declares `{constant}` as `{}` of `{name}`",
+                value.name.text
+            );
+
+            let of_enum = format!("of the enum `{name}`");
+            let clash = if names.span(&constant).is_some() {
+                format!("clashes with the declaration `{constant}`")
+            } else {
+                match declared.entry(constant) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(of_enum);
+                        continue;
+                    }
+                    // Two values of an enum that share a name without their
+                    // underscores have their error already
+                    Entry::Occupied(entry) if *entry.get() == of_enum => continue,
+                    Entry::Occupied(entry) => {
+                        format!("clashes with `{}` {}", entry.key(), entry.get())
+                    }
+                }
+            };
+            errors.push(
+                Diagnostic::new(
+                    format!("`{}` of `{name}` {clash}", value.name.text),
+                    value.name.span,
+                )
+                .with_help(help),
+            );
+        }
+    }
+}
+
 fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layout {
     let mut layout = Layout {
         sized: false,
         version: None,
+        since: None,
         offset_type: OffsetType::Uint32,
     };
     let mut version = None;
+    let mut since = None;
     let mut given = HashSet::new();
 
     for attribute in attributes {
@@ -461,6 +847,9 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
             ("sized", None) => layout.sized = true,
             ("version", Some(AttributeValue::Integer(value, span))) => {
                 version = Some((*value, *span));
+            }
+            ("since", Some(AttributeValue::Integer(value, span))) => {
+                since = Some((*value, *span));
             }
             ("offset_type", Some(value)) => {
                 layout.offset_type = offset_type(value).unwrap_or_else(|error| {
@@ -479,6 +868,14 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
                 Diagnostic::new("`version` needs a value", attribute.name.span)
                     .with_help("such as `version: 1`"),
             ),
+            ("since", Some(AttributeValue::Name(value))) => errors.push(
+                Diagnostic::new("`since` takes an integer", value.span)
+                    .with_help("such as `since: 1`"),
+            ),
+            ("since", None) => errors.push(
+                Diagnostic::new("`since` needs a value", attribute.name.span)
+                    .with_help("such as `since: 1`"),
+            ),
             ("offset_type", None) => errors.push(
                 Diagnostic::new("`offset_type` needs a value", attribute.name.span)
                     .with_help("such as `offset_type: uint16`"),
@@ -489,7 +886,7 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
             ),
             (other, _) => errors.push(
                 Diagnostic::new(format!("unknown attribute `{other}`"), attribute.name.span)
-                    .with_help("expected `sized`, `version` or `offset_type`"),
+                    .with_help("expected `sized`, `version`, `since` or `offset_type`"),
             ),
         }
     }
@@ -512,7 +909,424 @@ fn check_layout(attributes: &[Attribute], errors: &mut Vec<Diagnostic>) -> Layou
         }
     }
 
+    // Checked once the version is known, whichever attribute comes first
+    if let Some((value, span)) = since {
+        layout.since = check_since(value, span, version.is_some(), layout.version, errors);
+    }
+
     layout
+}
+
+/// The first version that a message's reader reads, from its `since`
+/// attribute, which needs a `version` that's no earlier. `given` is whether
+/// the message has a `version` attribute, and `version` its value, if it has
+/// no error of its own.
+fn check_since(
+    value: u64,
+    span: Span,
+    given: bool,
+    version: Option<u32>,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<u32> {
+    match (given, version) {
+        (false, _) => {
+            errors.push(
+                Diagnostic::new("`since` needs a `version`", span).with_help(
+                    "it's the first version that the message's reader reads, such as \
+                     `version: 2, since: 1`",
+                ),
+            );
+            None
+        }
+        (true, Some(version)) if value > u64::from(version) => {
+            errors.push(
+                Diagnostic::new(
+                    format!("`since: {value}` is after the message's version, {version}"),
+                    span,
+                )
+                .with_help("it's the first version that the message's reader reads"),
+            );
+            None
+        }
+        // No larger than the version, which is a u32
+        (true, Some(_)) => u32::try_from(value).ok(),
+        // The version has an error of its own
+        (true, None) => None,
+    }
+}
+
+/// The rules of a declaration's optional fields and of the fields that its
+/// versions or revisions added, which are checked field by field, in order
+struct Presence<'a> {
+    declaration: &'a Declaration,
+    kind: Kind,
+    /// The latest `since` of the fields so far
+    latest: Option<u64>,
+}
+
+impl<'a> Presence<'a> {
+    const fn of(declaration: &'a Declaration, kind: Kind) -> Self {
+        Self {
+            declaration,
+            kind,
+            latest: None,
+        }
+    }
+
+    /// Checks the fields' `?`s: a struct's fields are never optional, and
+    /// neither is the first field of a table whose readers find the fields
+    /// that it holds from that field's offset
+    fn check_optional(&self, errors: &mut Vec<Diagnostic>) {
+        let fields = &self.declaration.fields;
+
+        if matches!(self.kind, Kind::Struct(_)) {
+            for span in fields.iter().filter_map(|field| field.optional) {
+                errors.push(
+                    Diagnostic::new("a struct's fields can't be optional", span)
+                        .with_help("a struct holds each of its scalars at a fixed offset"),
+                );
+            }
+            return;
+        }
+
+        if let Some(attribute) = fields.first().and_then(|field| field.attributes.first()) {
+            errors.push(
+                Diagnostic::new(
+                    "the first field can't be added `since` a later version",
+                    attribute.name.span,
+                )
+                .with_help("every version or revision of a table holds its first field"),
+            );
+        }
+
+        let versioned = matches!(self.kind, Kind::Message(layout) if layout.version.is_some());
+        let adds_fields = fields.iter().any(|field| !field.attributes.is_empty());
+        if let Some(span) = fields.first().and_then(|field| field.optional)
+            && adds_fields
+            && !versioned
+        {
+            errors.push(
+                Diagnostic::new(
+                    "the first field can't be optional in a table with fields added `since` a \
+                     revision",
+                    span,
+                )
+                .with_help(
+                    "a reader finds which fields such a table holds from its first field's \
+                     offset",
+                ),
+            );
+        }
+    }
+
+    /// The version or revision that added a field, from its `since`
+    /// attribute, which is the field's only one. A message with a version
+    /// adds fields after the first version that it reads, up to its own,
+    /// and any other table from its second revision, and each appends them,
+    /// so that no field comes after one that a later version added.
+    fn since(&mut self, field: &FieldDeclaration, errors: &mut Vec<Diagnostic>) -> Option<u32> {
+        let mut since = None;
+
+        for attribute in &field.attributes {
+            let name = attribute.name.text.as_str();
+            match (name, &attribute.value) {
+                _ if matches!(self.kind, Kind::Struct(_)) => errors.push(Diagnostic::new(
+                    "a struct's fields have no attributes",
+                    attribute.name.span,
+                )),
+                ("since", Some(AttributeValue::Integer(_, span))) if since.is_some() => {
+                    errors.push(Diagnostic::new("`since` is given twice", *span));
+                }
+                ("since", Some(AttributeValue::Integer(value, span))) => {
+                    since = Some((*value, *span));
+                }
+                ("since", Some(AttributeValue::Name(value))) => errors.push(
+                    Diagnostic::new("`since` takes an integer", value.span)
+                        .with_help("such as `since: 2`"),
+                ),
+                ("since", None) => errors.push(
+                    Diagnostic::new("`since` needs a value", attribute.name.span)
+                        .with_help("such as `since: 2`"),
+                ),
+                (other, _) => errors.push(
+                    Diagnostic::new(format!("unknown attribute `{other}`"), attribute.name.span)
+                        .with_help("a field's only attribute is `since`, such as `since: 2`"),
+                ),
+            }
+        }
+
+        let Some((value, span)) = since else {
+            if let Some(latest) = self.latest {
+                errors.push(
+                    Diagnostic::new(
+                        format!(
+                            "`{}` comes after a field added since {latest}",
+                            field.name.text
+                        ),
+                        field.name.span,
+                    )
+                    .with_help(
+                        "a version only appends fields, so every field after one with `since` \
+                         has a `since` too",
+                    ),
+                );
+            }
+            return None;
+        };
+
+        if let Some(error) = self.range_error(value, span) {
+            errors.push(error);
+            return None;
+        }
+        if let Some(latest) = self.latest.filter(|&latest| value < latest) {
+            errors.push(
+                Diagnostic::new(
+                    format!("`since: {value}` comes after a field added since {latest}"),
+                    span,
+                )
+                .with_help("a version appends its fields to those of the versions before it"),
+            );
+            return None;
+        }
+
+        self.latest = Some(value);
+        u32::try_from(value).ok()
+    }
+
+    /// The error of a `since` outside the versions or revisions that can add
+    /// a field
+    fn range_error(&self, value: u64, span: Span) -> Option<Diagnostic> {
+        let name = &self.declaration.name.text;
+
+        let Some((first, version)) = self.layout().and_then(|layout| layout.versions()) else {
+            return (value < 2).then(|| {
+                Diagnostic::new(
+                    format!("`since: {value}` isn't a later revision of `{name}`"),
+                    span,
+                )
+                .with_help(
+                    "a table without a version counts its revisions from 1, so the fields \
+                     that it adds are `since: 2` or later",
+                )
+            });
+        };
+
+        if value > u64::from(version) {
+            return Some(
+                Diagnostic::new(
+                    format!("`since: {value}` is after the version of `{name}`, {version}"),
+                    span,
+                )
+                .with_help("a field is added by the message's version or one before it"),
+            );
+        }
+        if value <= u64::from(first) {
+            let error = Diagnostic::new(
+                format!(
+                    "`since: {value}` isn't after the first version that `{name}` reads, {first}"
+                ),
+                span,
+            );
+            return Some(if value > 0 && first == version {
+                error.with_help(format!(
+                    "name the first version with the message's `since`, such as \
+                     `version: {version}, since: {}`",
+                    value - 1
+                ))
+            } else {
+                error.with_help("every version that the message reads has the field")
+            });
+        }
+
+        None
+    }
+
+    const fn layout(&self) -> Option<Layout> {
+        match self.kind {
+            Kind::Message(layout) => Some(layout),
+            Kind::Table | Kind::Struct(_) => None,
+        }
+    }
+}
+
+/// The default of a scalar field that may be missing, which its getter
+/// returns when the table lacks it: the value after `=`, which must be of the
+/// field's type, or zero or false. Only such a field has one: a required
+/// field is always there, and a missing string, array, table or struct reads
+/// as the language's missing value, which costs nothing more, while a number
+/// merged with one is boxed in JavaScript.
+fn check_default(
+    field: &FieldDeclaration,
+    field_type: FieldType,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<ScalarValue> {
+    // Syntactically, so that an error in `since` doesn't add one here
+    let may_be_missing = field.optional.is_some() || !field.attributes.is_empty();
+
+    let FieldType::Scalar(scalar) = field_type else {
+        if let Some(literal) = &field.default {
+            errors.push(
+                Diagnostic::new("only a scalar has a default", literal.span).with_help(
+                    "a missing string, array, table or struct reads as the language's \
+                     missing value",
+                ),
+            );
+        }
+        return None;
+    };
+
+    let Some(literal) = &field.default else {
+        return may_be_missing.then_some(zero_of(scalar));
+    };
+    if !may_be_missing {
+        errors.push(
+            Diagnostic::new(
+                "only a field that may be missing has a default",
+                literal.span,
+            )
+            .with_help("declare it optional with `?`, or added `since` a version"),
+        );
+        return None;
+    }
+
+    match scalar_value(scalar, literal) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    }
+}
+
+const fn zero_of(scalar: Scalar) -> ScalarValue {
+    match scalar {
+        Scalar::Bool => ScalarValue::Bool(false),
+        Scalar::Float16 | Scalar::Float32 | Scalar::Float64 => ScalarValue::Float(0.0),
+        _ => ScalarValue::Integer(0),
+    }
+}
+
+/// The value of a default of a scalar type: `true` or `false` for a bool,
+/// an integer within an integer type's range, or a finite float, of which a
+/// `float16` takes the nearest `float16` and a `float32` the nearest
+/// `float32`
+fn scalar_value(scalar: Scalar, literal: &Literal) -> Result<ScalarValue, Diagnostic> {
+    let text = literal.text.as_str();
+    let span = literal.span;
+    let name = scalar.name();
+
+    match (scalar, literal.kind) {
+        (Scalar::Bool, LiteralKind::Name) if text == "true" || text == "false" => {
+            Ok(ScalarValue::Bool(text == "true"))
+        }
+        (Scalar::Bool, _) => Err(Diagnostic::new(format!("`{text}` isn't a `bool`"), span)
+            .with_help("a bool's default is `true` or `false`")),
+        (
+            Scalar::Float16 | Scalar::Float32 | Scalar::Float64,
+            LiteralKind::Integer | LiteralKind::Decimal,
+        ) => {
+            let value: f64 = text
+                .parse()
+                .map_err(|_| Diagnostic::new(format!("`{text}` isn't a number"), span))?;
+            #[allow(clippy::cast_possible_truncation)]
+            let value = match scalar {
+                Scalar::Float16 => nearest_float16(value),
+                Scalar::Float32 => f64::from(value as f32),
+                _ => value,
+            };
+            if value.is_finite() {
+                Ok(ScalarValue::Float(value))
+            } else {
+                Err(Diagnostic::new(
+                    format!("`{text}` isn't a finite `{name}`"),
+                    span,
+                ))
+            }
+        }
+        (_, LiteralKind::Integer)
+            if !matches!(scalar, Scalar::Float16 | Scalar::Float32 | Scalar::Float64) =>
+        {
+            let (min, max) = integer_range(scalar);
+            match text.parse::<i128>() {
+                Ok(value) if (min..=max).contains(&value) => Ok(ScalarValue::Integer(value)),
+                _ => Err(
+                    Diagnostic::new(format!("`{text}` doesn't fit in `{name}`"), span)
+                        .with_help(format!("from {min} to {max}")),
+                ),
+            }
+        }
+        _ => Err(
+            Diagnostic::new(format!("`{text}` isn't a `{name}`"), span).with_help(
+                if matches!(scalar, Scalar::Float16 | Scalar::Float32 | Scalar::Float64) {
+                    "a float's default is a number, such as `0.5` or `-1e3`"
+                } else {
+                    "an integer's default is an integer, such as `0` or `-1`"
+                },
+            ),
+        ),
+    }
+}
+
+/// The float16 nearest to `value`, ties to even, as a writer rounds a
+/// `float32` to one: infinite past the largest float16, 65,504, where the
+/// rounding would pass it. Rounded from `value` itself, rather than from
+/// the `float32` nearest to it, which could round a second time.
+fn nearest_float16(value: f64) -> f64 {
+    let magnitude = value.abs();
+    // The exponent of the float16 that holds `magnitude`, at least that of
+    // the subnormals, 2^-14, whose spacing is 2^-24
+    let exponent = i32::try_from((magnitude.to_bits() >> 52) & 0x7ff).unwrap() - 1023;
+    let spacing = 2_f64.powi(exponent.max(-14) - 10);
+    let rounded = (magnitude / spacing).round_ties_even() * spacing;
+
+    let rounded = if rounded > 65_504.0 {
+        f64::INFINITY
+    } else {
+        rounded
+    };
+    rounded.copysign(value)
+}
+
+/// The smallest and largest value of an integer type
+fn integer_range(scalar: Scalar) -> (i128, i128) {
+    let bits = u32::from(scalar.size()) * 8;
+    match scalar {
+        Scalar::Int8 | Scalar::Int16 | Scalar::Int32 | Scalar::Int64 => {
+            (-(1 << (bits - 1)), (1 << (bits - 1)) - 1)
+        }
+        _ => (0, (1 << bits) - 1),
+    }
+}
+
+/// Checks that no field takes the name of the method that tells whether a
+/// scalar that may be missing is there, `has_<field>`, in `camelCase` too,
+/// which every target declares beside its getter
+fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
+    let methods: HashMap<String, &str> = fields
+        .iter()
+        .filter(|field| field.default.is_some())
+        .map(|field| {
+            (
+                camel_case(&format!("has_{}", field.name)),
+                field.name.as_str(),
+            )
+        })
+        .collect();
+
+    for field in &declaration.fields {
+        if let Some(scalar) = methods.get(&camel_case(&field.name.text)) {
+            errors.push(
+                Diagnostic::new(
+                    format!(
+                        "`{}` clashes with the method that tells whether `{scalar}` is there",
+                        field.name.text
+                    ),
+                    field.name.span,
+                )
+                .with_help(format!("rename it, or `{scalar}`")),
+            );
+        }
+    }
 }
 
 /// The offset type that an `offset_type` attribute's value names
@@ -556,19 +1370,35 @@ fn offset_type_help(value: Option<&AttributeValue>) -> String {
 fn resolve_type(
     field: &FieldDeclaration,
     declarations: &[Declaration],
-    indices: &HashMap<&str, usize>,
+    names: &Names,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<(FieldType, Option<usize>)> {
+    if let Some(&(index, underlying)) = names.enums.get(field.type_name.text.as_str()) {
+        // An enum whose underlying type isn't an integer type has its error
+        // already
+        let underlying = underlying?;
+        let field_type = if field.is_array {
+            FieldType::Array(underlying)
+        } else {
+            FieldType::Scalar(underlying)
+        };
+        return Some((field_type, Some(index)));
+    }
+
+    let field_type = resolve_definition(field, declarations, names, errors)?;
+    Some((field_type, None))
+}
+
+/// The type of a field of a built-in type, or of a message, table or struct
+fn resolve_definition(
+    field: &FieldDeclaration,
+    declarations: &[Declaration],
+    names: &Names,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<FieldType> {
     let name = &field.type_name;
 
     if let Some(scalar) = Scalar::from_name(&name.text) {
-        if scalar == Scalar::Bool && field.is_array {
-            errors.push(
-                Diagnostic::new("arrays of bools aren't supported", name.span)
-                    .with_help("use `[uint8]` of 0 and 1"),
-            );
-            return None;
-        }
         return Some(if field.is_array {
             FieldType::Array(scalar)
         } else {
@@ -577,18 +1407,15 @@ fn resolve_type(
     }
 
     if name.text == "string" {
-        if field.is_array {
-            errors.push(Diagnostic::new(
-                "arrays of strings aren't supported",
-                name.span,
-            ));
-            return None;
-        }
-        return Some(FieldType::String);
+        return Some(if field.is_array {
+            FieldType::StringVector
+        } else {
+            FieldType::String
+        });
     }
 
-    let Some(&index) = indices.get(name.text.as_str()) else {
-        errors.push(unknown_type(name, indices));
+    let Some(&index) = names.definitions.get(name.text.as_str()) else {
+        errors.push(unknown_type(name, names));
         return None;
     };
 
@@ -619,12 +1446,13 @@ fn resolve_type(
 /// The most edits that a misspelled type is suggested across
 const MAX_SUGGESTION_DISTANCE: usize = 2;
 
-fn unknown_type(name: &Name, indices: &HashMap<&str, usize>) -> Diagnostic {
+fn unknown_type(name: &Name, names: &Names) -> Diagnostic {
     let builtins = Scalar::ALL
         .iter()
         .map(|scalar| scalar.name())
         .chain(["string"]);
-    let suggestion = indices
+    let suggestion = names
+        .spans
         .keys()
         .copied()
         .chain(builtins)

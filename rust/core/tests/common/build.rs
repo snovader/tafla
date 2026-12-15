@@ -11,12 +11,18 @@ impl Table {
     /// Starts a builder of the table's layout, version and number of
     /// fields, with no field set
     pub fn builder<'a>(&self) -> Result<TableBuilder<'a>, BuildError> {
+        self.builder_of(self.fields.len())
+    }
+
+    /// Starts a builder of the table's layout and version, of `fields`
+    /// fields, which may be more or fewer than the table's, with no field
+    /// set
+    pub fn builder_of<'a>(&self, fields: usize) -> Result<TableBuilder<'a>, BuildError> {
         let layout = self.layout.unversioned();
-        let fields = self.fields.len();
 
         if self.layout.versioned {
             let version = self.version.expect("A versioned table has a version");
-            TableBuilder::versioned(fields, layout.versioned(), version)
+            TableBuilder::new(fields, layout.with_version(version))
         } else {
             TableBuilder::new(fields, layout)
         }
@@ -41,7 +47,9 @@ impl Table {
     /// from a builder that it writes in place with `set_table_with()`, and
     /// each vector of them, when its items hold as many fields, with
     /// `set_vector_with()`, rather than from their builders. Its bytes and
-    /// errors are `to_bytes()`'s.
+    /// errors are `to_bytes()`'s, but for a vector whose count and items'
+    /// ends alone make its table too long, which fails before its items are
+    /// recorded.
     pub fn to_bytes_in_place(&self) -> Result<Vec<u8>, BuildError> {
         let in_place = Some(self.layout.offset_type);
 
@@ -68,6 +76,7 @@ macro_rules! set_field_on {
                 in_place: Option<OffsetType>,
             ) -> Result<(), BuildError> {
                 match self {
+                    Self::Absent => target.set_absent(),
                     Self::I8(value) => target.set_i8(*value),
                     Self::U8(value) => target.set_u8(*value),
                     Self::I16(value) => target.set_i16(*value),
@@ -76,6 +85,7 @@ macro_rules! set_field_on {
                     Self::U32(value) => target.set_u32(*value),
                     Self::I64(value) => target.set_i64(*value),
                     Self::U64(value) => target.set_u64(*value),
+                    Self::F16(value) => target.set_f16(value.to_f32()),
                     Self::F32(value) => target.set_f32(*value),
                     Self::F64(value) => target.set_f64(*value),
                     Self::Bool(value) => target.set_u8(u8::from(*value)),
@@ -87,8 +97,10 @@ macro_rules! set_field_on {
                     Self::U32Array(values) => target.set_u32_array(values),
                     Self::I64Array(values) => target.set_i64_array(values),
                     Self::U64Array(values) => target.set_u64_array(values),
+                    Self::F16Array(values) => target.set_f16_array(values),
                     Self::F32Array(values) => target.set_f32_array(values),
                     Self::F64Array(values) => target.set_f64_array(values),
+                    Self::BoolArray(values) => target.set_bool_array(values),
                     Self::String(string) => target.set_str(string),
                     Self::Struct(scalars) => target.set_struct(struct_bytes(scalars)),
                     Self::StructArray { types, items } => {
@@ -126,6 +138,10 @@ macro_rules! set_field_on {
                             .map(Nested::build)
                             .collect::<Result<Vec<_>, _>>()?;
                         target.set_vector(items)
+                    }
+                    Self::StringVector(strings) => {
+                        let strings: Vec<&str> = strings.iter().map(String::as_str).collect();
+                        target.set_str_vector(strings)
                     }
                 }
             }
@@ -174,7 +190,7 @@ impl Nested {
     /// Whether the table is recorded in place in a table of `in_place`
     /// offsets: from a builder without a header and of those offsets, which
     /// is a builder that `set_table()` writes in place
-    fn records_in_place(&self, in_place: Option<OffsetType>) -> bool {
+    pub fn records_in_place(&self, in_place: Option<OffsetType>) -> bool {
         let layout = self.table.layout;
         self.from == Source::Builder
             && !layout.sized
@@ -184,7 +200,7 @@ impl Nested {
 
     /// Whether a vector of `items` is recorded in place: each of them is,
     /// and they hold as many fields
-    fn all_record_in_place(items: &[Self], in_place: Option<OffsetType>) -> bool {
+    pub fn all_record_in_place(items: &[Self], in_place: Option<OffsetType>) -> bool {
         let fields = items.first().map(|item| item.table.fields.len());
         items
             .iter()

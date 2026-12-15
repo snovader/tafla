@@ -5,7 +5,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 
 use crate::layout::{Layout, Shape};
-use crate::python::{Int, objects};
+use crate::python::objects;
 use crate::values::Kind;
 
 /// A table's leading fields as a `FixedFields` describes them
@@ -109,7 +109,7 @@ impl Plan {
 /// The leading fields of a table whose offsets don't depend on any value,
 /// which ``TableWriter.set_fields()`` and ``write_table()`` write with the
 /// table's offsets in one call, rather than with a setter for each field, and
-/// ``ByteBuffer.get_fields()`` reads. The code that tafla-gen generates
+/// ``TableReader.get_fields()`` reads. The code that tafla-gen generates
 /// creates one for each table that starts with such fields.
 ///
 /// Those fields are scalars, structs and nested tables whose own fields are
@@ -140,7 +140,7 @@ pub struct FixedFields {
     /// alone, and a nested table's for each
     plans: [Option<Plan>; 3],
     /// A message's layout, which `TableWriter.write_fields()` and
-    /// `ByteBuffer.read_fields()` write and read its header in
+    /// `TableReader.read_fields()` write and read its header in
     shape: Option<Shape>,
 }
 
@@ -174,7 +174,7 @@ impl FixedFields {
     #[new]
     #[pyo3(signature = (fields, *formats, string = None, layout = None))]
     fn new(
-        fields: &Bound<'_, PyAny>,
+        fields: usize,
         formats: &Bound<'_, PyTuple>,
         string: Option<&Bound<'_, PyAny>>,
         layout: Option<Layout>,
@@ -182,16 +182,11 @@ impl FixedFields {
         let py = formats.py();
         let string = string.map_or(Ok(false), PyAnyMethods::is_truthy)?;
         let leading = formats.len() + usize::from(string);
-        let count = Int::new(fields)?;
-        if count.lt(leading)? {
+        if fields < leading {
             return Err(PyValueError::new_err(format!(
-                "A table of {} fields can't start with {leading} of them",
-                count.describe()?
+                "A table of {fields} fields can't start with {leading} of them"
             )));
         }
-        // At least the leading fields, so only a count beyond a usize is
-        // left, whose slots no struct describes
-        let fields = count.index().ok_or_else(|| too_long(py))?;
 
         let mut parsed = Vec::with_capacity(formats.len());
         for format in formats.iter() {

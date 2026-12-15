@@ -15,7 +15,7 @@ _OFFSET_CODES: dict[OffsetSize, str] = {1: "B", 2: "H", 4: "I"}
 # A function that packs the values of a table's fixed fields
 type Packer = Callable[..., bytes]
 
-# What ByteBuffer.get_fields() reads a table's fixed fields with: the Struct,
+# What TableReader.get_fields() reads a table's fixed fields with: the Struct,
 # the header before the slots, a getter of the offsets from what the Struct
 # unpacks and the offsets that it expects, a getter of the values, and
 # whether a string's length follows them
@@ -26,7 +26,7 @@ class FixedFields:
     """The leading fields of a table whose offsets don't depend on any value,
     which ``TableWriter.set_fields()`` and ``write_table()`` pack with the
     table's offsets in one call to a ``struct.Struct``, rather than with a
-    setter for each field, and ``ByteBuffer.get_fields()`` unpacks. The code
+    setter for each field, and ``TableReader.get_fields()`` unpacks. The code
     that tafla-gen generates creates one for each table that starts with such
     fields.
 
@@ -36,8 +36,10 @@ class FixedFields:
     number of fields of the table, and each of ``formats`` describes one of
     its leading fields, in order:
 
-    - a scalar's ``struct`` format code, such as ``"d"`` for a float64 or
-      ``"?"`` for a bool, which is written as 1 or 0, as it's truthy;
+    - a scalar's ``struct`` format code, such as ``"d"`` for a float64,
+      ``"e"`` for a float16, which is rounded as ``TableWriter.set_float16()``
+      rounds it, or ``"?"`` for a bool, which is written as 1 or 0, as it's
+      truthy;
     - ``"{size}s"`` for a struct of ``size`` bytes, written from its bytes;
     - the ``FixedFields`` of a nested table that ``formats`` describe whole,
       whose values follow in place of it.
@@ -97,15 +99,16 @@ class FixedFields:
             arguments: list[int | None] = []
             self.__describe(size, header, codes, arguments)
             struct = Struct("<" + "".join(codes))
+            float16s = _float16_positions(codes)
 
-            packers[size] = _packer(struct, arguments)
+            packers[size] = _packer(struct, arguments, float16s)
             readers[size] = _reader(struct, arguments, header, string)
 
         self._packers = cast(tuple[Packer, ...], tuple(packers))
         self._readers = cast(tuple[Reader, ...], tuple(readers))
 
         # A message's layout, which TableWriter.write_fields() and
-        # ByteBuffer.read_fields() write and read its header in
+        # TableReader.read_fields() write and read its header in
         self._layout = layout
         self._header = None if layout is None else _header(layout)
 
@@ -150,24 +153,27 @@ class FixedFields:
         return position
 
 
-# What TableWriter.write_fields() and ByteBuffer.read_fields() read of a
+# What TableWriter.write_fields() and TableReader.read_fields() read of a
 # message's layout: its offset size, the Struct of its header's slots, the
-# length's and then the version's, and whether it has each
-type Header = tuple[OffsetSize, Struct, bool, bool]
+# length's and then the version's, whether it has a length, and its version
+type Header = tuple[OffsetSize, Struct, bool, int | None]
 
 
 def _header(layout: TableLayout) -> Header:
     size = layout.offset_size()
-    sized, versioned = layout.sized(), layout.versioned()
-    slots = Struct("<" + _OFFSET_CODES[size] * (sized + versioned))
+    sized, version = layout.sized(), layout.version()
+    slots = Struct("<" + _OFFSET_CODES[size] * (sized + (version is not None)))
 
-    return size, slots, sized, versioned
+    return size, slots, sized, version
 
 
-def _packer(struct: Struct, arguments: list[int | None]) -> Packer:
+def _packer(
+    struct: Struct, arguments: list[int | None], float16s: tuple[int, ...]
+) -> Packer:
     """Returns a function that packs the fields' values, followed by the
     string's length, with the offsets that ``arguments`` holds, as ``struct``
-    takes them"""
+    takes them, and the float16s at ``float16s`` in the packed bytes as
+    ``TableWriter.set_float16()`` writes them"""
     # The Struct takes the offsets and the values in the order of their
     # bytes, which interleaves them for a nested table. Its offsets are
     # constants, which a partial() passes before the values when they all
@@ -175,14 +181,55 @@ def _packer(struct: Struct, arguments: list[int | None]) -> Packer:
     offsets = tuple(argument for argument in arguments if argument is not None)
     order = _order(arguments, len(offsets))
     if order is None:
-        return partial(struct.pack, *offsets)
+        pack: Packer = partial(struct.pack, *offsets)
+    else:
+        pack_values, arrange = struct.pack, itemgetter(*order)
 
-    pack, arrange = struct.pack, itemgetter(*order)
+        def pack_nested(*values: Any) -> bytes:
+            return pack_values(*arrange(offsets + values))
 
-    def pack_nested(*values: Any) -> bytes:
-        return pack(*arrange(offsets + values))
+        pack = pack_nested
 
-    return pack_nested
+    if not float16s:
+        return pack
+
+    # struct raises for a float16 of 65,520 or more, OverflowError for a
+    # float and struct.error for an int, for which the writer falls back to
+    # its setters, which round it to infinity, but it keeps the top bits of a
+    # NaN's payload, which are cleared here
+    def pack_float16s(*values: Any) -> bytes:
+        packed = pack(*values)
+        for at in float16s:
+            if packed[at + 1] & 0x7C == 0x7C:
+                return _canonical_nans(packed, float16s)
+
+        return packed
+
+    return pack_float16s
+
+
+def _float16_positions(codes: list[str]) -> tuple[int, ...]:
+    """The position of each float16, of the format code ``e``, in what the
+    Struct of ``codes`` packs"""
+    return tuple(
+        calcsize("<" + "".join(codes[:index]))
+        for index, code in enumerate(codes)
+        if code == "e"
+    )
+
+
+def _canonical_nans(packed: bytes, float16s: tuple[int, ...]) -> bytes:
+    """Returns ``packed`` with each float16 at ``float16s`` that's a NaN as
+    the quiet NaN ``0x7e00`` of its sign, as ``TableWriter.set_float16()``
+    writes it"""
+    canonical = bytearray(packed)
+    for at in float16s:
+        bits = int.from_bytes(canonical[at : at + 2], "little")
+        # An exponent of all ones with a fraction, which only a NaN has
+        if bits & 0x7FFF > 0x7C00:
+            canonical[at : at + 2] = (bits & 0x8000 | 0x7E00).to_bytes(2, "little")
+
+    return bytes(canonical)
 
 
 def _reader(
