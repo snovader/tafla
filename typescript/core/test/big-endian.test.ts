@@ -85,7 +85,7 @@ const SCALAR_WRITES_OF_VALUES = fc.oneof(
 );
 
 it.prop([SCALAR_WRITES_OF_VALUES, fc.nat({ max: 8 }), SLICES])(
-    "should write scalars little-endian on a big-endian host, as DataView's setters write them, with the write functions and TableWriter",
+    "should write scalars little-endian on a big-endian host, as DataView's setters write them but a float16 NaN as the quiet NaN, with the write functions and TableWriter",
     ({ writes, value }, offset, slice) => {
         const bytes = sliceOf(new Uint8Array(offset + writes.size), slice);
         const written = writeAttempts(writes, bytes, offset, value);
