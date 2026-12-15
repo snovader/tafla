@@ -1,0 +1,79 @@
+name: "FetchContent"
+description: >-
+  Restores the sources of the dependencies that CMake's FetchContent fetches
+  when it configures the C++ tests, and gives the options with which CMake's
+  configure uses them without the network, or saves them once the configure
+  has fetched them. A run on main saves them under the hash of the file that
+  declares them, and other runs restore that key only, since FetchContent
+  doesn't check the sources it's given. The Caches workflow deletes main's
+  older ones.
+
+inputs:
+  save:
+    description: "Whether to save the sources, after the configure, rather than restore them"
+    required: false
+    default: "false"
+
+outputs:
+  options:
+    description: "The options that CMake's configure takes, to fetch into this cache, or to use what it restored"
+    value: ${{ steps.options.outputs.options }}
+
+runs:
+  using: "composite"
+  steps:
+    # Sources only: the dependencies' builds differ by compiler, platform and
+    # sanitizer, and ccache covers them. The sources are the same on every
+    # platform, but a cache restores only on the operating system that saved
+    # it.
+    - name: Name the cache
+      if: inputs.save != 'true'
+      shell: bash
+      env:
+        KEY: fetchcontent-${{ runner.os }}-${{ hashFiles('cpp/tests/dependencies.cmake', '.github/actions/fetchcontent/action.yml') }}
+      run: echo "FETCHCONTENT_CACHE_KEY=$KEY" >> "$GITHUB_ENV"
+
+    - name: Restore the fetched sources
+      id: restore
+      if: inputs.save != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: .fetchcontent/*-src
+        key: ${{ env.FETCHCONTENT_CACHE_KEY }}
+
+    # Outside the build tree, so that this cache doesn't depend on its name.
+    # Disconnected, FetchContent takes each dependency's sources as they are
+    # and doesn't contact its repository. Otherwise, as on a cold cache, it
+    # fetches them, and a failed download fails the configure.
+    - name: Give CMake's options
+      id: options
+      if: inputs.save != 'true'
+      shell: bash
+      env:
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+      run: |
+        options="-DFETCHCONTENT_BASE_DIR=$GITHUB_WORKSPACE/.fetchcontent"
+        if [[ "$CACHE_HIT" == true ]]; then
+          options+=" -DFETCHCONTENT_FULLY_DISCONNECTED=ON"
+        fi
+
+        echo "options=$options" >> "$GITHUB_OUTPUT"
+        echo "FETCHCONTENT_CACHE_HIT=${CACHE_HIT:-false}" >> "$GITHUB_ENV"
+
+    # A disconnected configure doesn't need them, and they take three
+    # quarters of the sources' size
+    - name: Remove the Git repositories
+      if: >-
+        inputs.save == 'true' && github.ref == 'refs/heads/main'
+        && env.FETCHCONTENT_CACHE_HIT != 'true'
+      shell: bash
+      run: rm -rf .fetchcontent/*-src/.git
+
+    - name: Save the fetched sources
+      if: >-
+        inputs.save == 'true' && github.ref == 'refs/heads/main'
+        && env.FETCHCONTENT_CACHE_HIT != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .fetchcontent/*-src
+        key: ${{ env.FETCHCONTENT_CACHE_KEY }}

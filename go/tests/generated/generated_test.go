@@ -10,11 +10,13 @@ package generated_test
 import (
 	"bytes"
 	"encoding"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -100,6 +102,7 @@ var messages = []message{
 	versioned[shapes.Document, shapes.DocumentFields](
 		"shapes.Document", tafla.Uint32, true, 1, shapes.NewDocument, shapes.DocumentVersionOf),
 	unversioned[shapes.ItemList, shapes.ItemListFields]("shapes.ItemList", tafla.Uint32, false, shapes.NewItemList),
+	unversioned[shapes.Task, shapes.TaskFields]("shapes.Task", tafla.Uint32, false, shapes.NewTask),
 
 	unversioned[layouts.Uint8Offsets, layouts.Uint8OffsetsFields](
 		"layouts.Uint8Offsets", tafla.Uint8, false, layouts.NewUint8Offsets),
@@ -137,6 +140,11 @@ var messages = []message{
 	unversioned[alltypes.Nested, alltypes.NestedFields]("all_types.Nested", tafla.Uint32, false, alltypes.NewNested),
 	unversioned[alltypes.Reserved, alltypes.ReservedFields]("all_types.Reserved", tafla.Uint32, false, alltypes.NewReserved),
 	unversioned[alltypes.Structs, alltypes.StructsFields]("all_types.Structs", tafla.Uint32, false, alltypes.NewStructs),
+	unversioned[alltypes.Enums, alltypes.EnumsFields]("all_types.Enums", tafla.Uint32, false, alltypes.NewEnums),
+	unversioned[alltypes.StringVectors, alltypes.StringVectorsFields](
+		"all_types.StringVectors", tafla.Uint32, false, alltypes.NewStringVectors),
+	unversioned[alltypes.NarrowStringVectors, alltypes.NarrowStringVectorsFields](
+		"all_types.NarrowStringVectors", tafla.Uint16, false, alltypes.NewNarrowStringVectors),
 
 	// Fixed fields, which the generated code lays out itself. Overflow, which
 	// is always too long, has a test of its own.
@@ -163,10 +171,13 @@ var structs = []struct {
 	read reflect.Value
 }{
 	{"shapes.Sample", reflect.TypeFor[shapes.Sample](), 12, reflect.ValueOf(shapes.ReadSample)},
+	{"shapes.Step", reflect.TypeFor[shapes.Step](), 7, reflect.ValueOf(shapes.ReadStep)},
 	{"all_types.Segment", reflect.TypeFor[alltypes.Segment](), 16, reflect.ValueOf(alltypes.ReadSegment)},
 	{"all_types.Point", reflect.TypeFor[alltypes.Point](), 8, reflect.ValueOf(alltypes.ReadPoint)},
-	{"all_types.Packed", reflect.TypeFor[alltypes.Packed](), 43, reflect.ValueOf(alltypes.ReadPacked)},
+	{"all_types.Packed", reflect.TypeFor[alltypes.Packed](), 45, reflect.ValueOf(alltypes.ReadPacked)},
 	{"all_types.Documented", reflect.TypeFor[alltypes.Documented](), 7, reflect.ValueOf(alltypes.ReadDocumented)},
+	{"all_types.Mark", reflect.TypeFor[alltypes.Mark](), 24, reflect.ValueOf(alltypes.ReadMark)},
+	{"all_types.Turn", reflect.TypeFor[alltypes.Turn](), 9, reflect.ValueOf(alltypes.ReadTurn)},
 	{"fixed_fields.Vec2", reflect.TypeFor[fixedfields.Vec2](), 8, reflect.ValueOf(fixedfields.ReadVec2)},
 	{"fixed_fields.Quad", reflect.TypeFor[fixedfields.Quad](), 64, reflect.ValueOf(fixedfields.ReadQuad)},
 	{"fixed_fields.Block", reflect.TypeFor[fixedfields.Block](), 256, reflect.ValueOf(fixedfields.ReadBlock)},
@@ -491,6 +502,86 @@ func TestACorruptItemFailsWhenItsReadRatherThanWhenTheGetterIsCalled(t *testing.
 	}
 	if len(errs) != 2 || errs[0] != nil || !sameError(errs[1], expected) {
 		t.Fatalf("iterated with %v rather than nil and %v", errs, expected)
+	}
+}
+
+// An array of bools is written as bytes of 1 and 0, which its getter returns
+// in place, and which Fields() reads as new bools, true where a byte isn't 0
+func TestAnArrayOfBoolsIsReadAsItsBytesInPlaceAndAsBoolsByFields(t *testing.T) {
+	written := must(alltypes.ArraysFields{Bool: []bool{true, false, true}}.MarshalBinary())
+	message := alltypes.NewArrays(written)
+
+	inPlace := must(message.Bool())
+	if !bytes.Equal(inPlace, []byte{1, 0, 1}) || !within(inPlace, written) {
+		t.Fatalf("read % x, within the bytes: %v", inPlace, within(inPlace, written))
+	}
+
+	inPlace[0], inPlace[1] = 0x80, 2
+	if read := must(message.Fields()).Bool; !slices.Equal(read, []bool{true, true, true}) {
+		t.Fatalf("read %v", read)
+	}
+}
+
+// A float16 field, and a struct's float16 scalar, are float32s, which the
+// generated code writes rounded to the nearest float16, and a NaN as the
+// quiet NaN of its sign, and reads back widened. Packed's float16 lies at
+// 43, an odd offset.
+func TestAFloat16IsWrittenRoundedFromAFloat32AndReadBackWidened(t *testing.T) {
+	signalingNaN := math.Float32frombits(0xff80_0001)
+	for _, test := range []struct {
+		value float32
+		bits  uint16
+	}{
+		{0.1, 0x2e66},
+		{65520, 0x7c00},
+		{2049, 0x6800},
+		{float32(math.Copysign(0, -1)), 0x8000},
+		{0x1p-25, 0x0000},
+		{signalingNaN, 0xfe00},
+	} {
+		expected := tafla.Float16(test.bits).Float32()
+
+		written := must(alltypes.ScalarsFields{Float16: test.value}.MarshalBinary())
+		if bits := binary.LittleEndian.Uint16(written[len(written)-2:]); bits != test.bits {
+			t.Errorf("wrote %v as %#04x rather than %#04x", test.value, bits, test.bits)
+		}
+		message := alltypes.NewScalars(written)
+		read := []float32{must(message.Float16()), must(message.Fields()).Float16}
+
+		packed := must(alltypes.Packed{Float16: test.value}.MarshalBinary())
+		if bits := binary.LittleEndian.Uint16(packed[43:]); bits != test.bits {
+			t.Errorf("wrote %v in Packed as %#04x rather than %#04x", test.value, bits, test.bits)
+		}
+		read = append(read, must(alltypes.ReadPacked(packed)).Float16)
+
+		for _, value := range read {
+			if math.Float32bits(value) != math.Float32bits(expected) {
+				t.Errorf("read %v back as %v rather than %v", test.value, value, expected)
+			}
+		}
+	}
+}
+
+// An array of float16s is written from their bits, a NaN's payload too, and
+// read as a view of them, in place where it's aligned in memory on a
+// little-endian host, which Fields() returns as Slice() returns them
+func TestAnArrayOfFloat16sIsWrittenAndReadAsTheirBits(t *testing.T) {
+	bits := []tafla.Float16{0x3c00, 0x7d01, 0xffff, 0x0001}
+	written := must(alltypes.ArraysFields{Float16: bits}.MarshalBinary())
+	message := alltypes.NewArrays(written)
+
+	view := must(message.Float16())
+	if read := view.Append(nil); !slices.Equal(read, bits) {
+		t.Fatalf("read %#04x", read)
+	}
+	if inPlace, ok := view.AsSlice(); ok && !within(inPlace, written) {
+		t.Fatal("the elements in place aren't the bytes")
+	}
+	if value := view.At(0).Float32(); value != 1 {
+		t.Fatalf("read %v", value)
+	}
+	if read := must(message.Fields()).Float16; !slices.Equal(read, bits) {
+		t.Fatalf("read %#04x", read)
 	}
 }
 

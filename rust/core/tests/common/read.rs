@@ -1,4 +1,4 @@
-//! Reads tables with `ByteBuffer` as their descriptions set them out, and
+//! Reads tables with `TableReader` as their descriptions set them out, and
 //! returns the descriptions with the values read in place of theirs, so
 //! that they equal the descriptions when the bytes hold the described
 //! values.
@@ -11,8 +11,17 @@
 //! of its parent, since its length isn't written, and a vector item from the
 //! bytes that `Vector` iterates over. The scalars of structs are read at their
 //! offsets in the bytes that `get_struct()` and `get_struct_array()` return.
+//!
+//! A vector of strings is read whole with `StringVector::to_vec()`, and each
+//! of its strings is also found from its ends alone, with
+//! `StringVector::get()` and `TableReader::get_str_vector_item()`, and
+//! compared with the strings that iterating finds.
+//!
+//! A field described as absent must have the offset 0, from its table's
+//! start, and a table described with `missing` fields has its count of the
+//! fields that a reader of a later revision finds missing in its place.
 
-use tafla::{ByteBuffer, DecodeError, TableLayout};
+use tafla::{DecodeError, F16, TableLayout, TableReader};
 
 use super::description::{Field, Layout, Nested, ScalarType, Table, struct_size, struct_types};
 
@@ -31,8 +40,15 @@ pub enum ReadError {
         described: usize,
     },
     /// `Vector::get()` or `Vector::get_in_place()` found item `index` other
-    /// than iterating did
+    /// than iterating did, or `StringVector::get()` or
+    /// `TableReader::get_str_vector_item()` found string `index` so
     Get { index: usize },
+    /// A field described as absent has `offset` from its table's start,
+    /// rather than 0
+    Present { offset: usize },
+    /// `StringVector::to_vec()` read other strings, or another error, than
+    /// reading each string did
+    Strings,
 }
 
 impl From<DecodeError> for ReadError {
@@ -42,15 +58,15 @@ impl From<DecodeError> for ReadError {
 }
 
 /// Evaluates `$expression` with `$reader` reading `$bytes` in `$layout`,
-/// whose `ByteBuffer` type depends on whether the layout is versioned
+/// whose `TableReader` type depends on whether the layout is versioned
 macro_rules! with_reader {
     ($bytes:expr, $layout:expr, $reader:ident => $expression:expr) => {{
         let layout = $layout.unversioned();
         if $layout.versioned {
-            let $reader = Reader(ByteBuffer::new($bytes, layout.versioned()));
+            let $reader = Reader(TableReader::new($bytes, layout.with_version(0)));
             $expression
         } else {
-            let $reader = Reader(ByteBuffer::new($bytes, layout));
+            let $reader = Reader(TableReader::new($bytes, layout));
             $expression
         }
     }};
@@ -62,23 +78,21 @@ macro_rules! with_reader {
 pub fn read_table(bytes: &[u8], table: &Table) -> Result<Table, ReadError> {
     let layout = table.layout.unversioned();
 
-    let (version, fields) = if table.layout.versioned {
-        let reader = Reader(ByteBuffer::new(bytes, layout.versioned()));
+    let (version, (fields, missing)) = if table.layout.versioned {
+        let reader = Reader(TableReader::new(bytes, layout.with_version(0)));
         reader.check_size(table.layout)?;
-        (
-            Some(reader.0.version()?),
-            reader.read_root_fields(&table.fields)?,
-        )
+        (Some(reader.0.version()?), reader.read_root(table)?)
     } else {
-        let reader = Reader(ByteBuffer::new(bytes, layout));
+        let reader = Reader(TableReader::new(bytes, layout));
         reader.check_size(table.layout)?;
-        (None, reader.read_root_fields(&table.fields)?)
+        (None, reader.read_root(table)?)
     };
 
     Ok(Table {
         layout: table.layout,
         version,
         fields,
+        missing,
     })
 }
 
@@ -103,7 +117,7 @@ pub fn read_field(
     with_reader!(bytes, layout, reader => reader.read_field(position, field))
 }
 
-struct Reader<'a, const V: bool>(ByteBuffer<'a, V>);
+struct Reader<'a, const V: bool>(TableReader<'a, V>);
 
 impl<const V: bool> Reader<'_, V> {
     fn check_size(&self, layout: Layout) -> Result<(), ReadError> {
@@ -118,52 +132,66 @@ impl<const V: bool> Reader<'_, V> {
         Ok(())
     }
 
-    fn read_root_fields(&self, fields: &[Field]) -> Result<Vec<Field>, ReadError> {
-        let fields = fields.iter().enumerate();
-        fields
+    /// Reads the root's fields, and counts the fields of a later revision
+    /// that it lacks when the description has them
+    fn read_root(&self, table: &Table) -> Result<(Vec<Field>, Option<usize>), ReadError> {
+        let fields = table.fields.iter().enumerate();
+        let fields = fields
             .map(|(index, field)| self.read_root_field(index, field))
-            .collect()
+            .collect::<Result<_, _>>()?;
+
+        let header_size = table.layout.header_size();
+        let count = |missing| self.count_missing(None, header_size, table.fields.len(), missing);
+        let missing = table.missing.map(count).transpose()?;
+
+        Ok((fields, missing))
     }
 
     fn read_root_field(&self, index: usize, field: &Field) -> Result<Field, ReadError> {
         self.read_field(self.0.root_offset(index)?, field)
     }
 
+    /// Reads `field` at `position`, which for an absent field is its offset,
+    /// as it is for a field of the root
     fn read_field(&self, position: usize, field: &Field) -> Result<Field, ReadError> {
-        let buffer = &self.0;
+        let reader = &self.0;
 
         Ok(match field {
-            Field::I8(_) => Field::I8(buffer.get_i8(position)?),
-            Field::U8(_) => Field::U8(buffer.get_u8(position)?),
-            Field::I16(_) => Field::I16(buffer.get_i16(position)?),
-            Field::U16(_) => Field::U16(buffer.get_u16(position)?),
-            Field::I32(_) => Field::I32(buffer.get_i32(position)?),
-            Field::U32(_) => Field::U32(buffer.get_u32(position)?),
-            Field::I64(_) => Field::I64(buffer.get_i64(position)?),
-            Field::U64(_) => Field::U64(buffer.get_u64(position)?),
-            Field::F32(_) => Field::F32(buffer.get_f32(position)?),
-            Field::F64(_) => Field::F64(buffer.get_f64(position)?),
-            Field::Bool(_) => Field::Bool(buffer.get_u8(position)? != 0),
-            Field::I8Array(_) => Field::I8Array(buffer.get_i8_array(position)?.to_vec()),
-            Field::U8Array(_) => Field::U8Array(buffer.get_u8_array(position)?.to_vec()),
-            Field::I16Array(_) => Field::I16Array(buffer.get_i16_array(position)?.to_vec()),
-            Field::U16Array(_) => Field::U16Array(buffer.get_u16_array(position)?.to_vec()),
-            Field::I32Array(_) => Field::I32Array(buffer.get_i32_array(position)?.to_vec()),
-            Field::U32Array(_) => Field::U32Array(buffer.get_u32_array(position)?.to_vec()),
-            Field::I64Array(_) => Field::I64Array(buffer.get_i64_array(position)?.to_vec()),
-            Field::U64Array(_) => Field::U64Array(buffer.get_u64_array(position)?.to_vec()),
-            Field::F32Array(_) => Field::F32Array(buffer.get_f32_array(position)?.to_vec()),
-            Field::F64Array(_) => Field::F64Array(buffer.get_f64_array(position)?.to_vec()),
-            Field::String(_) => Field::String(buffer.get_str(position)?.to_owned()),
+            Field::Absent => read_absent(position)?,
+            Field::I8(_) => Field::I8(reader.get_i8(position)?),
+            Field::U8(_) => Field::U8(reader.get_u8(position)?),
+            Field::I16(_) => Field::I16(reader.get_i16(position)?),
+            Field::U16(_) => Field::U16(reader.get_u16(position)?),
+            Field::I32(_) => Field::I32(reader.get_i32(position)?),
+            Field::U32(_) => Field::U32(reader.get_u32(position)?),
+            Field::I64(_) => Field::I64(reader.get_i64(position)?),
+            Field::U64(_) => Field::U64(reader.get_u64(position)?),
+            Field::F16(_) => Field::F16(F16::from_f32(reader.get_f16(position)?)),
+            Field::F32(_) => Field::F32(reader.get_f32(position)?),
+            Field::F64(_) => Field::F64(reader.get_f64(position)?),
+            Field::Bool(_) => Field::Bool(reader.get_u8(position)? != 0),
+            Field::I8Array(_) => Field::I8Array(reader.get_i8_array(position)?.to_vec()),
+            Field::U8Array(_) => Field::U8Array(reader.get_u8_array(position)?.to_vec()),
+            Field::I16Array(_) => Field::I16Array(reader.get_i16_array(position)?.to_vec()),
+            Field::U16Array(_) => Field::U16Array(reader.get_u16_array(position)?.to_vec()),
+            Field::I32Array(_) => Field::I32Array(reader.get_i32_array(position)?.to_vec()),
+            Field::U32Array(_) => Field::U32Array(reader.get_u32_array(position)?.to_vec()),
+            Field::I64Array(_) => Field::I64Array(reader.get_i64_array(position)?.to_vec()),
+            Field::U64Array(_) => Field::U64Array(reader.get_u64_array(position)?.to_vec()),
+            Field::F16Array(_) => Field::F16Array(reader.get_f16_array(position)?.to_vec()),
+            Field::F32Array(_) => Field::F32Array(reader.get_f32_array(position)?.to_vec()),
+            Field::F64Array(_) => Field::F64Array(reader.get_f64_array(position)?.to_vec()),
+            Field::BoolArray(_) => Field::BoolArray(reader.get_bool_array(position)?),
+            Field::String(_) => Field::String(reader.get_str(position)?.to_owned()),
             Field::Struct(scalars) => {
                 let size = struct_size(struct_types(scalars));
-                let bytes = buffer.get_struct(position, size)?;
+                let bytes = reader.get_struct(position, size)?;
 
                 Field::Struct(read_struct(bytes, struct_types(scalars))?)
             }
             Field::StructArray { types, .. } => {
                 let size = struct_size(types.iter().copied());
-                let bytes = buffer.get_struct_array(position, size)?;
+                let bytes = reader.get_struct_array(position, size)?;
                 let items = bytes
                     .chunks_exact(size)
                     .map(|bytes| read_struct(bytes, types.iter().copied()))
@@ -182,7 +210,35 @@ impl<const V: bool> Reader<'_, V> {
                 alignment: *alignment,
             },
             Field::Vector(items) => Field::Vector(self.read_vector(position, items)?),
+            Field::StringVector(_) => Field::StringVector(self.read_strings(position)?),
         })
+    }
+
+    /// Reads a vector of strings whole, after checking that finding each
+    /// from its ends alone, and none past the last, finds what iterating
+    /// finds, and that reading them whole reads what reading each does
+    fn read_strings(&self, position: usize) -> Result<Vec<String>, ReadError> {
+        let reader = &self.0;
+        let vector = reader.get_str_vector(position)?;
+        let count = vector.len();
+        let iterated: Vec<_> = vector.iter().collect();
+
+        for index in 0..=iterated.len() {
+            let string = iterated.get(index).cloned();
+            if vector.get(index) != string
+                || reader.get_str_vector_item(position, count, index) != string
+            {
+                return Err(ReadError::Get { index });
+            }
+        }
+
+        let each = iterated.into_iter().collect::<Result<Vec<_>, _>>();
+        let all = vector.to_vec();
+        if all != each {
+            return Err(ReadError::Strings);
+        }
+
+        Ok(all?.into_iter().map(str::to_owned).collect())
     }
 
     /// Reads a table nested with `set_table()`
@@ -224,10 +280,10 @@ impl<const V: bool> Reader<'_, V> {
 
         let read_item = |((bytes, in_place), item): ((&[u8], &[u8]), &Nested)| {
             let table = if self.reads_in_place(&item.table) {
-                // At its start, in a buffer of its offset type, which is its
+                // At its start, with a reader of its offset type, which is its
                 // parent's
-                let buffer = ByteBuffer::new(in_place, item.table.layout.unversioned());
-                Reader(buffer).read_in_place(0, &item.table)?
+                let reader = TableReader::new(in_place, item.table.layout.unversioned());
+                Reader(reader).read_in_place(0, &item.table)?
             } else {
                 read_table(bytes, &item.table)?
             };
@@ -251,37 +307,90 @@ impl<const V: bool> Reader<'_, V> {
     fn reads_in_place(&self, table: &Table) -> bool {
         let layout = &table.layout;
 
-        !layout.sized && !layout.versioned && layout.offset_type == self.0.layout().offset_type()
+        !layout.sized && !layout.versioned && layout.offset_type == self.0.offset_type()
     }
 
     /// Reads the fields of a table nested at `position`, from offsets counted
     /// from its start, within its parent's bytes
     fn read_in_place(&self, position: usize, table: &Table) -> Result<Table, ReadError> {
+        let read_field = |(index, field): (usize, &Field)| {
+            let offset = self.0.field_offset(position, index)?;
+
+            // A nested table's offsets count from its own start
+            match field {
+                Field::Absent => read_absent(offset - position),
+                _ => self.read_field(offset, field),
+            }
+        };
         let fields = table.fields.iter().enumerate();
-        let fields = fields
-            .map(|(index, field)| self.read_field(self.0.field_offset(position, index)?, field))
-            .collect::<Result<_, _>>()?;
+        let fields = fields.map(read_field).collect::<Result<_, _>>()?;
+
+        let count = |missing| self.count_missing(Some(position), 0, table.fields.len(), missing);
+        let missing = table.missing.map(count).transpose()?;
 
         Ok(Table {
             layout: table.layout,
             version: None,
             fields,
+            missing,
         })
+    }
+
+    /// Counts the `missing` fields after a table's `fields` that a reader of
+    /// a later revision of it knows, which the table lacks: a field whose
+    /// offset would end after the table's first value starts, which its
+    /// first field's offset gives, or whose offset is 0, as padding before
+    /// that value reads. A table that holds one of them counts fewer than
+    /// `missing`. The table is nested in place at `table`, or is the root,
+    /// whose offsets follow its `header_size` bytes of header.
+    fn count_missing(
+        &self,
+        table: Option<usize>,
+        header_size: usize,
+        fields: usize,
+        missing: usize,
+    ) -> Result<usize, ReadError> {
+        let offset_size = self.0.offset_type().size();
+        let offset = |index| match table {
+            Some(position) => Ok(self.0.field_offset(position, index)? - position),
+            None => self.0.root_offset(index),
+        };
+
+        let first_value = offset(0)?;
+        let mut count = 0;
+        for index in fields..fields + missing {
+            let holds_offset = header_size + (index + 1) * offset_size <= first_value;
+            if !holds_offset || offset(index)? == 0 {
+                count += 1;
+            }
+        }
+
+        Ok(count)
+    }
+}
+
+/// Reads a field described as absent, whose `offset` from its table's start
+/// must be 0
+const fn read_absent(offset: usize) -> Result<Field, ReadError> {
+    if offset == 0 {
+        Ok(Field::Absent)
+    } else {
+        Err(ReadError::Present { offset })
     }
 }
 
 /// Reads the scalars of a struct of `types` at their offsets in its bytes,
-/// which a `ByteBuffer` reads in any layout
+/// which a `TableReader` reads in any layout
 fn read_struct(
     bytes: &[u8],
     types: impl IntoIterator<Item = ScalarType>,
 ) -> Result<Vec<Field>, DecodeError> {
-    let buffer = ByteBuffer::new(bytes, TableLayout::DEFAULT);
+    let reader = TableReader::new(bytes, TableLayout::DEFAULT);
     let mut scalars = Vec::new();
 
     let mut offset = 0;
     for scalar in types {
-        scalars.push(read_scalar(&buffer, scalar, offset)?);
+        scalars.push(read_scalar(&reader, scalar, offset)?);
         offset += scalar.size();
     }
 
@@ -289,20 +398,21 @@ fn read_struct(
 }
 
 fn read_scalar(
-    buffer: &ByteBuffer<'_>,
+    reader: &TableReader<'_>,
     scalar: ScalarType,
     position: usize,
 ) -> Result<Field, DecodeError> {
     Ok(match scalar {
-        ScalarType::I8 => Field::I8(buffer.get_i8(position)?),
-        ScalarType::U8 => Field::U8(buffer.get_u8(position)?),
-        ScalarType::I16 => Field::I16(buffer.get_i16(position)?),
-        ScalarType::U16 => Field::U16(buffer.get_u16(position)?),
-        ScalarType::I32 => Field::I32(buffer.get_i32(position)?),
-        ScalarType::U32 => Field::U32(buffer.get_u32(position)?),
-        ScalarType::I64 => Field::I64(buffer.get_i64(position)?),
-        ScalarType::U64 => Field::U64(buffer.get_u64(position)?),
-        ScalarType::F32 => Field::F32(buffer.get_f32(position)?),
-        ScalarType::F64 => Field::F64(buffer.get_f64(position)?),
+        ScalarType::I8 => Field::I8(reader.get_i8(position)?),
+        ScalarType::U8 => Field::U8(reader.get_u8(position)?),
+        ScalarType::I16 => Field::I16(reader.get_i16(position)?),
+        ScalarType::U16 => Field::U16(reader.get_u16(position)?),
+        ScalarType::I32 => Field::I32(reader.get_i32(position)?),
+        ScalarType::U32 => Field::U32(reader.get_u32(position)?),
+        ScalarType::I64 => Field::I64(reader.get_i64(position)?),
+        ScalarType::U64 => Field::U64(reader.get_u64(position)?),
+        ScalarType::F16 => Field::F16(F16::from_f32(reader.get_f16(position)?)),
+        ScalarType::F32 => Field::F32(reader.get_f32(position)?),
+        ScalarType::F64 => Field::F64(reader.get_f64(position)?),
     })
 }

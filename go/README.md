@@ -1,10 +1,10 @@
 # tafla for Go
 
 `github.com/snovader/tafla/go` is tafla's runtime for Go, the package `tafla`.
-It writes and reads binary tables of scalars, strings, arrays, structs and
-nested tables in tafla's format, which the TypeScript, Python, Java and Rust
+It writes and reads binary tables of scalars, strings, vectors of strings,
+arrays, structs and nested tables in tafla's format, which the TypeScript, Python, Java and Rust
 runtimes write and read too. `TableBuilder` writes a table at its exact size,
-copying arrays in bulk, and `ByteBuffer` reads fields back by offset, sharing
+copying arrays in bulk, and `TableReader` reads fields back by offset, sharing
 arrays, strings and structs with the bytes. Every read checks that it stays
 within the bytes it was given. It depends only on Go's standard library.
 
@@ -22,35 +22,46 @@ go get github.com/snovader/tafla/go@latest
 import tafla "github.com/snovader/tafla/go"
 
 // A format's header, shared by its writer and its readers
-var layout = tafla.TableLayout{}.Sized().Versioned()
-
 const formatVersion = 1
+
+var layout = tafla.TableLayout{}.Sized().WithVersion(formatVersion)
 
 series, err := tafla.NewTableBuilder(2, tafla.TableLayout{})
 err = series.SetUint32Array([]uint32{0, 86_400}) // kept until the table is written
 err = series.SetFloat32Array([]float32{21.75, 18.5})
 
-builder, err := tafla.NewVersionedTableBuilder(3, layout, formatVersion)
+builder, err := tafla.NewTableBuilder(3, layout)
 err = builder.SetFloat64(59.3293)
 err = builder.SetString("Europe/Stockholm")
 err = builder.SetTable(series) // written straight into the table
 bytes, err := builder.Bytes()
 
-buffer := tafla.NewByteBuffer(bytes, layout)
-version, err := buffer.Version()
+reader := tafla.NewTableReader(bytes, layout)
+version, err := reader.Version()
 if version != formatVersion {
 	return tafla.NewUnsupportedVersionError(version, formatVersion)
 }
-position, err := buffer.RootOffset(1)
-timeZone, err := buffer.GetString(position) // "Europe/Stockholm", sharing the bytes
-table, err := buffer.RootOffset(2)
-position, err = buffer.FieldOffset(table, 1)
-values, err := buffer.GetFloat32Array(position) // an ArrayView[float32]
+position, err := reader.RootOffset(1)
+timeZone, err := reader.GetString(position) // "Europe/Stockholm", sharing the bytes
+table, err := reader.RootOffset(2)
+position, err = reader.FieldOffset(table, 1)
+values, err := reader.GetFloat32Array(position) // an ArrayView[float32]
 values.Slice()                                  // []float32{21.75, 18.5}, in place
 ```
 
 Every call above returns an error, which the example leaves unchecked for
-brevity; `example_test.go` checks them. Records at fixed offsets without a
+brevity; `example_test.go` checks them.
+
+`RootOffset()` and `FieldOffset()` read every offset type, which makes them
+too large for Go's compiler to inline, so each is a call. A table of uint32
+offsets, the default, can find its fields with `reader.Uint32Offsets()`,
+which checks the layout's offset type once, and whose `RootOffset()` and
+`FieldOffset()` read only uint32 offsets, in a few instructions that inline
+into their caller, with the same results and errors. In Go 1.27 on an Apple
+M2 Pro, the benchmarks' hand-written reader of the vector of 100 nested
+tables, which finds 400 fields, takes 0.6 of the time with them.
+
+Records at fixed offsets without a
 header or offsets, such as stream frames, are better written and read with
 `encoding/binary`'s `LittleEndian`.
 
@@ -66,7 +77,7 @@ All values are little-endian. A table is its header, one offset per field
 and then the fields in the order they were set:
 
 - The header holds the table's byte length when the layout is `Sized()`,
-  and then its version when it's `Versioned()`.
+  and then the version that `WithVersion()` gave it.
 - Header slots, offsets, counts and vector item ends are all of the layout's
   offset type, `tafla.Uint8`, `tafla.Uint16` or `tafla.Uint32`, whose offset
   size is 1, 2 or 4 bytes. It limits the table to 255 bytes, 64 KiB or
@@ -81,26 +92,52 @@ and then the fields in the order they were set:
   start, and arrays of structs to the size of their largest scalar.
   `SetTable()` aligns a nested table to the largest alignment of its arrays
   when given its builder, and to 4 bytes by default when given bytes.
+- An array of bools is a `uint8` array of 1 and 0, which `SetBoolArray()`
+  writes from bools and `GetBoolArray()` reads into new bools, true where a
+  byte isn't 0. `GetUint8Array()` reads its bytes in place.
+- A `float16` is an IEEE 754 binary16, which Go has no type of:
+  `SetFloat16()` takes a `float32` and rounds it to the nearest float16, and
+  `GetFloat16()` widens it to a `float32`, which holds it exactly. An array
+  of float16s is aligned to 2, and is read and written as `tafla.Float16`s,
+  their bits, which `GetFloat16Array()` reads in place, as other arrays, and
+  `SetFloat16Array()` writes unconverted. `Float16FromFloat32()` and
+  `Float16.Float32()` convert them.
 - A vector starts with its item count, then the end of each item, counted
   from the vector's start, and then the items, so `Vector.Get()` finds any
   item from two ends without reading the others. An item without a header and
   with its parent's offset type is read in place, from the bytes that
   `Vector.GetInPlace()` returns, which run on to the end of its parent's.
+- A vector of strings is laid out as a vector is, with its strings' UTF-8 as
+  its items, one after another without padding.
+  `TableReader.GetStringVector()` returns a `StringVector`, whose `Get()`
+  finds any string from two ends without reading the others, and whose
+  `Strings()` reads every string into a `[]string`. Each string must be
+  valid UTF-8 on its own.
+- A field that the format lets be absent is left out with `SetAbsent()`: its
+  offset is 0, and it takes no bytes. Its reader compares the offset that
+  `RootOffset()` returns with 0, or one that `FieldOffset()` returns with the
+  nested table's position, before it reads the field, as the code that
+  tafla-gen generates for an optional field does, and returns the field's
+  missing value rather than read the header there. A required field is read
+  without the comparison.
 
 The runtime writes the same bytes as the other runtimes for the same fields,
 and reads their tables: `conformance_test.go` reads and rebuilds the
-repository's conformance suite, which covers the whole format, and
+repository's conformance suite, which covers the whole format, and its cases
+of absent fields and of tables of later revisions, and
 `tests/generated` writes and reads the tables of `conformance/generated`
 with the code that tafla-gen generates.
 
 ## Sharing and copying
 
-- **Builders keep their values.** A setter of an array, a string or a
-  struct's bytes keeps the slice or string, and `SetTable()` and
-  `SetVector()` keep the builder or the `TableBytes`, until `Bytes()` writes
-  the table, so their elements must not change in between. A table's length
-  is counted when each field is set, so a value that changed length couldn't
-  be written, but a slice's length can't change.
+- **Builders keep their values.** A setter of an array, a string, a vector
+  of strings or a struct's bytes keeps the slice or string, and `SetTable()`
+  and `SetVector()` keep the builder or the `TableBytes`, until `Bytes()`
+  writes the table, so their elements must not change in between. A table's
+  length is counted when each field is set, so a value that changed length
+  couldn't be written: a slice's length can't change, but a string of the
+  slice that `SetStringVector()` keeps mustn't be replaced by one of another
+  length.
 - **Nest builders rather than bytes.** `SetTable()` and `SetVector()` take a
   `*TableBuilder` or `TableBytes`, and write a builder of the parent's offset
   type and no header straight into its parent, so that the outermost table
@@ -117,7 +154,7 @@ with the code that tafla-gen generates.
   and 6.1 µs through FlatBuffers. A table nested from a builder or bytes,
   with `SetTable()` and `SetVector()`, is still what a table built
   elsewhere, or reused, needs.
-- **Arrays are read in place.** `ByteBuffer`'s array getters return an
+- **Arrays are read in place.** `TableReader`'s array getters return an
   `ArrayView[T]`, which reads elements from the bytes at any alignment and in
   any host byte order. `AsSlice()` returns them as a slice of the bytes when
   the host is little-endian and the elements are aligned to their type in
@@ -131,7 +168,9 @@ with the code that tafla-gen generates.
 - **Strings share the bytes too.** `GetString()` returns a string of the
   table's bytes rather than a copy, as FlatBuffers' Go runtime does, so the
   bytes must not change while the string is in use, as for `unsafe.String`.
-  `strings.Clone` copies one to keep it past them. Byte arrays, structs and
+  `strings.Clone` copies one to keep it past them. So do the strings that
+  `StringVector.Get()` and `Strings()` return, which take no allocation of
+  their own: `Strings()` allocates the slice alone. Byte arrays, structs and
   vector items are slices of the bytes.
 
 ## Errors and panics
@@ -139,13 +178,17 @@ with the code that tafla-gen generates.
 Every getter returns its value and an `error`, which is a `*DecodeError` when
 the bytes can't be read, and `errors.As` finds it:
 
-- Every read checks its range against the bytes the `ByteBuffer` was given,
+- Every read checks its range against the bytes the `TableReader` was given,
   and fails with `OutOfRange` if it would leave them, which gives the read's
   position and length and the bytes available. Strings must be valid UTF-8,
-  or they fail with `InvalidUTF8`. A vector item that ends before the one
-  before it fails with `ItemEndsBeforeStart`. No bytes make a read panic, nor
-  allocate more than they hold.
-- `ByteBuffer` doesn't compare versions. A reader returns
+  or they fail with `InvalidUTF8`, as each string of a vector of strings
+  does on its own, so an end within a character fails the strings on either
+  side of it. A vector item, or a string of a vector of strings, that ends
+  before the one before it fails with `ItemEndsBeforeStart`.
+  `StringVector.Strings()` returns what `Get()` returns for each string, and
+  the error of the first that fails. No bytes make a read panic, nor
+  allocate out of proportion to what they hold.
+- `TableReader` doesn't compare versions. A reader returns
   `NewUnsupportedVersionError()` when `Version()` isn't one it reads, as the
   example does, so that every decoding failure is a `*DecodeError`.
 - On a 32-bit host, an offset or length past the largest `int`, 2 GiB, fails
@@ -177,13 +220,16 @@ write a table, and leaves the builder as it was:
 Functions panic only for mistakes of the code that calls them, which no bytes
 can cause, as Go's standard library panics for an index out of range:
 
-- an index past an `ArrayView`'s or a `Vector`'s length, or negative,
+- an index past an `ArrayView`'s, a `Vector`'s or a `StringVector`'s length,
+  or negative,
 - a negative field index of `RootOffset()` or `FieldOffset()`, or a negative
   struct size of `GetStruct()` or `GetStructArray()`,
+- `Uint32Offsets()` of a layout whose offsets aren't uint32s, and a field
+  index of its `RootOffset()` or `FieldOffset()` that's negative, or so large
+  that its slot lies past the largest `int`,
 - an offset type or an alignment that isn't one of the constants,
-- a negative number of fields or of a vector's items, `NewTableBuilder()`
-  of a versioned layout or `NewVersionedTableBuilder()` of one without a
-  version slot, and `Version()` of a layout without one,
+- a negative number of fields or of a vector's items, and a reader's
+  `Version()` of a layout without one,
 - a nil nested table, and
 - a `TableWriter` given other fields than its sizer counted, for a write past
   the table's bytes, rather than writing past them.
@@ -211,11 +257,25 @@ functions are for the generated code: they're exported because it lies in
 its user's package, but they're outside the compatibility promise of the
 rest of the API, and may change in any release, with the generator.
 
+A schema's optional field, which a table may leave out, is a
+`tafla.Optional` in the struct of fields that the generated code writes a
+table from: the zero `Optional` is absent, and `tafla.Some()` returns one
+that holds a value, so a struct of fields leaves out every optional field
+that it doesn't set. It holds its value rather than a pointer to it, so that
+a string or a scalar needs no variable of its own to point at, and a slice
+can be present and empty. The generated code writes an absent field with
+`AddAbsent()` and `SetAbsent()`, and its getter returns a scalar's default
+where the table doesn't hold it, and `Has<Field>()` tells whether it does,
+or false after the zero value of any other field.
+
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
 runtimes share:
 
-- Fields are set in index order, each once, as the sizer added them, and each
+- Fields are set in index order, each once, as the sizer added them, an
+  absent field with `TableSizer.AddAbsent()` and `TableWriter.SetAbsent()`,
+  which writes its offset of 0 over the bytes that `AppendWriter()` reuses,
+  and each
   vector item is followed by its `SetItemEnd()`. Fields that the sizer added
   together are reserved together: a table's first fields with
   `ReserveFields()`, before any setter, and a nested table with
@@ -231,15 +291,16 @@ runtimes share:
 ## Conversions
 
 Each setter takes its field's own Go type, such as `uint8` for a `uint8` and
-`float32` for a `float32`, so the caller converts a value to it, as Go
-converts:
+`float32` for a `float32`, or a `float32` for a `float16`, which Go has no
+type of, so the caller converts a value to it, as Go converts:
 
-| Value                                  | Written as                                                                                                  |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| An integer outside its field's range   | A conversion keeps the low bits: `uint8(300)` of a variable is 44, and a constant out of range won't compile |
-| A fraction or NaN for an integer field | A conversion truncates toward zero, and is implementation-defined for NaN and values out of range            |
-| A `float64` too large for a `float32`  | `float32()` makes it infinity of its sign, and rounds other values to the nearest `float32`                  |
-| Invalid UTF-8 in a string              | Written as its bytes, which readers reject: Go's strings can hold any bytes                                  |
+| Value                                     | Written as                                                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| An integer outside its field's range      | A conversion keeps the low bits: `uint8(300)` of a variable is 44, and a constant out of range won't compile |
+| A fraction or NaN for an integer field    | A conversion truncates toward zero, and is implementation-defined for NaN and values out of range            |
+| A `float64` too large for a `float32`     | `float32()` makes it infinity of its sign, and rounds other values to the nearest `float32`                  |
+| A `float32` that a `float16` doesn't hold | Rounded to the nearest float16, ties to even, as `SPEC.md` describes, and a NaN to the quiet NaN of its sign |
+| Invalid UTF-8 in a string                 | Written as its bytes, which readers reject: Go's strings can hold any bytes                                  |
 
 ## Development
 
@@ -254,7 +315,12 @@ below from this directory.
 ```sh
 gofmt -l .
 go vet ./...
+GOARCH=amd64 go vet .
+GOARCH=amd64 go vet -tags purego .
+GOARCH=arm64 go vet .
+GOARCH=arm64 go vet -tags purego .
 staticcheck ./...
+./check-inlining.sh
 go test -race ./...
 cd tests
 go vet ./...
@@ -265,20 +331,34 @@ go test -tags tafla_portable ./...
 ```
 
 `staticcheck` installs with `go install honnef.co/go/tools/cmd/staticcheck@latest`.
+`check-inlining.sh` fails unless the compiler can still inline the functions
+that it lists, the adders of `TableSizer`, the setters of `TableBuilder`
+and the getters of `TableReader` and `Uint32Offsets` that inline into their
+callers, and the functions that those and the loops over a vector's items
+inline, whose inlining the runtime's speed relies on, and prints each one's
+cost of the budget of 80.
 The tests in `tests/` are:
 
-- `conformance_test.go`: reads and rebuilds the conformance suite.
+- `conformance_test.go`: reads and rebuilds the conformance suite, and its
+  cases of presence in `conformance/presence`.
+- `presence_test.go`: properties of tables with absent fields, at every
+  depth, which read back, have the offset 0 and are written by the sizer and
+  the writer as `TableBuilder` writes them, and of the fields that a reader
+  of a later revision finds missing.
 - `round_trip_test.go`, `format_test.go`, `decode_error_test.go`,
-  `table_builder_test.go` and `table_writer_test.go`: properties of tables
+  `string_vector_test.go`, `table_builder_test.go`,
+  `builder_failures_test.go` and `table_writer_test.go`: properties of tables
   built from the conformance suite's descriptions, which
   `tests/internal/tables` parses, generates with rapid, builds and reads, as Rust's `tests/common`
   does, and examples of the errors and of every boundary: signed zero, NaN,
   integer limits, empty arrays, the limits of each offset type, strings
   outside the Basic Multilingual Plane and unaligned bytes.
 - `fuzz_test.go`: native fuzz targets, which mirror `rust/fuzz`, and whose
-  seeds, the conformance suite's tables, run as tests.
+  seeds, the conformance suite's tables and those of its cases of presence,
+  run as tests.
 - `generated`: the Go that tafla-gen generates from the example
-  schemas in `schemas/`, in a package of each schema, and the tests beside
+  schemas in `schemas/`, among them `presence.tafla`, whose optional fields and fields of later versions and revisions
+  `presence_test.go` reads, in a package of each schema, and the tests beside
   them, which read back what it writes, write what `TableBuilder` writes,
   reject other versions and read corrupted bytes as values or decode errors,
   through every getter and view, and the cases of `conformance/generated`.
@@ -288,6 +368,28 @@ The tests in `tests/` are:
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
 package's `testdata/rapid`, which `.gitignore` leaves out.
+
+### UTF-8 on amd64 and arm64
+
+Readers check that a string is valid UTF-8 after its run of ASCII. On arm64
+and amd64, a rest of 16 bytes or more is checked 16 at a time, by the
+algorithm that the C++ and Rust runtimes use: with NEON in `utf8_arm64.s`,
+and with SSSE3 in `utf8_amd64.s` where CPUID finds it, as on every amd64
+processor since 2011. A shorter rest, and every rest on other architectures,
+is checked by `utf8.Valid()`. The build tag `purego` leaves the assembly
+out, as in Go's own packages, and `go test -tags purego ./...` tests that
+path. The tests compare the check with `utf8.Valid()` on generated and
+changed strings, and on every pair of bytes at the ends of its blocks; CI
+runs them on Linux on amd64 and on macOS on arm64, and the fuzz targets on
+Linux on both, and vets the assembly's arguments with `GOARCH=amd64 go vet .`
+and `GOARCH=arm64 go vet .`. With Docker, on a Mac with Apple silicon, the
+tests run on amd64 under Rosetta or QEMU, which both have SSSE3:
+
+```sh
+root="$(git rev-parse --show-toplevel)"
+GOOS=linux GOARCH=amd64 go test -c -o tafla-amd64.test .
+docker run --rm --platform linux/amd64 -v "$root:$root" -w "$PWD" alpine ./tafla-amd64.test
+```
 
 ### Byte orders and word sizes
 
@@ -310,16 +412,22 @@ docker run --rm --platform linux/386 -v "$root:$root" -w "$PWD" alpine ./tafla-3
 
 ### Fuzzing
 
-`tests/fuzz_test.go` holds the fuzz targets. A panic, a hang, a run out of memory
-or a read that disagrees with `SPEC.md` is a finding:
+`tests/fuzz_test.go` holds the readers' fuzz targets, and
+`tests/builder_failures_test.go` the builder's. A panic, a hang, a run out of
+memory, a read that disagrees with `SPEC.md` or a table that the builder
+writes otherwise than its property says is a finding:
 
-- `FuzzByteBuffer` reads arbitrary bytes with every getter of `ByteBuffer`,
+- `FuzzTableReader` reads arbitrary bytes with every getter of `TableReader`,
   at every position and past the end, in every offset type and header, and
-  reads every array, struct array and vector there. Each read must return
+  reads every array, struct array, vector and vector of strings there. Each read must return
   the bytes that lie where the format puts them, exactly when they lie
   within the input, and the decode error otherwise.
-- `FuzzConformance` mutates the conformance suite's tables and reads them as
+- `FuzzConformance` mutates the conformance suite's tables, and those of its
+  cases of presence, and reads them as
   every valid case's description, as the conformance test reads them.
+- `FuzzTableBuilder` generates tables from the fuzzer's bytes, as the
+  property tests generate them, and checks that a setter that fails, or
+  whose fill function fails, leaves the builder as it was.
 
 Run each from `tests/` with `-fuzz`, and stop it with Ctrl-C or `-fuzztime`. Go writes an
 input that fails to `testdata/fuzz/<target>/`, where `go test` runs it again
@@ -328,8 +436,9 @@ runs each target for a minute on every change, and the weekly Fuzz workflow
 for five minutes, from the corpus that its earlier runs grew.
 
 ```sh
-go test -run '^$' -fuzz FuzzByteBuffer -fuzztime 5m
+go test -run '^$' -fuzz FuzzTableReader -fuzztime 5m
 go test -run '^$' -fuzz FuzzConformance -fuzztime 5m
+go test -run '^$' -fuzz FuzzTableBuilder -fuzztime 5m
 ```
 
 The generator's fuzz target, `gen` in `rust/fuzz`, generates Go too.

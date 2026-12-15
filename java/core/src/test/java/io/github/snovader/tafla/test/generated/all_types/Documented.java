@@ -40,14 +40,7 @@ public record Documented(short one, int two, long undocumented) {
      */
     public static Documented read(byte[] bytes, int offset) {
         if (offset < 0 || offset > bytes.length - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    bytes.length
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
         return new Documented(
@@ -64,14 +57,7 @@ public record Documented(short one, int two, long undocumented) {
      */
     public static Documented read(ByteBuffer view, int offset) {
         if (offset < 0 || offset > view.limit() - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    view.limit()
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, view.limit());
         }
 
         return readUnchecked(view, offset);

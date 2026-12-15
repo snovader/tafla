@@ -1,5 +1,6 @@
-import { fc } from '@fast-check/vitest';
+import { fc } from 'hypotes/fast-check';
 import {
+    toJsonNumber,
     type Alignment,
     type ArrayField,
     type Corruption,
@@ -10,8 +11,7 @@ import {
     type OffsetType,
     type ScalarType,
     type TableDescription,
-    type TableField,
-    toJsonNumber
+    type TableField
 } from './description.ts';
 import { buildTable } from './tables.ts';
 
@@ -20,11 +20,7 @@ import { buildTable } from './tables.ts';
 // They cover every layout, value and nesting that the format allows, in tables
 // small enough to keep the tests fast.
 
-export const OFFSET_TYPES: readonly OffsetType[] = [
-    'uint8',
-    'uint16',
-    'uint32'
-];
+export const OFFSET_TYPES: OffsetType[] = ['uint8', 'uint16', 'uint32'];
 
 /**
  * The largest value of each offset type, which is also the longest table that
@@ -45,15 +41,17 @@ export const SCALAR_TYPES: readonly ScalarType[] = [
     'uint32',
     'int64',
     'uint64',
+    'float16',
     'float32',
     'float64'
 ];
 
-const FROMS: ReadonlyArray<NestedTable['from']> = ['builder', 'bytes'];
-const ALIGNMENTS: readonly Alignment[] = [1, 2, 4, 8];
+const FROMS: Array<NestedTable['from']> = ['builder', 'bytes'];
+const ALIGNMENTS: Alignment[] = [1, 2, 4, 8];
 
 const FIELDS_PER_TABLE = 6;
 const ITEMS_PER_VECTOR = 3;
+const STRINGS_PER_VECTOR = 6;
 /** How deep tables nest below the root, with setTable() or in vectors */
 const NESTING_DEPTH = 2;
 
@@ -81,12 +79,13 @@ export const SCALAR_VALUES: {
     uint32: integers(0, 0xffff_ffff),
     int64: bigIntegers(-(2n ** 63n), 2n ** 63n - 1n),
     uint64: bigIntegers(0n, 2n ** 64n - 1n),
+    float16: floats(float16s(), [65_504, 2 ** -24]),
     float32: floats(fc.float(), [2 ** 128 - 2 ** 104, 2 ** -149]),
     float64: floats(fc.double(), [Number.MAX_VALUE, Number.MIN_VALUE])
 };
 
 /** Values of each scalar type as descriptions hold them */
-const VALUES: Readonly<Record<ScalarType, fc.Arbitrary<JsonNumber>>> = {
+const VALUES: Record<ScalarType, fc.Arbitrary<JsonNumber>> = {
     int8: SCALAR_VALUES.int8,
     uint8: SCALAR_VALUES.uint8,
     int16: SCALAR_VALUES.int16,
@@ -96,6 +95,7 @@ const VALUES: Readonly<Record<ScalarType, fc.Arbitrary<JsonNumber>>> = {
     // 64-bit integers as decimal strings, which JSON holds exactly
     int64: SCALAR_VALUES.int64.map(String),
     uint64: SCALAR_VALUES.uint64.map(String),
+    float16: SCALAR_VALUES.float16.map(toJsonNumber),
     float32: SCALAR_VALUES.float32.map(toJsonNumber),
     float64: SCALAR_VALUES.float64.map(toJsonNumber)
 };
@@ -106,6 +106,20 @@ function integers(min: number, max: number): fc.Arbitrary<number> {
 
 function bigIntegers(min: bigint, max: bigint): fc.Arbitrary<bigint> {
     return withEdges(fc.bigInt({ min, max }), [min, max, 0n]);
+}
+
+/**
+ * Every float16, from any of its bits, as a number, and every NaN as
+ * JavaScript's NaN, whose float16 is the quiet NaN that writers write
+ */
+function float16s(): fc.Arbitrary<number> {
+    const view = new DataView(new ArrayBuffer(2));
+
+    return fc.integer({ min: 0, max: 0xffff }).map(bits => {
+        view.setUint16(0, bits);
+        const value = view.getFloat16(0);
+        return Number.isNaN(value) ? Number.NaN : value;
+    });
 }
 
 /** Floats with -0, the infinities, NaN and the extremes given */
@@ -156,9 +170,19 @@ export const ARRAY_FIELDS: fc.Arbitrary<ArrayField> = fc.oneof(
     )
 );
 
-const stringFields = STRINGS.map(
-    (value): FieldDescription => ({ type: 'string', value })
-);
+const stringFields = STRINGS.map((value): FieldDescription => ({
+    type: 'string',
+    value
+}));
+
+/** Arrays of bools, empty too */
+const boolArrayFields = fc
+    .array(fc.boolean())
+    .map((value): FieldDescription => ({ type: 'bool[]', value }));
+/** Vectors of strings, empty too, and of empty strings */
+const stringVectorFields = fc
+    .array(STRINGS, { maxLength: STRINGS_PER_VECTOR })
+    .map((value): FieldDescription => ({ type: 'string[]', value }));
 
 const ITEMS_PER_STRUCT_ARRAY = 4;
 
@@ -174,12 +198,10 @@ function structValues(types: ScalarType[]): fc.Arbitrary<JsonNumber[]> {
 }
 
 const structFields = STRUCT_TYPES.chain(types =>
-    structValues(types).map(
-        (values): FieldDescription => ({
-            type: 'struct',
-            fields: types.map((type, index) => ({ type, value: values[index] }))
-        })
-    )
+    structValues(types).map((values): FieldDescription => ({
+        type: 'struct',
+        fields: types.map((type, index) => ({ type, value: values[index] }))
+    }))
 );
 
 /** Arrays of structs of any scalars, empty too */
@@ -187,20 +209,18 @@ export const STRUCT_ARRAY_FIELDS: fc.Arbitrary<FieldDescription> =
     STRUCT_TYPES.chain(types =>
         fc
             .array(structValues(types), { maxLength: ITEMS_PER_STRUCT_ARRAY })
-            .map(
-                (items): FieldDescription => ({
-                    type: 'struct[]',
-                    fields: types,
-                    items
-                })
-            )
+            .map((items): FieldDescription => ({
+                type: 'struct[]',
+                fields: types,
+                items
+            }))
     );
 
 /** A table's layout, and its version when it's versioned */
 type Header = Pick<TableDescription, 'layout' | 'version'>;
 
 /** Every layout of the offset types, with versions that fit their slots */
-function headers(offsetTypes: readonly OffsetType[]): fc.Arbitrary<Header> {
+function headers(offsetTypes: OffsetType[]): fc.Arbitrary<Header> {
     return fc.oneof(
         ...offsetTypes.map(offsetType =>
             fc
@@ -225,12 +245,10 @@ function headerOf(layout: LayoutDescription, version: number): Header {
  * with its parent's offset type is read in place, and any other from its
  * position, as the conformance suite reads them.
  */
-function headerless(offsetTypes: readonly OffsetType[]): fc.Arbitrary<Header> {
-    return fc.constantFrom(...offsetTypes).map(
-        (offsetType): Header => ({
-            layout: { sized: false, versioned: false, offsetType }
-        })
-    );
+function headerless(offsetTypes: OffsetType[]): fc.Arbitrary<Header> {
+    return fc.constantFrom(...offsetTypes).map((offsetType): Header => ({
+        layout: { sized: false, versioned: false, offsetType }
+    }));
 }
 
 /** Layouts of every header and offset type */
@@ -255,7 +273,9 @@ export const FIELDS: fc.Arbitrary<FieldDescription> = fc.letrec<{
             arbitrary: fc.oneof(
                 scalarFields,
                 ARRAY_FIELDS,
+                boolArrayFields,
                 stringFields,
+                stringVectorFields,
                 structFields,
                 STRUCT_ARRAY_FIELDS
             ),
@@ -287,7 +307,7 @@ function tableField({
     alignment,
     table
 }: Omit<TableField, 'type'>): TableField {
-    return alignment === undefined
+    return alignment == null
         ? { type: 'table', from, table }
         : { type: 'table', from, alignment, table };
 }
@@ -316,9 +336,12 @@ function tablesOf(
         fc.array(fields, { minLength: minFields, maxLength: FIELDS_PER_TABLE })
     );
 
-    return tables
-        .map(([header, fields]) => ({ ...header, fields }))
-        .filter(fitsItsLayout);
+    return (
+        tables
+            // oxlint-disable-next-line oxc/no-map-spread -- fast-check reuses generated values as it shrinks
+            .map(([header, fields]) => ({ ...header, fields }))
+            .filter(fitsItsLayout)
+    );
 }
 
 /**
@@ -342,7 +365,7 @@ export function fitsItsLayout(table: TableDescription): boolean {
 
 export interface TableOptions {
     /** The offset types of the table, and not of the tables nested in it */
-    offsetTypes?: readonly OffsetType[];
+    offsetTypes?: OffsetType[];
     /** Whether the table has no header, as `setTable()` requires */
     headerless?: boolean;
     minFields?: number;

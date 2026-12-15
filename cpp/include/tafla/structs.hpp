@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "element.hpp"
 #include "layout.hpp"
 
 namespace tafla {
@@ -53,7 +54,7 @@ public:
     constexpr StructArray() noexcept = default;
 
     /// Views the structs whose bytes `bytes` hold, one after another, as
-    /// `ByteBuffer::get_struct_array()` returns them. A remainder shorter
+    /// `TableReader::get_struct_array()` returns them. A remainder shorter
     /// than a struct is left out.
     constexpr explicit StructArray(std::span<const std::uint8_t> bytes) noexcept
         : bytes_(bytes.data()), size_(bytes.size() / T::SIZE) {}
@@ -74,8 +75,8 @@ public:
 
     /// Reads struct `index`, or throws `std::out_of_range` past the end
     [[nodiscard]] T at(std::size_t index) const {
-        if (index >= size_) {
-            throw std::out_of_range("tafla::StructArray::at: index past the end");
+        if (index >= size_) [[unlikely]] {
+            throw_past_the_end();
         }
         return (*this)[index];
     }
@@ -202,6 +203,10 @@ public:
     };
 
 private:
+    [[noreturn]] TAFLA_COLD static void throw_past_the_end() {
+        throw std::out_of_range("tafla::StructArray::at: index past the end");
+    }
+
     const std::uint8_t* bytes_ = nullptr;
     std::size_t size_ = 0;
 };

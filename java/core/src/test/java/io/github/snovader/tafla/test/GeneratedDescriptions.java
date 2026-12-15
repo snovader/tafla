@@ -60,6 +60,11 @@ final class GeneratedDescriptions {
         return new ScalarField(ScalarType.UINT64, value);
     }
 
+    /** {@return a float16 field of {@code value} rounded to the nearest float16, as writers round it} */
+    static ScalarField float16(float value) {
+        return new ScalarField(ScalarType.FLOAT16, ScalarType.float16Bits(value));
+    }
+
     static ScalarField float32(float value) {
         return new ScalarField(ScalarType.FLOAT32, Float.floatToRawIntBits(value));
     }
@@ -102,12 +107,21 @@ final class GeneratedDescriptions {
         return new ArrayField(ScalarType.UINT64, values);
     }
 
+    /** {@return an array of float16s of the values rounded to the nearest float16s} */
+    static ArrayField float16Array(float[] values) {
+        return new ArrayField(ScalarType.FLOAT16, ScalarType.toFloat16Bits(values));
+    }
+
     static ArrayField float32Array(float[] values) {
         return new ArrayField(ScalarType.FLOAT32, ScalarType.fromFloats(values));
     }
 
     static ArrayField float64Array(double[] values) {
         return new ArrayField(ScalarType.FLOAT64, ScalarType.fromDoubles(values));
+    }
+
+    static BoolArrayField boolArray(boolean[] values) {
+        return new BoolArrayField(values);
     }
 
     static StringField string(String value) {
@@ -154,6 +168,10 @@ final class GeneratedDescriptions {
 
     static VectorField vector(List<NestedTable> items) {
         return new VectorField(items);
+    }
+
+    static StringVectorField stringVector(List<String> values) {
+        return new StringVectorField(values);
     }
 
     private static TableDescription tableOf(FieldDescription... fields) {

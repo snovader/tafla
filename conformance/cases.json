@@ -75,6 +75,20 @@
             }
         },
         {
+            "name": "bool-arrays",
+            "description": "Arrays of bools, a byte each, 1 for true and 0 for false, which need no padding: of five, empty, and of one after a uint8. bool-array-nonzero changes the bytes of the first.",
+            "file": "valid/bool-arrays.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "bool[]", "value": [true, false, true, true, false] },
+                    { "type": "bool[]", "value": [] },
+                    { "type": "uint8", "value": 7 },
+                    { "type": "bool[]", "value": [true] }
+                ]
+            }
+        },
+        {
             "name": "integer-arrays",
             "description": "An array of every integer type, of its extremes, -1, 0, 1 and a value of distinct bytes",
             "file": "valid/integer-arrays.bin",
@@ -101,6 +115,60 @@
                 "fields": [
                     { "type": "float32[]", "value": [0, 1.5, 0.10000000149011612, "-0", "Infinity", "-Infinity", "NaN", 3.4028234663852886e+38, 1.401298464324817e-45] },
                     { "type": "float64[]", "value": [0, 1.5, 0.1, "-0", "Infinity", "-Infinity", "NaN", 1.7976931348623157e+308, 5e-324] }
+                ]
+            }
+        },
+        {
+            "name": "float16-scalars",
+            "description": "float16s, unpadded like every scalar: a value that's exact, one that rounds, -0, both infinities, NaN, the largest finite value, the smallest subnormal one and the smallest normal one, after a uint8 so that they start at an odd position",
+            "file": "valid/float16-scalars.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "uint8", "value": 7 },
+                    { "type": "float16", "value": 1.5 },
+                    { "type": "float16", "value": 0.0999755859375 },
+                    { "type": "float16", "value": "-0" },
+                    { "type": "float16", "value": "Infinity" },
+                    { "type": "float16", "value": "-Infinity" },
+                    { "type": "float16", "value": "NaN" },
+                    { "type": "float16", "value": 65504 },
+                    { "type": "float16", "value": 5.960464477539063e-8 },
+                    { "type": "float16", "value": 0.00006103515625 }
+                ]
+            }
+        },
+        {
+            "name": "float16-arrays",
+            "description": "Arrays of float16s, aligned to 2: of the values of float16-scalars and 0, empty, and after a uint8, padded by a byte, of -1.5 and 2^-24",
+            "file": "valid/float16-arrays.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "float16[]", "value": [0, 1.5, 0.0999755859375, "-0", "Infinity", "-Infinity", "NaN", 65504, 5.960464477539063e-8, 0.00006103515625] },
+                    { "type": "float16[]", "value": [] },
+                    { "type": "uint8", "value": 7 },
+                    { "type": "float16[]", "value": [-1.5, 5.960464477539063e-8] }
+                ]
+            }
+        },
+        {
+            "name": "float16-structs",
+            "description": "A struct of a float16, a uint8 and a float16, whose second float16 lies at an odd offset in it, and an array of structs of a uint8 and a float16, of 3 bytes aligned to 2, after a uint8",
+            "file": "valid/float16-structs.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    {
+                        "type": "struct",
+                        "fields": [
+                            { "type": "float16", "value": "-0" },
+                            { "type": "uint8", "value": 254 },
+                            { "type": "float16", "value": "NaN" }
+                        ]
+                    },
+                    { "type": "uint8", "value": 1 },
+                    { "type": "struct[]", "fields": ["uint8", "float16"], "items": [[1, 65504], [2, "-Infinity"], [3, 5.960464477539063e-8]] }
                 ]
             }
         },
@@ -1321,6 +1389,80 @@
                 "version": 258,
                 "fields": []
             }
+        },
+        {
+            "name": "string-vectors",
+            "description": "A vector of strings that are empty, of one to four bytes a character and with a leading U+FEFF, an empty vector, a vector of three empty strings, a uint8 after them, which shows that nothing is padded, and a vector of strings in a nested table and in a vector item",
+            "file": "valid/string-vectors.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "string[]", "value": ["", "a", "G\u00f6teborg", "\u6771\u4eac", "\ud83c\udf0d", "\ufeffStockholm", ""] },
+                    { "type": "string[]", "value": [] },
+                    { "type": "string[]", "value": ["", "", ""] },
+                    { "type": "uint8", "value": 7 },
+                    {
+                        "type": "table",
+                        "from": "builder",
+                        "table": {
+                            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                            "fields": [
+                                { "type": "uint16", "value": 1 },
+                                { "type": "string[]", "value": ["inner", "\u6771\u4eac"] }
+                            ]
+                        }
+                    },
+                    {
+                        "type": "vector",
+                        "items": [
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                    "fields": [
+                                        { "type": "string[]", "value": ["item", ""] }
+                                    ]
+                                }
+                            },
+                            {
+                                "from": "bytes",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                    "fields": [
+                                        { "type": "string[]", "value": [] },
+                                        { "type": "string", "value": "after" }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "name": "string-vector-offset-type-uint8-full",
+            "description": "A table of 255 bytes, the longest that uint8 offsets address: a vector of seven strings whose ends are a byte each, the last four of 128 and more",
+            "file": "valid/string-vector-offset-type-uint8-full.bin",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                "fields": [
+                    { "type": "string[]", "value": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "ccccccccccccccccccccccccccccccccccc", "ddddddddddddddddddddddddddddddddddd", "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "fffffffffffffffffffffffffffffffffff", "gggggggggggggggggggggggggggggggggggg"] }
+                ]
+            }
+        },
+        {
+            "name": "string-vector-offset-type-uint16",
+            "description": "uint16 offsets, counts and ends after size and version slots, with a vector of strings between a uint8 and a string",
+            "file": "valid/string-vector-offset-type-uint16.bin",
+            "table": {
+                "layout": { "sized": true, "versioned": true, "offsetType": "uint16" },
+                "version": 258,
+                "fields": [
+                    { "type": "uint8", "value": 7 },
+                    { "type": "string[]", "value": ["one", "", "Z\u00fcrich, \u6771\u4eac and \ud83c\udf0d"] },
+                    { "type": "string", "value": "after" }
+                ]
+            }
         }
     ],
     "equivalent": [
@@ -1330,6 +1472,13 @@
             "file": "equivalent/bool-nonzero.bin",
             "case": "bools",
             "corruption": { "kind": "overwrite", "at": 18, "bytes": [2, 128] }
+        },
+        {
+            "name": "bool-array-nonzero",
+            "description": "The bytes of the first array of bool-arrays are 2, 0, 0x80, 0xff and 0, whose bytes other than 0 read as true, like 1",
+            "file": "equivalent/bool-array-nonzero.bin",
+            "case": "bool-arrays",
+            "corruption": { "kind": "overwrite", "at": 20, "bytes": [2, 0, 128, 255] }
         }
     ],
     "invalid": [
@@ -1339,7 +1488,8 @@
             "file": "invalid/truncated-offsets.bin",
             "case": "integer-scalars",
             "corruption": { "kind": "truncate", "length": 2 },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 0, "byteLength": 4, "available": 2 }
         },
         {
             "name": "truncated-array",
@@ -1347,7 +1497,8 @@
             "file": "invalid/truncated-array.bin",
             "case": "integer-arrays",
             "corruption": { "kind": "truncate", "length": 223 },
-            "field": 7
+            "field": 7,
+            "error": { "kind": "out-of-range", "position": 192, "byteLength": 32, "available": 223 }
         },
         {
             "name": "truncated-string",
@@ -1355,7 +1506,8 @@
             "file": "invalid/truncated-string.bin",
             "case": "strings",
             "corruption": { "kind": "truncate", "length": 133 },
-            "field": 8
+            "field": 8,
+            "error": { "kind": "out-of-range", "position": 110, "byteLength": 24, "available": 133 }
         },
         {
             "name": "truncated-offset-type-uint8",
@@ -1363,7 +1515,8 @@
             "file": "invalid/truncated-offset-type-uint8.bin",
             "case": "offset-type-uint8-full",
             "corruption": { "kind": "truncate", "length": 254 },
-            "field": 1
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 254, "byteLength": 1, "available": 254 }
         },
         {
             "name": "offset-past-end",
@@ -1371,7 +1524,8 @@
             "file": "invalid/offset-past-end.bin",
             "case": "integer-scalars",
             "corruption": { "kind": "overwrite", "at": 0, "bytes": [186, 0, 0, 0] },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 186, "byteLength": 1, "available": 186 }
         },
         {
             "name": "array-length-past-end",
@@ -1379,7 +1533,53 @@
             "file": "invalid/array-length-past-end.bin",
             "case": "float-arrays",
             "corruption": { "kind": "overwrite", "at": 52, "bytes": [10, 0, 0, 0] },
-            "field": 1
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 56, "byteLength": 80, "available": 128 }
+        },
+        {
+            "name": "bool-array-length-past-end",
+            "description": "The count of the last array of bools counts one bool more than the table holds",
+            "file": "invalid/bool-array-length-past-end.bin",
+            "case": "bool-arrays",
+            "corruption": { "kind": "overwrite", "at": 30, "bytes": [2, 0, 0, 0] },
+            "field": 3,
+            "error": { "kind": "out-of-range", "position": 34, "byteLength": 2, "available": 35 }
+        },
+        {
+            "name": "truncated-float16",
+            "description": "Cut inside the last float16 of float16-scalars, the smallest normal value",
+            "file": "invalid/truncated-float16.bin",
+            "case": "float16-scalars",
+            "corruption": { "kind": "truncate", "length": 58 },
+            "field": 9,
+            "error": { "kind": "out-of-range", "position": 57, "byteLength": 2, "available": 58 }
+        },
+        {
+            "name": "float16-array-length-past-end",
+            "description": "The count of the last array of float16s counts one float16 more than the table holds",
+            "file": "invalid/float16-array-length-past-end.bin",
+            "case": "float16-arrays",
+            "corruption": { "kind": "overwrite", "at": 46, "bytes": [3, 0, 0, 0] },
+            "field": 3,
+            "error": { "kind": "out-of-range", "position": 50, "byteLength": 6, "available": 54 }
+        },
+        {
+            "name": "float16-array-length-max",
+            "description": "The count of the first array of float16s is 2^32 - 1, which a reader must not allocate for",
+            "file": "invalid/float16-array-length-max.bin",
+            "case": "float16-arrays",
+            "corruption": { "kind": "overwrite", "at": 16, "bytes": [255, 255, 255, 255] },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 20, "byteLength": 8589934590, "available": 54 }
+        },
+        {
+            "name": "float16-struct-array-count-past-end",
+            "description": "The count of the array of structs of a uint8 and a float16 counts one struct more than the table holds",
+            "file": "invalid/float16-struct-array-count-past-end.bin",
+            "case": "float16-structs",
+            "corruption": { "kind": "overwrite", "at": 18, "bytes": [4, 0, 0, 0] },
+            "field": 2,
+            "error": { "kind": "out-of-range", "position": 22, "byteLength": 12, "available": 31 }
         },
         {
             "name": "array-length-max",
@@ -1387,7 +1587,8 @@
             "file": "invalid/array-length-max.bin",
             "case": "integer-arrays",
             "corruption": { "kind": "overwrite", "at": 32, "bytes": [255, 255, 255, 255] },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 36, "byteLength": 4294967295, "available": 224 }
         },
         {
             "name": "array-length-max-offset-type-uint16",
@@ -1395,7 +1596,8 @@
             "file": "invalid/array-length-max-offset-type-uint16.bin",
             "case": "offset-type-uint16",
             "corruption": { "kind": "overwrite", "at": 30, "bytes": [255, 255] },
-            "field": 3
+            "field": 3,
+            "error": { "kind": "out-of-range", "position": 32, "byteLength": 524280, "available": 88 }
         },
         {
             "name": "string-length-past-end",
@@ -1403,7 +1605,8 @@
             "file": "invalid/string-length-past-end.bin",
             "case": "strings",
             "corruption": { "kind": "overwrite", "at": 106, "bytes": [25, 0, 0, 0] },
-            "field": 8
+            "field": 8,
+            "error": { "kind": "out-of-range", "position": 110, "byteLength": 25, "available": 134 }
         },
         {
             "name": "invalid-utf8-continuation",
@@ -1411,7 +1614,8 @@
             "file": "invalid/invalid-utf8-continuation.bin",
             "case": "strings",
             "corruption": { "kind": "overwrite", "at": 49, "bytes": [128] },
-            "field": 2
+            "field": 2,
+            "error": { "kind": "invalid-utf8", "position": 45 }
         },
         {
             "name": "invalid-utf8-overlong",
@@ -1419,7 +1623,8 @@
             "file": "invalid/invalid-utf8-overlong.bin",
             "case": "strings",
             "corruption": { "kind": "overwrite", "at": 111, "bytes": [192, 175] },
-            "field": 8
+            "field": 8,
+            "error": { "kind": "invalid-utf8", "position": 106 }
         },
         {
             "name": "invalid-utf8-surrogate",
@@ -1427,7 +1632,8 @@
             "file": "invalid/invalid-utf8-surrogate.bin",
             "case": "strings",
             "corruption": { "kind": "overwrite", "at": 62, "bytes": [237, 160, 128] },
-            "field": 3
+            "field": 3,
+            "error": { "kind": "invalid-utf8", "position": 58 }
         },
         {
             "name": "vector-count-past-end",
@@ -1435,7 +1641,8 @@
             "file": "invalid/vector-count-past-end.bin",
             "case": "vectors",
             "corruption": { "kind": "overwrite", "at": 21, "bytes": [255, 255, 255, 255] },
-            "field": 1
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 25, "byteLength": 17179869180, "available": 317 }
         },
         {
             "name": "vector-item-past-end",
@@ -1443,7 +1650,8 @@
             "file": "invalid/vector-item-past-end.bin",
             "case": "vector-item-layouts",
             "corruption": { "kind": "overwrite", "at": 20, "bytes": [53, 0, 0, 0] },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 52, "byteLength": 5, "available": 56 }
         },
         {
             "name": "vector-item-ends-before-start",
@@ -1451,7 +1659,8 @@
             "file": "invalid/vector-item-ends-before-start.bin",
             "case": "vector-item-layouts",
             "corruption": { "kind": "overwrite", "at": 8, "bytes": [19, 0, 0, 0] },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "item-ends-before-start", "position": 24, "end": 23 }
         },
         {
             "name": "struct-past-end",
@@ -1459,7 +1668,8 @@
             "file": "invalid/struct-past-end.bin",
             "case": "structs",
             "corruption": { "kind": "truncate", "length": 61 },
-            "field": 3
+            "field": 3,
+            "error": { "kind": "out-of-range", "position": 48, "byteLength": 14, "available": 61 }
         },
         {
             "name": "struct-array-count-past-end",
@@ -1467,7 +1677,8 @@
             "file": "invalid/struct-array-count-past-end.bin",
             "case": "struct-arrays",
             "corruption": { "kind": "overwrite", "at": 140, "bytes": [4, 0, 0, 0] },
-            "field": 9
+            "field": 9,
+            "error": { "kind": "out-of-range", "position": 144, "byteLength": 120, "available": 234 }
         },
         {
             "name": "struct-array-count-max",
@@ -1475,7 +1686,8 @@
             "file": "invalid/struct-array-count-max.bin",
             "case": "struct-arrays",
             "corruption": { "kind": "overwrite", "at": 72, "bytes": [255, 255, 255, 255] },
-            "field": 6
+            "field": 6,
+            "error": { "kind": "out-of-range", "position": 76, "byteLength": 51539607540, "available": 234 }
         },
         {
             "name": "nested-offset-past-end",
@@ -1484,6 +1696,1052 @@
             "case": "nested-tables",
             "corruption": { "kind": "overwrite", "at": 56, "bytes": [255, 255, 255, 255] },
             "field": 1
+        },
+        {
+            "name": "truncated-string-vector-ends",
+            "description": "Cut inside the end of the last string of the first vector of strings",
+            "file": "invalid/truncated-string-vector-ends.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "truncate", "length": 54 },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 28, "byteLength": 28, "available": 54 }
+        },
+        {
+            "name": "truncated-string-vector",
+            "description": "string-vector-offset-type-uint8-full without its last byte, the last of its last string",
+            "file": "invalid/truncated-string-vector.bin",
+            "case": "string-vector-offset-type-uint8-full",
+            "corruption": { "kind": "truncate", "length": 254 },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 219, "byteLength": 36, "available": 254 }
+        },
+        {
+            "name": "string-vector-count-past-end",
+            "description": "The count of the first vector of strings counts more strings than the table has bytes for their ends",
+            "file": "invalid/string-vector-count-past-end.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 24, "bytes": [195, 0, 0, 0] },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 28, "byteLength": 780, "available": 195 }
+        },
+        {
+            "name": "string-vector-count-max",
+            "description": "The count of the vector of three empty strings is 2^32 - 1, which a reader must not allocate for",
+            "file": "invalid/string-vector-count-max.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 92, "bytes": [255, 255, 255, 255] },
+            "field": 2,
+            "error": { "kind": "out-of-range", "position": 96, "byteLength": 17179869180, "available": 195 }
+        },
+        {
+            "name": "string-vector-end-past-end",
+            "description": "The end of the last string of the first vector of strings is one byte past the end of the table",
+            "file": "invalid/string-vector-end-past-end.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 52, "bytes": [172, 0, 0, 0] },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 88, "byteLength": 108, "available": 195 }
+        },
+        {
+            "name": "string-vector-end-max",
+            "description": "The end of the second string of the first vector of strings is 2^32 - 1",
+            "file": "invalid/string-vector-end-max.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 32, "bytes": [255, 255, 255, 255] },
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 56, "byteLength": 4294967263, "available": 195 }
+        },
+        {
+            "name": "string-vector-item-ends-before-start",
+            "description": "The end of the third string of the first vector of strings is that of the first, so that it ends before it starts",
+            "file": "invalid/string-vector-item-ends-before-start.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 36, "bytes": [32, 0, 0, 0] },
+            "field": 0,
+            "error": { "kind": "item-ends-before-start", "position": 57, "end": 56 }
+        },
+        {
+            "name": "string-vector-end-splits-character",
+            "description": "The end of the fourth string of the first vector of strings is a byte less, within its last character, so that neither it nor the next string is valid UTF-8",
+            "file": "invalid/string-vector-end-splits-character.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 40, "bytes": [47, 0, 0, 0] },
+            "field": 0,
+            "error": { "kind": "invalid-utf8", "position": 66 }
+        },
+        {
+            "name": "string-vector-invalid-utf8-continuation",
+            "description": "The second string of the first vector of strings is a continuation byte, 0x80",
+            "file": "invalid/string-vector-invalid-utf8-continuation.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 56, "bytes": [128] },
+            "field": 0,
+            "error": { "kind": "invalid-utf8", "position": 56 }
+        },
+        {
+            "name": "string-vector-invalid-utf8-overlong",
+            "description": "The fourth string of the first vector of strings starts with an overlong encoding of U+0000, 0xe0 0x80 0x80",
+            "file": "invalid/string-vector-invalid-utf8-overlong.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 66, "bytes": [224, 128, 128] },
+            "field": 0,
+            "error": { "kind": "invalid-utf8", "position": 66 }
+        },
+        {
+            "name": "string-vector-invalid-utf8-surrogate",
+            "description": "The fourth string of the first vector of strings starts with the surrogate U+D800, 0xed 0xa0 0x80",
+            "file": "invalid/string-vector-invalid-utf8-surrogate.bin",
+            "case": "string-vectors",
+            "corruption": { "kind": "overwrite", "at": 66, "bytes": [237, 160, 128] },
+            "field": 0,
+            "error": { "kind": "invalid-utf8", "position": 66 }
+        }
+    ],
+    "conversions": [
+        { "name": "float16-exact", "description": "A value that a float16 holds exactly", "type": "float16", "value": 1.5, "bytes": [0, 62] },
+        { "name": "float16-negative", "description": "A negative value that a float16 holds exactly", "type": "float16", "value": -1.5, "bytes": [0, 190] },
+        { "name": "float16-inexact", "description": "0.1 as a float32, 0.100000001490116119384765625, which rounds to the nearest float16, 0x2e66", "type": "float16", "value": 0.10000000149011612, "bytes": [102, 46] },
+        { "name": "float16-below-half", "description": "1 + 2^-12, less than half of 1's ulp above it, which rounds down to 1", "type": "float16", "value": 1.000244140625, "bytes": [0, 60] },
+        { "name": "float16-above-half", "description": "1 + 2^-11 + 2^-20, more than half of 1's ulp above it, which rounds up", "type": "float16", "value": 1.0004892349243164, "bytes": [1, 60] },
+        { "name": "float16-tie-down", "description": "1 + 2^-11, halfway between 1 and the next float16, which rounds to 1, whose last bit is even", "type": "float16", "value": 1.00048828125, "bytes": [0, 60] },
+        { "name": "float16-tie-up", "description": "1 + 3 \u00d7 2^-11, halfway between two float16s, which rounds up to the even one, 1 + 2^-9", "type": "float16", "value": 1.00146484375, "bytes": [2, 60] },
+        { "name": "float16-integer-tie-down", "description": "2,049, halfway between 2,048 and 2,050, which rounds to 2,048", "type": "float16", "value": 2049, "bytes": [0, 104] },
+        { "name": "float16-integer-tie-up", "description": "2,051, halfway between 2,050 and 2,052, which rounds to 2,052", "type": "float16", "value": 2051, "bytes": [2, 104] },
+        { "name": "float16-zero", "description": "Zero", "type": "float16", "value": 0, "bytes": [0, 0] },
+        { "name": "float16-negative-zero", "description": "-0, which keeps its sign", "type": "float16", "value": "-0", "bytes": [0, 128] },
+        { "name": "float16-infinity", "description": "Infinity", "type": "float16", "value": "Infinity", "bytes": [0, 124] },
+        { "name": "float16-negative-infinity", "description": "-Infinity", "type": "float16", "value": "-Infinity", "bytes": [0, 252] },
+        { "name": "float16-nan", "description": "NaN, which is written as the quiet NaN 0x7e00", "type": "float16", "value": "NaN", "bytes": [0, 126] },
+        { "name": "float16-max", "description": "The largest finite float16, 65,504", "type": "float16", "value": 65504, "bytes": [255, 123] },
+        { "name": "float16-negative-max", "description": "The least finite float16, -65,504", "type": "float16", "value": -65504, "bytes": [255, 251] },
+        { "name": "float16-below-overflow", "description": "65,520 - 2^-8, less than halfway from 65,504 to 65,536, which rounds down to 65,504", "type": "float16", "value": 65519.99609375, "bytes": [255, 123] },
+        { "name": "float16-overflow", "description": "65,520, halfway from 65,504 to 65,536, which rounds to infinity", "type": "float16", "value": 65520, "bytes": [0, 124] },
+        { "name": "float16-negative-overflow", "description": "-65,520, which rounds to -Infinity", "type": "float16", "value": -65520, "bytes": [0, 252] },
+        { "name": "float16-float32-max", "description": "The largest finite float32, 2^128 - 2^104, which rounds to infinity", "type": "float16", "value": 3.4028234663852886e+38, "bytes": [0, 124] },
+        { "name": "float16-negative-float32-max", "description": "The least finite float32, which rounds to -Infinity", "type": "float16", "value": -3.4028234663852886e+38, "bytes": [0, 252] },
+        { "name": "float16-large", "description": "10^10, far past the largest float16, which rounds to infinity", "type": "float16", "value": 10000000000, "bytes": [0, 124] },
+        { "name": "float16-min-normal", "description": "The smallest normal float16, 2^-14", "type": "float16", "value": 0.00006103515625, "bytes": [0, 4] },
+        { "name": "float16-max-subnormal", "description": "The largest subnormal float16, 1,023 \u00d7 2^-24", "type": "float16", "value": 0.00006097555160522461, "bytes": [255, 3] },
+        { "name": "float16-subnormal-to-normal", "description": "2^-14 - 2^-25, halfway between the largest subnormal and the smallest normal float16, which rounds to the normal one, whose last bit is even", "type": "float16", "value": 0.000061005353927612305, "bytes": [0, 4] },
+        { "name": "float16-min-subnormal", "description": "The smallest subnormal float16, 2^-24", "type": "float16", "value": 5.960464477539063e-8, "bytes": [1, 0] },
+        { "name": "float16-negative-min-subnormal", "description": "The negative subnormal float16 nearest 0, -2^-24", "type": "float16", "value": -5.960464477539063e-8, "bytes": [1, 128] },
+        { "name": "float16-subnormal-tie-up", "description": "3 \u00d7 2^-25, halfway between 2^-24 and 2^-23, which rounds to 2^-23", "type": "float16", "value": 8.940696716308594e-8, "bytes": [2, 0] },
+        { "name": "float16-subnormal-tie-down", "description": "5 \u00d7 2^-25, halfway between 2^-23 and 3 \u00d7 2^-24, which rounds to 2^-23", "type": "float16", "value": 1.4901161193847656e-7, "bytes": [2, 0] },
+        { "name": "float16-underflow-tie", "description": "2^-25, half the smallest subnormal, which rounds to 0", "type": "float16", "value": 2.9802322387695312e-8, "bytes": [0, 0] },
+        { "name": "float16-above-underflow-tie", "description": "2^-25 + 2^-40, just more than half the smallest subnormal, which rounds up to it", "type": "float16", "value": 2.9803231882397085e-8, "bytes": [1, 0] },
+        { "name": "float16-negative-underflow", "description": "-2^-25, which rounds to -0", "type": "float16", "value": -2.9802322387695312e-8, "bytes": [0, 128] },
+        { "name": "float16-underflow", "description": "2^-30, far below the smallest subnormal, which rounds to 0", "type": "float16", "value": 9.313225746154785e-10, "bytes": [0, 0] },
+        { "name": "float16-float32-min-normal", "description": "The smallest normal float32, 2^-126, which rounds to 0", "type": "float16", "value": 1.1754943508222875e-38, "bytes": [0, 0] },
+        { "name": "float16-negative-float32-subnormal", "description": "The negative subnormal float32 nearest 0, -2^-149, which rounds to -0", "type": "float16", "value": -1.401298464324817e-45, "bytes": [0, 128] }
+    ],
+    "reads": [
+        {
+            "name": "float64-past-end",
+            "description": "A float64 that starts within 8 bytes and ends past them",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float64",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 8, "available": 8 }
+        },
+        {
+            "name": "uint32-past-end",
+            "description": "A uint32 that starts within 8 bytes and ends past them",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "uint32",
+            "position": 5,
+            "error": { "kind": "out-of-range", "position": 5, "byteLength": 4, "available": 8 }
+        },
+        {
+            "name": "int8-at-end",
+            "description": "An int8 at the end of 8 bytes",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "int8",
+            "position": 8,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 1, "available": 8 }
+        },
+        {
+            "name": "float16-past-end",
+            "description": "A float16 at the last byte of 8 bytes",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float16",
+            "position": 7,
+            "error": { "kind": "out-of-range", "position": 7, "byteLength": 2, "available": 8 }
+        },
+        {
+            "name": "float16-last-bytes",
+            "description": "A float16 in the last two of 8 bytes, which reads",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float16",
+            "position": 6,
+            "value": 0
+        },
+        {
+            "name": "uint32-last-bytes",
+            "description": "A uint32 in the last four of 8 bytes, which reads",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "uint32",
+            "position": 4,
+            "value": 0
+        },
+        {
+            "name": "field-offset-past-end",
+            "description": "The offset of field 1 of a table at 4 of 8 bytes, which starts at the end",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "field-offset",
+            "position": 4,
+            "index": 1,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 4, "available": 8 }
+        },
+        {
+            "name": "struct-past-end",
+            "description": "A struct of 5 bytes at 4 of 8 bytes",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "struct",
+            "position": 4,
+            "size": 5,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 5, "available": 8 }
+        },
+        {
+            "name": "struct-last-bytes",
+            "description": "A struct of 4 bytes at 4 of 8 bytes, which reads as its bytes",
+            "bytes": [0, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "struct",
+            "position": 4,
+            "size": 4,
+            "value": [0, 0, 0, 0]
+        },
+        {
+            "name": "uint8-array-past-end",
+            "description": "A uint8[] at 4 of 8 bytes whose length of 13 counts bytes past them",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "uint8[]",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 13, "available": 8 }
+        },
+        {
+            "name": "bool-array-past-end",
+            "description": "A bool[] at 4 of 8 bytes whose count of 13 counts bools past them",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "bool[]",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 13, "available": 8 }
+        },
+        {
+            "name": "string-past-end",
+            "description": "A string at 4 of 8 bytes whose length of 13 counts bytes past them",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 13, "available": 8 }
+        },
+        {
+            "name": "float16-array-past-end",
+            "description": "A float16[] at 4 of 8 bytes whose count of 13 counts 26 bytes",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float16[]",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 26, "available": 8 }
+        },
+        {
+            "name": "float32-array-past-end",
+            "description": "A float32[] at 4 of 8 bytes whose count of 13 counts 52 bytes",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float32[]",
+            "position": 4,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 52, "available": 8 }
+        },
+        {
+            "name": "struct-array-past-end",
+            "description": "An array of 2-byte structs at 4 of 8 bytes whose count of 13 counts 26 bytes",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "struct[]",
+            "position": 4,
+            "size": 2,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 26, "available": 8 }
+        },
+        {
+            "name": "vector-item-past-end",
+            "description": "A vector of 8 bytes whose ends lie within them, and whose item, after the end, ends at 13, past them",
+            "bytes": [1, 0, 0, 0, 13, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "vector",
+            "position": 0,
+            "index": 0,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 5, "available": 8 }
+        },
+        {
+            "name": "vector-ends-past-end",
+            "description": "A vector at 0 of 8 bytes whose count of 3 has ends of 12 bytes from 4",
+            "bytes": [3, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "vector",
+            "position": 0,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 12, "available": 8 }
+        },
+        {
+            "name": "vector-item-ends-past-end",
+            "description": "The first item of a vector whose ends lie past the bytes, which fails for them",
+            "bytes": [3, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "vector",
+            "position": 0,
+            "index": 0,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 12, "available": 8 }
+        },
+        {
+            "name": "vector-index-past-count-ends-past-end",
+            "description": "An index past the count of a vector whose ends lie past the bytes, which fails for them before the index is checked",
+            "bytes": [3, 0, 0, 0, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "vector",
+            "position": 0,
+            "index": 3,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 12, "available": 8 }
+        },
+        {
+            "name": "vector-item-ends-before-start",
+            "description": "The first of two vector items, which starts after the ends, at 12, and ends at 11",
+            "bytes": [2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "vector",
+            "position": 0,
+            "index": 0,
+            "error": { "kind": "item-ends-before-start", "position": 12, "end": 11 }
+        },
+        {
+            "name": "float64-array-length-overflows",
+            "description": "A float64[] whose count of 2^32 - 1 counts 8 \u00d7 (2^32 - 1) bytes, past 2^32",
+            "bytes": [255, 255, 255, 255, 0, 0, 0, 0],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "float64[]",
+            "position": 0,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 34359738360, "available": 8 }
+        },
+        {
+            "name": "string-invalid-utf8-continuation",
+            "description": "A string of a continuation byte alone, 0x80",
+            "bytes": [1, 0, 0, 0, 128],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string",
+            "position": 0,
+            "error": { "kind": "invalid-utf8", "position": 0 }
+        },
+        {
+            "name": "string-invalid-utf8-truncated",
+            "description": "A string of a sequence of 3 bytes cut after 2, 0xe2 0x82",
+            "bytes": [2, 0, 0, 0, 226, 130],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string",
+            "position": 0,
+            "error": { "kind": "invalid-utf8", "position": 0 }
+        },
+        {
+            "name": "string-invalid-utf8-overlong",
+            "description": "A string of an overlong encoding of \"/\", 0xc0 0xaf",
+            "bytes": [2, 0, 0, 0, 192, 175],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string",
+            "position": 0,
+            "error": { "kind": "invalid-utf8", "position": 0 }
+        },
+        {
+            "name": "string-invalid-utf8-surrogate",
+            "description": "A string of the encoded surrogate U+D800, 0xed 0xa0 0x80",
+            "bytes": [3, 0, 0, 0, 237, 160, 128],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string",
+            "position": 0,
+            "error": { "kind": "invalid-utf8", "position": 0 }
+        },
+        {
+            "name": "string-vector-split-character-0",
+            "description": "String 0 of a vector of \"a\", \"\u6771\", \"\u4eac\" and \"b\" whose second string ends a byte into the third's character, so that neither is UTF-8",
+            "bytes": [4, 0, 0, 0, 4, 0, 0, 0, 21, 0, 0, 0, 25, 0, 0, 0, 27, 0, 0, 0, 28, 0, 0, 0, 97, 230, 157, 177, 228, 186, 172, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 0,
+            "value": "a"
+        },
+        {
+            "name": "string-vector-split-character-1",
+            "description": "String 1 of a vector of \"a\", \"\u6771\", \"\u4eac\" and \"b\" whose second string ends a byte into the third's character, so that neither is UTF-8",
+            "bytes": [4, 0, 0, 0, 4, 0, 0, 0, 21, 0, 0, 0, 25, 0, 0, 0, 27, 0, 0, 0, 28, 0, 0, 0, 97, 230, 157, 177, 228, 186, 172, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 1,
+            "error": { "kind": "invalid-utf8", "position": 25 }
+        },
+        {
+            "name": "string-vector-split-character-2",
+            "description": "String 2 of a vector of \"a\", \"\u6771\", \"\u4eac\" and \"b\" whose second string ends a byte into the third's character, so that neither is UTF-8",
+            "bytes": [4, 0, 0, 0, 4, 0, 0, 0, 21, 0, 0, 0, 25, 0, 0, 0, 27, 0, 0, 0, 28, 0, 0, 0, 97, 230, 157, 177, 228, 186, 172, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 2,
+            "error": { "kind": "invalid-utf8", "position": 29 }
+        },
+        {
+            "name": "string-vector-split-character-3",
+            "description": "String 3 of a vector of \"a\", \"\u6771\", \"\u4eac\" and \"b\" whose second string ends a byte into the third's character, so that neither is UTF-8",
+            "bytes": [4, 0, 0, 0, 4, 0, 0, 0, 21, 0, 0, 0, 25, 0, 0, 0, 27, 0, 0, 0, 28, 0, 0, 0, 97, 230, 157, 177, 228, 186, 172, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 3,
+            "value": "b"
+        },
+        {
+            "name": "string-vector-split-character",
+            "description": "The vector of strings of string-vector-split-character-*, read whole, which fails for its second string",
+            "bytes": [4, 0, 0, 0, 4, 0, 0, 0, 21, 0, 0, 0, 25, 0, 0, 0, 27, 0, 0, 0, 28, 0, 0, 0, 97, 230, 157, 177, 228, 186, 172, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "error": { "kind": "invalid-utf8", "position": 25 }
+        },
+        {
+            "name": "string-vector-invalid-first-byte-3",
+            "description": "The second string of a vector of \"a\" and 3 \"b\"s, whose first byte is 0xff",
+            "bytes": [4, 0, 0, 0, 2, 0, 0, 0, 13, 0, 0, 0, 16, 0, 0, 0, 97, 255, 98, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 1,
+            "error": { "kind": "invalid-utf8", "position": 17 }
+        },
+        {
+            "name": "string-vector-invalid-first-byte-3-whole",
+            "description": "The vector of string-vector-invalid-first-byte-3, read whole",
+            "bytes": [4, 0, 0, 0, 2, 0, 0, 0, 13, 0, 0, 0, 16, 0, 0, 0, 97, 255, 98, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "error": { "kind": "invalid-utf8", "position": 17 }
+        },
+        {
+            "name": "string-vector-invalid-first-byte-40",
+            "description": "The second string of a vector of \"a\" and 40 \"b\"s, whose first byte is 0xff",
+            "bytes": [4, 0, 0, 0, 2, 0, 0, 0, 13, 0, 0, 0, 53, 0, 0, 0, 97, 255, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "index": 1,
+            "error": { "kind": "invalid-utf8", "position": 17 }
+        },
+        {
+            "name": "string-vector-invalid-first-byte-40-whole",
+            "description": "The vector of string-vector-invalid-first-byte-40, read whole",
+            "bytes": [4, 0, 0, 0, 2, 0, 0, 0, 13, 0, 0, 0, 53, 0, 0, 0, 97, 255, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98, 98],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 4,
+            "error": { "kind": "invalid-utf8", "position": 17 }
+        },
+        {
+            "name": "string-vector-ends-before-start-first",
+            "description": "The first of two strings, \"a\", which starts after the ends, at 12, and ends at 13",
+            "bytes": [2, 0, 0, 0, 13, 0, 0, 0, 12, 0, 0, 0, 97],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "index": 0,
+            "value": "a"
+        },
+        {
+            "name": "string-vector-ends-before-start",
+            "description": "The second of two strings, which starts at the end of the first, 13, and ends at 12",
+            "bytes": [2, 0, 0, 0, 13, 0, 0, 0, 12, 0, 0, 0, 97],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "index": 1,
+            "error": { "kind": "item-ends-before-start", "position": 13, "end": 12 }
+        },
+        {
+            "name": "string-vector-ends-before-start-whole",
+            "description": "The strings of string-vector-ends-before-start, read whole",
+            "bytes": [2, 0, 0, 0, 13, 0, 0, 0, 12, 0, 0, 0, 97],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "error": { "kind": "item-ends-before-start", "position": 13, "end": 12 }
+        },
+        {
+            "name": "string-vector-string-past-end",
+            "description": "The one string of a vector, which starts after its end, at 8, and ends at 10, past the 9 bytes",
+            "bytes": [1, 0, 0, 0, 10, 0, 0, 0, 97],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "index": 0,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 2, "available": 9 }
+        },
+        {
+            "name": "string-vector-string-past-end-whole",
+            "description": "The strings of string-vector-string-past-end, read whole",
+            "bytes": [1, 0, 0, 0, 10, 0, 0, 0, 97],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "error": { "kind": "out-of-range", "position": 8, "byteLength": 2, "available": 9 }
+        },
+        {
+            "name": "string-vector-count-max",
+            "description": "A vector of strings whose count of 2^32 - 1 has ends of 4 \u00d7 (2^32 - 1) bytes, which a reader must not allocate for",
+            "bytes": [255, 255, 255, 255],
+            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+            "read": "string[]",
+            "position": 0,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 17179869180, "available": 4 }
+        }
+    ],
+    "rejections": [
+        {
+            "name": "too-many-fields",
+            "description": "A second field set on a table of one",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "count": 1,
+                "fields": [
+                    { "type": "uint8", "value": 1 },
+                    { "type": "uint8", "value": 2 }
+                ]
+            },
+            "fails": { "at": "field", "field": 1 },
+            "error": { "kind": "too-many-fields", "fields": 1 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "uint8", "value": 1 }
+                    ]
+                },
+                "length": 5
+            }
+        },
+        {
+            "name": "incomplete-empty",
+            "description": "A table of one field finished before it is set",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "count": 1,
+                "fields": []
+            },
+            "fails": { "at": "finish" },
+            "error": { "kind": "incomplete", "set": 0, "fields": 1 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "uint8", "value": 1 }
+                    ]
+                },
+                "length": 5
+            }
+        },
+        {
+            "name": "incomplete",
+            "description": "A table of three fields finished after two are set",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "count": 3,
+                "fields": [
+                    { "type": "uint8", "value": 1 },
+                    { "type": "uint8", "value": 2 }
+                ]
+            },
+            "fails": { "at": "finish" },
+            "error": { "kind": "incomplete", "set": 2, "fields": 3 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "uint8", "value": 1 },
+                        { "type": "uint8", "value": 2 },
+                        { "type": "uint8", "value": 3 }
+                    ]
+                },
+                "length": 15
+            }
+        },
+        {
+            "name": "too-long-uint8",
+            "description": "A uint8 after a uint8[] of 252 bytes, which makes a table of uint8 offsets 256 bytes, a byte longer than they address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                "fields": [
+                    {
+                        "type": "uint8[]",
+                        "value": { "fill": 0, "length": 252 }
+                    },
+                    { "type": "uint8", "value": 7 }
+                ]
+            },
+            "fails": { "at": "field", "field": 1 },
+            "error": { "kind": "too-long", "index": 1, "length": 256, "offsetType": "uint8" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                    "fields": [
+                        {
+                            "type": "uint8[]",
+                            "value": { "fill": 0, "length": 251 }
+                        },
+                        { "type": "uint8", "value": 7 }
+                    ]
+                },
+                "length": 255
+            }
+        },
+        {
+            "name": "too-long-uint16",
+            "description": "A uint8 after a uint8[] of 65529 bytes, which makes a table of uint16 offsets 65536 bytes, a byte longer than they address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                "fields": [
+                    {
+                        "type": "uint8[]",
+                        "value": { "fill": 0, "length": 65529 }
+                    },
+                    { "type": "uint8", "value": 7 }
+                ]
+            },
+            "fails": { "at": "field", "field": 1 },
+            "error": { "kind": "too-long", "index": 1, "length": 65536, "offsetType": "uint16" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                    "fields": [
+                        {
+                            "type": "uint8[]",
+                            "value": { "fill": 0, "length": 65528 }
+                        },
+                        { "type": "uint8", "value": 7 }
+                    ]
+                },
+                "length": 65535
+            }
+        },
+        {
+            "name": "too-long-uint32",
+            "description": "A vector of 64 copies of a table of a uint8[] of 2^26 bytes, nested from one builder, makes a table of uint32 offsets longer than 2^32 - 1 bytes, which is rejected before anything is written. Its neighbour of 63 copies is too long to finish in a test.",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    {
+                        "type": "vector",
+                        "items": {
+                            "fill": {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                    "fields": [
+                                        {
+                                            "type": "uint8[]",
+                                            "value": { "fill": 0, "length": 67108864 }
+                                        }
+                                    ]
+                                }
+                            },
+                            "length": 64
+                        }
+                    }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "too-long", "index": 0, "length": 4294968072, "offsetType": "uint32" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        {
+                            "type": "vector",
+                            "items": {
+                                "fill": {
+                                    "from": "builder",
+                                    "table": {
+                                        "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                        "fields": [
+                                            {
+                                                "type": "uint8[]",
+                                                "value": { "fill": 0, "length": 67108864 }
+                                            }
+                                        ]
+                                    }
+                                },
+                                "length": 63
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "name": "string-vector-too-long-uint8",
+            "description": "A vector of a string of 251 bytes after a uint8, which makes a table of uint8 offsets 256 bytes, a byte longer than they address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                "fields": [
+                    { "type": "uint8", "value": 7 },
+                    {
+                        "type": "string[]",
+                        "value": [
+                            { "fill": "a", "length": 251 }
+                        ]
+                    }
+                ]
+            },
+            "fails": { "at": "field", "field": 1 },
+            "error": { "kind": "too-long", "index": 1, "length": 256, "offsetType": "uint8" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                    "fields": [
+                        { "type": "uint8", "value": 7 },
+                        {
+                            "type": "string[]",
+                            "value": [
+                                { "fill": "a", "length": 250 }
+                            ]
+                        }
+                    ]
+                },
+                "length": 255
+            }
+        },
+        {
+            "name": "string-vector-too-long-uint16",
+            "description": "A vector of a string of 65527 bytes after a uint8, which makes a table of uint16 offsets 65536 bytes, a byte longer than they address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                "fields": [
+                    { "type": "uint8", "value": 7 },
+                    {
+                        "type": "string[]",
+                        "value": [
+                            { "fill": "a", "length": 65527 }
+                        ]
+                    }
+                ]
+            },
+            "fails": { "at": "field", "field": 1 },
+            "error": { "kind": "too-long", "index": 1, "length": 65536, "offsetType": "uint16" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                    "fields": [
+                        { "type": "uint8", "value": 7 },
+                        {
+                            "type": "string[]",
+                            "value": [
+                                { "fill": "a", "length": 65526 }
+                            ]
+                        }
+                    ]
+                },
+                "length": 65535
+            }
+        },
+        {
+            "name": "not-whole-structs",
+            "description": "5 bytes of structs of 2 bytes",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "struct[]", "size": 2, "alignment": 1, "bytes": [0, 0, 0, 0, 0] }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "not-whole-structs", "length": 5, "size": 2 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "struct[]", "size": 2, "alignment": 2, "bytes": [1, 2, 3, 4] }
+                    ]
+                },
+                "length": 12
+            }
+        },
+        {
+            "name": "struct-size-zero",
+            "description": "4 bytes of structs of 0 bytes",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "struct[]", "size": 0, "alignment": 1, "bytes": [0, 0, 0, 0] }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "not-whole-structs", "length": 4, "size": 0 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "struct[]", "size": 2, "alignment": 2, "bytes": [1, 2, 3, 4] }
+                    ]
+                },
+                "length": 12
+            }
+        },
+        {
+            "name": "struct-size-zero-empty",
+            "description": "An empty array of structs of 0 bytes",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    { "type": "struct[]", "size": 0, "alignment": 1, "bytes": [] }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "not-whole-structs", "length": 0, "size": 0 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        { "type": "struct[]", "size": 2, "alignment": 2, "bytes": [1, 2, 3, 4] }
+                    ]
+                },
+                "length": 12
+            }
+        },
+        {
+            "name": "header-too-long-uint8",
+            "description": "A builder of 256 fields, whose offsets are longer than uint8 offsets address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                "count": 256,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "header-too-long", "fields": 256, "offsetType": "uint8" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint8" },
+                    "count": 255,
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "header-too-long-uint8-sized",
+            "description": "A builder of 255 fields, whose size slot and offsets are longer than uint8 offsets address",
+            "table": {
+                "layout": { "sized": true, "versioned": false, "offsetType": "uint8" },
+                "count": 255,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "header-too-long", "fields": 255, "offsetType": "uint8" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": true, "versioned": false, "offsetType": "uint8" },
+                    "count": 254,
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "header-too-long-uint16",
+            "description": "A builder of 32768 fields, whose offsets are longer than uint16 offsets address",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                "count": 32768,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "header-too-long", "fields": 32768, "offsetType": "uint16" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint16" },
+                    "count": 32767,
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "header-too-long-uint16-sized",
+            "description": "A builder of 32767 fields, whose size slot and offsets are longer than uint16 offsets address",
+            "table": {
+                "layout": { "sized": true, "versioned": false, "offsetType": "uint16" },
+                "count": 32767,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "header-too-long", "fields": 32767, "offsetType": "uint16" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": true, "versioned": false, "offsetType": "uint16" },
+                    "count": 32766,
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "version-too-large-uint8",
+            "description": "Version 256, one past the largest that a uint8 slot holds",
+            "table": {
+                "layout": { "sized": false, "versioned": true, "offsetType": "uint8" },
+                "version": 256,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "version-too-large", "version": 256, "offsetType": "uint8" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": true, "offsetType": "uint8" },
+                    "version": 255,
+                    "fields": []
+                },
+                "length": 1
+            }
+        },
+        {
+            "name": "version-too-large-uint16",
+            "description": "Version 65536, one past the largest that a uint16 slot holds",
+            "table": {
+                "layout": { "sized": false, "versioned": true, "offsetType": "uint16" },
+                "version": 65536,
+                "fields": []
+            },
+            "fails": { "at": "constructor" },
+            "error": { "kind": "version-too-large", "version": 65536, "offsetType": "uint16" },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": true, "offsetType": "uint16" },
+                    "version": 65535,
+                    "fields": []
+                },
+                "length": 2
+            }
+        },
+        {
+            "name": "incomplete-nested-table",
+            "description": "A table nested from a builder of two fields, of which one is set",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    {
+                        "type": "table",
+                        "from": "builder",
+                        "table": {
+                            "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                            "count": 2,
+                            "fields": [
+                                { "type": "uint8", "value": 1 }
+                            ]
+                        }
+                    }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "incomplete", "set": 1, "fields": 2 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        {
+                            "type": "table",
+                            "from": "builder",
+                            "table": {
+                                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                "fields": [
+                                    { "type": "uint8", "value": 1 },
+                                    { "type": "uint8", "value": 2 }
+                                ]
+                            }
+                        }
+                    ]
+                },
+                "length": 14
+            }
+        },
+        {
+            "name": "incomplete-vector-item",
+            "description": "A vector of a table and then a builder of two fields, of which one is set",
+            "table": {
+                "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                "fields": [
+                    {
+                        "type": "vector",
+                        "items": [
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                    "fields": [
+                                        { "type": "uint8", "value": 1 },
+                                        { "type": "uint8", "value": 2 }
+                                    ]
+                                }
+                            },
+                            {
+                                "from": "builder",
+                                "table": {
+                                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                    "count": 2,
+                                    "fields": [
+                                        { "type": "uint8", "value": 1 }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ]
+            },
+            "fails": { "at": "field", "field": 0 },
+            "error": { "kind": "incomplete", "set": 1, "fields": 2 },
+            "neighbour": {
+                "table": {
+                    "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                    "fields": [
+                        {
+                            "type": "vector",
+                            "items": [
+                                {
+                                    "from": "builder",
+                                    "table": {
+                                        "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                        "fields": [
+                                            { "type": "uint8", "value": 1 },
+                                            { "type": "uint8", "value": 2 }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "from": "builder",
+                                    "table": {
+                                        "layout": { "sized": false, "versioned": false, "offsetType": "uint32" },
+                                        "fields": [
+                                            { "type": "uint8", "value": 1 },
+                                            { "type": "uint8", "value": 2 }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "length": 36
+            }
         }
     ]
 }

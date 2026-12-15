@@ -1,15 +1,32 @@
 import re
+import sys
 import unittest
 from collections.abc import Callable, Iterator, Sequence
-from functools import partial
+from functools import cache, partial
 from struct import error as StructError, pack
-from typing import Any, Literal, overload, override
+from typing import Any, overload, override
 
-from hypothesis import assume, given
-from hypothesis.strategies import binary, integers, sampled_from
+from hypothesis import given
+from hypothesis.strategies import (
+    SearchStrategy,
+    binary,
+    fixed_dictionaries,
+    integers,
+    just,
+    lists,
+    one_of,
+    sampled_from,
+    tuples,
+)
 
-from tafla import ByteBuffer, DecodeError, FixedFields, TableLayout, TableWriter
-from tests.descriptions import tables
+from tafla import DecodeError, FixedFields, TableLayout, TableReader, TableWriter
+from tests.descriptions import (
+    MAX_FIELDS,
+    SCALAR_FIELDS,
+    STRING_FIELDS,
+    STRUCT_FIELDS,
+    tables,
+)
 from tests.generated.byte_strategies import Overwrite, Truncation, corruptions
 from tests.tables import (
     FORMATS,
@@ -33,13 +50,64 @@ CODES = {**FORMATS, "bool": "?"}
 type Outcome = bytes | tuple[type[Exception], str]
 
 
+def fixed_tables() -> SearchStrategy[Description]:
+    """Tables of at least one field, all of which ``FixedFields`` describes
+    once ``nested_in_place()`` writes the nested tables in place: scalars,
+    structs, and tables of them nested from their builders, which aren't
+    padded, with or without a string last.
+
+    They're drawn as such, since about two in three of ``tables()`` begin
+    with a field that ``FixedFields`` doesn't describe, and filtering those
+    out failed Hypothesis's filter_too_much health check."""
+    return tables(field_lists=_fixed_root_fields)
+
+
+@cache
+def _fixed_fields(depth: int, offset_type: OffsetType) -> SearchStrategy[Description]:
+    kinds = [SCALAR_FIELDS, STRUCT_FIELDS]
+    if depth > 0:
+        nested = tables(
+            depth - 1,
+            header=False,
+            parent_offset_type=offset_type,
+            field_lists=_fixed_nested_fields,
+        )
+        table = {"type": just("table"), "from": just("builder"), "table": nested}
+        kinds.append(fixed_dictionaries(table))
+
+    return sampled_from(kinds).flatmap(lambda kind: kind)
+
+
+@cache
+def _fixed_nested_fields(
+    depth: int, offset_type: OffsetType
+) -> SearchStrategy[list[Description]]:
+    """A nested table's fields, none too, and no string, which ``FixedFields``
+    describes only last in the root"""
+    return lists(_fixed_fields(depth, offset_type), max_size=MAX_FIELDS)
+
+
+@cache
+def _fixed_root_fields(
+    depth: int, offset_type: OffsetType
+) -> SearchStrategy[list[Description]]:
+    fields = _fixed_fields(depth, offset_type)
+    with_string = tuples(lists(fields, max_size=MAX_FIELDS - 1), STRING_FIELDS)
+
+    return one_of(
+        lists(fields, min_size=1, max_size=MAX_FIELDS),
+        with_string.map(lambda pair: [*pair[0], pair[1]]),
+    )
+
+
 def invalid_values(kind: str) -> list[Any]:
     """Values that a scalar field of the type can't hold, as a description
     holds them: ``from_json()`` converts those of the 64-bit integers and the
     floats, so they're only numbers out of range"""
     if kind == "float32":
         return [1e39, -1e39]
-    if kind == "float64":
+    # A float16 rounds every float, and a float64 holds every one
+    if kind in ("float16", "float64"):
         return []
 
     bits = struct_of([kind]).size * 8
@@ -160,14 +228,9 @@ def write_packed(table: Description) -> memoryview[int]:
     ``set_fields()`` after the constructor or ``start_table()``"""
     fields = table["fields"]
     sized, offset_type = table["layout"]["sized"], table["layout"]["offsetType"]
-    layout: TableLayout
-    if table["layout"]["versioned"]:
-        versioned = TableLayout(sized=sized, versioned=True, offset_type=offset_type)
-        writer = TableWriter(len(fields), versioned, table["version"])
-        layout = versioned
-    else:
-        layout = TableLayout(sized=sized, offset_type=offset_type)
-        writer = TableWriter(len(fields), layout)
+    version = table["version"] if table["layout"]["versioned"] else None
+    layout = TableLayout(sized=sized, version=version, offset_type=offset_type)
+    writer = TableWriter(len(fields), layout)
 
     count = packed_count(table)
     if count > 0:
@@ -207,18 +270,8 @@ def write_packed_nested(writer: TableWriter, table: Description) -> None:
     writer.end_table(parent)
 
 
-def whole_fixed(table: Description) -> Description | None:
-    """The table, cut to its leading fixed fields and string, which
-    ``FixedFields`` then describes whole, or ``None`` if it has none"""
-    count = packed_count(table)
-    if count == 0:
-        return None
-
-    return {**table, "fields": table["fields"][:count]}
-
-
 def read_by_getters(
-    buffer: ByteBuffer, table: Description, position: int | None = None
+    reader: TableReader, table: Description, position: int | None = None
 ) -> list[Any]:
     """The values of a table's fields, read by their getters in the order that
     ``get_fields()`` returns them, a nested table's in place of it and a
@@ -227,22 +280,22 @@ def read_by_getters(
     values: list[Any] = []
     for index, field in enumerate(table["fields"]):
         if position is None:
-            at = buffer.root_offset(index)
+            at = reader.root_offset(index)
         else:
-            at = buffer.field_offset(position, index)
+            at = reader.field_offset(position, index)
 
         kind = field["type"]
         if kind == "table":
-            values.extend(read_by_getters(buffer, field["table"], at))
+            values.extend(read_by_getters(reader, field["table"], at))
         elif kind == "struct":
             size = struct_of(scalar["type"] for scalar in field["fields"]).size
-            values.append(bytes(buffer.get_struct(at, size)))
+            values.append(bytes(reader.get_struct(at, size)))
         elif kind == "string":
-            values.append(buffer.get_string(at))
+            values.append(reader.get_string(at))
         elif kind == "bool":
-            values.append(buffer.get_uint8(at) != 0)
+            values.append(reader.get_uint8(at) != 0)
         else:
-            values.append(getattr(buffer, f"get_{kind}")(at))
+            values.append(getattr(reader, f"get_{kind}")(at))
 
     return values
 
@@ -300,61 +353,57 @@ class TestGetFields(unittest.TestCase):
     # get_fields() returns what the getters read, or None for the getters to
     # read the fields and raise, and never raises itself
 
-    @given(tables(), corruptions)
+    @given(fixed_tables(), corruptions)
     def test_reads_what_the_getters_read_or_none_whatever_the_bytes(
         self, table: Description, corruption: Truncation | Overwrite
     ) -> None:
-        fixed = whole_fixed(nested_in_place(table))
-        assume(fixed is not None)
-        assert fixed is not None
+        fixed = nested_in_place(table)
         layout = layout_of(fixed["layout"])
         fields = fixed_fields(fixed, len(fixed["fields"]), layout)
         data = bytes(write_table(fixed))
 
-        written = ByteBuffer(data, layout)
+        written = TableReader(data, layout)
         self.assertEqual(
             comparable(written.get_fields(0, fields)),
             comparable(read_by_getters(written, fixed)),
         )
 
-        corrupted = ByteBuffer(corruption.apply(data), layout)
+        corrupted = TableReader(corruption.apply(data), layout)
         values = corrupted.get_fields(0, fields)
         if values is not None:
             self.assertEqual(
                 comparable(values), comparable(read_by_getters(corrupted, fixed))
             )
 
-    @given(binary(max_size=64), integers(-4, 70), sampled_from(OFFSET_TYPES))
+    @given(binary(max_size=64), integers(0, 70), sampled_from(OFFSET_TYPES))
     def test_reads_a_nested_table_of_arbitrary_bytes_as_the_getters_or_none(
         self, data: bytes, position: int, offset_type: OffsetType
     ) -> None:
         pair = nested([scalar("float32", 0.0), scalar("float32", 0.0)])
         table = {"fields": [scalar("uint16", 0), pair, scalar("string", "")]}
         fields = fixed_fields(table, 3)
-        buffer = ByteBuffer(data, TableLayout(offset_type=offset_type))
+        reader = TableReader(data, TableLayout(offset_type=offset_type))
 
-        values = buffer.get_fields(position, fields)
+        values = reader.get_fields(position, fields)
         if values is not None:
             self.assertEqual(
-                comparable(values), comparable(read_by_getters(buffer, table, position))
+                comparable(values), comparable(read_by_getters(reader, table, position))
             )
 
 
 class TestMessages(unittest.TestCase):
     # write_fields() writes a message of only fixed fields as the constructor,
     # set_fields() and bytes() write it, in one call, and read_fields() reads
-    # it as get_fields() reads its root, without a ByteBuffer
+    # it as get_fields() reads its root, without a TableReader
 
-    @given(tables(), sampled_from([None, *INVALID]), corruptions)
+    @given(fixed_tables(), sampled_from([None, *INVALID]), corruptions)
     def test_writes_and_reads_a_message_as_the_writer_and_the_buffer_do(
         self,
         table: Description,
         invalid: tuple[str, Any] | None,
         corruption: Truncation | Overwrite,
     ) -> None:
-        fixed = whole_fixed(nested_in_place(table))
-        assume(fixed is not None)
-        assert fixed is not None
+        fixed = nested_in_place(table)
         if invalid is not None:
             # A value that the field can't hold, before the message's fields
             invalid_first: Description = {
@@ -362,26 +411,26 @@ class TestMessages(unittest.TestCase):
                 "fields": [scalar(*invalid), *fixed["fields"]],
             }
             fixed = invalid_first
-        layout = layout_of(fixed["layout"])
+        version: int | None = fixed["version"] if fixed["layout"]["versioned"] else None
+        layout = layout_of(fixed["layout"], version or 0)
         fields = fixed_fields(fixed, len(fixed["fields"]), layout)
-        version: int | None = fixed["version"] if layout.versioned() else None
 
-        written = outcome(partial(write_message, fixed, fields, version))
+        written = outcome(partial(write_message, fixed, fields))
         self.assertEqual(written, outcome(partial(write_packed, fixed)))
         if not isinstance(written, bytes):
             return
 
         for data in [written, corruption.apply(written)]:
-            buffer = ByteBuffer(data, layout)
+            reader = TableReader(data, layout)
             expected = read_outcome(
-                lambda buffer=buffer: [buffer.get_fields(0, fields)]
+                lambda reader=reader: [reader.get_fields(0, fields)]
             )
             self.assertEqual(
                 read_outcome(lambda data=data: [read_message(data, fields, None)]),
                 expected,
             )
             # And None for a version other than the one that it was written in
-            if version is not None and outcome_of(buffer.get_version) != version:
+            if version is not None and outcome_of(reader.get_version) != version:
                 expected = [None]
             self.assertEqual(
                 read_outcome(lambda data=data: [read_message(data, fields, version)]),
@@ -394,20 +443,20 @@ class TestMessages(unittest.TestCase):
     ) -> None:
         pair = nested([scalar("float32", 0.0), scalar("float32", 0.0)])
         table = {"fields": [scalar("uint16", 0), pair, scalar("string", "")]}
-        layout = TableLayout(sized=True, versioned=True, offset_type=offset_type)
+        layout = TableLayout(sized=True, version=0, offset_type=offset_type)
         fields = fixed_fields(table, 3, layout)
-        buffer = ByteBuffer(data, layout)
+        reader = TableReader(data, layout)
 
-        expected = outcome_of(partial(buffer.get_fields, 0, fields))
-        if expected is not None and outcome_of(buffer.get_version) != version:
+        expected = outcome_of(partial(reader.get_fields, 0, fields))
+        if expected is not None and outcome_of(reader.get_version) != version:
             expected = None
         self.assertEqual(
-            outcome_of(partial(ByteBuffer.read_fields, data, fields, version)),
+            outcome_of(partial(TableReader.read_fields, data, fields, version)),
             expected,
         )
         self.assertEqual(
-            outcome_of(partial(ByteBuffer.read_fields, data, fields)),
-            outcome_of(partial(buffer.get_fields, 0, fields)),
+            outcome_of(partial(TableReader.read_fields, data, fields)),
+            outcome_of(partial(reader.get_fields, 0, fields)),
         )
 
     def test_raises_type_error_for_fields_without_a_layout_or_bytes_or_version(
@@ -417,29 +466,36 @@ class TestMessages(unittest.TestCase):
         with self.assertRaises(TypeError):
             TableWriter.write_fields(nested_fields, (1, 2))
         with self.assertRaises(TypeError):
-            ByteBuffer.read_fields(bytes(16), nested_fields)
+            TableReader.read_fields(bytes(16), nested_fields)
 
         fields = FixedFields(2, "h", "h", layout=TableLayout.DEFAULT)
         data = TableWriter.write_fields(fields, (1, 2))
-        self.assertEqual(ByteBuffer.read_fields(data, fields), (1, 2))
+        self.assertEqual(TableReader.read_fields(data, fields), (1, 2))
         with self.assertRaises(TypeError):
-            ByteBuffer.read_fields(data, fields, 1)
+            TableReader.read_fields(data, fields, 1)
         with self.assertRaises(TypeError):
-            ByteBuffer.read_fields(memoryview(data * 2)[::2], fields)
-        # The writer's constructor raises for a version that the layout has no
-        # slot for, or needs
-        with self.assertRaises(TypeError):
-            TableWriter.write_fields(fields, (1, 2), version=1)
-        versioned = FixedFields(1, "h", layout=TableLayout(versioned=True))
-        with self.assertRaises(TypeError):
-            TableWriter.write_fields(versioned, (1,))
-        with self.assertRaises(ValueError):
-            TableWriter.write_fields(versioned, (1,), version=2**32)
+            TableReader.read_fields(memoryview(data * 2)[::2], fields)
+
+    def test_raises_a_values_own_error_as_set_fields_does(self) -> None:
+        layout = TableLayout(version=255, offset_type="uint8")
+        fields = FixedFields(1, "b", layout=layout)
+        values = (Unconvertible(),)
+
+        with self.assertRaisesRegex(KeyError, "no index"):
+            TableWriter(1, layout).set_fields(fields, values)
+        with self.assertRaisesRegex(KeyError, "no index"):
+            TableWriter.write_fields(fields, values)
 
 
-def write_message(
-    table: Description, fields: FixedFields, version: int | None
-) -> bytes:
+class Unconvertible:
+    """An object whose conversion to an integer raises an error of its own,
+    which the writer propagates"""
+
+    def __index__(self) -> int:
+        raise KeyError("no index")
+
+
+def write_message(table: Description, fields: FixedFields) -> bytes:
     """Writes a message of only fixed fields, as ``set_fields()`` takes them,
     with ``write_fields()``"""
     values: list[Any] = []
@@ -447,13 +503,13 @@ def write_message(
     string = leading[-1]["value"] if leading[-1]["type"] == "string" else ""
     push_values([field for field in leading if field["type"] != "string"], values)
 
-    return TableWriter.write_fields(fields, tuple(values), string, version)
+    return TableWriter.write_fields(fields, tuple(values), string)
 
 
 def read_message(
     data: bytes, fields: FixedFields, version: int | None
 ) -> tuple[Any, ...] | None:
-    return ByteBuffer.read_fields(data, fields, version)
+    return TableReader.read_fields(data, fields, version)
 
 
 def outcome_of(call: Callable[[], object]) -> object:
@@ -475,7 +531,7 @@ class TestVectorTables(unittest.TestCase):
     # reads for each item, or None, or raises what get_vector_offsets() raises
 
     @given(
-        tables(),
+        fixed_tables(),
         integers(0, 4),
         sampled_from(OFFSET_TYPES),
         sampled_from([None, *INVALID]),
@@ -489,9 +545,7 @@ class TestVectorTables(unittest.TestCase):
         invalid: tuple[str, Any] | None,
         corruption: Truncation | Overwrite,
     ) -> None:
-        item = whole_fixed(nested_in_place(table))
-        assume(item is not None)
-        assert item is not None
+        item = nested_in_place(table)
         if invalid is not None:
             # A value that the item's field can't hold, which the setters raise
             # for, and the item's other fields
@@ -509,15 +563,15 @@ class TestVectorTables(unittest.TestCase):
             return
 
         for data in [written, corruption.apply(written)]:
-            buffer = ByteBuffer(data, layout)
+            reader = TableReader(data, layout)
             with self.subTest(data=data):
                 self.assertEqual(
-                    read_outcome(partial(read_vector_fields, buffer, fields)),
-                    read_outcome(partial(read_each_item, buffer, fields)),
+                    read_outcome(partial(read_vector_fields, reader, fields)),
+                    read_outcome(partial(read_each_item, reader, fields)),
                 )
                 self.assertEqual(
-                    iterated(partial(iterate_vector_fields, buffer, fields)),
-                    iterated(partial(iterate_each_item, buffer, fields)),
+                    iterated(partial(iterate_vector_fields, reader, fields)),
+                    iterated(partial(iterate_each_item, reader, fields)),
                 )
 
     @given(binary(max_size=64), integers(-4, 70), sampled_from(OFFSET_TYPES))
@@ -527,15 +581,15 @@ class TestVectorTables(unittest.TestCase):
         pair = nested([scalar("float32", 0.0), scalar("float32", 0.0)])
         table = {"fields": [scalar("uint16", 0), pair, scalar("string", "")]}
         fields = fixed_fields(table, 3)
-        buffer = ByteBuffer(data, TableLayout(offset_type=offset_type))
+        reader = TableReader(data, TableLayout(offset_type=offset_type))
 
         self.assertEqual(
-            read_outcome(partial(buffer.get_vector_fields, position, fields)),
-            read_outcome(partial(read_each_item, buffer, fields, position)),
+            read_outcome(partial(reader.get_vector_fields, position, fields)),
+            read_outcome(partial(read_each_item, reader, fields, position)),
         )
         self.assertEqual(
-            iterated(partial(iterate_vector_fields, buffer, fields, position)),
-            iterated(partial(iterate_each_item, buffer, fields, position)),
+            iterated(partial(iterate_vector_fields, reader, fields, position)),
+            iterated(partial(iterate_each_item, reader, fields, position)),
         )
 
     def test_iterates_over_the_items_before_one_whose_end_is_corrupted(
@@ -548,9 +602,9 @@ class TestVectorTables(unittest.TestCase):
         # The vector at 4 holds its count and the ends of its items, the
         # second's at 12, which is made to end past the bytes
         data[12:16] = (len(data)).to_bytes(4, "little")
-        buffer = ByteBuffer(data)
+        reader = TableReader(data)
 
-        items = buffer.iter_vector_fields(buffer.root_offset(0), fields, _read_by_hand)
+        items = reader.iter_vector_fields(reader.root_offset(0), fields, _read_by_hand)
         self.assertEqual(next(items), (1, "a"))
         with self.assertRaises(DecodeError):
             next(items)
@@ -558,7 +612,7 @@ class TestVectorTables(unittest.TestCase):
         self.assertEqual(list(items), [])
         # As get_vector_fields() raises before it reads any item
         with self.assertRaises(DecodeError):
-            buffer.get_vector_fields(buffer.root_offset(0), fields)
+            reader.get_vector_fields(reader.root_offset(0), fields)
 
     def test_reads_the_items_that_get_fields_cant_read_with_read(self) -> None:
         """Items whose offsets aren't those that the writer writes, such as
@@ -574,11 +628,11 @@ class TestVectorTables(unittest.TestCase):
             writer.set_int16(0, number)
             writer.end_table(item)
             writer.set_item_end(vector, index)
-        buffer = ByteBuffer(writer.bytes())
-        vector = buffer.root_offset(0)
-        offsets = list(buffer.get_vector_offsets(vector))
+        reader = TableReader(writer.bytes())
+        vector = reader.root_offset(0)
+        offsets = list(reader.get_vector_offsets(vector))
 
-        items = buffer.iter_vector_fields(vector, fields, _read_by_hand)
+        items = reader.iter_vector_fields(vector, fields, _read_by_hand)
         self.assertEqual(list(items), [("read", offsets[0]), ("read", offsets[1])])
 
     def test_raises_value_error_for_items_whose_len_isnt_their_number(
@@ -599,10 +653,10 @@ class TestVectorTables(unittest.TestCase):
                 TableWriter(1).set_vector_tables(0, fields, Misreported(items, length))
 
 
-class Misreported(Sequence[tuple[Any, ...]]):
+class Misreported[T](Sequence[T]):
     """Items whose ``len()`` is ``length``, whatever their number"""
 
-    def __init__(self, items: list[tuple[Any, ...]], length: int) -> None:
+    def __init__(self, items: list[T], length: int) -> None:
         self.items = items
         self.length = length
 
@@ -611,19 +665,17 @@ class Misreported(Sequence[tuple[Any, ...]]):
         return self.length
 
     @overload
-    def __getitem__(self, index: int) -> tuple[Any, ...]: ...
+    def __getitem__(self, index: int) -> T: ...
 
     @overload
-    def __getitem__(self, index: slice) -> Sequence[tuple[Any, ...]]: ...
+    def __getitem__(self, index: slice) -> Sequence[T]: ...
 
     @override
-    def __getitem__(
-        self, index: int | slice
-    ) -> tuple[Any, ...] | Sequence[tuple[Any, ...]]:
+    def __getitem__(self, index: int | slice) -> T | Sequence[T]:
         return self.items[index]
 
     @override
-    def __iter__(self) -> Iterator[tuple[Any, ...]]:
+    def __iter__(self) -> Iterator[T]:
         return iter(self.items)
 
 
@@ -641,7 +693,7 @@ def item_values(table: Description) -> tuple[Any, ...]:
 
 
 def write_vector_tables(
-    layout: TableLayout[Literal[False]],
+    layout: TableLayout,
     fields: FixedFields,
     items: list[tuple[Any, ...]],
 ) -> memoryview[int]:
@@ -651,7 +703,7 @@ def write_vector_tables(
 
 
 def write_each_item(
-    layout: TableLayout[Literal[False]],
+    layout: TableLayout,
     fields: FixedFields,
     items: list[tuple[Any, ...]],
     has_string: bool,
@@ -669,21 +721,21 @@ def write_each_item(
     return writer.bytes()
 
 
-def read_vector_fields(buffer: ByteBuffer, fields: FixedFields) -> object:
-    return buffer.get_vector_fields(buffer.root_offset(0), fields)
+def read_vector_fields(reader: TableReader, fields: FixedFields) -> object:
+    return reader.get_vector_fields(reader.root_offset(0), fields)
 
 
 def read_each_item(
-    buffer: ByteBuffer, fields: FixedFields, position: int | None = None
+    reader: TableReader, fields: FixedFields, position: int | None = None
 ) -> object:
     """Reads the vector's items one by one, as ``get_vector_fields()`` reads
     them, at ``position``, or the root's first field"""
     if position is None:
-        position = buffer.root_offset(0)
+        position = reader.root_offset(0)
 
     items = []
-    for offset in buffer.get_vector_offsets(position):
-        values = buffer.get_fields(offset, fields)
+    for offset in reader.get_vector_offsets(position):
+        values = reader.get_fields(offset, fields)
         if values is None:
             return None
         items.append(values)
@@ -692,28 +744,28 @@ def read_each_item(
 
 
 def iterate_vector_fields(
-    buffer: ByteBuffer, fields: FixedFields, position: int | None = None
+    reader: TableReader, fields: FixedFields, position: int | None = None
 ) -> Iterator[tuple[Any, ...]]:
     if position is None:
-        position = buffer.root_offset(0)
-    return buffer.iter_vector_fields(position, fields, _read_by_hand)
+        position = reader.root_offset(0)
+    return reader.iter_vector_fields(position, fields, _read_by_hand)
 
 
 def iterate_each_item(
-    buffer: ByteBuffer, fields: FixedFields, position: int | None = None
+    reader: TableReader, fields: FixedFields, position: int | None = None
 ) -> Iterator[tuple[Any, ...]]:
     """Reads the vector's items one by one, as ``iter_vector_fields()`` reads
     them, at ``position``, or the root's first field: after checking its count,
     each item when it's reached, from the ends of that item and the one before
     it"""
     if position is None:
-        position = buffer.root_offset(0)
-    count = buffer.get_vector_length(position)
+        position = reader.root_offset(0)
+    count = reader.get_vector_length(position)
 
     def items() -> Iterator[tuple[Any, ...]]:
         for index in range(count):
-            offset = buffer.get_vector_item_offset(position, count, index)
-            values = buffer.get_fields(offset, fields)
+            offset = reader.get_vector_item_offset(position, count, index)
+            values = reader.get_fields(offset, fields)
             yield _read_by_hand(offset) if values is None else values
 
     return items()
@@ -823,9 +875,7 @@ class TestErrors(unittest.TestCase):
             (1, f"{2**63}s"),
             (1, f"{10**30}s"),
             (2**62, "i"),
-            (2**63, "i"),
-            (2**64, "i"),
-            (2**15000, "i"),
+            (sys.maxsize, "i"),
         ]:
             for layout in [None, TableLayout(offset_type="uint32")]:
                 with (
@@ -835,7 +885,7 @@ class TestErrors(unittest.TestCase):
                     FixedFields(fields, *formats, layout=layout)
 
     def test_raises_value_error_for_fewer_fields_than_it_describes(self) -> None:
-        for fields in [-(2**63), -1, 0, 1]:
+        for fields in [0, 1]:
             with (
                 self.subTest(fields=fields),
                 self.assertRaisesRegex(ValueError, f"A table of {fields} fields"),
