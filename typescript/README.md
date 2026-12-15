@@ -148,7 +148,7 @@ and writes many types. The big-endian tests run the same helpers from source
 without the transform. `yarn package:check` checks that the bundle contains none
 of the helpers.
 
-A copy of a private method first reads `#inlineBrand`, an empty private method
-that the plugin adds to the class, so that a call with another receiver still
-throws `TypeError`. It also reads an imported constant that it's passed, such as
-`SIZEOF_16`, into a local constant.
+The build turns off the plugin's `checkInitialized` and `checkReceiver`, so a
+copy reads an imported constant, such as `SIZEOF_16`, where it's used, and
+doesn't check its receiver, as code written in its caller wouldn't. The bundle
+is then what it was with each copy written by hand.

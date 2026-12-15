@@ -119,9 +119,7 @@ repository's first commits, for code built from its source before the release.
   writes share helpers within each group. The 64-bit reads and stores also share
   the code that copies each value's two 32-bit words. The build inlines these
   helpers into their callers with `rolldown-plugin-inline-functions`, so the
-  declarations are unchanged. A copy of a private helper checks its receiver, so
-  the scalar getters of `TableReader` throw a `TypeError` when called on a
-  `Proxy` of a reader, as its array and string getters already did.
+  published JavaScript and declarations are unchanged.
 - `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
   `BuildError`, which extends `RangeError`, with the same message as before, for
   a version too large for its slots, a header too long for its offset type, a

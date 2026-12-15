@@ -25,7 +25,14 @@ export function bundleOptions(file: string): BuildOptions {
     return {
         input: join(import.meta.dirname, 'source/index.ts'),
         platform: 'neutral',
-        plugins: [inlineFunctions()],
+        // Without either check, a copy is the code that would be written by
+        // hand in its caller: it reads an imported constant where it's used,
+        // which `inlineConst` replaces with its value, and reads no private
+        // method to check its receiver. With them, the bundle is 4.8 kB
+        // longer, and a getter of `TableReader` 8 bytes of bytecode longer.
+        plugins: [
+            inlineFunctions({ checkInitialized: false, checkReceiver: false })
+        ],
         // As `tsconfig.dist.json` compiles the declarations
         transform: { target: 'es2022' },
         optimization: { inlineConst: { mode: 'all', pass: 1 } },
