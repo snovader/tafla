@@ -8,24 +8,22 @@ import Common
 
 import FlatBuffers
 
-public struct fbs_Strings: FlatBufferTable, FlatbuffersVectorInitializable, Verifiable {
+public struct fbs_Strings: FlatBufferVerifiableTable, FlatbuffersVectorInitializable {
 
-  static func validateVersion() { FlatBuffersVersion_25_12_19() }
+  static func validateVersion() { FlatBuffersVersion_26_12_11() }
   public var __buffer: ByteBuffer! { return _accessor.bb }
   private var _accessor: Table
 
   private init(_ t: Table) { _accessor = t }
   public init(_ bb: ByteBuffer, o: Int32) { _accessor = Table(bb: bb, position: o) }
 
-  private enum VTOFFSET: VOffset {
-    case items = 4
-    var v: Int32 { Int32(self.rawValue) }
-    var p: VOffset { self.rawValue }
+  private struct VT {
+    static let items: VOffset = 4
   }
 
-  public var items: FlatbufferVector<String?> { return _accessor.vector(at: VTOFFSET.items.v, byteSize: 4) }
+  public var items: FlatbufferVector<String?> { return _accessor.vector(at: VT.items, byteSize: 4) }
   public static func startStrings(_ fbb: inout FlatBufferBuilder) -> UOffset { fbb.startTable(with: 1) }
-  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VTOFFSET.items.p) }
+  public static func addVectorOf(items: Offset, _ fbb: inout FlatBufferBuilder) { fbb.add(offset: items, at: VT.items) }
   public static func endStrings(_ fbb: inout FlatBufferBuilder, start: UOffset) -> Offset { let end = Offset(offset: fbb.endTable(at: start)); return end }
   public static func createStrings(
     _ fbb: inout FlatBufferBuilder,
@@ -38,7 +36,7 @@ public struct fbs_Strings: FlatBufferTable, FlatbuffersVectorInitializable, Veri
 
   public static func verify<T>(_ verifier: inout Verifier, at position: Int, of type: T.Type) throws where T: Verifiable {
     var _v = try verifier.visitTable(at: position)
-    try _v.visit(field: VTOFFSET.items.p, fieldName: "items", required: false, type: ForwardOffset<Vector<ForwardOffset<String>, String>>.self)
+    try _v.visit(field: VT.items, fieldName: "items", required: false, type: ForwardOffset<Vector<ForwardOffset<String>, String>>.self)
     _v.finish()
   }
 }
