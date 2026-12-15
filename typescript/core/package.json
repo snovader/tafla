@@ -69,6 +69,7 @@
     "magic-string": "^1.4.5",
     "oxc-parser": "^0.162.0",
     "rolldown": "^1.5.0",
+    "rolldown-plugin-inline-functions": "^0.2.0",
     "typescript": "^7.0.2"
   }
 }

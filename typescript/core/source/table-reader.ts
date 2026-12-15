@@ -9,7 +9,18 @@ import { decode, decodeShortAscii, decodeShortUtf8 } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
 import { invalidUtf8, outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
-import type { OffsetSize } from './types.ts';
+import type {
+    ElementSize,
+    OffsetSize,
+    TypedArray,
+    TypedArrayConstructor
+} from './types.ts';
+
+type ScalarGetter = Extract<keyof DataView, `get${string}`>;
+
+interface ArrayView<T extends TypedArray> extends TypedArrayConstructor {
+    new (buffer: ArrayBufferLike, byteOffset?: number, length?: number): T;
+}
 
 /**
  * Reads a table within the supplied byte slice, in the table layout it was
@@ -114,67 +125,35 @@ export class TableReader {
     // see getVectorItemOffset().
 
     getInt8(position: number): number {
-        try {
-            return this._view.getInt8(position);
-        } catch {
-            throw readError(position, SIZEOF_8, this._bytes);
-        }
+        return this.#readScalar(position, 'getInt8', SIZEOF_8);
     }
 
     getUint8(position: number): number {
-        try {
-            return this._view.getUint8(position);
-        } catch {
-            throw readError(position, SIZEOF_8, this._bytes);
-        }
+        return this.#readScalar(position, 'getUint8', SIZEOF_8);
     }
 
     getInt16(position: number): number {
-        try {
-            return this._view.getInt16(position, true);
-        } catch {
-            throw readError(position, SIZEOF_16, this._bytes);
-        }
+        return this.#readScalar(position, 'getInt16', SIZEOF_16);
     }
 
     getUint16(position: number): number {
-        try {
-            return this._view.getUint16(position, true);
-        } catch {
-            throw readError(position, SIZEOF_16, this._bytes);
-        }
+        return this.#readScalar(position, 'getUint16', SIZEOF_16);
     }
 
     getInt32(position: number): number {
-        try {
-            return this._view.getInt32(position, true);
-        } catch {
-            throw readError(position, SIZEOF_32, this._bytes);
-        }
+        return this.#readScalar(position, 'getInt32', SIZEOF_32);
     }
 
     getUint32(position: number): number {
-        try {
-            return this._view.getUint32(position, true);
-        } catch {
-            throw readError(position, SIZEOF_32, this._bytes);
-        }
+        return this.#readScalar(position, 'getUint32', SIZEOF_32);
     }
 
     getInt64(position: number): bigint {
-        try {
-            return this._view.getBigInt64(position, true);
-        } catch {
-            throw readError(position, SIZEOF_64, this._bytes);
-        }
+        return this.#readScalar(position, 'getBigInt64', SIZEOF_64);
     }
 
     getUint64(position: number): bigint {
-        try {
-            return this._view.getBigUint64(position, true);
-        } catch {
-            throw readError(position, SIZEOF_64, this._bytes);
-        }
+        return this.#readScalar(position, 'getBigUint64', SIZEOF_64);
     }
 
     /**
@@ -182,33 +161,37 @@ export class TableReader {
      * reads as a NaN, whose payload JavaScript doesn't keep.
      */
     getFloat16(position: number): number {
-        try {
-            return this._view.getFloat16(position, true);
-        } catch {
-            throw readError(position, SIZEOF_16, this._bytes);
-        }
+        return this.#readScalar(position, 'getFloat16', SIZEOF_16);
     }
 
     getFloat32(position: number): number {
-        try {
-            return this._view.getFloat32(position, true);
-        } catch {
-            throw readError(position, SIZEOF_32, this._bytes);
-        }
+        return this.#readScalar(position, 'getFloat32', SIZEOF_32);
     }
 
     getFloat64(position: number): number {
+        return this.#readScalar(position, 'getFloat64', SIZEOF_64);
+    }
+
+    /* @inline */
+    #readScalar<K extends ScalarGetter>(
+        position: number,
+        method: K,
+        size: ElementSize
+    ): ReturnType<DataView[K]> {
         try {
-            return this._view.getFloat64(position, true);
+            return (
+                size === 1
+                    ? this._view[method](position)
+                    : this._view[method](position, true)
+            ) as ReturnType<DataView[K]>;
         } catch {
-            throw readError(position, SIZEOF_64, this._bytes);
+            throw readError(position, size, this._bytes);
         }
     }
 
-    // The array getters are written out per element type, as TableWriter's
-    // setters are. The elements are stored little-endian, so a big-endian
-    // host gets a copy in its own byte order; single bytes have no order to
-    // swap.
+    // The bundle inlines #readArray into each getter so that each
+    // constructor call sees one element type. Single bytes have no byte
+    // order to swap and are always aligned.
 
     /**
      * Reads the array at `position`, as a view of the buffer.
@@ -236,22 +219,7 @@ export class TableReader {
      * a big-endian host.
      */
     getInt16Array(position: number): Int16Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_16;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Int16Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_16 === 0
-            ? new Int16Array(this._view.buffer, byteOffset, length)
-            : new Int16Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Int16Array, SIZEOF_16);
     }
 
     /**
@@ -260,22 +228,7 @@ export class TableReader {
      * a big-endian host.
      */
     getUint16Array(position: number): Uint16Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_16;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Uint16Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_16 === 0
-            ? new Uint16Array(this._view.buffer, byteOffset, length)
-            : new Uint16Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Uint16Array, SIZEOF_16);
     }
 
     /**
@@ -284,22 +237,7 @@ export class TableReader {
      * a big-endian host.
      */
     getInt32Array(position: number): Int32Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_32;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Int32Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_32 === 0
-            ? new Int32Array(this._view.buffer, byteOffset, length)
-            : new Int32Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Int32Array, SIZEOF_32);
     }
 
     /**
@@ -308,22 +246,7 @@ export class TableReader {
      * a big-endian host.
      */
     getUint32Array(position: number): Uint32Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_32;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Uint32Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_32 === 0
-            ? new Uint32Array(this._view.buffer, byteOffset, length)
-            : new Uint32Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Uint32Array, SIZEOF_32);
     }
 
     /**
@@ -332,22 +255,7 @@ export class TableReader {
      * a big-endian host.
      */
     getInt64Array(position: number): BigInt64Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_64;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                BigInt64Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_64 === 0
-            ? new BigInt64Array(this._view.buffer, byteOffset, length)
-            : new BigInt64Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, BigInt64Array, SIZEOF_64);
     }
 
     /**
@@ -356,22 +264,7 @@ export class TableReader {
      * a big-endian host.
      */
     getUint64Array(position: number): BigUint64Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_64;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                BigUint64Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_64 === 0
-            ? new BigUint64Array(this._view.buffer, byteOffset, length)
-            : new BigUint64Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, BigUint64Array, SIZEOF_64);
     }
 
     /**
@@ -380,22 +273,7 @@ export class TableReader {
      * a big-endian host. Its elements read as numbers, widened exactly.
      */
     getFloat16Array(position: number): Float16Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_16;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Float16Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_16 === 0
-            ? new Float16Array(this._view.buffer, byteOffset, length)
-            : new Float16Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Float16Array, SIZEOF_16);
     }
 
     /**
@@ -404,22 +282,7 @@ export class TableReader {
      * a big-endian host.
      */
     getFloat32Array(position: number): Float32Array {
-        const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_32;
-        const byteOffset = this.#arrayOffset(position, byteLength);
-
-        if (!IS_LITTLE_ENDIAN) {
-            return byteOrderSwapped(
-                Float32Array,
-                this._view.buffer,
-                byteOffset,
-                length
-            );
-        }
-
-        return byteOffset % SIZEOF_32 === 0
-            ? new Float32Array(this._view.buffer, byteOffset, length)
-            : new Float32Array(this.#copy(byteOffset, byteLength));
+        return this.#readArray(position, Float32Array, SIZEOF_32);
     }
 
     /**
@@ -428,22 +291,31 @@ export class TableReader {
      * a big-endian host.
      */
     getFloat64Array(position: number): Float64Array {
+        return this.#readArray(position, Float64Array, SIZEOF_64);
+    }
+
+    /* @inline */
+    #readArray<T extends TypedArray>(
+        position: number,
+        ArrayType: ArrayView<T>,
+        elementSize: ElementSize
+    ): T {
         const length = this.#getSize(position);
-        const byteLength = length * SIZEOF_64;
+        const byteLength = length * elementSize;
         const byteOffset = this.#arrayOffset(position, byteLength);
 
         if (!IS_LITTLE_ENDIAN) {
             return byteOrderSwapped(
-                Float64Array,
+                ArrayType,
                 this._view.buffer,
                 byteOffset,
                 length
-            );
+            ) as T;
         }
 
-        return byteOffset % SIZEOF_64 === 0
-            ? new Float64Array(this._view.buffer, byteOffset, length)
-            : new Float64Array(this.#copy(byteOffset, byteLength));
+        return byteOffset % elementSize === 0
+            ? new ArrayType(this._view.buffer, byteOffset, length)
+            : new ArrayType(this.#copy(byteOffset, byteLength));
     }
 
     /**

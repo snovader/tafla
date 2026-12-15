@@ -586,65 +586,36 @@ export class TableWriter {
         this._slots = parent === 0 ? this._headerSize : parent;
     }
 
-    // A scalar's room is checked, and its value converted and stored, before
-    // its offset is written, so that one that doesn't fit, or a number for an
-    // int64, writes nothing. One that doesn't fit throws before its value is
-    // converted.
-
     setInt8(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_8);
-        storeInt8(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_8;
+        this.#setScalar(index, value, storeInt8, SIZEOF_8);
     }
 
     setUint8(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_8);
-        storeInt8(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_8;
+        this.#setScalar(index, value, storeInt8, SIZEOF_8);
     }
 
     setInt16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeInt16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeInt16, SIZEOF_16);
     }
 
     setUint16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeInt16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeInt16, SIZEOF_16);
     }
 
     setInt32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeInt32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeInt32, SIZEOF_32);
     }
 
     setUint32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeInt32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeInt32, SIZEOF_32);
     }
 
     setInt64(index: number, value: bigint): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeInt64(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this.#setScalar(index, value, storeInt64, SIZEOF_64);
     }
 
     setUint64(index: number, value: bigint): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeInt64(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this.#setScalar(index, value, storeInt64, SIZEOF_64);
     }
 
     /**
@@ -653,100 +624,76 @@ export class TableWriter {
      * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
      */
     setFloat16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeFloat16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeFloat16, SIZEOF_16);
     }
 
     setFloat32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeFloat32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeFloat32, SIZEOF_32);
     }
 
     setFloat64(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeFloat64(this._bytes, this._position, value);
+        this.#setScalar(index, value, storeFloat64, SIZEOF_64);
+    }
+
+    // A scalar's room is checked, and its value converted and stored, before
+    // its offset is written, so that one that doesn't fit, or a number for an
+    // int64, writes nothing. One that doesn't fit throws before its value is
+    // converted.
+    /* @inline */
+    #setScalar<T extends number | bigint>(
+        index: number,
+        value: T,
+        store: (bytes: Uint8Array, offset: number, value: T) => void,
+        size: ElementSize
+    ): void {
+        assertFits(this._bytes, this._position + size);
+        store(this._bytes, this._position, value);
         this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this._position += size;
     }
 
     setInt8Array(index: number, values: ArrayLike<number> | Int8Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
-
-        setInt8Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_8);
+        this.#setArray(index, values, setInt8Elements, SIZEOF_8);
     }
 
     setUint8Array(index: number, values: ArrayLike<number> | Uint8Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
-
-        setUint8Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_8);
+        this.#setArray(index, values, setUint8Elements, SIZEOF_8);
     }
 
     setInt16Array(index: number, values: ArrayLike<number> | Int16Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setInt16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setInt16Elements, SIZEOF_16);
     }
 
     setUint16Array(
         index: number,
         values: ArrayLike<number> | Uint16Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setUint16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setUint16Elements, SIZEOF_16);
     }
 
     setInt32Array(index: number, values: ArrayLike<number> | Int32Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setInt32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setInt32Elements, SIZEOF_32);
     }
 
     setUint32Array(
         index: number,
         values: ArrayLike<number> | Uint32Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setUint32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setUint32Elements, SIZEOF_32);
     }
 
     setInt64Array(
         index: number,
         values: ArrayLike<bigint> | BigInt64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
-
-        setInt64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+        this.#setArray(index, values, setInt64Elements, SIZEOF_64);
     }
 
     setUint64Array(
         index: number,
         values: ArrayLike<bigint> | BigUint64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
-
-        setUint64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+        this.#setArray(index, values, setUint64Elements, SIZEOF_64);
     }
 
     /**
@@ -757,33 +704,40 @@ export class TableWriter {
         index: number,
         values: ArrayLike<number> | Float16Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setFloat16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setFloat16Elements, SIZEOF_16);
     }
 
     setFloat32Array(
         index: number,
         values: ArrayLike<number> | Float32Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setFloat32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setFloat32Elements, SIZEOF_32);
     }
 
     setFloat64Array(
         index: number,
         values: ArrayLike<number> | Float64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
+        this.#setArray(index, values, setFloat64Elements, SIZEOF_64);
+    }
 
-        setFloat64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+    /* @inline */
+    #setArray<T extends number | bigint>(
+        index: number,
+        values: ArrayLike<T>,
+        write: (
+            bytes: Uint8Array,
+            position: number,
+            values: ArrayLike<T>,
+            count: number
+        ) => void,
+        elementSize: ElementSize
+    ): void {
+        const count = values.length;
+        const elements = this.#arrayElements(count, elementSize, elementSize);
+
+        write(this._bytes, elements, values, count);
+        this.#endArray(index, count, elements, count * elementSize);
     }
 
     /**

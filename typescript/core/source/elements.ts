@@ -6,7 +6,7 @@ import {
 } from './constants.ts';
 import { toUint8Array } from './converters.ts';
 import { byteOrderSwap } from './endianness.ts';
-import type { TypedArray } from './types.ts';
+import type { ElementSize, TypedArray } from './types.ts';
 
 // Writes `count` elements of an array, little-endian, at `position` in
 // `bytes`: TableWriter writes every array with these, once it has checked
@@ -21,11 +21,10 @@ import type { TypedArray } from './types.ts';
 // before any element is written, as a typed array's set() throws for a longer
 // source.
 //
-// Each is written out for one element type, so that each conversion and
-// typed array construction sees one type and stays monomorphic, whatever
-// other types the program writes. Each writes through a typed array view
-// with `set()`, which converts any array-like in a built-in. A JS loop
-// instead would share its type feedback between callers: once a loop had
+// The bundle inlines setElements into each of its callers so that each
+// conversion and typed array construction sees one type, whatever other
+// types the program writes. The view's `set()` converts any array-like in
+// a built-in. A JS loop would share type feedback between callers: once it had
 // seen typed arrays and JS arrays, writing 27,028 floats from a `number[]`
 // took 130–180 µs, against 14–20 µs for the built-in.
 
@@ -55,18 +54,7 @@ export function setInt16Elements(
     values: ArrayLike<number> | Int16Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
-        new Int16Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof Int16Array ? values : new Int16Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, Int16Array, SIZEOF_16);
 }
 
 export function setUint16Elements(
@@ -75,18 +63,7 @@ export function setUint16Elements(
     values: ArrayLike<number> | Uint16Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
-        new Uint16Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof Uint16Array ? values : new Uint16Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, Uint16Array, SIZEOF_16);
 }
 
 export function setInt32Elements(
@@ -95,18 +72,7 @@ export function setInt32Elements(
     values: ArrayLike<number> | Int32Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_32 === 0) {
-        new Int32Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof Int32Array ? values : new Int32Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, Int32Array, SIZEOF_32);
 }
 
 export function setUint32Elements(
@@ -115,18 +81,7 @@ export function setUint32Elements(
     values: ArrayLike<number> | Uint32Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_32 === 0) {
-        new Uint32Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof Uint32Array ? values : new Uint32Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, Uint32Array, SIZEOF_32);
 }
 
 export function setInt64Elements(
@@ -135,18 +90,7 @@ export function setInt64Elements(
     values: ArrayLike<bigint> | BigInt64Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_64 === 0) {
-        new BigInt64Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof BigInt64Array ? values : new BigInt64Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, BigInt64Array, SIZEOF_64);
 }
 
 export function setUint64Elements(
@@ -155,20 +99,7 @@ export function setUint64Elements(
     values: ArrayLike<bigint> | BigUint64Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_64 === 0) {
-        new BigUint64Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof BigUint64Array
-                ? values
-                : new BigUint64Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, BigUint64Array, SIZEOF_64);
 }
 
 // A `number[]` is rounded to float16s as `TableWriter.setFloat16()` rounds
@@ -265,18 +196,7 @@ export function setFloat32Elements(
     values: ArrayLike<number> | Float32Array,
     count: number
 ): void {
-    const byteOffset = bytes.byteOffset + position;
-
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_32 === 0) {
-        new Float32Array(bytes.buffer, byteOffset, count).set(values);
-    } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof Float32Array ? values : new Float32Array(values)
-        );
-    }
+    setElements(bytes, position, values, count, Float32Array, SIZEOF_32);
 }
 
 export function setFloat64Elements(
@@ -285,16 +205,39 @@ export function setFloat64Elements(
     values: ArrayLike<number> | Float64Array,
     count: number
 ): void {
+    setElements(bytes, position, values, count, Float64Array, SIZEOF_64);
+}
+
+interface ElementArrayConstructor<T extends number | bigint> {
+    new (values: ArrayLike<T>): TypedArray;
+    new (
+        buffer: ArrayBufferLike,
+        byteOffset: number,
+        length: number
+    ): TypedArray & {
+        set(values: ArrayLike<T>): void;
+    };
+}
+
+/* @inline */
+function setElements<T extends number | bigint>(
+    bytes: Uint8Array,
+    position: number,
+    values: ArrayLike<T>,
+    count: number,
+    ArrayType: ElementArrayConstructor<T>,
+    elementSize: ElementSize
+): void {
     const byteOffset = bytes.byteOffset + position;
 
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_64 === 0) {
-        new Float64Array(bytes.buffer, byteOffset, count).set(values);
+    if (IS_LITTLE_ENDIAN && byteOffset % elementSize === 0) {
+        new ArrayType(bytes.buffer, byteOffset, count).set(values);
     } else {
         copyElements(
             bytes,
             position,
             count,
-            values instanceof Float64Array ? values : new Float64Array(values)
+            values instanceof ArrayType ? values : new ArrayType(values)
         );
     }
 }
