@@ -786,8 +786,8 @@ impl Generator<'_> {
         writer.line("{");
         writer.indent();
         let strings = EncodedStrings::of(definition);
-        let cursor = self.message_cursor(definition, layout, false);
-        let counted = self.message_cursor(definition, layout, true);
+        let cursor = self.message_cursor(definition, false);
+        let counted = self.message_cursor(definition, true);
         if !strings.is_empty() {
             self.serialize_encoded(
                 writer,
@@ -858,12 +858,7 @@ impl Generator<'_> {
     /// and writes the message's own vectors of strings with its sizer and
     /// writer, and has a cursor only for its tables, whose `AddTo()` and
     /// `WriteTo()` take one.
-    fn message_cursor(
-        &self,
-        definition: &Definition,
-        layout: Layout,
-        counted: bool,
-    ) -> Option<Cursor> {
+    fn message_cursor(&self, definition: &Definition, counted: bool) -> Option<Cursor> {
         definition
             .fields
             .iter()
@@ -872,10 +867,7 @@ impl Generator<'_> {
                 FieldType::StringVector => !counted,
                 field_type => self.strings.field(field_type),
             })
-            .then(|| Cursor {
-                offset_type: self.offset_type(layout),
-                vectors: !counted,
-            })
+            .then_some(Cursor { vectors: !counted })
     }
 
     /// The local `strings` of a body that counts every string and encodes it
@@ -1288,14 +1280,10 @@ impl Generator<'_> {
         let fields = definition.fields.len();
         // A table that holds vectors of strings takes the cursor of its
         // message's vectors, which encodes them into a scratch or counts them
-        let cursor = self.strings.table(index).then(|| Cursor {
-            offset_type: format!(
-                "{}.{}",
-                self.runtime_type("OffsetType"),
-                offset_type_name(OffsetType::Uint32)
-            ),
-            vectors: true,
-        });
+        let cursor = self
+            .strings
+            .table(index)
+            .then_some(Cursor { vectors: true });
         let parameter = if cursor.is_some() {
             format!(", ref {} strings", self.runtime_type("StringCursor"))
         } else {
@@ -1446,10 +1434,9 @@ impl Generator<'_> {
         };
         let call = match field_type {
             FieldType::StringVector => match cursor {
-                Some(cursor) if cursor.vectors => format!(
-                    "strings.AddStringVector(ref sizer, {value}.Span, {});",
-                    cursor.offset_type
-                ),
+                Some(cursor) if cursor.vectors => {
+                    format!("strings.AddStringVector(ref sizer, {value}.Span);")
+                }
                 _ => format!("sizer.AddStringVector({value}.Span);"),
             },
             FieldType::Scalar(scalar) => format!("sizer.Add{}();", method_name(scalar)),
@@ -1576,10 +1563,9 @@ impl Generator<'_> {
         };
         let call = match field.field_type {
             FieldType::StringVector => match cursor {
-                Some(cursor) if cursor.vectors => format!(
-                    "strings.SetStringVector(ref writer, {index}, {value}.Span, {});",
-                    cursor.offset_type
-                ),
+                Some(cursor) if cursor.vectors => {
+                    format!("strings.SetStringVector(ref writer, {index}, {value}.Span);")
+                }
                 _ => format!("writer.SetStringVector({index}, {value}.Span);"),
             },
             FieldType::Scalar(Scalar::Bool) => {
@@ -1992,9 +1978,6 @@ impl Generator<'_> {
 /// adds them and copies them as the writer writes them, or counts them and
 /// encodes them into the table
 struct Cursor {
-    /// The runtime's name of the offset type of the table's vectors of
-    /// strings: the message's own, or `uint32` in a nested table
-    offset_type: String,
     /// Whether the table's vectors of strings are the cursor's: those of
     /// every table but a message whose body counts its strings
     vectors: bool,
@@ -2951,7 +2934,7 @@ mod tests {
         var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(6, Catalog.TableLayout);
         sizer.AddUInt32();
-        strings.AddStringVector(ref sizer, Names.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Names.Span);
         sizer.AddVector(Entries.Length);
         foreach (ref readonly var item in Entries.Span)
         {
@@ -2967,7 +2950,7 @@ mod tests {
         var writer = sizer.CreateWriter();
         strings.Rewind();
         writer.SetUInt32(0, Id);
-        strings.SetStringVector(ref writer, 1, Names.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 1, Names.Span);
 ";
         let returned = "        Note.WriteTo(ref writer);
         strings.Return();
@@ -2986,7 +2969,7 @@ mod tests {
     {
         var parent = sizer.StartTable(2);
         sizer.AddString(Name);
-        strings.AddStringVector(ref sizer, Tags.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Tags.Span);
         sizer.EndTable(parent);
     }
 ";
@@ -3002,7 +2985,7 @@ mod tests {
         }
         assert!(code.contains("writer.SetString(0, Name);"), "{code}");
         assert!(
-            code.contains("strings.SetStringVector(ref writer, 1, Tags.Span, global::Tafla.OffsetType.UInt32);"),
+            code.contains("strings.SetStringVector(ref writer, 1, Tags.Span);"),
             "{code}"
         );
         assert!(
@@ -3076,7 +3059,7 @@ mod tests {
     }
 ";
         let body = "        sizer.AddString(Text);
-        strings.AddStringVector(ref sizer, Lines.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Lines.Span);
 ";
         for expected in [encodes, counted, body] {
             assert!(code.contains(expected), "{expected}\n{code}");

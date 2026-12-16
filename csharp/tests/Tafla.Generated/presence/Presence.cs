@@ -2143,14 +2143,14 @@ public readonly record struct MeasuredFields
         }
         if (Names is not null)
         {
-            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span);
         }
         if (Detail is not null)
         {
             sizer.AddTable(alignment: 1);
             Detail.GetValueOrDefault().AddTo(ref sizer, ref strings);
         }
-        strings.AddStringVector(ref sizer, Tags.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Tags.Span);
         sizer.AddFloat16();
 
         var writer = sizer.CreateWriter();
@@ -2186,7 +2186,7 @@ public readonly record struct MeasuredFields
         }
         else
         {
-            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span);
         }
         if (Detail is null)
         {
@@ -2197,7 +2197,7 @@ public readonly record struct MeasuredFields
             writer.SetTable(5, alignment: 1);
             Detail.GetValueOrDefault().WriteTo(ref writer, ref strings);
         }
-        strings.SetStringVector(ref writer, 6, Tags.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 6, Tags.Span);
         writer.SetFloat16(7, Scale);
         strings.Return();
 
@@ -2473,7 +2473,7 @@ public readonly record struct MeasuredV1Fields
         }
         if (Names is not null)
         {
-            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span);
         }
         if (Detail is not null)
         {
@@ -2514,7 +2514,7 @@ public readonly record struct MeasuredV1Fields
         }
         else
         {
-            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.SetStringVector(ref writer, 4, Names.GetValueOrDefault().Span);
         }
         if (Detail is null)
         {
@@ -2739,7 +2739,7 @@ public readonly record struct DetailFields
         sizer.AddUInt8();
         if (Names is not null)
         {
-            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.AddStringVector(ref sizer, Names.GetValueOrDefault().Span);
         }
         if (Flags is not null)
         {
@@ -2763,7 +2763,7 @@ public readonly record struct DetailFields
         }
         else
         {
-            strings.SetStringVector(ref writer, 1, Names.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32);
+            strings.SetStringVector(ref writer, 1, Names.GetValueOrDefault().Span);
         }
         if (Flags is null)
         {

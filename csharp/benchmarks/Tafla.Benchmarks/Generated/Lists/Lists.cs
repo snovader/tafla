@@ -37,11 +37,11 @@ public readonly record struct StringListFields
         // The strings are encoded once, into the thread's scratch, and copied into the table
         var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(1, StringList.TableLayout);
-        strings.AddStringVector(ref sizer, Items.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Items.Span);
 
         var writer = sizer.CreateWriter();
         strings.Rewind();
-        strings.SetStringVector(ref writer, 0, Items.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 0, Items.Span);
         strings.Return();
 
         return writer.Bytes;

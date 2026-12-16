@@ -955,7 +955,7 @@ public readonly record struct StringVectorsFields
         var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(4, StringVectors.TableLayout);
         sizer.AddUInt32();
-        strings.AddStringVector(ref sizer, Tags.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Tags.Span);
         sizer.AddTable(alignment: 1);
         Labels.AddTo(ref sizer, ref strings);
         sizer.AddVector(Entries.Length);
@@ -967,7 +967,7 @@ public readonly record struct StringVectorsFields
         var writer = sizer.CreateWriter();
         strings.Rewind();
         writer.SetUInt32(0, Id);
-        strings.SetStringVector(ref writer, 1, Tags.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 1, Tags.Span);
         writer.SetTable(2, alignment: 1);
         Labels.WriteTo(ref writer, ref strings);
         var items3 = Entries.Span;
@@ -1048,7 +1048,7 @@ public readonly record struct LabelsFields
     internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
     {
         var parent = sizer.StartTable(1);
-        strings.AddStringVector(ref sizer, Values.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Values.Span);
         sizer.EndTable(parent);
     }
 
@@ -1056,7 +1056,7 @@ public readonly record struct LabelsFields
     internal void WriteTo(ref global::Tafla.TableWriter writer, ref global::Tafla.StringCursor strings)
     {
         var parent = writer.StartTable(1);
-        strings.SetStringVector(ref writer, 0, Values.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 0, Values.Span);
         writer.EndTable(parent);
     }
 }
@@ -1092,7 +1092,7 @@ public readonly record struct EntryFields
     {
         var parent = sizer.StartTable(2);
         sizer.AddString(Key);
-        strings.AddStringVector(ref sizer, Aliases.Span, global::Tafla.OffsetType.UInt32);
+        strings.AddStringVector(ref sizer, Aliases.Span);
         sizer.EndTable(parent);
     }
 
@@ -1101,7 +1101,7 @@ public readonly record struct EntryFields
     {
         var parent = writer.StartTable(2);
         writer.SetString(0, Key);
-        strings.SetStringVector(ref writer, 1, Aliases.Span, global::Tafla.OffsetType.UInt32);
+        strings.SetStringVector(ref writer, 1, Aliases.Span);
         writer.EndTable(parent);
     }
 }
@@ -1193,12 +1193,12 @@ public readonly record struct NarrowStringVectorsFields
         // The strings are encoded once, into the thread's scratch, and copied into the table
         var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(2, NarrowStringVectors.TableLayout);
-        strings.AddStringVector(ref sizer, Names.Span, global::Tafla.OffsetType.UInt16);
+        strings.AddStringVector(ref sizer, Names.Span);
         sizer.AddUInt8();
 
         var writer = sizer.CreateWriter();
         strings.Rewind();
-        strings.SetStringVector(ref writer, 0, Names.Span, global::Tafla.OffsetType.UInt16);
+        strings.SetStringVector(ref writer, 0, Names.Span);
         writer.SetUInt8(1, Count);
         strings.Return();
 
