@@ -11,12 +11,12 @@
 #include <vector>
 
 #include "common/cases.hpp"
-#include "shapes_describe.hpp"
+#include "shapes_messages.hpp"
 
 namespace tafla::test {
 namespace {
 
-namespace tables = shapes_tables;
+namespace entry = shapes_messages;
 
 /// The quiet NaNs that the cases' `"NaN"` stands for, which JavaScript writes
 constexpr std::uint32_t kQuietNan32 = 0x7fc0'0000;
@@ -63,7 +63,8 @@ Outcome point(const nlohmann::json& json, std::span<const std::uint8_t> bytes) {
         .name = name,
     };
 
-    return {fields.serialize().to_vector(), tables::read(shapes::Point(bytes)), tables::describe(fields)};
+    return {fields.serialize().to_vector(), read_message<entry::Point>(bytes, Items::collected),
+            expected_table<entry::Point>(fields)};
 }
 
 Outcome document(const nlohmann::json& json, std::span<const std::uint8_t> bytes) {
@@ -80,7 +81,8 @@ Outcome document(const nlohmann::json& json, std::span<const std::uint8_t> bytes
         .columns = {.base = integer_of<std::int64_t>(columns.at("base")), .keys = keys, .a = a, .b = b},
     };
 
-    return {fields.serialize().to_vector(), tables::read(shapes::Document(bytes)), tables::describe(fields)};
+    return {fields.serialize().to_vector(), read_message<entry::Document>(bytes, Items::collected),
+            expected_table<entry::Document>(fields)};
 }
 
 Outcome item_list(const nlohmann::json& json, std::span<const std::uint8_t> bytes) {
@@ -92,11 +94,11 @@ Outcome item_list(const nlohmann::json& json, std::span<const std::uint8_t> byte
         };
     });
     const shapes::ItemListFields fields{.items = items};
-    const shapes::ItemList list(bytes);
+    const auto expected = expected_table<entry::ItemList>(fields);
 
-    EXPECT_EQ(tables::read_view(list, true), tables::describe(fields));
-    EXPECT_EQ(tables::read_view(list, false), tables::describe(fields));
-    return {fields.serialize().to_vector(), tables::read(list), tables::describe(fields)};
+    EXPECT_EQ(read_message<entry::ItemList>(bytes, Items::by_index), expected);
+    EXPECT_EQ(read_message<entry::ItemList>(bytes, Items::iterated), expected);
+    return {fields.serialize().to_vector(), read_message<entry::ItemList>(bytes, Items::collected), expected};
 }
 
 Outcome sample(const nlohmann::json& json, std::span<const std::uint8_t> bytes) {
@@ -108,7 +110,9 @@ Outcome sample(const nlohmann::json& json, std::span<const std::uint8_t> bytes) 
 
     std::vector<std::uint8_t> written(shapes::Sample::SIZE);
     sample.to_bytes(written.data());
-    return {written, tables::describe(shapes::Sample::read(bytes)), tables::describe(sample)};
+    return {written,
+            {Layout{}, std::nullopt, scalars_of<entry::Sample>(shapes::Sample::read(bytes))},
+            {Layout{}, std::nullopt, scalars_of<entry::Sample>(sample)}};
 }
 
 /// A task of enums, which the JSON holds as their integers, named or not
@@ -126,7 +130,8 @@ Outcome task(const nlohmann::json& json, std::span<const std::uint8_t> bytes) {
         .name = name,
     };
 
-    return {fields.serialize().to_vector(), tables::read(shapes::Task(bytes)), tables::describe(fields)};
+    return {fields.serialize().to_vector(), read_message<entry::Task>(bytes, Items::collected),
+            expected_table<entry::Task>(fields)};
 }
 
 std::vector<std::pair<std::string, Outcome>> cases() {

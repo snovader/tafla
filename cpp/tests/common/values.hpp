@@ -11,7 +11,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/strategy.hpp"
@@ -44,6 +47,20 @@ inline rc::Gen<Bools> bools(std::size_t max = 24) {
         std::ranges::copy(values, bools.begin());
         return bools;
     });
+}
+
+/// A value, or nothing as often as not
+template <class T>
+rc::Gen<std::optional<T>> optional(rc::Gen<T> values) {
+    return rc::gen::oneOf(rc::gen::just(std::optional<T>()),
+                          rc::gen::map(std::move(values), [](T value) { return std::optional<T>(std::move(value)); }));
+}
+
+/// Values of an enum: any integer of its type, most of which it doesn't name
+template <class E>
+rc::Gen<E> enums() {
+    return rc::gen::map(integers<std::underlying_type_t<E>>(),
+                        [](std::underlying_type_t<E> value) { return static_cast<E>(value); });
 }
 
 /// Strings of characters of one to four bytes in UTF-8, and U+FEFF
@@ -79,6 +96,22 @@ inline rc::Gen<std::string> strings() {
                         });
 }
 
+/// A byte, mostly small, so that the offsets that it's part of often lie
+/// within the bytes that hold them
+inline rc::Gen<std::uint8_t> small_byte() {
+    return rc::gen::weightedOneOf<std::uint8_t>({
+        {4, rc::gen::just(std::uint8_t{0})},
+        {4, rc::gen::inRange<std::uint8_t>(1, 16)},
+        {1, rc::gen::just(std::uint8_t{0xff})},
+        {1, rc::gen::arbitrary<std::uint8_t>()},
+    });
+}
+
+/// Up to `max` arbitrary bytes, mostly small
+inline rc::Gen<std::vector<std::uint8_t>> small_bytes(std::size_t max = 64) {
+    return arrays(small_byte(), max);
+}
+
 /// Ways to corrupt a table's bytes: cut short, overwritten at a few positions,
 /// or replaced with arbitrary bytes
 struct Corruption {
@@ -88,16 +121,11 @@ struct Corruption {
 };
 
 inline rc::Gen<Corruption> corruptions() {
-    const auto small = rc::gen::weightedOneOf<std::uint8_t>({
-        {4, rc::gen::just(std::uint8_t{0})},
-        {4, rc::gen::inRange<std::uint8_t>(1, 16)},
-        {1, rc::gen::just(std::uint8_t{0xff})},
-        {1, rc::gen::arbitrary<std::uint8_t>()},
-    });
     return rc::gen::resize(
-        rc::kNominalSize, rc::gen::construct<Corruption>(
-                              arrays(rc::gen::arbitrary<std::uint64_t>(), 4),
-                              arrays(rc::gen::pair(rc::gen::arbitrary<std::uint64_t>(), small), 4), arrays(small, 64)));
+        rc::kNominalSize,
+        rc::gen::construct<Corruption>(arrays(rc::gen::arbitrary<std::uint64_t>(), 4),
+                                       arrays(rc::gen::pair(rc::gen::arbitrary<std::uint64_t>(), small_byte()), 4),
+                                       small_bytes()));
 }
 
 /// The copies of `bytes` that `corruption` makes

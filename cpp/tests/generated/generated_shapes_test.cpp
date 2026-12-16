@@ -1,117 +1,49 @@
-// The code generated from `schemas/shapes.tafla` writes the tables that
-// `TableBuilder` writes by hand, into new bytes and into the start of bytes
-// that the caller gives, from its fields or from views of the caller's own
-// items, reads back what it writes, and reads
-// corrupted and arbitrary bytes as values or decode errors, alike whether it
-// reads a vector's items at once or one at a time, and without reading outside
-// them, which the sanitizers check
+// The code generated from `schemas/shapes.tafla` takes the properties of
+// every message and struct, which `message_properties.hpp` and
+// `struct_properties.hpp` check. Its enums are the integers that the schema
+// names, a generic fields struct writes views of the caller's own items, its
+// views read each item when it's asked for, in place, and a table nested in
+// a field reads from its own start.
 
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
-#include <optional>
+#include <limits>
 #include <ranges>
 #include <span>
 #include <stdexcept>
-#include <string>
+#include <type_traits>
 #include <vector>
 
-#include "common/at_byte_offset.hpp"
-#include "common/build.hpp"
 #include "common/given_bytes.hpp"
-#include "common/values.hpp"
-#include "shapes_describe.hpp"
+#include "message_properties.hpp"
+#include "shapes_messages.hpp"
+#include "struct_properties.hpp"
 
 namespace tafla::test {
 namespace {
 
-namespace tables = shapes_tables;
+INSTANTIATE_TYPED_TEST_SUITE_P(Shapes, GeneratedMessage, ShapesMessages::Types, EntryNames);
+INSTANTIATE_TYPED_TEST_SUITE_P(Shapes, GeneratedVersionedMessage, VersionedMessages<ShapesMessages>::Types, EntryNames);
+INSTANTIATE_TYPED_TEST_SUITE_P(Shapes, GeneratedStruct, ShapesStructs::Types, EntryNames);
 
-/// The values of a `Document`'s fields, which `DocumentFields` views
-struct OwnedDocument {
-    double x;
-    double y;
-    std::string name;
-    std::int64_t base;
-    std::vector<std::uint32_t> keys;
-    std::vector<float> a;
-    std::vector<float> b;
-
-    [[nodiscard]] shapes::DocumentFields fields() const {
-        return {.x = x, .y = y, .name = name, .columns = {.base = base, .keys = keys, .a = a, .b = b}};
-    }
-};
-
-rc::Gen<OwnedDocument> documents() {
-    return rc::gen::construct<OwnedDocument>(strategy::float64(), strategy::float64(), values::strings(),
-                                             values::integers<std::int64_t>(),
-                                             values::arrays(values::integers<std::uint32_t>()),
-                                             values::arrays(strategy::float32()), values::arrays(strategy::float32()));
+TEST(GeneratedShapes, ListsEveryMessageAndStruct) {
+    expect_lists_every_message_and_struct<ShapesMessages, ShapesStructs>("shapes");
 }
 
-rc::Gen<std::vector<shapes::ItemFields>> items() {
-    const auto pairs = rc::gen::map(rc::gen::pair(strategy::float32(), strategy::float32()), [](auto pair) {
-        return shapes::PairFields{.first = pair.first, .second = pair.second};
-    });
-    const auto item = rc::gen::map(rc::gen::pair(strategy::float32(), pairs), [](auto pair) {
-        return shapes::ItemFields{.value = pair.first, .pair = pair.second};
-    });
-    return values::arrays(item, 8);
-}
+/// Each enum's values are constants of its integer type, the integers that
+/// the schema gives them
+TEST(GeneratedShapes, EnumValuesAreTheIntegersThatTheSchemaNames) {
+    static_assert(std::is_same_v<std::underlying_type_t<shapes::Priority>, std::int8_t>);
+    static_assert(integer(shapes::Priority::low) == -1);
+    static_assert(integer(shapes::Priority::normal) == 0);
+    static_assert(integer(shapes::Priority::high) == 1);
 
-/// What reading returned: the table read, or nothing for a decode error
-template <class Read>
-std::optional<Table> try_read(Read read) {
-    try {
-        return read();
-    } catch (const DecodeError&) {
-        return std::nullopt;
-    }
-}
-
-RC_GTEST_PROP(GeneratedShapes, APointIsWrittenAsTableBuilderWritesItAndReadsBack, ()) {
-    const auto x = *strategy::float64();
-    const auto y = *strategy::float64();
-    const auto id = *values::integers<std::int64_t>();
-    const auto name = *values::strings();
-    const auto byte_offset = *rc::gen::inRange<std::size_t>(0, 8);
-    const shapes::PointFields fields{.x = x, .y = y, .id = id, .name = name};
-
-    const auto bytes = fields.serialize();
-    RC_ASSERT(bytes == to_bytes(tables::describe(fields)));
-    RC_ASSERT(written_into_any_bytes(fields, bytes.span()));
-
-    const AtByteOffset copy(bytes, byte_offset);
-    RC_ASSERT(tables::read(shapes::Point(copy.bytes())) == tables::describe(fields));
-}
-
-RC_GTEST_PROP(GeneratedShapes, ADocumentIsWrittenAsTableBuilderWritesItAndReadsBack, ()) {
-    const auto document = *documents();
-    const auto byte_offset = *rc::gen::inRange<std::size_t>(0, 8);
-    const auto fields = document.fields();
-
-    const auto bytes = fields.serialize();
-    RC_ASSERT(bytes == to_bytes(tables::describe(fields)));
-    RC_ASSERT(shapes::Document::version_of(bytes) == shapes::Document::FORMAT_VERSION);
-    RC_ASSERT(written_into_any_bytes(fields, bytes.span()));
-
-    // At any address, so that its arrays are read in place or copied
-    const AtByteOffset copy(bytes, byte_offset);
-    RC_ASSERT(tables::read(shapes::Document(copy.bytes())) == tables::describe(fields));
-}
-
-RC_GTEST_PROP(GeneratedShapes, AnItemListIsWrittenAsTableBuilderWritesItAndReadsBackThroughItsView, ()) {
-    const auto list = *items();
-    const shapes::ItemListFields fields{.items = list};
-
-    const auto bytes = fields.serialize();
-    RC_ASSERT(bytes == to_bytes(tables::describe(fields)));
-    RC_ASSERT(written_into_any_bytes(fields, bytes.span()));
-
-    const shapes::ItemList read(bytes);
-    RC_ASSERT(tables::read(read) == tables::describe(fields));
-    RC_ASSERT(tables::read_view(read, true) == tables::describe(fields));
-    RC_ASSERT(tables::read_view(read, false) == tables::describe(fields));
+    static_assert(std::is_same_v<std::underlying_type_t<shapes::State>, std::uint16_t>);
+    static_assert(integer(shapes::State::waiting) == 0);
+    static_assert(integer(shapes::State::running) == 1);
+    static_assert(integer(shapes::State::done) == 2);
+    static_assert(integer(shapes::State::failed) == 1000);
 }
 
 /// An item of the caller's own, which converts into the generated fields
@@ -130,7 +62,7 @@ struct OwnItem {
 /// writes a span of the fields: through `std::views::transform()`, and
 /// through the items' own conversion
 RC_GTEST_PROP(GeneratedShapes, AnItemListIsWrittenFromAViewOfOtherItemsAsFromTheirFields, ()) {
-    const auto list = *items();
+    const auto list = *shapes_messages::ItemList::values();
     std::vector<OwnItem> own;
     own.reserve(list.size());
     for (const auto& item : list) {
@@ -146,92 +78,6 @@ RC_GTEST_PROP(GeneratedShapes, AnItemListIsWrittenFromAViewOfOtherItemsAsFromThe
     RC_ASSERT(converted.serialize() == expected);
     RC_ASSERT(written_into_any_bytes(transformed, expected.span()));
     RC_ASSERT(written_into_any_bytes(converted, expected.span()));
-}
-
-/// A task's enums hold any integer of their types, most of which the schema
-/// doesn't name, and are written and read as those integers
-RC_GTEST_PROP(GeneratedShapes, ATaskOfAnyIntegersIsWrittenAsTableBuilderWritesItAndReadsBack, ()) {
-    const auto history = *values::arrays(values::integers<std::uint16_t>());
-    const auto name = *values::strings();
-    const shapes::TaskFields fields{
-        .priority = static_cast<shapes::Priority>(*values::integers<std::int8_t>()),
-        .history = history,
-        .step = {.state = static_cast<shapes::State>(*values::integers<std::uint16_t>()),
-                 .priority = static_cast<shapes::Priority>(*values::integers<std::int8_t>()),
-                 .seconds = *values::integers<std::uint32_t>()},
-        .name = name,
-    };
-
-    const auto bytes = fields.serialize();
-    RC_ASSERT(bytes == to_bytes(tables::describe(fields)));
-    RC_ASSERT(written_into_any_bytes(fields, bytes.span()));
-    RC_ASSERT(tables::read(shapes::Task(bytes)) == tables::describe(fields));
-}
-
-RC_GTEST_PROP(GeneratedShapes, ASampleIsWrittenLittleEndianAtItsOffsetsAndReadsBack, ()) {
-    const shapes::Sample sample{
-        .key = *values::integers<std::uint32_t>(),
-        .a = *strategy::float32(),
-        .b = *strategy::float32(),
-    };
-
-    std::vector<std::uint8_t> bytes(shapes::Sample::SIZE);
-    sample.to_bytes(bytes.data());
-    std::vector<std::uint8_t> expected(12);
-    detail::store(expected.data(), sample.key);
-    detail::store(expected.data() + 4, sample.a);
-    detail::store(expected.data() + 8, sample.b);
-    RC_ASSERT(bytes == expected);
-    RC_ASSERT(tables::describe(shapes::Sample::read(bytes)) == tables::describe(sample));
-
-    const std::vector<shapes::Sample> samples{sample, sample};
-    const auto array = shapes::Sample::array_to_bytes(samples);
-    expected.insert(expected.end(), bytes.begin(), bytes.end());
-    RC_ASSERT(array == expected);
-}
-
-RC_GTEST_PROP(GeneratedShapes, ADocumentOfAnotherVersionIsRejected, ()) {
-    const auto version = *rc::gen::suchThat(values::integers<std::uint32_t>(), [](std::uint32_t other) {
-        return other != shapes::Document::FORMAT_VERSION;
-    });
-    // The version follows the length in the header
-    auto bytes = shapes::DocumentFields{}.serialize().to_vector();
-    for (std::size_t byte = 0; byte < 4; ++byte) {
-        bytes.at(4 + byte) = static_cast<std::uint8_t>(version >> (8 * byte));
-    }
-
-    RC_ASSERT(shapes::Document::version_of(bytes) == version);
-    try {
-        static_cast<void>(shapes::Document(bytes));
-        RC_FAIL("A document of another version was read");
-    } catch (const DecodeError& error) {
-        RC_ASSERT(error.kind() == DecodeError::Kind::unsupported_version);
-        RC_ASSERT(error.version() == version);
-        RC_ASSERT(error.supported() == shapes::Document::FORMAT_VERSION);
-    }
-}
-
-/// Corrupted and arbitrary bytes read as values or decode errors, and an item
-/// list's view reads what its getter reads
-RC_GTEST_PROP(GeneratedShapes, CorruptedTablesReadAsValuesOrDecodeErrors, ()) {
-    const auto document = *documents();
-    const auto list = *items();
-    const auto corruption = *values::corruptions();
-
-    for (const auto& bytes : values::corrupted(document.fields().serialize().to_vector(), corruption)) {
-        static_cast<void>(try_read([&] { return tables::read(shapes::Point(bytes)); }));
-        static_cast<void>(try_read([&] { return tables::read(shapes::Document(bytes)); }));
-        static_cast<void>(try_read([&] { return tables::describe(shapes::Sample::read(bytes)); }));
-        static_cast<void>(try_read([&] { return tables::read(shapes::Task(bytes)); }));
-    }
-
-    for (const auto& bytes :
-         values::corrupted(shapes::ItemListFields{.items = list}.serialize().to_vector(), corruption)) {
-        const shapes::ItemList read(bytes);
-        const auto from_getter = try_read([&] { return tables::read(read); });
-        RC_ASSERT(try_read([&] { return tables::read_view(read, true); }) == from_getter);
-        RC_ASSERT(try_read([&] { return tables::read_view(read, false); }) == from_getter);
-    }
 }
 
 /// Items are read in place, so an item whose offsets lead past its end reads
@@ -288,18 +134,6 @@ TEST(GeneratedShapes, ACorruptItemFailsWhenItIsReadRatherThanWhenTheGetterIsCall
         },
         DecodeError);
     EXPECT_EQ(values, (std::vector<float>{1.0F, 4.0F}));
-}
-
-TEST(GeneratedShapes, ASampleShorterThanItsSizeIsRejected) {
-    const std::vector<std::uint8_t> bytes(shapes::Sample::SIZE - 1);
-    try {
-        static_cast<void>(shapes::Sample::read(bytes));
-        FAIL() << "A short sample was read";
-    } catch (const DecodeError& error) {
-        EXPECT_EQ(error.kind(), DecodeError::Kind::out_of_range);
-        EXPECT_EQ(error.byte_length(), shapes::Sample::SIZE);
-        EXPECT_EQ(error.available(), bytes.size());
-    }
 }
 
 TEST(GeneratedShapes, AViewOfAnEmptyVectorHoldsNoItems) {
