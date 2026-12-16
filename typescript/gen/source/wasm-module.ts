@@ -7,12 +7,12 @@ import type { GeneratedFile } from './index.ts';
  * and then its UTF-8 bytes.
  */
 interface Exports {
-    readonly memory: WebAssembly.Memory;
-    readonly tafla_alloc: (length: number) => number;
-    readonly tafla_free: (pointer: number, length: number) => void;
-    readonly tafla_compile: Operation;
-    readonly tafla_command: Operation;
-    readonly tafla_generate: Operation;
+    memory: WebAssembly.Memory;
+    tafla_alloc: (length: number) => number;
+    tafla_free: (pointer: number, length: number) => void;
+    tafla_compile: Operation;
+    tafla_command: Operation;
+    tafla_generate: Operation;
 }
 
 /** Takes a request and its length, frees it, and returns a response */

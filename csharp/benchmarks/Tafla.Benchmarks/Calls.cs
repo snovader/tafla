@@ -243,20 +243,18 @@ internal readonly struct DeserializeSample<TCodec>(byte[] bytes, Sample sample) 
 }
 
 internal readonly struct SerializeStrings<TCodec>(string[] strings) : ICall
-    where TCodec : struct, IStringListCodec
+    where TCodec : struct, IStringsCodec
 {
     public string Name => default(TCodec).Name;
 
     public void Call() => Sink.Bytes = default(TCodec).SerializeStrings(strings);
 
     public bool Check() =>
-        Sink.Bytes is { } bytes
-        && default(TCodec).DeserializeStrings(bytes).AsSpan().SequenceEqual(strings)
-        && default(TCodec).ReadLastString(bytes) == strings[^1];
+        Sink.Bytes is { } bytes && default(TCodec).DeserializeStrings(bytes).AsSpan().SequenceEqual(strings);
 }
 
 internal readonly struct DeserializeStrings<TCodec>(byte[] bytes, string[] strings) : ICall
-    where TCodec : struct, IStringListCodec
+    where TCodec : struct, IStringsCodec
 {
     public string Name => default(TCodec).Name;
 

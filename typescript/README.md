@@ -10,8 +10,8 @@ tafla-gen, the schema compiler in `rust/gen`, whose WebAssembly module it runs.
 This is a Yarn project with its release in `.yarn/releases`, so `yarn` runs the
 pinned version from here. Run the commands below from this directory. Yarn
 installs a version of a package only a day after it's published, except of
-`@snovader/*` and `hypotes`, which `.yarnrc.yml` approves with
-`npmPreapprovedPackages`.
+`@snovader/*`, `hypotes` and `rolldown-plugin-inline-functions`, which
+`.yarnrc.yml` approves with `npmPreapprovedPackages`.
 
 ```sh
 yarn install
@@ -94,15 +94,19 @@ Tests and benchmarks import the package bundled, as it's published. `bundle.ts`
 bundles it into `core/.bundle`, which the `tafla-bundle` condition resolves,
 runs a command, and removes the bundle. `yarn test` runs the tests through it,
 all in one process, and `yarn bench`, `yarn bench:compare` and
-`yarn bench:strings` run the benchmarks through it. The big-endian tests run
-after the others, in a process of their own, of the source, since they emulate a
-big-endian host by mocking `source/constants.ts`, which the bundle has no module
-of. `vi.mock()` needs the preload `hypotes/register`, which that process and
-`yarn test:watch` import after `@snovader/node-hooks`. Node runs the hook
-registered last first, and the TypeScript hook ends the chain, so hypotes' hook
-hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs every
-test of the source, each file in a process of its own, as nothing bundles the
-package again when it changes.
+`yarn bench:strings` run the benchmarks through it. `yarn test` then runs the
+tests a second time with `core/test/no-buffer.ts` preloaded, which removes
+Node's `Buffer`, so that the strings that tafla writes and counts with it in
+Node are also written and counted as in a browser.
+`yarn bench:strings:no-buffer` preloads it for the strings suite. The big-endian
+tests run after the others, in a process of their own, of the source, since they
+emulate a big-endian host by mocking `source/constants.ts`, which the bundle has
+no module of. `vi.mock()` needs the preload `hypotes/register`, which that
+process and `yarn test:watch` import after `@snovader/node-hooks`. Node runs the
+hook registered last first, and the TypeScript hook ends the chain, so hypotes'
+hook hoists the mocks in the JavaScript that oxc writes. `yarn test:watch` runs
+every test of the source, each file in a process of its own, as nothing bundles
+the package again when it changes.
 
 `yarn workspace tafla build` bundles the package into `dist/index.js` with
 rolldown, and compiles its declarations to `dist` with tsc. In one module, the
@@ -120,3 +124,31 @@ it and imports the build to read back a table. It also checks that
 `TableBuilder`'s `writeField()` and `#writeFields()` take more bytecode than
 V8's limit for inlining, 460 bytes, so that V8 compiles each on its own, as
 `core/source/table-builder.ts` describes.
+
+### Inlining scalar and array operations
+
+The build inlines the helpers marked `/* @inline */` into the functions that
+forward to them, with
+[rolldown-plugin-inline-functions](https://github.com/snovader/rolldown-plugin-inline-functions),
+before Rolldown strips types and inlines constants. Its README describes what a
+helper and its callers may look like, and the build fails for a marked helper
+that it can't inline.
+
+Each numeric setter in `TableBuilder` records its field directly, with each
+array setter reading the length of its own inputs. Each numeric setter in
+`TableWriter` calls its scalar store or array element writer directly. The
+standalone scalar writes in `utils.ts` also call their stores directly and
+retain the separate bounds check for 64-bit writes.
+
+The standalone 64-bit reads and stores each copy two 32-bit words and call their
+own `DataView` method. The scalar getters in `TableReader` also call their
+`DataView` methods directly. The multibyte array getters and element writers
+each have their own typed array constructor calls, even in a program that reads
+and writes many types. The big-endian tests run the same helpers from source
+without the transform. `yarn package:check` checks that the bundle contains none
+of the helpers.
+
+The build turns off the plugin's `checkInitialized` and `checkReceiver`, so a
+copy reads an imported constant, such as `SIZEOF_16`, where it's used, and
+doesn't check its receiver, as code written in its caller wouldn't. The bundle
+is then what it was with each copy written by hand.

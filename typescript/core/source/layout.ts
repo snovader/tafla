@@ -1,4 +1,5 @@
 import { SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import { BuildError } from './errors.ts';
 import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
 
 export interface TableLayoutOptions {
@@ -69,7 +70,9 @@ export class TableLayout {
      * @throws {TypeError} If `options` has another option than `sized`,
      * `version` and `offsetType`, such as a misspelled one.
      * @throws {RangeError} If `offsetType` isn't `'uint8'`, `'uint16'` or
-     * `'uint32'`, or `version` isn't an integer that fits in it.
+     * `'uint32'`, or `version` isn't a non-negative integer.
+     * @throws {BuildError} If `version` doesn't fit in a slot of the offset
+     * type.
      */
     static create({
         sized = false,
@@ -88,9 +91,7 @@ export class TableLayout {
 
         assertOffsetType(offsetType);
         if (version != null && !fitsIn(version, OFFSET_SIZES[offsetType])) {
-            throw new RangeError(
-                `Version ${version} doesn't fit in a ${offsetType} slot`
-            );
+            throw versionError(version, offsetType);
         }
 
         // A null version, as JavaScript may give, is a missing one too. The
@@ -103,8 +104,8 @@ export class TableLayout {
      * same format. A layout without a version gains the slot for one, so
      * its header is a slot longer.
      *
-     * @throws {RangeError} If `version` isn't an integer that fits in the
-     * offset type.
+     * @throws {RangeError} If `version` isn't a non-negative integer.
+     * @throws {BuildError} If it doesn't fit in a slot of the offset type.
      */
     withVersion(version: number): TableLayout {
         return TableLayout.create({
@@ -215,10 +216,12 @@ function fittedHeaderLength(
     return length;
 }
 
-function headerLengthError(fields: number, layout: TableLayout): RangeError {
-    return new RangeError(
-        `A header of ${fields} fields doesn't fit in ${layout.offsetType()} offsets`
-    );
+function headerLengthError(fields: number, layout: TableLayout): BuildError {
+    return new BuildError({
+        kind: 'header-too-long',
+        fields,
+        offsetType: layout.offsetType()
+    });
 }
 
 /**
@@ -299,6 +302,19 @@ function assertOffsetType(value: unknown): asserts value is OffsetType {
     if (!Object.hasOwn(OFFSET_SIZES, value)) {
         throw new RangeError(`${value} isn't an offset type`);
     }
+}
+
+/**
+ * The error of a version that doesn't fit in the header's slots: a
+ * `BuildError` for a whole number too large for them, and a `RangeError` for
+ * a value that no version is
+ */
+function versionError(version: number, offsetType: OffsetType): RangeError {
+    return Number.isInteger(version) && version >= 0
+        ? new BuildError({ kind: 'version-too-large', version, offsetType })
+        : new RangeError(
+              `Version ${version} doesn't fit in a ${offsetType} slot`
+          );
 }
 
 /** Whether `value` is a whole number that `size` bytes hold unsigned */

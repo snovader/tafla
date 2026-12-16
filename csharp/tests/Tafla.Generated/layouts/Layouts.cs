@@ -40,17 +40,29 @@ public readonly record struct Uint8OffsetsFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint8Offsets.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt8);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint8Offsets.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -75,6 +87,28 @@ public readonly record struct Uint8OffsetsFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint8Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint8Offsets.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -111,17 +145,29 @@ public readonly record struct Uint8OffsetsSizedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSized.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt8);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSized.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -146,6 +192,28 @@ public readonly record struct Uint8OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint8OffsetsSized"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSized.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -200,17 +268,29 @@ public readonly record struct Uint8OffsetsVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt8);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -235,6 +315,28 @@ public readonly record struct Uint8OffsetsVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint8OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -289,17 +391,29 @@ public readonly record struct Uint8OffsetsSizedVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSizedVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt8);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSizedVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -324,6 +438,28 @@ public readonly record struct Uint8OffsetsSizedVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint8OffsetsSizedVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint8OffsetsSizedVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -360,17 +496,29 @@ public readonly record struct Uint16OffsetsFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint16Offsets.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint16Offsets.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -395,6 +543,28 @@ public readonly record struct Uint16OffsetsFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint16Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint16Offsets.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -431,17 +601,29 @@ public readonly record struct Uint16OffsetsSizedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSized.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSized.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -466,6 +648,28 @@ public readonly record struct Uint16OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint16OffsetsSized"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSized.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -520,17 +724,29 @@ public readonly record struct Uint16OffsetsVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -555,6 +771,28 @@ public readonly record struct Uint16OffsetsVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint16OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -609,17 +847,29 @@ public readonly record struct Uint16OffsetsSizedVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSizedVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt16);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSizedVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -644,6 +894,28 @@ public readonly record struct Uint16OffsetsSizedVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint16OffsetsSizedVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint16OffsetsSizedVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -680,17 +952,29 @@ public readonly record struct Uint32OffsetsFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint32Offsets.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint32Offsets.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -715,6 +999,28 @@ public readonly record struct Uint32OffsetsFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint32Offsets.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -751,17 +1057,29 @@ public readonly record struct Uint32OffsetsSizedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSized.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSized.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -786,6 +1104,28 @@ public readonly record struct Uint32OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32OffsetsSized"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSized.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -840,17 +1180,29 @@ public readonly record struct Uint32OffsetsVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -875,6 +1227,28 @@ public readonly record struct Uint32OffsetsVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }
 
@@ -929,17 +1303,29 @@ public readonly record struct Uint32OffsetsSizedVersionedFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
-        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSizedVersioned.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddString(Name);
-        sizer.AddUInt16Array(Values.Length);
+        var room = global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+        if (room <= global::Tafla.StringScratch.MaxRoom)
+        {
+            // The strings are encoded once, into the thread's scratch, and copied into the table
+            var strings = global::Tafla.StringScratch.Rent(room);
+            var end1 = strings.Encode(0, Name, global::Tafla.OffsetType.UInt32);
 
-        var writer = sizer.CreateWriter();
-        writer.SetUInt32(0, Id);
-        writer.SetString(1, Name);
-        writer.SetUInt16Array(2, Values.Span);
+            var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSizedVersioned.TableLayout);
+            sizer.AddUInt32();
+            sizer.AddEncodedStrings(end1);
+            sizer.AddUInt16Array(Values.Length);
 
-        return writer.Bytes;
+            var writer = sizer.CreateWriter();
+            writer.SetUInt32(0, Id);
+            writer.SetEncodedStrings(1, count: 1, strings.Encoded(0, end1));
+            writer.SetUInt16Array(2, Values.Span);
+            strings.Return();
+
+            return writer.Bytes;
+        }
+
+        // Strings that may take more room than a scratch has are counted, and then encoded
+        return SerializeCounted();
     }
 
     /// <summary>
@@ -964,5 +1350,27 @@ public readonly record struct Uint32OffsetsSizedVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32OffsetsSizedVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
+    /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
+    /// into its bytes.
+    /// </summary>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private byte[] SerializeCounted()
+    {
+        var sizer = new global::Tafla.TableSizer(3, Uint32OffsetsSizedVersioned.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddString(Name);
+        sizer.AddUInt16Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return writer.Bytes;
     }
 }

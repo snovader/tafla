@@ -25,9 +25,12 @@ The C++ headers aren't published yet, and have no version.
 a time. A run on `main`, for a package and its version, checks the package,
 builds its artifacts, and publishes them, and then tags the commit
 `<package>/v<version>`, such as `python/v0.2.0`, or for the Swift package
-`<version>` alone, such as `0.2.0`. Each registry has jobs of its own, and a
-job that fails can be run again. A version that a registry has published
-can't be published again.
+`<version>` alone, such as `0.2.0`. It checks a package with its language's
+workflow, which runs every job but its benchmarks, whatever the change
+touches, and tafla-gen with Rust's, TypeScript's, Java's and C#'s. Each
+registry has jobs of its own, which wait for the checks, and a job that fails
+can be run again. A version that a registry has published can't be published
+again.
 
 ## tafla-gen's packages
 
@@ -214,13 +217,14 @@ package and its symbols, tested, or the Go module, which the go command
 fetches from a tag `go/v<version>` in the run's checkout. It uploads them to
 the workflow run. The Swift package has no artifact but its tag: a package
 that depends on it builds it from a tag `<version>` in the run's checkout, on
-Linux with Swift 6.2 and 6.4 and on macOS, once its checks have passed on
-each.
+Linux with Swift 6.2 and 6.4 and on macOS, once Swift's workflow has checked
+it.
 
 A pull request runs one for each package whose version it changes. One that
 changes the workflow, `.github/actions/release-tag` or `scripts/version.sh`
-runs one for every package, and one that changes
-`python/scripts/test-wheels.sh`, `go/go.mod`, or either of the Swift
+runs one for every package. One that changes a language's workflow, which
+the release calls, runs one for that language's package, and one that
+changes `python/scripts/test-wheels.sh`, `go/go.mod`, or either of the Swift
 package's manifests, `Package.swift` and `swift/Package.swift`, runs one for
 Python, Go or Swift. The Go module has no version until its release names
 one, so a pull request's dry run of it takes the first version of its major

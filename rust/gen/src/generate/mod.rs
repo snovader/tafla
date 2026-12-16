@@ -10,7 +10,7 @@ mod cpp;
 #[cfg(feature = "csharp")]
 mod csharp;
 // The fields that Go's, Rust's, C++'s, TypeScript's and C#'s generated code
-// lays out itself
+// lays out itself, each of which reads some of their layout
 #[cfg(any(
     feature = "go",
     feature = "rust",
@@ -18,9 +18,22 @@ mod csharp;
     feature = "typescript",
     feature = "csharp"
 ))]
+#[cfg_attr(
+    not(all(
+        feature = "go",
+        feature = "rust",
+        feature = "cpp",
+        feature = "typescript",
+        feature = "csharp"
+    )),
+    allow(dead_code)
+)]
 mod fixed;
 #[cfg(feature = "go")]
 mod go;
+// Which tables C++'s and Swift's generated code writes inline in their parent
+#[cfg(any(feature = "cpp", feature = "swift"))]
+mod inlining;
 #[cfg(feature = "java")]
 mod java;
 // Options name a Java package in every build

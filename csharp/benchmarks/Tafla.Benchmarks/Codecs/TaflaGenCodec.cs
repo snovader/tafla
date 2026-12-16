@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Gen = global::Workloads;
+using GenStrings = global::Strings;
 
 namespace Tafla.Benchmarks.Codecs;
 
@@ -12,7 +13,9 @@ namespace Tafla.Benchmarks.Codecs;
 /// each item when it's asked for. It takes the workloads' types, as the other codecs do, so it creates the
 /// generated fields from them in each call, the vector's items and the structs as arrays, as the protobuf
 /// codec builds its messages, and creates the workloads' types from the readers. The bytes are those that
-/// <see cref="TaflaCodec"/>'s builders write.
+/// <see cref="TaflaCodec"/>'s builders write. The strings suite's table is <c>strings.tafla</c>'s, in
+/// <c>Generated/Strings/</c>, of 16 string fields, which it counts with a <see cref="TableSizer"/> and
+/// encodes straight into the table with a <see cref="TableWriter"/>, and reads with their getters.
 /// </summary>
 internal readonly struct TaflaGenCodec
     : IRecordCodec,
@@ -20,7 +23,8 @@ internal readonly struct TaflaGenCodec
         IDocumentIntoCodec,
         IListCodec,
         IStructsCodec,
-        ISampleCodec
+        ISampleCodec,
+        IStringsCodec
 {
     public string Name => "tafla-gen";
 
@@ -155,6 +159,54 @@ internal readonly struct TaflaGenCodec
         var sample = new Gen.Sample(bytes);
 
         return new Sample(sample.Key, sample.A, sample.B);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings) =>
+        new GenStrings.StringsFields
+        {
+            S0 = strings[0],
+            S1 = strings[1],
+            S2 = strings[2],
+            S3 = strings[3],
+            S4 = strings[4],
+            S5 = strings[5],
+            S6 = strings[6],
+            S7 = strings[7],
+            S8 = strings[8],
+            S9 = strings[9],
+            S10 = strings[10],
+            S11 = strings[11],
+            S12 = strings[12],
+            S13 = strings[13],
+            S14 = strings[14],
+            S15 = strings[15],
+        }.Serialize();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes)
+    {
+        var table = new GenStrings.Strings(bytes);
+
+        return
+        [
+            table.S0,
+            table.S1,
+            table.S2,
+            table.S3,
+            table.S4,
+            table.S5,
+            table.S6,
+            table.S7,
+            table.S8,
+            table.S9,
+            table.S10,
+            table.S11,
+            table.S12,
+            table.S13,
+            table.S14,
+            table.S15,
+        ];
     }
 
     /// <summary>The document's generated fields, which share its columns.</summary>

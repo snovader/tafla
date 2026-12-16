@@ -50,7 +50,18 @@ values.Slice()                                  // []float32{21.75, 18.5}, in pl
 ```
 
 Every call above returns an error, which the example leaves unchecked for
-brevity; `example_test.go` checks them. Records at fixed offsets without a
+brevity; `example_test.go` checks them.
+
+`RootOffset()` and `FieldOffset()` read every offset type, which makes them
+too large for Go's compiler to inline, so each is a call. A table of uint32
+offsets, the default, can find its fields with `reader.Uint32Offsets()`,
+which checks the layout's offset type once, and whose `RootOffset()` and
+`FieldOffset()` read only uint32 offsets, in a few instructions that inline
+into their caller, with the same results and errors. In Go 1.27 on an Apple
+M2 Pro, the benchmarks' hand-written reader of the vector of 100 nested
+tables, which finds 400 fields, takes 0.6 of the time with them.
+
+Records at fixed offsets without a
 header or offsets, such as stream frames, are better written and read with
 `encoding/binary`'s `LittleEndian`.
 
@@ -138,11 +149,11 @@ with the code that tafla-gen generates.
   function sets the fields on, rather than from a builder of its own. They
   write the bytes that nested builders write, and leave the builder as it
   was if the function returns an error or leaves fields unset. The
-  benchmarks' vector of 100 nested tables took about 5.8 µs so, in 6
-  allocations, against 10.3 µs and 204 allocations from a builder per item,
-  and 6.1 µs through FlatBuffers. A table nested from a builder or bytes,
-  with `SetTable()` and `SetVector()`, is still what a table built
-  elsewhere, or reused, needs.
+  benchmarks' vector of 100 nested tables took 4.3 µs so, in 5 allocations,
+  and 5.8 µs through FlatBuffers, on 2026-12-15, where a builder per item
+  took 9.9 µs and 204 allocations in the comparison at c43286c, on
+  2026-11-14. A table nested from a builder or bytes, with `SetTable()` and
+  `SetVector()`, is still what a table built elsewhere, or reused, needs.
 - **Arrays are read in place.** `TableReader`'s array getters return an
   `ArrayView[T]`, which reads elements from the bytes at any alignment and in
   any host byte order. `AsSlice()` returns them as a slice of the bytes when
@@ -213,6 +224,9 @@ can cause, as Go's standard library panics for an index out of range:
   or negative,
 - a negative field index of `RootOffset()` or `FieldOffset()`, or a negative
   struct size of `GetStruct()` or `GetStructArray()`,
+- `Uint32Offsets()` of a layout whose offsets aren't uint32s, and a field
+  index of its `RootOffset()` or `FieldOffset()` that's negative, or so large
+  that its slot lies past the largest `int`,
 - an offset type or an alignment that isn't one of the constants,
 - a negative number of fields or of a vector's items, and a reader's
   `Version()` of a layout without one,
@@ -301,6 +315,10 @@ below from this directory.
 ```sh
 gofmt -l .
 go vet ./...
+GOARCH=amd64 go vet .
+GOARCH=amd64 go vet -tags purego .
+GOARCH=arm64 go vet .
+GOARCH=arm64 go vet -tags purego .
 staticcheck ./...
 ./check-inlining.sh
 go test -race ./...
@@ -314,10 +332,11 @@ go test -tags tafla_portable ./...
 
 `staticcheck` installs with `go install honnef.co/go/tools/cmd/staticcheck@latest`.
 `check-inlining.sh` fails unless the compiler can still inline the functions
-that it lists, the adders of `TableSizer` and the setters of `TableBuilder`
-that inline into their callers and the functions that those inline, whose
-inlining the runtime's speed relies on, and prints each one's cost of the
-budget of 80.
+that it lists, the adders of `TableSizer`, the setters of `TableBuilder`
+and the getters of `TableReader` and `Uint32Offsets` that inline into their
+callers, and the functions that those and the loops over a vector's items
+inline, whose inlining the runtime's speed relies on, and prints each one's
+cost of the budget of 80.
 The tests in `tests/` are:
 
 - `conformance_test.go`: reads and rebuilds the conformance suite, and its
@@ -349,6 +368,28 @@ The tests in `tests/` are:
 The property tests run 256 cases each, as proptest does in Rust's, which
 `-rapid.checks` changes, and save a failing case's input under the
 package's `testdata/rapid`, which `.gitignore` leaves out.
+
+### UTF-8 on amd64 and arm64
+
+Readers check that a string is valid UTF-8 after its run of ASCII. On arm64
+and amd64, a rest of 16 bytes or more is checked 16 at a time, by the
+algorithm that the C++ and Rust runtimes use: with NEON in `utf8_arm64.s`,
+and with SSSE3 in `utf8_amd64.s` where CPUID finds it, as on every amd64
+processor since 2011. A shorter rest, and every rest on other architectures,
+is checked by `utf8.Valid()`. The build tag `purego` leaves the assembly
+out, as in Go's own packages, and `go test -tags purego ./...` tests that
+path. The tests compare the check with `utf8.Valid()` on generated and
+changed strings, and on every pair of bytes at the ends of its blocks; CI
+runs them on Linux on amd64 and on macOS on arm64, and the fuzz targets on
+Linux on both, and vets the assembly's arguments with `GOARCH=amd64 go vet .`
+and `GOARCH=arm64 go vet .`. With Docker, on a Mac with Apple silicon, the
+tests run on amd64 under Rosetta or QEMU, which both have SSSE3:
+
+```sh
+root="$(git rev-parse --show-toplevel)"
+GOOS=linux GOARCH=amd64 go test -c -o tafla-amd64.test .
+docker run --rm --platform linux/amd64 -v "$root:$root" -w "$PWD" alpine ./tafla-amd64.test
+```
 
 ### Byte orders and word sizes
 

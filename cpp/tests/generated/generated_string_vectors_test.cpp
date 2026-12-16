@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -208,6 +209,51 @@ RC_GTEST_PROP(GeneratedStringVectors, AreWrittenBesideAViewOfOtherItemsAsBesideT
     };
 
     RC_ASSERT(generic.serialize() == fields.serialize());
+}
+
+/// A generic fields struct converts its items with the caller's code as it
+/// sizes them and again as it writes them, which may give other items the
+/// second time, as a transform that counts its calls does here. Its writer
+/// checks each write, so an item longer than it sized fails with the error of
+/// fields not as sized, and writes nothing past the table's length, into new
+/// bytes or given ones, where the plain fields struct's unchecked writer, which
+/// writes the items that it sized, would write past it. A shorter one fails so
+/// too.
+TEST(GeneratedStringVectors, AGenericFieldsStructWhoseItemsChangeAfterSizingFailsWithinTheTable) {
+    const std::vector<OwnedEntry> owned{{.key = "a key", .aliases = {}}};
+    const std::vector<all_types::EntryFields> entries{{.key = owned[0].key}};
+    const auto sized = all_types::StringVectorsFields{.id = 7, .labels = {}, .entries = entries}.serialize().size();
+
+    for (const std::string_view written_key : {"a key longer than the one sized", ""}) {
+        std::size_t conversions = 0;
+        const auto to_fields = [&](const OwnedEntry& entry) {
+            const bool sizing = conversions++ == 0;
+            return all_types::EntryFields{.key = sizing ? std::string_view(entry.key) : written_key};
+        };
+        const all_types::generic::StringVectorsFields generic{
+            .id = 7,
+            .labels = {},
+            .entries = owned | std::views::transform(to_fields),
+        };
+
+        try {
+            static_cast<void>(generic.serialize());
+            ADD_FAILURE() << "The table was written";
+        } catch (const BuildError& error) {
+            EXPECT_EQ(error.kind(), BuildError::Kind::not_as_sized);
+        }
+
+        conversions = 0;
+        std::vector<std::uint8_t> given(sized + 64, 0xa5);
+        try {
+            static_cast<void>(generic.serialize_into(given));
+            ADD_FAILURE() << "The table was written into the given bytes";
+        } catch (const BuildError& error) {
+            EXPECT_EQ(error.kind(), BuildError::Kind::not_as_sized);
+        }
+        EXPECT_TRUE(
+            std::ranges::all_of(std::span(given).subspan(sized), [](std::uint8_t byte) { return byte == 0xa5; }));
+    }
 }
 
 /// Names of up to 8 letters, six of which fit in a table of `uint16` offsets

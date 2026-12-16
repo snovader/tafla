@@ -37,7 +37,7 @@ export function array(
     return { type: `${type}[]`, value: Array.from(values, jsonOf) };
 }
 
-export function boolArray(values: readonly boolean[]): FieldDescription {
+export function boolArray(values: Iterable<boolean>): FieldDescription {
     return { type: 'bool[]', value: [...values] };
 }
 
@@ -47,7 +47,7 @@ export function string(value: string): FieldDescription {
 
 /** A struct of scalars of these types and values, as generated code writes it */
 export function struct(
-    scalars: ReadonlyArray<readonly [ScalarType, number | bigint]>
+    scalars: Array<[ScalarType, number | bigint]>
 ): FieldDescription {
     return {
         type: 'struct',
@@ -58,7 +58,7 @@ export function struct(
 /** An array of structs of scalars of these types, with each struct's values */
 export function structArray(
     types: ScalarType[],
-    items: ReadonlyArray<ReadonlyArray<number | bigint>>
+    items: Array<Array<number | bigint>>
 ): FieldDescription {
     return {
         type: 'struct[]',
@@ -77,7 +77,7 @@ export function table(fields: FieldDescription[]): FieldDescription {
 }
 
 /** A vector of tables from their builders, as generated code writes it */
-export function vector(items: readonly FieldDescription[][]): FieldDescription {
+export function vector(items: FieldDescription[][]): FieldDescription {
     return {
         type: 'vector',
         items: items.map(fields => ({

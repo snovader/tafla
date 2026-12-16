@@ -61,8 +61,8 @@ class Record:
 
         version = self._reader.get_version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Record, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -235,8 +235,8 @@ class RecordV1:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of RecordV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -762,8 +762,9 @@ class Extent:
                 cls(values[0], values[1]) for values in cls._STRUCT.iter_unpack(data)
             ]
         except error as cause:
-            raise DecodeError(
-                f"Extents don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -825,8 +826,9 @@ class Extent:
         try:
             return list(cls._STRUCT.iter_unpack(data))
         except error as cause:
-            raise DecodeError(
-                f"Extents don't fit in {memoryview(data).nbytes} bytes"
+            length = memoryview(data).nbytes
+            raise DecodeError.out_of_range(
+                length - length % cls.SIZE, cls.SIZE, length
             ) from cause
         except BufferError as cause:
             raise TypeError(
@@ -1092,8 +1094,8 @@ class Measured:
 
         version = self._reader.get_version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Measured, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -1239,8 +1241,8 @@ class MeasuredV1:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of MeasuredV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1528,8 +1530,8 @@ class Wide:
 
         version = self._reader.get_version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Wide, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
         self._version = version
 
@@ -1602,8 +1604,8 @@ class WideV1:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of WideV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1664,8 +1666,8 @@ class WideV1:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of WideV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         return (reader.get_uint32(reader.root_offset(0)),)
 
@@ -1710,8 +1712,8 @@ class Interval:
 
         version = self._reader.get_version()
         if not self.FIRST_VERSION <= version <= self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format versions {self.FIRST_VERSION} to {self.FORMAT_VERSION} of Interval, got {version}"
+            raise DecodeError.version_outside_range(
+                version=version, first=self.FIRST_VERSION, last=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1816,8 +1818,8 @@ class IntervalV1:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of IntervalV1, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod

@@ -40,14 +40,7 @@ public final class Wide {
 
         long version = reader.getVersion();
         if (version < FIRST_VERSION || version > FORMAT_VERSION) {
-            throw new DecodeException(
-                String.format(
-                    "Expected format versions %d to %d of Wide, got %d",
-                    FIRST_VERSION,
-                    FORMAT_VERSION,
-                    version
-                )
-            );
+            throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
         this.version = version;
     }

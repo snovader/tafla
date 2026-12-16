@@ -9,18 +9,34 @@ on:
     branches:
       - main
 
+  # The release workflow calls this one to check each package that it
+  # releases, with every job but the benchmarks
+  workflow_call:
+    inputs:
+      all_paths:
+        description: "Run every job, as if the change touched every path"
+        type: boolean
+        default: false
+      skip_benchmarks:
+        description: "Skip the benchmark jobs"
+        type: boolean
+        default: false
+
 # Read-only, unless a job asks for more
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.head_ref || github.run_id }}
+  # The workflow's name rather than github.workflow, which in a call names the
+  # caller. A call, whose inputs are set, runs in a group of its own, and the
+  # caller's group decides whether it gives way to a newer run.
+  group: Java-${{ inputs.all_paths != null && github.run_id || github.ref || github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   # Every push and pull request runs this workflow, so that its required check
   # always reports, and the jobs below run only when the change touches these
-  # paths
+  # paths, or when a call sets all_paths
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -29,7 +45,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      java: ${{ steps.filter.outputs.java }}
+      java: ${{ inputs.all_paths && 'true' || steps.filter.outputs.java }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -38,6 +54,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Filter the changed paths
+        if: ${{ !inputs.all_paths }}
         id: filter
         uses: dorny/paths-filter@v4
         with:
@@ -95,7 +112,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.java == 'true'
+    if: needs.changes.outputs.java == 'true' && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

@@ -1,0 +1,65 @@
+name: "Publish to NuGet"
+description: >-
+  Publishes a package, and its symbols if it has a .snupkg beside it, from
+  the artifact that a build job uploaded and tested. It exchanges the job's
+  OIDC token for an API key that lasts an hour, as the trusted publishing
+  policy on nuget.org allows, which can publish a package's first version too.
+  The key is the policy's owner's, whose nuget.org user name the job passes
+  from the NUGET_USER secret. The job needs id-token: write, and runs in the
+  workflow that the policy names, since the token names the workflow of the
+  job rather than an action's.
+
+inputs:
+  artifact:
+    description: "The artifact that holds the package"
+    required: true
+  package:
+    description: "The package's ID, such as Tafla"
+    required: true
+  version:
+    description: "Its version, such as 0.1.0"
+    required: true
+  user:
+    description: "The nuget.org user name of the trusted publishing policy's owner"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download the package
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/nuget
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "10.0.x"
+
+    - name: Authenticate with trusted publishing
+      id: auth
+      uses: NuGet/login@v1
+      with:
+        user: ${{ inputs.user }}
+
+    # Pushes the .snupkg beside the package too. A version that nuget.org has
+    # fails, as on the other registries, but an attempt that runs the job
+    # again skips what an earlier attempt pushed, such as the package once its
+    # symbols failed.
+    - name: Publish to NuGet
+      shell: bash
+      env:
+        NUGET_API_KEY: ${{ steps.auth.outputs.NUGET_API_KEY }}
+        PACKAGE: ${{ inputs.package }}
+        VERSION: ${{ inputs.version }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        DOTNET_NOLOGO: "true"
+        DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      run: |
+        options=()
+        if ((RUN_ATTEMPT > 1)); then
+          options+=(--skip-duplicate)
+        fi
+        dotnet nuget push "$RUNNER_TEMP/nuget/$PACKAGE.$VERSION.nupkg" --api-key "$NUGET_API_KEY" \
+          --source https://api.nuget.org/v3/index.json "${options[@]}"

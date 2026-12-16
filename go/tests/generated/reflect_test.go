@@ -241,6 +241,10 @@ func checkWhole(reader reflect.Value, fields reflect.Value, err error) error {
 		return fmt.Errorf("Fields() failed with %v where the getters read %+v", wholeErr, fields)
 	case !errors.As(wholeErr, &decodeError):
 		return fmt.Errorf("Fields() read %+v, %v where the getters failed with %v", whole, wholeErr, err)
+	// Fields() reads the fields in order, as the getters do, and fails with
+	// the error of the first that fails
+	case errors.As(err, &decodeError) && !sameError(wholeErr, err):
+		return fmt.Errorf("Fields() failed with %v where the getters failed with %v", wholeErr, err)
 	}
 
 	return nil

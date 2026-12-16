@@ -3,6 +3,7 @@
 package lists
 
 import (
+	"encoding/binary"
 	"iter"
 
 	tafla "github.com/snovader/tafla/go"
@@ -44,6 +45,37 @@ func (t StringList) Items() (tafla.StringVector, error) {
 // share the bytes. It fails with a [*tafla.DecodeError] if a field lies outside
 // the bytes.
 func (t StringList) Fields() (StringListFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 []string
+	strings1, err := reader.GetStringVector(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	if value1, err = strings1.Strings(); err != nil {
+		return t.checkedFields()
+	}
+
+	return StringListFields{
+		Items: value1,
+	}, nil
+}
+
+// checkedFields reads every field of a [StringList] as its getters read them,
+// for the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t StringList) checkedFields() (StringListFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields StringListFields
 
@@ -129,6 +161,60 @@ func (t NameList) Items() (NameVector, error) {
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t NameList) Fields() (NameListFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 []NameFields
+	vector1, err := reader.GetVector(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	items1 := table[position:]
+	itemsBase1 := position
+	value1 = make([]NameFields, vector1.Len())
+	start1 := 4 * (len(value1) + 1)
+	for index1 := range value1 {
+		end := int(binary.LittleEndian.Uint32(items1[4*index1+4:]))
+		if end < start1 || end > len(items1) {
+			return t.checkedFields()
+		}
+		table1 := items1[start1:]
+		base1 := itemsBase1 + start1
+		start1 = end
+		item1 := &value1[index1]
+		if len(table1) < 4 {
+			return t.checkedFields()
+		}
+
+		position = int(binary.LittleEndian.Uint32(table1))
+		if position < 0 || position > len(table1) {
+			return t.checkedFields()
+		}
+		var err error
+		if item1.Value, err = reader.GetString(base1 + position); err != nil {
+			return t.checkedFields()
+		}
+	}
+
+	return NameListFields{
+		Items: value1,
+	}, nil
+}
+
+// checkedFields reads every field of a [NameList] as its getters read them, for
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t NameList) checkedFields() (NameListFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields NameListFields
 
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
@@ -212,6 +298,34 @@ func (t Name) Value() (string, error) {
 // arrays of structs as their Slice() returns them, share the bytes. It fails
 // with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Name) Fields() (NameFields, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	if t.position < 0 || t.position > len(t.bytes)-4 {
+		return t.checkedFields()
+	}
+	table := t.bytes[t.position:]
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 string
+	var err error
+	if value1, err = reader.GetString(t.position + position); err != nil {
+		return t.checkedFields()
+	}
+
+	return NameFields{
+		Value: value1,
+	}, nil
+}
+
+// checkedFields reads every field of a [Name] as its getters read them, for the
+// error of the first field that fails, where Fields' own reads fail. It isn't
+// inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Name) checkedFields() (NameFields, error) {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields NameFields
 

@@ -58,6 +58,10 @@ TAFLA_ALWAYS_INLINE constexpr std::uint64_t string_vector_bytes(const Strings& s
     return length;
 }
 
+[[noreturn]] TAFLA_COLD inline void throw_header_too_long(std::size_t fields, OffsetType offset_type) {
+    throw BuildError::header_too_long(fields, offset_type);
+}
+
 /// The byte length of the header of a table of `fields` fields in a layout:
 /// its slots and an offset per field, which `TableBuilder` and `TableSizer`
 /// start a table with.
@@ -69,8 +73,8 @@ inline std::uint32_t header_length(std::size_t fields, bool sized, bool versione
     const std::uint64_t slots = (sized ? 1U : 0U) + (versioned ? 1U : 0U);
     const std::uint64_t length = saturating_product(saturating_sum(fields, slots), width);
 
-    if (length > max_value(offset_type)) {
-        throw BuildError::header_too_long(fields, offset_type);
+    if (length > max_value(offset_type)) [[unlikely]] {
+        throw_header_too_long(fields, offset_type);
     }
     return static_cast<std::uint32_t>(length);
 }

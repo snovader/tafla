@@ -3,6 +3,8 @@
 package layouts
 
 import (
+	"encoding/binary"
+
 	tafla "github.com/snovader/tafla/go"
 )
 
@@ -1117,6 +1119,53 @@ func (t Uint32Offsets) Values() (tafla.ArrayView[uint16], error) {
 // outside the bytes.
 func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 12 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value3 []uint16
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint32OffsetsFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint32Offsets] as its getters read
+// them, for the error of the first field that fails, where Fields' own reads
+// fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint32Offsets) checkedFields() (Uint32OffsetsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsFields
 
 	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
@@ -1237,6 +1286,53 @@ func (t Uint32OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value3 []uint16
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint32OffsetsSizedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint32OffsetsSized] as its getters read
+// them, for the error of the first field that fails, where Fields' own reads
+// fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsSizedFields
 
@@ -1379,6 +1475,53 @@ func (t Uint32OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
 // if a field lies outside the bytes.
 func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 16 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value3 []uint16
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint32OffsetsVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint32OffsetsVersioned] as its getters
+// read them, for the error of the first field that fails, where Fields' own
+// reads fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint32OffsetsVersioned) checkedFields() (Uint32OffsetsVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsVersionedFields
 
@@ -1523,6 +1666,53 @@ func (t Uint32OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
 // their Slice() returns them, share the bytes. It fails with a
 // [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 20 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
+	}
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[16:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value3 []uint16
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint32OffsetsSizedVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint32OffsetsSizedVersioned] as its
+// getters read them, for the error of the first field that fails, where Fields'
+// own reads fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint32OffsetsSizedVersioned) checkedFields() (Uint32OffsetsSizedVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsSizedVersionedFields
 

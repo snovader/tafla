@@ -1,6 +1,10 @@
 import Tafla
 import Testing
 
+#if canImport(ObjectiveC)
+    import Foundation
+#endif
+
 // A TableSizer counts each table as TableBuilder counts it, padding
 // included, and its TableWriter writes the same bytes from the tests' calls
 // as the builder does, with nested tables written in place. They fail as the
@@ -282,6 +286,79 @@ struct TableWriterTests {
         #expect(try sized.write(as: written) == written.bytes())
     }
 
+    // Strings from 16 to 64 bytes are copied by overlapping loads and stores,
+    // so each byte must land at its own offset, at the bounds of each count
+    // of them too
+    @Test(arguments: [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 200])
+    func writesTheUTF8OfStringsOfEachLength(length: Int) throws {
+        let string = String((0..<length).map { Character(UnicodeScalar(UInt8(33 + $0 % 94))) })
+        let strings = [string, "é" + string, "ab"]
+
+        var sizer = try TableSizer(fields: 2)
+        sizer.addString(string)
+        sizer.addStringVector(strings)
+        let bytes = try sizer.bytes { writer in
+            writer.setString(0, string)
+            writer.setStringVector(1, strings)
+        }
+
+        try withSpan(of: bytes) { bytes throws in
+            let reader = TableReader(bytes)
+            #expect(try reader.string(at: reader.rootOffset(0)) == string)
+            #expect(try Array(reader.stringVector(at: reader.rootOffset(1))) == strings)
+        }
+    }
+
+    // A string bridged from Objective-C stores UTF-16, so its UTF-8 isn't
+    // contiguous, and is made so before it's written
+    #if canImport(ObjectiveC)
+        @Test func writesTheUTF8OfABridgedStringAsOfANativeOne() throws {
+            let native = "Östermalm 🍓"
+            let utf16 = Array(native.utf16)
+            let bridged = NSString(characters: utf16, length: utf16.count) as String
+            #expect(bridged.utf8.withContiguousStorageIfAvailable { _ in } == nil)
+
+            #expect(try writeStrings(bridged, [native, bridged]) == writeStrings(native, [native, native]))
+        }
+
+        private func writeStrings(_ string: String, _ strings: [String]) throws -> [UInt8] {
+            var sizer = try TableSizer(fields: 2)
+            sizer.addString(string)
+            sizer.addStringVector(strings)
+
+            return try sizer.bytes { writer in
+                writer.setString(0, string)
+                writer.setStringVector(1, strings)
+            }
+        }
+    #endif
+
+    // The bytes of a struct that no scalar is stored into are zeros, rather
+    // than what the memory held before. Each round frees an array of marked
+    // bytes of the table's length first, which the table's bytes then reuse.
+    @Test func zerosTheBytesOfAStructThatNoScalarIsStoredInto() throws {
+        let size = 4096
+
+        for round in 0..<8 {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: size)
+            let length = try sizer.byteLength
+            do {
+                let marked = [UInt8](repeating: UInt8(0xA0 + round), count: length)
+                #expect(marked.count == length)
+            }
+
+            let bytes = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: size).store(UInt8(1), at: 1)
+            }
+
+            var scalars = [UInt8](repeating: 0, count: size)
+            scalars[1] = 1
+            #expect(Array(bytes.suffix(size)) == scalars)
+        }
+    }
+
     @Test func writesTheExampleOfItsDocumentation() throws {
         var sizer = try TableSizer(fields: 2)
         sizer.addFloat64()
@@ -324,6 +401,14 @@ struct TableWriterTests {
                 writer.setUInt16(0, 1)
             }
         }
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: 4)
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                _ = writer.writeStruct(size: 5)
+            }
+        }
     }
 
     @Test func stopsTheProgramForAMistakeOfTheCaller() async {
@@ -346,6 +431,25 @@ struct TableWriterTests {
             sizer.addVector(count: 0)
             _ = try sizer.bytes { writer in
                 _ = writer.setVector(0, count: -1)
+            }
+        }
+        // A scalar past its struct's bytes, or before them, even where the
+        // table's bytes go on
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 2)
+            sizer.addStruct(size: 4)
+            sizer.addUInt32()
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: 4).store(UInt16(1), at: 3)
+            }
+        }
+        await #expect(processExitsWith: .failure) {
+            var sizer = try TableSizer(fields: 1)
+            sizer.addStruct(size: 4)
+            _ = try sizer.bytes { writer in
+                writer.setStruct(0)
+                writer.writeStruct(size: 4).store(UInt8(1), at: -1)
             }
         }
     }

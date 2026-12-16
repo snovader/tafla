@@ -10,6 +10,10 @@ export default defineConfig({
         'unicorn/prefer-spread': 'off',
         // Escapes of code units in lower case, as JSON writes them
         'unicorn/escape-case': 'off',
+        // The readonly arrays that the runtime's and the generated code's
+        // methods take and never change, and the runtime's lookup tables,
+        // which AGENTS.md allows besides class fields and exported constants
+        'snovader/no-readonly-types': 'off',
         // A class's own fields are `declare private _name`, since V8 holds
         // a `#name` field, which is defined before it's assigned, as mutable
         // and of any type

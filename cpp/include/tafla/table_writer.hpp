@@ -49,12 +49,27 @@ concept ViewOf =
     std::ranges::view<Items> && std::ranges::forward_range<const Items> && std::ranges::sized_range<const Items> &&
     std::convertible_to<std::ranges::range_reference_t<const Items>, const Item&>;
 
+/// A nested table whose fields' sizes are all fixed, which a type writes
+/// whole as its `SIZE` bytes, its offsets and its fields, at the bytes that
+/// `to_bytes()` takes: the fields struct that tafla-gen generates for a table
+/// of only scalars, structs and such tables, from which
+/// `TableWriter::set_fixed_vector()` writes a vector of them.
+template <class T>
+concept FixedTable = requires(const T& value, std::uint8_t* to) {
+    { T::SIZE } -> std::convertible_to<std::size_t>;
+    value.to_bytes(to);
+};
+
 namespace detail {
+
+[[noreturn]] TAFLA_COLD inline void throw_version_too_large(std::uint32_t version, OffsetType offset_type) {
+    throw BuildError::version_too_large(version, offset_type);
+}
 
 /// Checks that `version` fits in a header slot of `offset_type`
 inline void check_version(std::uint32_t version, OffsetType offset_type) {
-    if (version > max_value(offset_type)) {
-        throw BuildError::version_too_large(version, offset_type);
+    if (version > max_value(offset_type)) [[unlikely]] {
+        throw_version_too_large(version, offset_type);
     }
 }
 
@@ -88,13 +103,77 @@ TAFLA_ALWAYS_INLINE std::uint32_t checked_header(std::size_t fields, TableLayout
                                 std::to_string(given) + " bytes given");
 }
 
+// GCC follows a caller's constant lengths and buffers into the paths of
+// other lengths, which the tests of the length exclude, and its
+// -Warray-bounds and -Wstringop-* then report reads and writes that no
+// length makes, such as an 8-byte load of a 7-byte array. They're off for
+// the copies below alone.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#pragma GCC diagnostic ignored "-Wstringop-overread"
+#endif
+
+/// Copies `length` bytes, from `Size` to `2 * Size`, as their first `Size`
+/// and their last `Size`, which overlap when there are fewer than
+/// `2 * Size`: two loads and two stores, at any alignment
+template <std::size_t Size>
+TAFLA_ALWAYS_INLINE void copy_ends(std::uint8_t* to, const std::uint8_t* from, std::size_t length) noexcept {
+    std::array<std::uint8_t, Size> first;
+    std::array<std::uint8_t, Size> last;
+    std::memcpy(first.data(), from, Size);
+    std::memcpy(last.data(), from + length - Size, Size);
+    std::memcpy(to, first.data(), Size);
+    std::memcpy(to + length - Size, last.data(), Size);
+}
+
+// A condition that holds with a probability of 0.9. Clang keeps the branch
+// that it takes inline, as with `[[likely]]`, but Apple Clang doesn't move
+// the other into a function of cold code, which it calls, as it does for a
+// branch of `[[likely]]`'s probability.
+#if defined(__GNUC__) || defined(__clang__)
+#define TAFLA_MOSTLY(condition) __builtin_expect_with_probability(condition, 1, 0.9)
+#else
+#define TAFLA_MOSTLY(condition) (condition)
+#endif
+
 /// Copies `length` bytes, which may be none from no address, as an empty
-/// span's are
+/// span's are. Up to 16, such as a short string, are copied by their ends,
+/// rather than by a call to `memcpy()`, as `zero()` writes its zeros.
+///
+/// No bytes, such as an empty string's, are a single test, as they were
+/// before the call. More than 16 are the likely case, so that the call
+/// stays inline, but not as likely as `[[likely]]` would make them, which
+/// put the copies of up to 16 bytes out of line.
 TAFLA_ALWAYS_INLINE void copy(std::uint8_t* to, const void* from, std::size_t length) noexcept {
-    if (length != 0) {
-        std::memcpy(to, from, length);
+    if (length == 0) {
+        return;
+    }
+
+    const auto* bytes = static_cast<const std::uint8_t*>(from);
+    if (TAFLA_MOSTLY(length > 16)) {
+        std::memcpy(to, bytes, length);
+    } else if (length >= 8) {
+        copy_ends<8>(to, bytes, length);
+    } else if (length >= 4) {
+        copy_ends<4>(to, bytes, length);
+    } else {
+        // One to three bytes, as the first, the middle and the last
+        const std::uint8_t first = bytes[0];
+        const std::uint8_t middle = bytes[length / 2];
+        const std::uint8_t last = bytes[length - 1];
+        to[0] = first;
+        to[length / 2] = middle;
+        to[length - 1] = last;
     }
 }
+
+#undef TAFLA_MOSTLY
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 /// Stores the `Size` zero bytes at `to`
 template <std::size_t Size>
@@ -132,6 +211,34 @@ TAFLA_ALWAYS_INLINE void zero(std::uint8_t* to, std::size_t length) noexcept {
     }
 }
 
+/// Calls `each(item)` for each of `items`, but at most `count` of them, the
+/// count that `std::ranges::size()` gave as the writer checked their room, and
+/// returns whether `items` yields exactly that many, which a view whose
+/// `size()` breaks `std::ranges::sized_range`'s promise doesn't. A range
+/// whose iterators give their distance, such as a `std::span`, counts its
+/// items by it, so that its loop has one bound, as it would without the
+/// limit, and compares the counts once, after it.
+template <std::ranges::input_range Items, class Each>
+TAFLA_ALWAYS_INLINE bool for_each_of_count(const Items& items, std::size_t count, Each each) {
+    auto item = std::ranges::begin(items);
+    const auto last = std::ranges::end(items);
+
+    if constexpr (std::sized_sentinel_for<std::ranges::sentinel_t<const Items>, std::ranges::iterator_t<const Items>>) {
+        const auto yielded = static_cast<std::size_t>(last - item);
+        const std::size_t limit = yielded < count ? yielded : count;
+        for (std::size_t index = 0; index < limit; ++index, ++item) {
+            each(*item);
+        }
+        return yielded == count;
+    } else {
+        std::size_t index = 0;
+        for (; index < count && item != last; ++index, ++item) {
+            each(*item);
+        }
+        return index == count && item == last;
+    }
+}
+
 }  // namespace detail
 
 /// Returns the start of `bytes`, which a table of `length` bytes is written
@@ -146,6 +253,17 @@ TAFLA_ALWAYS_INLINE void zero(std::uint8_t* to, std::size_t length) noexcept {
         detail::throw_too_short(length, bytes.size());
     }
     return bytes.data();
+}
+
+/// Copies `length` bytes from `from` to `to`, as `TableWriter::set_string()`
+/// copies a string's: up to 16 by their ends, inline, and more with
+/// `memcpy()`. `from` may be null when `length` is 0, as an empty
+/// `std::string_view`'s data may be, and no bytes are a single test. It's for
+/// code that writes a table's bytes itself, as tafla-gen's code copies the
+/// string of a message written whole into the bytes that `room_for_table()`
+/// returns.
+TAFLA_ALWAYS_INLINE void copy_bytes(std::uint8_t* to, const void* from, std::size_t length) noexcept {
+    detail::copy(to, from, length);
 }
 
 /// The table that a nested table or vector item was started in, which
@@ -265,6 +383,33 @@ public:
     /// Throws the `BuildError` of `byte_length()`, or `std::invalid_argument`
     /// if `bytes` are shorter than the table, before writing any of them.
     [[nodiscard]] TableWriter writer(std::span<std::uint8_t> bytes) const;
+
+    /// Returns a writer of the table into new bytes, as `writer()` does, but
+    /// one that doesn't check its calls: `BasicTableWriter<false>`, which
+    /// `TableBuilder` writes through too. It's for code that writes exactly
+    /// the fields that it added, in the same order and of the same lengths,
+    /// such as tafla-gen's code of a fields struct, which sizes and writes
+    /// the same strings, spans and nested fields, and runs none of the
+    /// caller's code between. A string field then takes about half the
+    /// instructions to write, without the checks that no field fails.
+    ///
+    /// Its `finish()` still throws the `BuildError` of fields that didn't
+    /// fill the table. But a field longer than the one added, an index past
+    /// its table's fields, or an item past its vector's count, which
+    /// `writer()`'s writer reports, writes past the bytes, which is undefined
+    /// behavior.
+    ///
+    /// Throws the `BuildError` of `byte_length()`, before allocating the
+    /// bytes.
+    [[nodiscard]] BasicTableWriter<false> unchecked_writer() const;
+
+    /// Returns a writer of the table into the start of `bytes`, as
+    /// `writer(bytes)` does, but one that doesn't check its calls, as
+    /// `unchecked_writer()` describes.
+    ///
+    /// Throws the `BuildError` of `byte_length()`, or `std::invalid_argument`
+    /// if `bytes` are shorter than the table, before writing any of them.
+    [[nodiscard]] BasicTableWriter<false> unchecked_writer(std::span<std::uint8_t> bytes) const;
 
     /// Starts the fields of a nested table or vector item of `fields` fields,
     /// after its parent's `add_table()` or `add_vector()`
@@ -411,6 +556,15 @@ public:
         add(detail::vector_bytes(count, width()));
     }
 
+    /// Adds a vector of `count` tables of `byte_length` bytes each, whose
+    /// fields' sizes are all fixed, which `TableWriter::set_fixed_vector()`
+    /// writes whole. It takes the place of `add_vector()` and each table's
+    /// `start_table()`, adders and `end_table()`.
+    TAFLA_ALWAYS_INLINE void add_fixed_vector(std::size_t count, std::size_t byte_length) noexcept {
+        add(detail::vector_bytes(count, width()));
+        add_saturating(detail::saturating_product(count, byte_length));
+    }
+
     /// Adds a vector of strings: its count, the end of each string, and the
     /// strings' UTF-8 bytes
     TAFLA_ALWAYS_INLINE void add_string_vector(std::span<const std::string_view> strings) noexcept {
@@ -418,6 +572,25 @@ public:
     }
 
 private:
+    /// A writer of the table into new bytes, which checks its calls when
+    /// `Checked`
+    template <bool Checked>
+    [[nodiscard]] BasicTableWriter<Checked> writer_of() const;
+
+    /// A writer of the table into the start of `bytes`, which checks its
+    /// calls when `Checked`
+    template <bool Checked>
+    [[nodiscard]] BasicTableWriter<Checked> writer_into(std::span<std::uint8_t> bytes) const;
+
+    /// The version that the writer writes in the header, if the layout has
+    /// one
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::optional<std::uint32_t> version() const noexcept {
+        if (versioned_) {
+            return version_;
+        }
+        return std::nullopt;
+    }
+
     template <class T>
     TAFLA_ALWAYS_INLINE void add_elements(std::size_t count) noexcept {
         add_array(detail::saturating_product(count, sizeof(T)), static_cast<Alignment>(sizeof(T)));
@@ -545,11 +718,13 @@ private:
 /// table's fields, or an item past its vector's count; the contract that the
 /// runtimes share leaves the table's bytes undefined for them.
 ///
-/// `TableWriter` is `BasicTableWriter<true>`. `TableBuilder` writes through
-/// `BasicTableWriter<false>`, which no other code constructs, and which
-/// skips those checks of room, indexes and items, since the builder's
-/// setters checked each field as they recorded it. Its `finish()` still
-/// checks the length that it wrote.
+/// `TableWriter` is `BasicTableWriter<true>`. `BasicTableWriter<false>`
+/// skips those checks of room, indexes and items, and writes past the bytes
+/// where they would fail. `TableBuilder` writes through one, since its
+/// setters checked each field as they recorded it, and so does tafla-gen's
+/// code of a fields struct, from `TableSizer::unchecked_writer()`, since it
+/// writes the fields that it sized. Its `finish()` still checks the length
+/// that it wrote.
 template <bool Checked>
 class BasicTableWriter {
 public:
@@ -869,8 +1044,11 @@ public:
     /// multiple of `alignment` from the start of the table, which is the size
     /// of the structs' largest scalar.
     ///
-    /// `finish()` throws a `BuildError` if `Size` is 0. It throws only what
-    /// `write` throws.
+    /// It writes at most the count of `structs` that `std::ranges::size()`
+    /// gives as it starts, so that a view whose items differ from those that
+    /// the sizer counted writes nothing past the bytes, and `finish()` throws
+    /// if the view yields fewer or more. `finish()` also throws a `BuildError`
+    /// if `Size` is 0. It throws only what `write` throws.
     template <std::size_t Size, std::ranges::sized_range Structs, class Write>
     TAFLA_ALWAYS_INLINE void set_structs(std::size_t index, const Structs& structs, Write write,
                                          Alignment alignment) noexcept(noexcept(write(*std::ranges::begin(structs),
@@ -887,9 +1065,12 @@ public:
                 return;
             }
 
-            for (const auto& item : structs) {
+            const auto write_struct = [&](const auto& item) {
                 write(item, cursor_);
                 cursor_ += Size;
+            };
+            if (!detail::for_each_of_count(structs, count, write_struct)) [[unlikely]] {
+                fail();
             }
         }
     }
@@ -950,6 +1131,59 @@ public:
         const std::size_t slot = vector.position_ + (item + 1) * offset_size(offset_type_);
         const std::size_t end = written() > vector.position_ ? written() - vector.position_ : 0;
         set_slot(slot, end);
+    }
+
+    /// Writes field `index`, a vector of a `T` for each of `tables`, which
+    /// are `T`s or convert into them, each as the `T::SIZE` bytes that
+    /// `T::to_bytes()` writes whole: the vector's count, the end of each
+    /// table, and the tables, one after another. The sizer adds it with
+    /// `add_fixed_vector()`. It takes the place of `set_vector()` and each
+    /// table's `start_table()`, setters, `end_table()` and `set_item_end()`,
+    /// and checks that the table has room for the whole vector once, rather
+    /// than at each field.
+    ///
+    /// It writes at most the count of `tables` that `std::ranges::size()`
+    /// gives as it starts, so that a view whose items differ from those that
+    /// the sizer counted writes nothing past the bytes, and `finish()` throws
+    /// if the view yields fewer or more. It throws only what reading an item
+    /// from `tables`, converting it or `to_bytes()` throws.
+    template <FixedTable T, std::ranges::sized_range Tables>
+        requires std::convertible_to<std::ranges::range_reference_t<const Tables>, const T&>
+    TAFLA_ALWAYS_INLINE void set_fixed_vector(std::size_t index, const Tables& tables) noexcept(
+        noexcept(std::declval<const T&>().to_bytes(std::declval<std::uint8_t*>())) &&
+        noexcept(static_cast<const T&>(*std::ranges::begin(tables)))) {
+        const auto count = static_cast<std::size_t>(std::ranges::size(tables));
+        set_offset(index);
+
+        // The count, the end of each table, and the tables. Without room for
+        // all of them, the vector has no tables to write.
+        constexpr std::size_t size = T::SIZE;
+        const std::size_t position = written();
+        const std::size_t width = offset_size(offset_type_);
+        if (Checked && (room() < width || count > (room() - width) / (width + size))) [[unlikely]] {
+            fail();
+            return;
+        }
+
+        push_slot(count);
+        std::uint8_t* end_slot = cursor_;
+        cursor_ += count * width;
+
+        // Each end counts from the vector's position, which is its count's
+        std::size_t end = written() - position;
+        const auto write_table = [&](const T& table) {
+            table.to_bytes(cursor_);
+            cursor_ += size;
+            end += size;
+            store_slot(end_slot, end);
+            end_slot += width;
+        };
+
+        // Fewer tables than counted leave their ends unwritten, and more
+        // aren't written
+        if (!detail::for_each_of_count(tables, count, write_table)) [[unlikely]] {
+            fail();
+        }
     }
 
     /// Writes field `index`, a vector of strings: its count, the end of each
@@ -1138,7 +1372,20 @@ private:
         // The table's slots were written when it started, so the slot lies
         // within the bytes, and the offset within the table's length
         const std::size_t slot = slots_ + index * offset_size(offset_type_);
-        const std::size_t offset = written() > table_ ? written() - table_ : 0;
+
+        // Without checks, Clang sees the cursor as the start plus every
+        // length written, and computes each field's offset as that sum anew,
+        // holding the lengths on the stack: 16 instructions for the third of
+        // 16 strings, 31 for the last. An empty asm hides where the cursor
+        // came from, so the offset is one subtraction.
+        const std::uint8_t* cursor = cursor_;
+#if defined(__GNUC__)
+        if constexpr (!Checked) {
+            __asm__("" : "+r"(cursor));
+        }
+#endif
+        const auto written = static_cast<std::size_t>(cursor - begin_);
+        const std::size_t offset = written > table_ ? written - table_ : 0;
         set_slot(slot, offset);
     }
 
@@ -1266,26 +1513,33 @@ private:
     std::optional<BuildError::Details> error_;
 };
 
-TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer() const {
+template <bool Checked>
+TAFLA_ALWAYS_INLINE BasicTableWriter<Checked> TableSizer::writer_of() const {
     const std::size_t length = byte_length();
-    std::optional<std::uint32_t> version;
-    if (versioned_) {
-        version = version_;
-    }
+    return {length, fields_, sized_, version(), offset_type_};
+}
 
-    return {length, fields_, sized_, version, offset_type_};
+template <bool Checked>
+TAFLA_ALWAYS_INLINE BasicTableWriter<Checked> TableSizer::writer_into(std::span<std::uint8_t> bytes) const {
+    const std::size_t length = byte_length();
+    auto* const start = room_for_table(bytes, length);
+    return {{start, bytes.size()}, length, fields_, sized_, version(), offset_type_};
+}
+
+TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer() const {
+    return writer_of<true>();
 }
 
 TAFLA_ALWAYS_INLINE TableWriter TableSizer::writer(std::span<std::uint8_t> bytes) const {
-    const std::size_t length = byte_length();
-    auto* const start = room_for_table(bytes, length);
+    return writer_into<true>(bytes);
+}
 
-    std::optional<std::uint32_t> version;
-    if (versioned_) {
-        version = version_;
-    }
+TAFLA_ALWAYS_INLINE BasicTableWriter<false> TableSizer::unchecked_writer() const {
+    return writer_of<false>();
+}
 
-    return {{start, bytes.size()}, length, fields_, sized_, version, offset_type_};
+TAFLA_ALWAYS_INLINE BasicTableWriter<false> TableSizer::unchecked_writer(std::span<std::uint8_t> bytes) const {
+    return writer_into<false>(bytes);
 }
 
 }  // namespace tafla

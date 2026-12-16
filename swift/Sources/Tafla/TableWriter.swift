@@ -13,11 +13,11 @@
 /// its ``setVector(_:count:)`` the same way, each followed by
 /// ``setItemEnd(_:item:)``, which writes where it ends. Arrays and nested
 /// tables are padded so that their elements are aligned from their table's
-/// start, as the sizer counts them. A struct's scalars follow its
-/// ``setStruct(_:)``, and an array's structs its
-/// ``setStructArray(_:count:alignment:)``, each written with
-/// ``writeScalar(_:)``, as the code that tafla-gen generates writes them
-/// without collecting their bytes first. A field left out is written with
+/// start, as the sizer counts them. A struct follows its ``setStruct(_:)``,
+/// and an array's structs its ``setStructArray(_:count:alignment:)``, each
+/// written into the bytes that ``writeStruct(size:)`` reserves for it, as the
+/// code that tafla-gen generates writes them without collecting their bytes
+/// first. A field left out is written with
 /// ``setAbsent(_:)``, as the offset 0, which the sizer added nothing for.
 ///
 /// It's the target of the code that tafla-gen generates, whose calls follow
@@ -58,8 +58,10 @@ public struct TableWriter: ~Copyable {
     /// Writes the header of the root table of `fields` fields into `bytes`,
     /// of the table's length, which the sizer checked are at least the
     /// header and at most what the offset type addresses, and zeros its
-    /// offsets, which each field's setter writes
+    /// offsets, which each field's setter writes. It's always inlined, so
+    /// that the header of a constant layout is written as constants.
     @inlinable
+    @inline(__always)
     init(bytes: UnsafeMutableRawBufferPointer, fields: Int, layout: TableLayout) {
         output = ByteWriter(bytes: bytes)
         headerSize = layout.headerSize
@@ -93,19 +95,26 @@ public struct TableWriter: ~Copyable {
     /// fields, after its parent's ``setTable(_:alignment:)`` or
     /// ``setVector(_:count:)``.
     @inlinable
+    @inline(__always)
     public mutating func startTable(fields: Int) -> WriterParent {
         let parent = WriterParent(table: table)
 
         table = output.position
         slots = output.position
-        // Each field's offset is written as the writer reaches the field
-        output.writeZeros(fields * offsetType.size)
+        // Each field's offset is written as the writer reaches the field.
+        // The slots are zeroed first, although every setter writes its own,
+        // since a slot that no setter wrote would be uninitialized memory in
+        // the bytes that TableSizer.bytes(_:) returns, which only a check of
+        // every slot at every setter could rule out. A negative number of
+        // fields is a write past the table's length.
+        output.writeZeroSlots(fields, offsetType: offsetType)
 
         return parent
     }
 
     /// Ends the fields of the table that ``startTable(fields:)`` started.
     @inlinable
+    @inline(__always)
     public mutating func endTable(_ parent: WriterParent) {
         table = parent.table
         // Only the root starts at 0, and only its offsets follow a header
@@ -114,55 +123,71 @@ public struct TableWriter: ~Copyable {
 
     /// Writes `int8` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt8(_ index: Int, _ value: Int8) { setScalar(index, value) }
 
     /// Writes `uint8` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt8(_ index: Int, _ value: UInt8) { setScalar(index, value) }
 
     /// Writes `int16` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt16(_ index: Int, _ value: Int16) { setScalar(index, value) }
 
     /// Writes `uint16` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt16(_ index: Int, _ value: UInt16) { setScalar(index, value) }
 
     /// Writes `int32` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt32(_ index: Int, _ value: Int32) { setScalar(index, value) }
 
     /// Writes `uint32` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt32(_ index: Int, _ value: UInt32) { setScalar(index, value) }
 
     /// Writes `int64` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setInt64(_ index: Int, _ value: Int64) { setScalar(index, value) }
 
     /// Writes `uint64` field `index`.
     @inlinable
+    @inline(__always)
     public mutating func setUInt64(_ index: Int, _ value: UInt64) { setScalar(index, value) }
 
     /// Writes `float16` field `index`, of the value rounded to the nearest
     /// float16, as `Float16Bits.init(_:)` rounds it.
     @inlinable
+    @inline(__always)
     public mutating func setFloat16(_ index: Int, _ value: Float) { setScalar(index, Float16Bits(value)) }
 
     /// Writes `float32` field `index`, of the value's bits.
     @inlinable
+    @inline(__always)
     public mutating func setFloat32(_ index: Int, _ value: Float) { setScalar(index, value) }
 
     /// Writes `float64` field `index`, of the value's bits.
     @inlinable
+    @inline(__always)
     public mutating func setFloat64(_ index: Int, _ value: Double) { setScalar(index, value) }
 
     /// Writes scalar field `index` of type `T`, as the setter of its type
     /// does
     @inlinable
+    @inline(__always)
     public mutating func setScalar<T: ArrayElement>(_ index: Int, _ value: T) {
-        setOffset(index)
-        output.write(value)
+        // The value's address is taken before the offset is stored, which
+        // the compiler can't tell from a store to the writer's own fields
+        let start = output.reserve(MemoryLayout<T>.size)
+        let address = output.address(start)
+        setOffset(index, of: start)
+        value.store(to: address)
     }
 
     /// Writes array field `index` of `int8`s.
@@ -267,14 +292,14 @@ public struct TableWriter: ~Copyable {
     /// out.
     @inlinable
     public mutating func setAbsent(_ index: Int) {
-        precondition(index >= 0, "A negative field index")
-        output.writeSlot(0, at: slots + index * offsetType.size, offsetType: offsetType)
+        output.writeSlot(0, at: slot(of: index), offsetType: offsetType)
     }
 
     /// Writes the offset of struct field `index`, whose scalars the caller
-    /// then writes with ``writeScalar(_:)``, one after another, before the
-    /// next field.
+    /// then writes into the bytes that ``writeStruct(size:)`` reserves,
+    /// before the next field.
     @inlinable
+    @inline(__always)
     public mutating func setStruct(_ index: Int) {
         setOffset(index)
     }
@@ -304,29 +329,56 @@ public struct TableWriter: ~Copyable {
     /// structs, which mustn't be negative, padded so that they start at a
     /// multiple of `alignment` from the start of the table, which is the size
     /// of the structs' largest scalar. The caller then writes each struct's
-    /// scalars with ``writeScalar(_:)``, struct after struct, before the next
-    /// field.
+    /// scalars into the bytes that ``writeStruct(size:)`` reserves for it,
+    /// struct after struct, before the next field.
     @inlinable
+    @inline(__always)
     public mutating func setStructArray(_ index: Int, count: Int, alignment: Alignment) {
         precondition(count >= 0, "A negative count")
         startArray(index, count: count, alignment: alignment)
     }
 
-    /// Writes a struct's scalar where the writer is, little-endian, after
-    /// its struct's ``setStruct(_:)`` or ``setStructArray(_:count:alignment:)``
-    /// and the scalars before it. A `bool` is written as the `uint8` 1 or 0.
+    /// Reserves the `size` bytes of a struct where the writer is, after its
+    /// field's ``setStruct(_:)``, or the
+    /// ``setStructArray(_:count:alignment:)`` of its array and the structs
+    /// before it, and returns them, for the caller to store each of the
+    /// struct's scalars into, at its offset from the struct's start.
+    ///
+    /// The table's length is checked once for the whole struct, rather than
+    /// for each scalar, and the returned bytes keep the writer from being
+    /// used while they're stored into. They're zeroed, so that a byte that the
+    /// caller stores no scalar into is a 0 in the table.
+    ///
+    /// ```swift
+    /// writer.setStruct(0)
+    /// let bytes = writer.writeStruct(size: 12)
+    /// bytes.store(key, at: 0)
+    /// bytes.store(a, at: 4)
+    /// bytes.store(b, at: 8)
+    /// ```
     @inlinable
-    public mutating func writeScalar<T: ArrayElement>(_ value: T) {
-        output.write(value)
+    @inline(__always)
+    @_lifetime(&self)
+    public mutating func writeStruct(size: Int) -> StructWriter {
+        // The bytes are zeroed before they're returned, since one that no
+        // scalar was stored into would otherwise be uninitialized memory in
+        // the bytes that TableSizer.bytes(_:) returns. Where the caller
+        // stores a scalar over each, at constant offsets, as generated code
+        // does, the compiler drops the zeros' stores.
+        let start = output.position
+        output.writeZeros(size)
+
+        return StructWriter(base: output.base, start: start, size: size)
     }
 
     /// Writes the offset of nested table field `index`, padded to start at a
     /// multiple of `alignment`, whose fields then follow between
     /// ``startTable(fields:)`` and ``endTable(_:)``.
     @inlinable
+    @inline(__always)
     public mutating func setTable(_ index: Int, alignment: Alignment) {
         let padding = alignment.padding(at: UInt64(output.position &- table))
-        output.writeZeros(Int(padding))
+        output.writePadding(Int(padding))
         setOffset(index)
     }
 
@@ -335,6 +387,7 @@ public struct TableWriter: ~Copyable {
     /// between ``startTable(fields:)`` and ``endTable(_:)`` and then
     /// ``setItemEnd(_:item:)``.
     @inlinable
+    @inline(__always)
     public mutating func setVector(_ index: Int, count: Int) -> VectorPosition {
         precondition(count >= 0, "A negative count")
         setOffset(index)
@@ -350,9 +403,11 @@ public struct TableWriter: ~Copyable {
 
     /// Writes the end of item `item` of the vector, which was just written.
     @inlinable
+    @inline(__always)
     public mutating func setItemEnd(_ vector: VectorPosition, item: Int) {
-        // Each end counts from the vector's position, which is its count's
-        let slot = vector.position + (item + 1) * offsetType.size
+        // Each end counts from the vector's position, which is its count's.
+        // Wrapping, since the slot's check keeps it within the table's bytes.
+        let slot = vector.position &+ (item &+ 1) &* offsetType.size
         let end = output.position &- vector.position
         output.writeSlot(UInt32(truncatingIfNeeded: end), at: slot, offsetType: offsetType)
     }
@@ -360,10 +415,11 @@ public struct TableWriter: ~Copyable {
     /// Pads an array so that its elements, after its count, are aligned, and
     /// writes its offset and count
     @inlinable
+    @inline(__always)
     mutating func startArray(_ index: Int, count: Int, alignment: Alignment) {
         // Wrapping, since only the remainder matters
         let padding = alignment.padding(at: UInt64(truncatingIfNeeded: output.position &+ offsetType.size &- table))
-        output.writeZeros(Int(padding))
+        output.writePadding(Int(padding))
         setOffset(index)
         output.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
     }
@@ -372,12 +428,74 @@ public struct TableWriter: ~Copyable {
     /// table being written, which is where the field starts. The table's
     /// length fits in its offsets, so the offset does.
     @inlinable
+    @inline(__always)
     mutating func setOffset(_ index: Int) {
-        precondition(index >= 0, "A negative field index")
+        setOffset(index, of: output.position)
+    }
 
-        let slot = slots + index * offsetType.size
-        let offset = output.position &- table
-        output.writeSlot(UInt32(truncatingIfNeeded: offset), at: slot, offsetType: offsetType)
+    /// Writes the offset of field `index`, which mustn't be negative, of the
+    /// table being written, of a field that starts at `position`. It's
+    /// always inlined, as the slot's write is, which is otherwise a call
+    /// per field.
+    @inlinable
+    @inline(__always)
+    mutating func setOffset(_ index: Int, of position: Int) {
+        let offset = position &- table
+        output.writeSlot(UInt32(truncatingIfNeeded: offset), at: slot(of: index), offsetType: offsetType)
+    }
+
+    /// The position of the slot of field `index`, which mustn't be negative,
+    /// of the table being written. An index past the table's fields is the
+    /// slot of another field, or of a value, and one far past them wraps to
+    /// any position, but `ByteWriter.writeSlot(_:at:offsetType:)` checks
+    /// that the slot lies within the table's bytes.
+    @inlinable
+    func slot(of index: Int) -> Int {
+        precondition(index >= 0, "A negative field index")
+        return slots &+ index &* offsetType.size
+    }
+}
+
+/// The bytes of a struct that `TableWriter.writeStruct(size:)` reserved, which
+/// the struct's scalars are stored into, each at its offset from the struct's
+/// start, as the code that tafla-gen generates stores them.
+///
+/// Each store checks that its scalar lies within the struct's bytes, which
+/// folds away where the offset and the size are constants, as in generated
+/// code, so that a struct takes one check of the table's length and a store
+/// for each scalar. A store outside them stops the program.
+public struct StructWriter: ~Escapable {
+    /// The start of the table's memory, which is `nil` only for memory of
+    /// no bytes, where a struct has no bytes to store into
+    @usableFromInline
+    let base: UnsafeMutableRawPointer?
+    /// The position of the struct in the table's memory
+    @usableFromInline
+    let start: Int
+    /// The struct's byte length
+    public let size: Int
+
+    @inlinable
+    @_lifetime(immortal)
+    init(base: UnsafeMutableRawPointer?, start: Int, size: Int) {
+        self.base = base
+        self.start = start
+        self.size = size
+    }
+
+    /// Stores `value` little-endian at `offset` from the struct's start,
+    /// within its ``size`` bytes. A `bool` is stored as the `uint8` 1 or 0.
+    @inlinable
+    @inline(__always)
+    public func store<T: ArrayElement>(_ value: T, at offset: Int) {
+        precondition(
+            offset >= 0 && offset <= size &- MemoryLayout<T>.size,
+            "A scalar past its struct"
+        )
+
+        // The scalar lies within the struct's bytes, which the writer
+        // reserved, so the memory has a base
+        value.store(to: base.unsafelyUnwrapped + (start &+ offset))
     }
 }
 

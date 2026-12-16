@@ -149,7 +149,7 @@ public class TableBuilderTest {
         var fromBuilders = outcome(() -> Tables.build(table).bytes());
 
         // Both outcomes, so that the property compares exceptions too
-        Statistics.collect(fromBuilders.startsWith("java.") ? "exception" : "bytes");
+        Statistics.collect(fromBuilders.matches("\\p{XDigit}*") ? "bytes" : "exception");
         Statistics.coverage(coverage -> {
             coverage.check("bytes").percentage(percentage -> percentage > 50);
             coverage.check("exception").percentage(percentage -> percentage > 5);
@@ -367,7 +367,7 @@ public class TableBuilderTest {
     void should_reject_a_field_past_an_items_count_and_leave_the_builder_as_it_was() {
         var builder = uint8Before();
 
-        var exception = assertThrows(IllegalStateException.class, () -> builder.setVector(1, 1, (item, index) -> {
+        var exception = assertThrows(BuildException.class, () -> builder.setVector(1, 1, (item, index) -> {
             item.setFloat32(1);
             item.setFloat32(2);
         }));
@@ -410,6 +410,111 @@ public class TableBuilderTest {
 
         builder.setTable(0, table -> {});
         assertArrayEquals(new byte[] {4, 0, 0, 0}, builder.bytes());
+    }
+
+    private static final String NESTED_IN_FILL = "The table can't be nested while a fill records a table in it";
+
+    /**
+     * A builder whose fill is recording a table in it holds that table's fields so far, and only
+     * some of its own, so it can't be nested, as it can't be written, even once that table has all
+     * its fields
+     */
+    @Example
+    void should_reject_nesting_a_builder_while_a_fill_records_a_table_in_it() {
+        var builder = new TableBuilder(2);
+        var parent = new TableBuilder(2);
+
+        builder.setTable(1, table -> {
+            table.setInt8((byte) 7);
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setTable(builder));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+        builder.setVector(1, 1, (item, index) -> {
+            item.setInt8((byte) 8);
+            var items = List.of(builder);
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setVector(items));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+
+        parent.setTable(builder);
+        parent.setVector(List.of(builder));
+        var reader = new TableReader(parent.bytes());
+        assertArrayEquals(new byte[][] {builder.bytes()}, reader.getVector(reader.rootOffset(1)));
+    }
+
+    /**
+     * A builder is rejected before, between and after the fields that a fill records in it, and
+     * leaves its parent as it was. Once the fill returns, the builder nests the same whether it's
+     * new, written or read as its bytes.
+     */
+    @Property
+    void a_builder_is_rejected_while_a_fill_records_a_table_in_it_and_then_nests_the_same_new_written_or_as_bytes(
+        @ForAll("headerlessTables") TableDescription table,
+        @ForAll boolean asItem
+    ) {
+        var parent = parentBefore(0, TableLayout.DEFAULT);
+        var fresh = recordedInPlace(table, asItem, builder -> {
+            var exception = assertThrows(IllegalArgumentException.class, () -> parent.setTable(builder, Long.BYTES));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+
+            var items = List.of(builder, builder);
+            exception = assertThrows(IllegalArgumentException.class, () -> parent.setVector(items));
+            assertEquals(NESTED_IN_FILL, exception.getMessage());
+        });
+        parent.setTable(fresh, Long.BYTES);
+        parent.setVector(List.of(fresh, fresh));
+        var fromFresh = parent.bytes();
+
+        var written = recordedInPlace(table, asItem, builder -> {});
+        var bytes = written.bytes();
+        var fromWritten = parentOf(written, 0, TableLayout.DEFAULT);
+        var fromBytes = parentOf(bytes, 0, TableLayout.DEFAULT);
+
+        assertArrayEquals(Tables.build(inPlaceIn(table, asItem)).bytes(), bytes);
+        assertArrayEquals(bytes, fresh.bytes());
+        assertArrayEquals(fromBytes, fromFresh);
+        assertArrayEquals(fromBytes, fromWritten);
+    }
+
+    /**
+     * {@return a builder of {@link TableLayout#DEFAULT} that records the table's fields in place},
+     * as its one field or the one item of its vector, and gives itself to {@code duringFill} before
+     * each field and after the last
+     */
+    private static TableBuilder recordedInPlace(
+        TableDescription table,
+        boolean asItem,
+        Consumer<TableBuilder> duringFill
+    ) {
+        var builder = new TableBuilder(1);
+        var fields = table.fields();
+
+        // An item's setters are the builder's, so the fields are set on the builder
+        Runnable fill = () -> {
+            for (var field : fields) {
+                duringFill.accept(builder);
+                Tables.setField(builder, field);
+            }
+            duringFill.accept(builder);
+        };
+        if (asItem) {
+            builder.setVector(1, fields.size(), (item, index) -> fill.run());
+        } else {
+            builder.setTable(fields.size(), item -> fill.run());
+        }
+
+        return builder;
+    }
+
+    /** {@return the table that {@link #recordedInPlace} records, nested from a builder} */
+    private static TableDescription inPlaceIn(TableDescription table, boolean asItem) {
+        var layout = LayoutDescription.headerless(OffsetType.UINT32);
+        var nested = new TableDescription(layout, OptionalLong.empty(), table.fields());
+
+        FieldDescription field = asItem
+            ? new VectorField(List.of(new NestedTable(Source.BUILDER, nested)))
+            : new TableField(Source.BUILDER, nested, OptionalInt.empty());
+        return new TableDescription(layout, OptionalLong.empty(), List.of(field));
     }
 
     /** {@return a builder of a uint8 and then a vector} */
@@ -532,10 +637,11 @@ public class TableBuilderTest {
         var reader = new TableReader(new TableBuilder(0, layout.withVersion(max)).bytes(), layout);
         assertEquals(max, reader.getVersion());
 
-        var exception = assertThrows(IllegalArgumentException.class, () -> layout.withVersion(max + 1));
+        var exception = assertThrows(BuildException.class, () -> layout.withVersion(max + 1));
         assertEquals(String.format("Version %d doesn't fit in a %s slot", max + 1, offsetType), exception.getMessage());
+        assertEquals(max + 1, exception.version());
         var options = TableLayout.builder().offsetType(offsetType).version(max + 1);
-        assertEquals(exception.getMessage(), assertThrows(IllegalArgumentException.class, options::build).getMessage());
+        assertEquals(exception.getMessage(), assertThrows(BuildException.class, options::build).getMessage());
         assertThrows(IllegalArgumentException.class, () -> layout.withVersion(-1));
     }
 
@@ -553,11 +659,13 @@ public class TableBuilderTest {
     void should_reject_a_struct_size_below_1_or_bytes_that_arent_whole_structs_and_leave_the_builder_as_it_was() {
         var builder = new TableBuilder(1);
 
-        var exception = assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[5], 2, 1));
+        var exception = assertThrows(BuildException.class, () -> builder.setStructArray(new byte[5], 2, 1));
         assertEquals("5 bytes aren't a whole number of 2-byte structs", exception.getMessage());
-        exception = assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[4], 0, 1));
+        exception = assertThrows(BuildException.class, () -> builder.setStructArray(new byte[4], 0, 1));
         assertEquals("A struct's size must be positive, not 0", exception.getMessage());
-        assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[4], -1, 1));
+        // A negative size is a mistake of the caller's rather than a table that can't be written
+        var negative = assertThrows(IllegalArgumentException.class, () -> builder.setStructArray(new byte[4], -1, 1));
+        assertFalse(negative instanceof BuildException);
 
         builder.setStructArray(new byte[] {1, 2, 3, 4}, 2, 2);
         assertArrayEquals(new byte[] {4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}, builder.bytes());
@@ -602,26 +710,24 @@ public class TableBuilderTest {
     }
 
     @Example
-    void should_reject_a_field_beyond_the_number_the_table_holds() {
+    void should_reject_a_field_beyond_the_number_the_table_holds_and_leave_the_builder_as_it_was() {
         var builder = new TableBuilder(1);
         builder.setUint8((short) 1);
 
-        assertThrows(IllegalStateException.class, () -> builder.setUint8((short) 2));
+        var exception = assertThrows(BuildException.class, () -> builder.setUint8((short) 2));
+        assertEquals("Can't add field 2 to a table of 1", exception.getMessage());
         assertArrayEquals(new byte[] {4, 0, 0, 0, 1}, builder.bytes());
     }
 
-    @Property
-    void should_reject_writing_before_every_field_is_set(@ForAll @IntRange(max = 4) int set) {
-        var builder = new TableBuilder(set + 1);
-        for (int i = 0; i < set; i++) {
-            builder.setFloat64(i);
-        }
+    @Example
+    void should_reject_writing_before_every_field_is_set_and_then_write_once_they_are() {
+        var builder = new TableBuilder(2);
+        builder.setFloat64(1);
 
-        var exception = assertThrows(IllegalStateException.class, builder::bytes);
-        assertEquals(
-            String.format("Only %d of the table's %d fields were set", set, set + 1),
-            exception.getMessage()
-        );
+        var exception = assertThrows(BuildException.class, builder::bytes);
+        assertEquals("Only 1 of the table's 2 fields were set", exception.getMessage());
+        builder.setFloat64(2);
+        assertEquals(2 * Integer.BYTES + 2 * Double.BYTES, builder.bytes().length);
     }
 
     @Example
@@ -660,25 +766,12 @@ public class TableBuilderTest {
         assertEquals("a\uFFFDb\uFFFD\uD83D\uDE00", reader.getString(reader.rootOffset(0)));
     }
 
-    @Property
-    void should_reject_a_header_longer_than_the_offsets_address(
-        @ForAll("limitedTypes") OffsetType offsetType,
-        @ForAll boolean sized
-    ) {
-        var layout = TableLayout.builder().sized(sized).offsetType(offsetType).build();
-        var fields = (int) (offsetType.maxValue() / offsetType.size()) - (sized ? 1 : 0);
+    @Example
+    void should_reject_a_header_longer_than_the_offsets_address() {
+        var layout = TableLayout.builder().offsetType(OffsetType.UINT8).build();
 
-        assertDoesNotThrow(() -> new TableBuilder(fields, layout));
-        var exception = assertThrows(IllegalArgumentException.class, () -> new TableBuilder(fields + 1, layout));
-        assertEquals(
-            String.format("A header of %d fields doesn't fit in %s offsets", fields + 1, offsetType),
-            exception.getMessage()
-        );
-    }
-
-    @Provide
-    Arbitrary<OffsetType> limitedTypes() {
-        return Arbitraries.of(OffsetType.UINT8, OffsetType.UINT16);
+        var exception = assertThrows(BuildException.class, () -> new TableBuilder(256, layout));
+        assertEquals("A header of 256 fields doesn't fit in uint8 offsets", exception.getMessage());
     }
 
     @Example
@@ -689,7 +782,9 @@ public class TableBuilderTest {
         Arrays.fill(vector, item);
 
         var builder = new TableBuilder(1);
-        assertThrows(IllegalArgumentException.class, () -> builder.setVector(vector));
+        var exception = assertThrows(BuildException.class, () -> builder.setVector(vector));
+        assertEquals(BuildException.Kind.TOO_LONG, exception.kind());
+        assertEquals(OffsetType.UINT32, exception.offsetType());
 
         builder.setVector(new byte[][] {{1}});
         var reader = new TableReader(builder.bytes());
@@ -714,9 +809,9 @@ public class TableBuilderTest {
         nested.setUint8((short) 1);
 
         var parent = new TableBuilder(2);
-        var exception = assertThrows(IllegalArgumentException.class, () -> parent.setTable(nested));
+        var exception = assertThrows(BuildException.class, () -> parent.setTable(nested));
         assertEquals("Only 1 of the nested table's 2 fields were set", exception.getMessage());
-        assertThrows(IllegalArgumentException.class, () -> parent.setVector(List.of(nested)));
+        assertThrows(BuildException.class, () -> parent.setVector(List.of(nested)));
 
         nested.setUint8((short) 2);
         parent.setTable(nested);

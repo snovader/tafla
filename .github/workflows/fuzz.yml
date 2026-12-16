@@ -151,7 +151,7 @@ jobs:
   # C++'s libFuzzer targets, which mirror the runtime's Rust targets, with
   # the sanitizers
   fuzz-cpp:
-    name: Fuzz C++ (${{ matrix.target }})
+    name: Fuzz C++ (${{ matrix.target }}, ${{ matrix.build }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -161,6 +161,9 @@ jobs:
       fail-fast: false
       matrix:
         target: [table_reader, conformance]
+        # Strings' UTF-8 checked a character at a time, as x86-64 is built by
+        # default, and in blocks of 16 bytes, with SSSE3
+        build: [x86-64, ssse3]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -177,8 +180,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: cpp/build/corpus/${{ matrix.target }}
-          key: fuzz-cpp-corpus-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-cpp-corpus-${{ matrix.target }}-
+          key: fuzz-cpp-corpus-${{ matrix.target }}-${{ matrix.build }}-${{ github.run_id }}
+          restore-keys: |
+            fuzz-cpp-corpus-${{ matrix.target }}-${{ matrix.build }}-
+            fuzz-cpp-corpus-${{ matrix.target }}-
 
       # The C++ workflow's runs on main save them
       - name: Restore the fetched dependencies
@@ -188,7 +193,9 @@ jobs:
       - name: Build the fuzz target
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ \
-              -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined ${{ steps.dependencies.outputs.options }}
+              -DTAFLA_BUILD_FUZZERS=ON -DTAFLA_SANITIZERS=address,undefined \
+              ${{ matrix.build == 'ssse3' && '-DCMAKE_CXX_FLAGS=-mssse3' || '' }} \
+              ${{ steps.dependencies.outputs.options }}
           cmake --build build --target fuzz_${{ matrix.target }}
 
       # libFuzzer writes an input that fails to the working directory
@@ -205,7 +212,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-cpp-artifacts-${{ matrix.target }}
+          name: fuzz-cpp-artifacts-${{ matrix.target }}-${{ matrix.build }}
           path: cpp/build/artifacts
           if-no-files-found: ignore
 

@@ -205,6 +205,7 @@ impl StringsFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(16, Strings::LAYOUT)?;
         sizer.add_str(self.s0);

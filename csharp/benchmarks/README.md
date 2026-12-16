@@ -7,8 +7,9 @@ comparison in `typescript/benchmarks/`, with the same values, so that the
 languages' numbers compare. `Tafla.Benchmarks` and its tests,
 `Tafla.Benchmarks.Tests`, are projects of their own, which reference the
 runtime, so that the runtime depends on none of their packages. Run the
-commands below from `csharp/`. `-- lists` runs the suite of lists of
-strings instead, which [its section](#lists-of-strings) describes, and
+commands below from `csharp/`. `-- strings` runs the suite of strings
+instead, which [its section](#strings) describes, `-- lists` the suite of
+lists of strings, which [its own](#lists-of-strings) describes, and
 `-- builders` the suite of nested builders, which
 [its own](#nested-builders) describes.
 
@@ -84,8 +85,8 @@ each benchmark's call allocates too.
 | `Tafla` (`../src/Tafla`)       | MIT          | The reference that the others are compared with.                                                                                                                         |
 | tafla-gen's code               | MIT          | tafla's tables, written and read by the code that tafla-gen generates.                                                                                                   |
 | `Google.FlatBuffers` 25.2.10   | Apache-2.0   | Zero-copy tables with offsets and vectors, like tafla: Google's runtime, which the other languages' comparisons use.                                                      |
-| `Google.Protobuf` 3.36.2       | BSD-3-Clause | The most used schema-based codec, with packed repeated floats.                                                                                                            |
-| `MessagePack` 3.1.12           | MIT          | MessagePack-CSharp, the most used MessagePack for .NET: a schemaless format, whose tables are maps with their keys.                                                        |
+| `Google.Protobuf` 3.37.0       | BSD-3-Clause | The most used schema-based codec, with packed repeated floats.                                                                                                            |
+| `MessagePack` 4.1.1            | MIT          | MessagePack-CSharp, the most used MessagePack for .NET: a schemaless format, whose tables are maps with their keys.                                                        |
 | `MemoryPack` 1.22.0            | MIT          | Cysharp's binary serializer of .NET's own types, without names or tags, which copies arrays of unmanaged values whole: a .NET serializer designed for speed.             |
 | `BinaryPrimitives` (.NET's)    | MIT          | For the fixed-size record only: fields at fixed offsets, written and read with the base class library, as the runtime's README reads a struct's scalars.                  |
 
@@ -120,7 +121,9 @@ comparisons use their counterparts:
   fields but its string the schema fixes, it lays out whole, into bytes
   from `TableWriter.CreateTableBytes()`, and the others it counts with a
   `TableSizer` and writes with a `TableWriter`, the vector's items, each a
-  table of fixed size, whole, and the structs straight into the table. It
+  table of fixed size, whole, and the structs straight into the table. The
+  record's and the documents' strings it encodes once, into the thread's
+  `StringScratch`, which gives their lengths, and copies into the table. It
   takes the workloads' types, as the other codecs do, so it creates the
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
@@ -253,16 +256,18 @@ those below.
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --run 'document of 100,000 rows'
 ```
 
-After changing `workloads.tafla`, regenerate tafla-gen's code, from `rust/`,
-with `TAFLA_GEN_UPDATE=1 cargo test -p tafla-gen`, as `rust/gen/README.md`
+After changing `workloads.tafla`, `lists.tafla` or `strings.tafla`,
+regenerate tafla-gen's code, from `rust/`, with
+`TAFLA_GEN_UPDATE=1 cargo test -p tafla-gen`, as `rust/gen/README.md`
 describes. After changing `schemas/`, regenerate the libraries' code, with
 `protoc` of protobuf 36.2, whose C# runtime is `Google.Protobuf` 3.36.2, and
 `flatc`:
 
 ```sh
 protoc --proto_path=benchmarks/schemas --csharp_out=benchmarks/Tafla.Benchmarks/Generated/Protobuf \
-    benchmarks/schemas/messages.proto
-flatc --csharp -o benchmarks/Tafla.Benchmarks/Generated benchmarks/schemas/workloads.fbs
+    benchmarks/schemas/messages.proto benchmarks/schemas/strings.proto
+flatc --csharp -o benchmarks/Tafla.Benchmarks/Generated benchmarks/schemas/workloads.fbs \
+    benchmarks/schemas/strings.fbs
 ```
 
 The code that flatc generates checks, in `ValidateVersion()`, that it runs
@@ -310,21 +315,23 @@ CI checks its whitespace with `dotnet format whitespace --folder
 
 ## Results
 
-Three full runs on 2026-11-18, one after the other, on an Apple M2 Pro
-with 32 GB in macOS 27.0.1, with .NET 10.0.15 (SDK 10.0.404), in Release,
-on the runtime with PR 261's nested tables recorded in place and PR 263's
-span `TableReader`, and PR 264's tafla-gen. Each took 1 minute 50 to 52
-seconds. Other processes kept the 1-minute load average between 1.73 and
-2.44, on the 10 cores. The tables give each variant's median of the three
-runs' fastest rounds, as a set of runs before them did, where the run of
-the lowest load had the noisiest rounds; this time every run's median round
-was within 5% of its fastest for 115 of the 121 variants. The three runs'
-fastest rounds were within 5% of each other for 107 of the 121 variants,
-and within 10% for 112; the reads that copy the document of 100,000 rows
-into new arrays varied most, as below. The medians of the A/A pairs, which
-show the harness's noise but not that of compiling the code again, agreed
-within 2% in 21 of the 22 benchmarks, and within 2.2% in all. Every call
-allocated the same bytes in every run.
+Three full runs on 2026-12-16, one after the other, through the machine's
+benchmark lock, on an Apple M2 Pro with 32 GB in macOS 27.0.1, with .NET
+10.0.16 (SDK 10.0.405), in Release, on the runtime of commit `f3f5dace`.
+Each took 110 to 112 seconds. Other processes kept the 1-minute load
+average between 1.58 and 2.54, on the 10 cores. The tables give each
+variant's median of the three runs' fastest rounds. Every run's median
+round was within 5% of its fastest for 110 to 112 of the 121 variants. The
+three runs' fastest rounds were within 5% of each other for 109 of the 121
+variants, and within 10% for 113; the reads that copy the document of
+100,000 rows into new arrays varied most, as below. The medians of the A/A
+pairs, which show the harness's noise but not that of compiling the code
+again, agreed within 1.8% in 21 of the 22 benchmarks. In the 22nd, the
+write of the document of 100,000 rows, `TableBuilder`'s copy took 1.02 to
+1.08 times its time in the three runs, 1.043 times by the medians, though
+both loops call the same compiled method, as it took 1.05 to 1.12 times in
+the runs of 2026-12-11, so that row's times are known no closer than that;
+why wasn't investigated. Every call allocated the same bytes in every run.
 
 Median of the fastest rounds in µs per call, and its ratio to the row's
 first variant's: tafla's, but for the write into reused bytes, which only
@@ -332,96 +339,118 @@ tafla-gen times, tafla-gen's:
 
 | Benchmark                                             | tafla   | A/A              | tafla-gen        | FlatBuffers     | protobuf        | MessagePack     | MemoryPack       | BinaryPrimitives |
 | ----------------------------------------------------- | ------: | ---------------: | ---------------: | --------------: | --------------: | --------------: | ---------------: | ---------------: |
-| record: serialize                                     |  0.0364 |  0.0365 (1.002×) |  0.0199 (0.547×) |  0.130 (3.574×) | 0.0480 (1.318×) | 0.0497 (1.366×) |  0.0280 (0.769×) |                  |
-| record: deserialize                                   |  0.0238 |  0.0237 (0.997×) |  0.0242 (1.020×) | 0.0932 (3.923×) | 0.0547 (2.300×) | 0.0948 (3.989×) |  0.0261 (1.098×) |                  |
-| document of 100 rows: serialize                       |   0.291 |   0.292 (1.002×) |   0.125 (0.429×) |  0.466 (1.603×) |  1.938 (6.658×) |  0.302 (1.036×) |   0.105 (0.360×) |                  |
-| document of 100 rows: deserialize                     |   0.108 |   0.108 (1.002×) |   0.109 (1.011×) |  0.301 (2.787×) |  1.094 (10.12×) |  1.110 (10.27×) |   0.102 (0.946×) |                  |
-| document of 100 rows: sum a column per element        |  0.0572 |  0.0571 (1.000×) |  0.0570 (0.998×) |  0.540 (9.453×) |  1.087 (19.02×) |  1.185 (20.73×) |   0.176 (3.086×) |                  |
-| document of 100,000 rows: serialize                   |   274.2 |   280.3 (1.022×) |   76.21 (0.278×) |  287.5 (1.049×) | 1759.1 (6.416×) |  331.8 (1.210×) |   94.35 (0.344×) |                  |
-| document of 100,000 rows: deserialize                 |   58.59 |   57.74 (0.986×) |   58.99 (1.007×) |  55.77 (0.952×) | 1001.3 (17.09×) |  915.6 (15.63×) |   50.02 (0.854×) |                  |
-| document of 100,000 rows: sum a column per element    |   85.70 |   85.71 (1.000×) |   85.69 (1.000×) |  399.3 (4.660×) |  997.1 (11.64×) | 1013.8 (11.83×) |   148.9 (1.737×) |                  |
-| document of 100,000 rows: serialize into reused bytes |         |   16.05 (0.981×) |            16.36 |                 |                 |                 |                  |                  |
-| vector of 100 nested tables: serialize                |   3.056 |   3.065 (1.003×) |   0.366 (0.120×) |  6.051 (1.980×) |  3.431 (1.123×) |  1.690 (0.553×) | 0.0887 (0.0290×) |                  |
-| vector of 100 nested tables: deserialize              |   0.490 |   0.490 (0.999×) |   0.519 (1.058×) |  7.076 (14.43×) |  3.918 (7.993×) |  4.221 (8.611×) |  0.0719 (0.147×) |                  |
-| array of 100 structs: serialize                       |   0.273 |   0.273 (1.002×) |   0.220 (0.806×) |  0.689 (2.528×) |  2.639 (9.677×) |  1.101 (4.036×) |  0.0881 (0.323×) |                  |
-| array of 100 structs: deserialize                     |   0.120 |   0.120 (0.999×) |   0.133 (1.104×) |  1.102 (9.146×) |  2.916 (24.21×) |  1.902 (15.79×) |  0.0717 (0.595×) |                  |
-| fixed-size record: serialize                          | 0.00501 | 0.00502 (1.002×) | 0.00499 (0.996×) |  0.100 (20.05×) | 0.0278 (5.559×) | 0.0309 (6.174×) | 0.00496 (0.990×) | 0.00498 (0.994×) |
-| fixed-size record: deserialize                        | 0.00182 | 0.00183 (1.005×) | 0.00168 (0.923×) | 0.0490 (26.90×) | 0.0363 (19.95×) | 0.0706 (38.81×) | 0.00139 (0.764×) | 0.00190 (1.044×) |
+| record: serialize                                     |  0.0374 |  0.0375 (1.002×) |  0.0178 (0.476×) |  0.133 (3.558×) | 0.0495 (1.322×) | 0.0239 (0.637×) |  0.0283 (0.755×) |                  |
+| record: deserialize                                   |  0.0237 |  0.0236 (0.994×) |  0.0245 (1.035×) | 0.0956 (4.035×) | 0.0565 (2.385×) | 0.0390 (1.645×) |  0.0270 (1.141×) |                  |
+| document of 100 rows: serialize                       |   0.297 |   0.300 (1.011×) |   0.114 (0.384×) |  0.496 (1.670×) |  1.966 (6.616×) |  0.212 (0.712×) |   0.109 (0.366×) |                  |
+| document of 100 rows: deserialize                     |   0.111 |   0.111 (1.000×) |   0.111 (1.002×) |  0.316 (2.845×) |  1.106 (9.947×) |  0.278 (2.501×) |   0.106 (0.954×) |                  |
+| document of 100 rows: sum a column per element        |  0.0571 |  0.0572 (1.000×) |  0.0574 (1.005×) |  0.544 (9.514×) |  1.101 (19.26×) |  0.355 (6.213×) |   0.181 (3.164×) |                  |
+| document of 100,000 rows: serialize                   |   191.9 |   200.1 (1.043×) |   82.51 (0.430×) |  273.4 (1.425×) | 1781.3 (9.284×) |  191.2 (0.997×) |   95.95 (0.500×) |                  |
+| document of 100,000 rows: deserialize                 |   76.78 |   75.99 (0.990×) |   75.77 (0.987×) |  73.54 (0.958×) |  990.1 (12.90×) |  231.1 (3.010×) |   74.88 (0.975×) |                  |
+| document of 100,000 rows: sum a column per element    |   85.90 |   86.01 (1.001×) |   86.17 (1.003×) |  402.4 (4.685×) | 1010.8 (11.77×) |  345.4 (4.021×) |   164.5 (1.915×) |                  |
+| document of 100,000 rows: serialize into reused bytes |         |   16.00 (0.982×) |            16.29 |                 |                 |                 |                  |                  |
+| vector of 100 nested tables: serialize                |   3.088 |   3.077 (0.996×) |   0.375 (0.121×) |  6.091 (1.972×) |  3.446 (1.116×) |  0.578 (0.187×) | 0.0893 (0.0289×) |                  |
+| vector of 100 nested tables: deserialize              |   0.496 |   0.494 (0.996×) |   0.524 (1.057×) |  7.033 (14.18×) |  3.905 (7.875×) |  1.497 (3.018×) |  0.0735 (0.148×) |                  |
+| array of 100 structs: serialize                       |   0.278 |   0.280 (1.006×) |   0.224 (0.806×) |  0.696 (2.499×) |  2.681 (9.627×) |  0.528 (1.896×) |  0.0900 (0.323×) |                  |
+| array of 100 structs: deserialize                     |   0.122 |   0.123 (1.004×) |   0.136 (1.109×) |  1.102 (8.995×) |  2.955 (24.12×) |  1.019 (8.319×) |  0.0734 (0.599×) |                  |
+| fixed-size record: serialize                          | 0.00506 | 0.00508 (1.004×) | 0.00507 (1.002×) |  0.100 (19.85×) | 0.0280 (5.536×) | 0.0143 (2.824×) | 0.00479 (0.947×) | 0.00504 (0.996×) |
+| fixed-size record: deserialize                        | 0.00182 | 0.00183 (1.005×) | 0.00168 (0.923×) | 0.0500 (27.48×) | 0.0360 (19.80×) | 0.0177 (9.703×) | 0.00139 (0.764×) | 0.00190 (1.044×) |
 
 Bytes allocated per call:
 
 | Benchmark                                             | tafla     | A/A       | tafla-gen | FlatBuffers | protobuf  | MessagePack | MemoryPack | BinaryPrimitives |
 | ----------------------------------------------------- | --------: | --------: | --------: | ----------: | --------: | ----------: | ---------: | ---------------: |
-| record: serialize                                     |       248 |       248 |        88 |       1,472 |       192 |          80 |         80 |                  |
+| record: serialize                                     |       264 |       264 |        88 |       1,472 |       192 |          80 |         80 |                  |
 | record: deserialize                                   |       104 |       104 |       104 |         248 |       328 |         104 |        104 |                  |
-| document of 100 rows: serialize                       |     5,064 |     5,064 |     1,320 |       4,800 |     2,816 |       1,600 |      1,288 |                  |
+| document of 100 rows: serialize                       |     5,080 |     5,080 |     1,320 |       4,800 |     2,816 |       1,600 |      1,288 |                  |
 | document of 100 rows: deserialize                     |     1,400 |     1,400 |     1,400 |       1,544 |     3,736 |       1,400 |      1,400 |                  |
 | document of 100 rows: sum a column per element        |         0 |         0 |         0 |         144 |     2,392 |       1,400 |      1,400 |                  |
-| document of 100,000 rows: serialize                   | 4,001,064 | 4,001,064 | 1,200,120 |   5,394,048 | 2,387,872 |   2,999,336 |  1,200,088 |                  |
+| document of 100,000 rows: serialize                   | 4,001,080 | 4,001,080 | 1,200,120 |   5,394,048 | 2,387,872 |   1,499,264 |  1,200,088 |                  |
 | document of 100,000 rows: deserialize                 | 1,200,200 | 1,200,200 | 1,200,200 |   1,200,344 | 3,049,528 |   1,200,200 |  1,200,200 |                  |
 | document of 100,000 rows: sum a column per element    |         0 |         0 |         0 |         144 | 1,849,384 |   1,200,200 |  1,200,200 |                  |
 | document of 100,000 rows: serialize into reused bytes |           |         0 |         0 |             |           |             |            |                  |
-| vector of 100 nested tables: serialize                |    19,288 |    19,288 |     4,456 |      10,848 |    11,360 |       3,536 |      1,232 |                  |
+| vector of 100 nested tables: serialize                |    19,304 |    19,304 |     4,456 |      10,848 |    11,360 |       3,536 |      1,232 |                  |
 | vector of 100 nested tables: deserialize              |     1,248 |     1,248 |     1,248 |       1,392 |    10,784 |       1,248 |      1,248 |                  |
-| array of 100 structs: serialize                       |     3,840 |     3,840 |     2,456 |       4,696 |     7,960 |       2,880 |      1,232 |                  |
+| array of 100 structs: serialize                       |     3,856 |     3,856 |     2,456 |       4,696 |     7,960 |       2,880 |      1,232 |                  |
 | array of 100 structs: deserialize                     |     1,248 |     1,248 |     1,248 |       1,392 |     7,584 |       2,496 |      1,248 |                  |
 | fixed-size record: serialize                          |        40 |        40 |        40 |       1,432 |       144 |          48 |         40 |               40 |
 | fixed-size record: deserialize                        |         0 |         0 |         0 |         144 |       208 |           0 |          0 |                0 |
 
 The A/A column is the copy of each row's first variant.
 
-- tafla reads a document in 108 ns at 100 rows and in 58.6 µs at 100,000,
-  and tafla-gen in 109 ns and 59.0 µs, most of it the copy of its columns
-  into new arrays, as MemoryPack's reads, in 102 ns and 50.0 µs, and
-  FlatBuffers', in 301 ns and 55.8 µs, copy them. protobuf and MessagePack
-  decode each element, in 1.00 and 0.92 ms. Summing the column in place,
-  without a copy, takes tafla and tafla-gen 57 ns and 85.7 µs, 0.86 ns an
+- tafla reads a document in 111 ns at 100 rows and in 76.8 µs at 100,000,
+  and tafla-gen in 111 ns and 75.8 µs, most of it the copy of its columns
+  into new arrays, as MemoryPack's reads, in 106 ns and 74.9 µs, and
+  FlatBuffers', in 316 ns and 73.5 µs, copy them. protobuf and MessagePack
+  decode each element, in 0.99 and 0.23 ms. Summing the column in place,
+  without a copy, takes tafla and tafla-gen 57 ns and 85.9 µs, 0.86 ns an
   element, the time of the additions that depend on each other, as in Go.
-  FlatBuffers' accessor of each element takes 399 µs, and the others read
+  FlatBuffers' accessor of each element takes 402 µs, and the others read
   the whole document first.
 - The large document's copying reads varied from run to run more than any
-  other row, for every codec that copies the columns alike: tafla's from 51
-  to 64 µs in these three runs, and in all of the day's 19 runs, on every
-  version of the runtime, from 41 to 91 µs, MemoryPack's from 31 to 92 µs
-  and FlatBuffers' from 42 to 99 µs, which no change to their code explains.
-  How the garbage collector reuses, or maps from the system, the 1.2 MB that
-  each call allocates is the likely cause, which wasn't measured.
-- tafla reads the record in 23.8 ns and tafla-gen in 24.2 ns, against
-  MemoryPack's 26.1 ns, protobuf's 54.7 ns, FlatBuffers' 93.2 ns, which
-  verifies the message first, and MessagePack's 94.8 ns. tafla-gen writes it
-  in 19.9 ns, laying out its fields itself, into bytes of its 88, against
-  `TableBuilder`'s 36.4 ns and 248 bytes, a builder and the table, and
-  MemoryPack's 28.0 ns.
-- tafla-gen writes the document of 100,000 rows in 76.2 µs, with the
-  table's 1.2 MB, and in 16.4 µs into reused bytes, which allocates
+  other row, for every codec that copies the columns alike: tafla's from 37
+  to 77 µs in these three runs, MemoryPack's from 28 to 75 µs and
+  FlatBuffers' from 36 to 75 µs, each at about 75 µs in the first two runs
+  and fastest in the third, so that the medians are the slower times. In
+  the three runs of 2026-12-11, tafla's took from 41 to 71 µs, and in the
+  19 runs of 2026-11-18, on every version of the runtime of that day, from
+  41 to 91 µs, MemoryPack's from 31 to 92 µs and FlatBuffers' from 42 to
+  99 µs, which no change to their code explains. How the garbage collector
+  reuses, or maps from the system, the 1.2 MB that each call allocates is
+  the likely cause, which wasn't measured. The medians of three such runs
+  don't rank these codecs. MemoryPack's sum of the large document's column,
+  which reads the whole document first, varied from 120 to 169 µs too.
+- tafla reads the record in 23.7 ns and tafla-gen in 24.5 ns, against
+  MemoryPack's 27.0 ns, MessagePack's 39.0 ns, protobuf's 56.5 ns and
+  FlatBuffers' 95.6 ns, which verifies the message first. tafla-gen writes
+  it in 17.8 ns, laying out its fields itself, into bytes of its 88,
+  against MessagePack's 23.9 ns, MemoryPack's 28.3 ns and `TableBuilder`'s
+  37.4 ns and 264 bytes, a builder and the table.
+- tafla-gen writes the document of 100,000 rows in 82.5 µs, with the
+  table's 1.2 MB, and in 16.3 µs into reused bytes, which allocates
   nothing, so the allocation of the 1.2 MB takes most of its write into new
-  bytes. `TableBuilder` writes it in 274 µs, allocating 4.0 MB. MemoryPack
-  writes it in 94.4 µs, FlatBuffers in 288 µs, MessagePack in 332 µs and
-  protobuf in 1.76 ms.
+  bytes. `TableBuilder` writes it in 192 µs, and its A/A copy in 200 µs,
+  allocating 4.0 MB. MemoryPack writes it in 96.0 µs, MessagePack in
+  191 µs, FlatBuffers in 273 µs and protobuf in 1.78 ms.
 - The vector of 100 nested tables is the shape that `TableBuilder` handles
-  worst, as in the other languages: 3.06 µs and 19.3 KB. tafla-gen writes it
-  in 0.37 µs, with the table and the array of the items' generated fields
-  that the codec creates, against MessagePack's 1.69 µs, protobuf's 3.43 µs
-  and FlatBuffers' 6.05 µs. MemoryPack writes it in 89 ns, and reads it in
-  72 ns: one copy of 1,200 bytes, since it writes the items as an array of
-  their three floats. tafla reads it in 0.49 µs, tafla-gen in 0.52 µs,
-  protobuf in 3.92 µs, MessagePack in 4.22 µs and FlatBuffers in 7.08 µs.
-- tafla writes the 100 structs in 273 ns, and tafla-gen in 220 ns, which
+  worst, as in the other languages: 3.09 µs and 19.3 KB. tafla-gen writes it
+  in 0.38 µs, with the table and the array of the items' generated fields
+  that the codec creates, against MessagePack's 0.58 µs, protobuf's 3.45 µs
+  and FlatBuffers' 6.09 µs. MemoryPack writes it in 89 ns, and reads it in
+  74 ns: one copy of 1,200 bytes, since it writes the items as an array of
+  their three floats. tafla reads it in 0.50 µs, tafla-gen in 0.52 µs,
+  MessagePack in 1.50 µs, protobuf in 3.91 µs and FlatBuffers in 7.03 µs.
+- tafla writes the 100 structs in 278 ns, and tafla-gen in 224 ns, which
   writes them straight into the table, from the array of the generated
-  struct that the codec creates, and they read them in 120 and 133 ns.
-  MemoryPack writes and reads them in 88 and 72 ns, and FlatBuffers,
-  MessagePack and protobuf take 0.69 to 2.9 µs.
-- tafla, tafla-gen, MemoryPack and `BinaryPrimitives` write the fixed-size
-  record in 5.0 ns alike, each allocating its 12 bytes, 40 with the array's
-  header. MemoryPack reads it in 1.39 ns, a struct read whole from the
-  bytes, tafla-gen's struct in 1.68 ns, tafla's getters, which check each
-  read's range, in 1.82 ns, and `BinaryPrimitives` in 1.90 ns.
+  struct that the codec creates, and they read them in 122 and 136 ns.
+  MemoryPack writes and reads them in 90 and 73 ns, and MessagePack,
+  FlatBuffers and protobuf take 0.53 to 3.0 µs.
+- tafla, tafla-gen and `BinaryPrimitives` write the fixed-size record in
+  5.0 to 5.1 ns, and MemoryPack in 4.8 ns, each allocating its 12 bytes, 40
+  with the array's header. MemoryPack reads it in 1.39 ns, a struct read
+  whole from the bytes, tafla-gen's struct in 1.68 ns, tafla's getters,
+  which check each read's range, in 1.82 ns, and `BinaryPrimitives` in
+  1.90 ns.
+- Against the figures that this section had before, of three runs on
+  2026-12-11 on commit `3aa628c6` with .NET 10.0.15, tafla-gen writes the
+  record in 0.88 times the time and the document of 100 rows in 0.90,
+  since PR 550 encodes a message's strings once, into the thread's
+  `StringScratch`. tafla's and tafla-gen's other rows moved by at most
+  3.7%, but for the document of 100,000 rows. Its copying reads are the
+  rows that vary from run to run, as above, and MemoryPack's and
+  MessagePack's reads and sums of it took 1.10 to 1.31 times the time. Its
+  writes took `TableBuilder` 1.07 times the time and tafla-gen 1.06, as
+  they took MessagePack 1.07 and MemoryPack 1.04, whose code didn't
+  change. Twelve processes, run alternately on the code of `3aa628c6` and
+  of `f3f5dace` with .NET 10.0.16, each timing that row alone, put the new
+  code's median at 0.99 times the old's for `TableBuilder` and 1.02 for
+  tafla-gen, and every codec's within 0.96 to 1.02, so the code didn't
+  slow it. Which of the runtime's update and the machine's state did
+  wasn't measured. The libraries' versions, the bytes written and the
+  allocations are those of 2026-12-11.
 - PR 261's recording of nested tables in place took `TableBuilder` 0.75
-  times the time on the vector, 3.06 µs rather than 4.08 µs, with 19.3 KB
-  rather than 37.8 KB, and 0.82 and 0.90 times on the documents, with 4.0
-  rather than 5.2 MB for the large one, against this suite's figures on the
-  runtime before it, from earlier on 2026-11-18, where the rows that don't
-  write with it moved by a median of 2.1%.
+  times the time on the vector, with 19.3 KB rather than 37.8 KB, and 0.82
+  and 0.90 times on the documents, in this suite's runs of 2026-11-18 on
+  the runtime before and after it, which these runs didn't repeat.
 
 `dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- encoding`
 printed:
@@ -446,8 +475,8 @@ Truncated document of 100000 rows: deserialize
   FlatBuffers               24 B  threw InvalidDataException: The FlatBuffers message doesn't verify
   protobuf              593751 B  threw InvalidProtocolBufferException: While parsing a protocol message, the input ended unexpectedly in the middle of a field.  This could mean either that t...
   protobuf                  24 B  threw InvalidProtocolBufferException: While parsing a protocol message, the input ended unexpectedly in the middle of a field.  This could mean either that t...
-  MessagePack           749619 B  threw MessagePackSerializationException: Failed to deserialize Tafla.Benchmarks.Document value.
-  MessagePack               24 B  threw MessagePackSerializationException: Failed to deserialize Tafla.Benchmarks.Document value.
+  MessagePack           749619 B  threw MessagePackSerializationException: Truncated MessagePack data reading float32 (code 0xca).
+  MessagePack               24 B  threw MessagePackSerializationException: The str header claims a 4 byte payload, which cannot fit in the 0 remaining bytes
   MemoryPack            600030 B  threw MemoryPackSerializationException: Sequence reached end, reader can not provide more buffer.
   MemoryPack                24 B  threw MemoryPackSerializationException: Sequence reached end, reader can not provide more buffer.
 ```
@@ -469,34 +498,335 @@ Median of the fastest rounds in µs per call, and its ratio to tafla's:
 
 | Benchmark                                         | tafla   | A/A              | tafla-gen        |
 | ------------------------------------------------- | ------: | ---------------: | ---------------: |
-| record: read the scalars                          | 0.00316 | 0.00315 (0.997×) | 0.00644 (2.038×) |
-| document of 100 rows: sum a column per getter     |  0.0711 |  0.0712 (1.001×) |                  |
-| document of 100,000 rows: sum a column per getter |   85.74 |   85.77 (1.000×) |                  |
-| vector of 100 nested tables: read the last item   |  0.0138 |  0.0136 (0.987×) |  0.0103 (0.744×) |
-| vector of 100 nested tables: sum every item       |   0.423 |   0.423 (1.000×) |   0.458 (1.083×) |
-| array of 100 structs: read the last item          | 0.00286 | 0.00286 (1.000×) | 0.00514 (1.797×) |
-| array of 100 structs: sum every item              |  0.0824 |  0.0824 (1.001×) |  0.0770 (0.935×) |
+| record: read the scalars                          | 0.00317 | 0.00318 (1.003×) | 0.00647 (2.041×) |
+| document of 100 rows: sum a column per getter     |  0.0716 |  0.0720 (1.006×) |                  |
+| document of 100,000 rows: sum a column per getter |   86.44 |   86.71 (1.003×) |                  |
+| vector of 100 nested tables: read the last item   |  0.0139 |  0.0140 (1.004×) |  0.0104 (0.749×) |
+| vector of 100 nested tables: sum every item       |   0.425 |   0.427 (1.004×) |   0.460 (1.082×) |
+| array of 100 structs: read the last item          | 0.00289 | 0.00290 (1.003×) | 0.00521 (1.803×) |
+| array of 100 structs: sum every item              |  0.0769 |  0.0762 (0.992×) |  0.0777 (1.010×) |
 
 - `TableReader`'s getters read the record's three scalars in 3.2 ns, and a
-  column's elements in 0.71 ns an element at 100 rows and 0.86 ns at
+  column's elements in 0.72 ns an element at 100 rows and 0.86 ns at
   100,000, as fast as from the column's span at 100,000 rows, 0.86 ns, and
   against 0.57 ns at 100.
-- tafla-gen's reader takes 6.4 ns for the record's scalars, twice as long
+- tafla-gen's reader takes 6.5 ns for the record's scalars, twice as long
   as the getters by hand, which read the same fields, and its view of the
-  array of structs 5.1 ns for the last struct, against 2.9 ns, where its
+  array of structs 5.2 ns for the last struct, against 2.9 ns, where its
   indexer checks the index and the generated struct's constructor the
   struct's length, besides the reader's checks. Why the record's read takes
   twice as long wasn't investigated.
-- The vector's last item takes 13.8 ns by hand and 10.3 ns through
-  tafla-gen's view, and every item 0.42 and 0.46 µs, 4.2 and 4.6 ns an item.
-  Every struct of the array takes 82 and 77 ns.
-- PR 263's span `TableReader` took 0.30 to 0.72 times the time of the
-  `ReadOnlyMemory<byte>` reader before it, on these rows, in this suite's
-  runs of that reader earlier on 2026-11-18: the vector's read 0.49 µs
-  rather than 1.07 µs, the record's 23.8 ns rather than 33.1 ns, its scalars
-  3.2 ns rather than 6.3 ns, the fixed-size record 1.82 ns rather than
-  3.64 ns, every item of the vector 0.42 µs rather than 1.43 µs, and a
-  column per getter 85.7 µs rather than 137 µs at 100,000 rows.
+- The vector's last item takes 13.9 ns by hand and 10.4 ns through
+  tafla-gen's view, and every item 0.43 and 0.46 µs, 4.3 and 4.6 ns an item.
+  Every struct of the array takes 77 ns by hand and 78 ns through
+  tafla-gen's view; by hand it took 76, 77 and 77 ns in the three runs.
+- These rows are within 1% of the figures of 2026-12-11. In this suite's
+  runs of 2026-11-18, which these didn't repeat, PR 263's span
+  `TableReader` took 0.30 to 0.72 times the time of the
+  `ReadOnlyMemory<byte>` reader before it on these rows.
+
+## Strings
+
+`dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings`
+compares how tafla and the comparison's libraries write and read strings,
+as the strings suites of TypeScript, Rust, C++ and Java do. The
+comparison's workloads hold one string, of 16 bytes of ASCII. Each table
+here holds 16 distinct strings of one shape and nothing else, so that a
+call spends most of its time on their UTF-8. By the length of each string
+in UTF-8, the shapes are:
+
+- 16 empty strings, which time what a call takes without any: the table,
+  its offsets and lengths, and the library's own work.
+- The TypeScript suite's shapes: ASCII of 8, 16, 32, 33, 64, 256 and 1,024
+  characters, 8 characters with one of 2 bytes, 16 with two of 2 bytes, 15
+  with one of 4 bytes, 31 and 33 with the last of 2 bytes, and 8, 32 and
+  256 characters of 3 bytes.
+- 10 and 11, and 85 and 86 characters of 3 bytes, of 30 and 33, and 255
+  and 258 bytes, either side of MessagePack's guess of a string's header
+  from its number of characters: it reserves 1 byte for up to 31
+  characters and 2 for up to 255, and moves the bytes that it encoded when
+  their count needs a longer header.
+- 42 and 43 characters of ASCII, either side of the longest string that
+  protobuf encodes straight into its buffer, 42 characters, which take at
+  most 128 bytes at 3 a character. It counts a longer string's UTF-8 again
+  before writing it, after counting it once to size the message.
+- Either side of the lengths at which `TableReader.GetString()` decodes a
+  string another way: up to 128 bytes in one pass, into characters on the
+  stack, which it copies into the string, longer ASCII as Latin-1, whose
+  characters are its bytes, other UTF-8 of up to 1,024 bytes in one pass
+  into the thread's characters, and longer UTF-8 by counting the
+  characters after its ASCII and decoding them into a string of that
+  length. These are 128 and 129 characters of ASCII, 42 and 43 characters
+  of 3 bytes, of 126 and 129 bytes, 1,024 and 1,025 characters of ASCII,
+  and 341 and 342 characters of 3 bytes, of 1,023 and 1,026 bytes.
+
+The characters of 2 bytes are Latin-1 letters, those of 3 bytes CJK
+ideographs, and those of 4 bytes emoji, each a surrogate pair in a .NET
+string. `StringShapes.cs` ports the TypeScript suite's generator, with its
+seeds, alphabets and lengths in characters, so that the shapes that both
+suites have hold the same strings. A shape that another language's suite
+has takes that suite's seed, and holds its strings: Java's 42, 43 and 128
+characters of ASCII, C++'s 341 characters of 3 bytes and Rust's 342. The
+others take seeds of their own. `StringsTests` checks every shape against
+values that the TypeScript generator printed of it.
+
+The codecs are the comparison's, each with the strings' two operations,
+marked `NoInlining`:
+
+- The suite times string fields, so **tafla** writes a table of 16 string
+  fields, rather than a vector of strings, which
+  [Lists of strings](#lists-of-strings) times, with a `TableBuilder`, whose
+  `SetString()` encodes each string's UTF-8 into the table in one pass,
+  into room for 3 bytes a UTF-16 code unit, or for 1 byte a code unit of a
+  string of more than 255, grown for the rest of one that isn't ASCII, and
+  reads each string with `GetString()`.
+  **tafla-gen**'s code of `strings.tafla`, a copy of the TypeScript suite's
+  schema, in `Tafla.Benchmarks/Generated/Strings/`, writes the same table
+  from its generated fields, which the codec creates in each call, encoding
+  the strings once, into the thread's `StringScratch`, one after another as
+  they lie in the table, which a `TableSizer` takes their lengths from and
+  a `TableWriter` copies into the table at once, and reads each string with
+  its getter.
+  Both write the same bytes, which `StringsTests` checks.
+- **FlatBuffers** writes a vector of strings, of `schemas/strings.fbs`, each
+  with `CreateString()`, with a new builder of 1,024 bytes, and reads it
+  after the generated verifier verifies the message.
+- **protobuf** writes a repeated string, of `schemas/strings.proto`, filled
+  with `AddRange()`, with `ToByteArray()`, and parses it, copying the
+  repeated field into an array.
+- **MessagePack** and **MemoryPack** write a `string[]`, with their default
+  options. MemoryPack writes each string's UTF-8 after 8 bytes of
+  lengths, and an empty string as 4 bytes.
+
+Each read returns a new array of 16 new strings. Before timing, every codec
+must read back every string, as `dotnet test` checks too, and each
+benchmark times tafla's codec again as an **A/A** pair. The suite runs with
+the comparison's harness and method, interleaved, the fastest of 30 rounds
+after 3 warm-up rounds and 4 tiering passes, and prints each codec's
+encoded sizes after the timings.
+
+```sh
+uptime
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings --quick
+```
+
+`--run`, `--rounds` and the comparison's other options apply to it too, and
+`--quick` runs each benchmark briefly, to check that it works, as CI does.
+A full run takes about 6 minutes.
+
+### Results
+
+One full run on 2026-12-16, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
+with .NET 10.0.16 and the workstation GC, through the machine's benchmark
+lock, on the runtime of commit `f3f5dace`. It took 352 seconds. Other
+processes kept the 1-minute load average at 1.58 when it started and 1.91
+when it ended, on the 10 cores. The median round was within 5% of the
+fastest for 398 of the 406 variants' runs, with a median of 1.6%; the 8
+others, at up to 8.8%, were MessagePack's and MemoryPack's writes and
+MessagePack's read of 8 characters with one of 2 bytes. The A/A pair agreed
+within 1.2%. A second full run, right after it, at a load of 1.91 and 3.06,
+isn't in the tables: its fastest rounds were within 2% of this run's for
+394 of the 406 variants, and within 5.0% for all of them.
+
+Fastest round in µs per call, and its ratio to tafla's:
+
+| Benchmark                                   | tafla | A/A            | tafla-gen      | FlatBuffers    | protobuf       | MessagePack     | MemoryPack      |
+| ------------------------------------------- | ----: | -------------: | -------------: | -------------: | -------------: | --------------: | --------------: |
+| 16 × empty: serialize                       | 0.108 | 0.109 (1.004×) | 0.119 (1.098×) | 0.373 (3.450×) | 0.269 (2.488×) | 0.0681 (0.630×) |  0.115 (1.062×) |
+| 16 × empty: deserialize                     | 0.120 | 0.119 (0.997×) | 0.117 (0.981×) | 0.376 (3.145×) | 0.178 (1.492×) |  0.127 (1.064×) | 0.0664 (0.555×) |
+| 16 × 8 chars of ASCII: serialize            | 0.159 | 0.160 (1.006×) | 0.140 (0.883×) | 0.409 (2.576×) | 0.292 (1.838×) |  0.118 (0.746×) |  0.210 (1.322×) |
+| 16 × 8 chars of ASCII: deserialize          | 0.249 | 0.249 (0.999×) | 0.244 (0.977×) | 0.592 (2.373×) | 0.372 (1.490×) |  0.233 (0.935×) |  0.222 (0.889×) |
+| 16 × 8 chars, one of 2 bytes: serialize     | 0.294 | 0.295 (1.004×) | 0.220 (0.748×) | 0.534 (1.818×) | 0.441 (1.502×) |  0.200 (0.682×) |  0.297 (1.010×) |
+| 16 × 8 chars, one of 2 bytes: deserialize   | 0.324 | 0.326 (1.006×) | 0.319 (0.982×) | 0.744 (2.294×) | 0.521 (1.606×) |  0.398 (1.228×) |  0.308 (0.949×) |
+| 16 × 16 chars of ASCII: serialize           | 0.208 | 0.210 (1.010×) | 0.155 (0.746×) | 0.435 (2.091×) | 0.341 (1.640×) |  0.143 (0.686×) |  0.229 (1.099×) |
+| 16 × 16 chars of ASCII: deserialize         | 0.254 | 0.253 (0.997×) | 0.249 (0.980×) | 0.696 (2.737×) | 0.452 (1.779×) |  0.320 (1.259×) |  0.284 (1.117×) |
+| 16 × 16 chars, two of 2 bytes: serialize    | 0.376 | 0.374 (0.994×) | 0.317 (0.843×) | 0.669 (1.778×) | 0.580 (1.542×) |  0.298 (0.792×) |  0.384 (1.022×) |
+| 16 × 16 chars, two of 2 bytes: deserialize  | 0.444 | 0.444 (1.000×) | 0.439 (0.988×) | 0.949 (2.137×) | 0.749 (1.687×) |  0.614 (1.383×) |  0.437 (0.983×) |
+| 16 × 15 chars, one of 4 bytes: serialize    | 0.297 | 0.299 (1.006×) | 0.225 (0.756×) | 0.658 (2.213×) | 0.570 (1.915×) |  0.213 (0.715×) |  0.296 (0.996×) |
+| 16 × 15 chars, one of 4 bytes: deserialize  | 0.385 | 0.386 (1.004×) | 0.389 (1.013×) | 0.828 (2.153×) | 0.610 (1.585×) |  0.490 (1.274×) |  0.363 (0.944×) |
+| 16 × 8 chars of 3 bytes: serialize          | 0.329 | 0.329 (1.001×) | 0.263 (0.801×) | 0.589 (1.792×) | 0.432 (1.313×) |  0.252 (0.767×) |  0.335 (1.019×) |
+| 16 × 8 chars of 3 bytes: deserialize        | 0.446 | 0.446 (0.999×) | 0.445 (0.998×) | 0.962 (2.157×) | 0.725 (1.625×) |  0.590 (1.323×) |  0.407 (0.913×) |
+| 16 × 10 chars of 3 bytes: serialize         | 0.422 | 0.419 (0.992×) | 0.294 (0.697×) | 0.622 (1.473×) | 0.500 (1.186×) |  0.277 (0.657×) |  0.368 (0.873×) |
+| 16 × 10 chars of 3 bytes: deserialize       | 0.490 | 0.491 (1.001×) | 0.486 (0.991×) | 1.003 (2.046×) | 0.769 (1.568×) |  0.636 (1.298×) |  0.440 (0.897×) |
+| 16 × 31 chars, last of 2 bytes: serialize   | 0.326 | 0.325 (0.995×) | 0.227 (0.694×) | 0.538 (1.649×) | 0.404 (1.239×) |  0.360 (1.104×) |  0.292 (0.895×) |
+| 16 × 31 chars, last of 2 bytes: deserialize | 0.360 | 0.358 (0.994×) | 0.359 (0.997×) | 0.853 (2.371×) | 0.607 (1.686×) |  0.489 (1.360×) |  0.355 (0.986×) |
+| 16 × 32 chars of ASCII: serialize           | 0.279 | 0.279 (0.999×) | 0.189 (0.676×) | 0.469 (1.680×) | 0.388 (1.388×) |  0.192 (0.686×) |  0.250 (0.893×) |
+| 16 × 32 chars of ASCII: deserialize         | 0.286 | 0.285 (0.998×) | 0.282 (0.987×) | 0.761 (2.661×) | 0.507 (1.773×) |  0.374 (1.308×) |  0.310 (1.083×) |
+| 16 × 11 chars of 3 bytes: serialize         | 0.445 | 0.442 (0.993×) | 0.314 (0.706×) | 0.655 (1.472×) | 0.520 (1.169×) |  0.464 (1.043×) |  0.390 (0.876×) |
+| 16 × 11 chars of 3 bytes: deserialize       | 0.506 | 0.504 (0.996×) | 0.490 (0.968×) | 1.054 (2.082×) | 0.823 (1.626×) |  0.708 (1.398×) |  0.435 (0.859×) |
+| 16 × 33 chars of ASCII: serialize           | 0.295 | 0.296 (1.002×) | 0.195 (0.661×) | 0.475 (1.609×) | 0.378 (1.282×) |  0.190 (0.645×) |  0.254 (0.860×) |
+| 16 × 33 chars of ASCII: deserialize         | 0.300 | 0.299 (0.996×) | 0.295 (0.981×) | 0.761 (2.533×) | 0.500 (1.663×) |  0.394 (1.311×) |  0.316 (1.052×) |
+| 16 × 33 chars, last of 2 bytes: serialize   | 0.313 | 0.314 (1.002×) | 0.214 (0.684×) | 0.561 (1.791×) | 0.449 (1.433×) |  0.217 (0.692×) |  0.280 (0.892×) |
+| 16 × 33 chars, last of 2 bytes: deserialize | 0.341 | 0.342 (1.002×) | 0.339 (0.993×) | 0.860 (2.519×) | 0.604 (1.769×) |  0.481 (1.409×) |  0.362 (1.061×) |
+| 16 × 42 chars of ASCII: serialize           | 0.300 | 0.303 (1.009×) | 0.208 (0.692×) | 0.477 (1.588×) | 0.405 (1.348×) |  0.214 (0.712×) |  0.264 (0.879×) |
+| 16 × 42 chars of ASCII: deserialize         | 0.337 | 0.333 (0.990×) | 0.333 (0.988×) | 0.696 (2.068×) | 0.479 (1.422×) |  0.357 (1.061×) |  0.279 (0.829×) |
+| 16 × 43 chars of ASCII: serialize           | 0.309 | 0.310 (1.004×) | 0.210 (0.681×) | 0.472 (1.531×) | 0.451 (1.461×) |  0.212 (0.686×) |  0.271 (0.877×) |
+| 16 × 43 chars of ASCII: deserialize         | 0.337 | 0.337 (1.000×) | 0.334 (0.992×) | 0.693 (2.058×) | 0.484 (1.437×) |  0.381 (1.133×) |  0.283 (0.841×) |
+| 16 × 64 chars of ASCII: serialize           | 0.412 | 0.413 (1.004×) | 0.230 (0.560×) | 0.625 (1.519×) | 0.528 (1.283×) |  0.271 (0.660×) |  0.289 (0.703×) |
+| 16 × 64 chars of ASCII: deserialize         | 0.363 | 0.359 (0.989×) | 0.364 (1.002×) | 0.807 (2.224×) | 0.581 (1.600×) |  0.442 (1.219×) |  0.355 (0.978×) |
+| 16 × 32 chars of 3 bytes: serialize         | 0.841 | 0.851 (1.012×) | 0.649 (0.771×) | 1.178 (1.400×) | 0.906 (1.076×) |  0.644 (0.766×) |  0.694 (0.824×) |
+| 16 × 32 chars of 3 bytes: deserialize       | 0.957 | 0.951 (0.994×) | 0.941 (0.983×) | 1.679 (1.754×) | 1.450 (1.515×) |  1.361 (1.423×) |  0.859 (0.898×) |
+| 16 × 42 chars of 3 bytes: serialize         | 1.178 | 1.182 (1.003×) | 0.843 (0.716×) | 1.538 (1.305×) | 1.120 (0.950×) |  0.814 (0.691×) |  0.849 (0.721×) |
+| 16 × 42 chars of 3 bytes: deserialize       | 1.323 | 1.317 (0.995×) | 1.299 (0.982×) | 2.114 (1.598×) | 1.877 (1.419×) |  1.795 (1.357×) |  1.192 (0.901×) |
+| 16 × 128 chars of ASCII: serialize          | 0.591 | 0.594 (1.006×) | 0.314 (0.531×) | 0.895 (1.515×) | 0.859 (1.455×) |  0.351 (0.595×) |  0.381 (0.645×) |
+| 16 × 128 chars of ASCII: deserialize        | 0.581 | 0.580 (1.000×) | 0.585 (1.007×) | 0.934 (1.609×) | 0.702 (1.210×) |  0.557 (0.959×) |  0.448 (0.771×) |
+| 16 × 43 chars of 3 bytes: serialize         | 1.202 | 1.200 (0.999×) | 0.857 (0.713×) | 1.557 (1.296×) | 1.491 (1.241×) |  0.825 (0.687×) |  0.868 (0.722×) |
+| 16 × 43 chars of 3 bytes: deserialize       | 1.308 | 1.312 (1.003×) | 1.279 (0.978×) | 2.103 (1.607×) | 1.860 (1.421×) |  1.715 (1.310×) |  1.171 (0.895×) |
+| 16 × 129 chars of ASCII: serialize          | 0.611 | 0.611 (1.000×) | 0.324 (0.530×) | 0.891 (1.458×) | 0.864 (1.415×) |  0.354 (0.579×) |  0.397 (0.650×) |
+| 16 × 129 chars of ASCII: deserialize        | 0.425 | 0.421 (0.992×) | 0.423 (0.995×) | 0.937 (2.206×) | 0.720 (1.695×) |  0.567 (1.334×) |  0.452 (1.065×) |
+| 16 × 85 chars of 3 bytes: serialize         | 1.983 | 1.969 (0.993×) | 1.531 (0.772×) | 2.780 (1.402×) | 2.606 (1.315×) |  1.545 (0.779×) |  1.592 (0.803×) |
+| 16 × 85 chars of 3 bytes: deserialize       | 2.155 | 2.151 (0.998×) | 2.119 (0.984×) | 3.371 (1.564×) | 3.111 (1.444×) |  2.988 (1.387×) |  2.042 (0.948×) |
+| 16 × 256 chars of ASCII: serialize          | 0.875 | 0.873 (0.997×) | 0.482 (0.551×) | 1.425 (1.628×) | 1.561 (1.783×) |  0.488 (0.557×) |  0.505 (0.576×) |
+| 16 × 256 chars of ASCII: deserialize        | 0.638 | 0.637 (0.998×) | 0.601 (0.942×) | 1.184 (1.856×) | 0.950 (1.489×) |  0.816 (1.278×) |  0.639 (1.001×) |
+| 16 × 86 chars of 3 bytes: serialize         | 2.009 | 2.008 (1.000×) | 1.549 (0.771×) | 2.822 (1.405×) | 2.647 (1.318×) |  1.697 (0.845×) |  1.613 (0.803×) |
+| 16 × 86 chars of 3 bytes: deserialize       | 2.215 | 2.229 (1.006×) | 2.180 (0.984×) | 3.479 (1.570×) | 3.216 (1.452×) |  3.101 (1.400×) |  2.097 (0.946×) |
+| 16 × 256 chars of 3 bytes: serialize        | 5.000 | 5.031 (1.006×) | 4.032 (0.806×) | 6.683 (1.337×) | 6.529 (1.306×) |  3.894 (0.779×) |  4.028 (0.806×) |
+| 16 × 256 chars of 3 bytes: deserialize      | 5.763 | 5.746 (0.997×) | 5.744 (0.997×) | 8.639 (1.499×) | 8.072 (1.401×) |  7.954 (1.380×) |  5.301 (0.920×) |
+| 16 × 341 chars of 3 bytes: serialize        | 6.489 | 6.461 (0.996×) | 5.193 (0.800×) | 9.002 (1.387×) | 8.570 (1.321×) |  5.044 (0.777×) |  5.237 (0.807×) |
+| 16 × 341 chars of 3 bytes: deserialize      | 7.479 | 7.494 (1.002×) | 7.457 (0.997×) | 11.28 (1.508×) | 10.67 (1.427×) |  10.51 (1.405×) |  6.942 (0.928×) |
+| 16 × 1,024 chars of ASCII: serialize        | 2.548 | 2.524 (0.991×) | 1.372 (0.539×) | 3.994 (1.568×) | 7.241 (2.842×) |  1.213 (0.476×) |  1.234 (0.484×) |
+| 16 × 1,024 chars of ASCII: deserialize      | 1.806 | 1.800 (0.997×) | 1.820 (1.008×) | 2.656 (1.471×) | 2.443 (1.353×) |  2.262 (1.253×) |  1.776 (0.983×) |
+| 16 × 1,025 chars of ASCII: serialize        | 2.555 | 2.535 (0.992×) | 1.385 (0.542×) | 3.992 (1.562×) | 7.301 (2.857×) |  1.187 (0.464×) |  1.267 (0.496×) |
+| 16 × 1,025 chars of ASCII: deserialize      | 1.782 | 1.763 (0.989×) | 1.794 (1.007×) | 2.679 (1.503×) | 2.458 (1.379×) |  2.272 (1.275×) |  1.782 (1.000×) |
+| 16 × 342 chars of 3 bytes: serialize        | 6.539 | 6.552 (1.002×) | 5.313 (0.813×) | 9.133 (1.397×) | 8.557 (1.309×) |  5.042 (0.771×) |  5.302 (0.811×) |
+| 16 × 342 chars of 3 bytes: deserialize      | 7.688 | 7.685 (1.000×) | 7.714 (1.003×) | 11.31 (1.471×) | 10.81 (1.406×) |  10.59 (1.377×) |  6.996 (0.910×) |
+
+Bytes that each serialize allocates. Each deserialize allocates the array
+and its 16 strings, the same for every codec, and FlatBuffers 144 bytes
+and protobuf 472 more:
+
+| Benchmark                                   | tafla  | A/A    | tafla-gen | FlatBuffers | protobuf | MessagePack | MemoryPack |
+| ------------------------------------------- | -----: | -----: | --------: | ----------: | -------: | ----------: | ---------: |
+| 16 × empty: serialize                       |    376 |    376 |       152 |       1,704 |      368 |          48 |         96 |
+| 16 × 8 chars of ASCII: serialize            |    784 |    784 |       280 |       1,832 |      496 |         176 |        288 |
+| 16 × 8 chars, one of 2 bytes: serialize     |  1,336 |  1,336 |       296 |       1,832 |      512 |         192 |        304 |
+| 16 × 16 chars of ASCII: serialize           |  1,448 |  1,448 |       408 |       1,960 |      624 |         304 |        416 |
+| 16 × 16 chars, two of 2 bytes: serialize    |  1,480 |  1,480 |       440 |       1,960 |      656 |         336 |        448 |
+| 16 × 15 chars, one of 4 bytes: serialize    |  1,480 |  1,480 |       440 |       1,960 |      656 |         336 |        448 |
+| 16 × 8 chars of 3 bytes: serialize          |  1,576 |  1,576 |       536 |       2,088 |      752 |         432 |        544 |
+| 16 × 10 chars of 3 bytes: serialize         |  2,720 |  2,720 |       632 |       2,152 |      848 |         528 |        640 |
+| 16 × 31 chars, last of 2 bytes: serialize   |  2,752 |  2,752 |       664 |       2,216 |      880 |         576 |        672 |
+| 16 × 32 chars of ASCII: serialize           |  2,752 |  2,752 |       664 |       2,216 |      880 |         576 |        672 |
+| 16 × 11 chars of 3 bytes: serialize         |  2,768 |  2,768 |       680 |       2,216 |      896 |         592 |        688 |
+| 16 × 33 chars of ASCII: serialize           |  2,768 |  2,768 |       680 |       2,216 |      896 |         592 |        688 |
+| 16 × 33 chars, last of 2 bytes: serialize   |  2,784 |  2,784 |       696 |       2,216 |      912 |         608 |        704 |
+| 16 × 42 chars of ASCII: serialize           |  2,912 |  2,912 |       824 |       2,344 |    1,040 |         736 |        832 |
+| 16 × 43 chars of ASCII: serialize           |  2,928 |  2,928 |       840 |       2,344 |    1,056 |         752 |        848 |
+| 16 × 64 chars of ASCII: serialize           |  5,400 |  5,400 |     1,176 |       4,800 |    1,392 |       1,088 |      1,184 |
+| 16 × 32 chars of 3 bytes: serialize         |  5,848 |  5,848 |     1,688 |       5,312 |    1,904 |       1,600 |      1,696 |
+| 16 × 42 chars of 3 bytes: serialize         | 10,448 | 10,448 |     2,168 |       9,880 |    2,384 |       2,080 |      2,176 |
+| 16 × 128 chars of ASCII: serialize          |  9,304 |  9,304 |     2,200 |       9,944 |    2,432 |       2,112 |      2,208 |
+| 16 × 43 chars of 3 bytes: serialize         | 10,496 | 10,496 |     2,216 |       9,944 |    2,448 |       2,128 |      2,224 |
+| 16 × 129 chars of ASCII: serialize          |  9,368 |  9,368 |     2,216 |       9,944 |    2,448 |       2,128 |      2,224 |
+| 16 × 85 chars of 3 bytes: serialize         | 14,600 | 14,600 |     4,232 |      20,144 |    4,464 |       4,144 |      4,240 |
+| 16 × 256 chars of ASCII: serialize          | 14,640 | 14,640 |     4,248 |      20,208 |    4,480 |       4,176 |      4,256 |
+| 16 × 86 chars of 3 bytes: serialize         | 14,736 | 14,736 |     4,280 |      20,208 |    4,512 |       4,208 |      4,288 |
+| 16 × 256 chars of 3 bytes: serialize        | 39,056 | 39,056 |    12,440 |      44,808 |   12,672 |      12,368 |     12,448 |
+| 16 × 341 chars of 3 bytes: serialize        | 51,136 | 51,136 |    16,520 |      81,632 |   16,752 |      16,448 |     16,528 |
+| 16 × 1,024 chars of ASCII: serialize        | 50,736 | 50,736 |    16,536 |      81,696 |   16,768 |      16,464 |     16,544 |
+| 16 × 1,025 chars of ASCII: serialize        | 50,792 | 50,792 |    16,552 |      81,696 |   16,784 |      16,480 |     16,560 |
+| 16 × 342 chars of 3 bytes: serialize        | 51,272 | 51,272 |    16,568 |      81,696 |   16,800 |      16,496 |     16,576 |
+
+The encoded tables are 128 bytes for 16 empty strings, of a header and 16
+offsets and lengths, where protobuf's message is 32 bytes and MessagePack's
+19, and from 64 characters of ASCII, 1,152 bytes, at most 9% longer than
+the others'.
+
+- **Serializing with `TableBuilder` trails MessagePack on 27 of the 29
+  shapes, and MemoryPack on 23.** MessagePack writes those 27 in 0.46–0.84
+  of tafla's time, and takes 1.04× and 1.10× for 11 characters of 3 bytes
+  and 31 with the last of 2 bytes, where it moves the bytes that it
+  encoded. MemoryPack takes 1.01–1.32 times tafla's time for the 6 shapes
+  of up to 24 bytes a string but 15 characters with one of 4 bytes, and
+  0.48–1.00 of it for the others. protobuf writes one shape faster, 42
+  characters of 3 bytes, at 0.95×, and FlatBuffers none. tafla takes
+  1.12–2.15 times the fastest library's time: 2.10× and 2.15× MessagePack's
+  for 1,024 and 1,025 characters of ASCII, 1.80× for 256, 1.68× and 1.73×
+  for 128 and 129, and 1.59× for 16 empty strings. `TableBuilder` allocates
+  2.9–4.9 times the table's bytes, 50,736 bytes for a table of 16,512, as
+  it doubles its bytes and copies the table into bytes of its length, where
+  the libraries allocate about the message.
+- **tafla-gen writes 28 shapes faster than `TableBuilder`, and is the
+  fastest codec on 12.** It writes them in 0.53–0.88 of `TableBuilder`'s
+  time, ASCII of 64 characters and more in 0.53–0.56, and takes 1.10× for
+  16 empty strings, 119 ns to `TableBuilder`'s 108 and MessagePack's 68.
+  It writes 12 shapes faster than both MessagePack and MemoryPack, in
+  0.78–0.99 of the faster one's time: ASCII of 32 to 256 characters but 33,
+  31 and 33 characters with the last of 2 bytes, 11 characters of 3 bytes,
+  and 85 and 86. It takes 1.01–1.18 times the faster one's time for 16 of
+  the others, most for 8, 1,024 and 1,025 characters of ASCII, at 1.18×,
+  1.13× and 1.17×, and 1.74× for 16 empty strings. It allocates the table
+  and 24 bytes, as the libraries allocate about the message. It encodes
+  the message's strings once, into the thread's `StringScratch`, and
+  copies them into the table, where it counted each string's UTF-8 before
+  encoding it until PR 550.
+- **Deserializing, tafla and tafla-gen take the same time**, within 0.94–1.01,
+  and read faster than FlatBuffers, at 1.47–3.15 times their time, and
+  protobuf, at 1.21–1.78 times, and than MessagePack on all but 2 shapes,
+  8 and 128 characters of ASCII, where MessagePack takes 0.94–0.96 of
+  their time. MemoryPack reads faster than tafla on 23 of the 29 shapes,
+  in 0.56–1.00 of its time, most where `GetString()` does the most work
+  beside the bytes:
+  - 16 empty strings, 120 ns to MemoryPack's 66, 1.80×, the fixed cost of
+    reading a string, with the same allocation, of the array alone.
+  - 128 characters of ASCII, 1.30×, 0.581 µs to MemoryPack's 0.448, where
+    tafla reads 129 characters, as Latin-1, in 0.425 µs, faster than
+    MemoryPack: its decode on the stack takes 1.37 times as long as the
+    one of Latin-1 a byte later.
+  - 42 and 43 characters of ASCII, 1.21× and 1.19×.
+  - The other shapes, at most 1.16×.
+- **Reading a string of more than 1,024 bytes costs no more than one of
+  1,024.** tafla reads 342 characters of 3 bytes, of 1,026 bytes, in
+  7.69 µs, 1.03 times its 7.48 µs for 341, and 1.10 times MemoryPack's
+  7.00 µs, and 1,025 characters of ASCII in 1.78 µs, as fast as 1,024 and
+  as MemoryPack.
+- Against the run of 2026-12-11, which this section had before, on the
+  runtime before PR 550, with .NET 10.0.15:
+  - tafla-gen writes every shape in 0.50–0.85 of the time, with a median
+    of 0.76: 15 characters with one of 4 bytes in 0.225 µs rather than
+    0.446 µs, 8 characters with one of 2 bytes in 0.220 µs rather than
+    0.399 µs, and 16 empty strings in 0.119 µs rather than 0.170 µs. It
+    allocates the same bytes. The two shapes of 2-byte characters whose
+    writes were 1.06–1.14× slower on 2026-12-11 for tafla-gen, protobuf
+    and FlatBuffers are 0.88–0.95× for protobuf and FlatBuffers now.
+  - tafla's and tafla-gen's reads, and `TableBuilder`'s writes, are within
+    0.99–1.04 of the time, with medians of 1.01 and 1.02.
+  - The libraries' rows are within 0.88–1.09, with medians of 1.01–1.02.
+
+### Limits of the comparison
+
+- The libraries don't do the same work to read a string. tafla, protobuf
+  and MemoryPack reject invalid UTF-8, with tafla's `DecodeException`,
+  protobuf's `InvalidProtocolBufferException` and MemoryPack's
+  `MemoryPackSerializationException`, where FlatBuffers and MessagePack
+  read it with U+FFFD in place of each invalid sequence, as
+  `Encoding.UTF8` decodes it, as each codec's read of strings with a lead
+  byte without its continuation showed. FlatBuffers' verifier checks where
+  each string lies, and not its UTF-8.
+- FlatBuffers and protobuf count each string's UTF-8 before they encode
+  it, tafla-gen encodes the message's strings once into the thread's
+  `StringScratch`, and MessagePack encodes it into room for the most bytes
+  that its characters can take. `TableBuilder` does too for a string of up
+  to 255 chars, and encodes a longer one into room for 1 byte a char, which
+  it grows for the rest of one that isn't ASCII. MessagePack and MemoryPack
+  write into pooled buffers and copy each message into new bytes, which
+  their `IBufferWriter<byte>` overloads would avoid, as in the comparison.
+- A shape's times depend on what else the process ran. In two runs of
+  three shapes' writes alone, with `--run`, every codec took 0.69–0.84 of
+  its time in the full run for 8 characters with one of 2 bytes and 16
+  with two of 2 bytes, and 0.87–0.99 for 8 characters of 3 bytes. .NET's
+  own UTF-8 code, which every codec calls, is compiled once in a process,
+  with the profile of the shapes that ran before it, which is the likely
+  cause, and wasn't measured. The table's ratios compare codecs within one
+  process, where each shape's variants run interleaved.
+- `TableBuilder` starts with room for 64 bytes after its header, and
+  doubles its bytes as the strings fill them, and FlatBuffers' builder
+  starts at 1 KiB, and doubles by copying, so both copy the strings of the
+  longer shapes several times, and `TableBuilder` copies the table once
+  more into bytes of its length. tafla-gen's code encodes the strings into
+  the thread's scratch first, which gives the table's length, and
+  allocates the table alone.
 
 ## Lists of strings
 
@@ -547,65 +877,74 @@ pauses, and the quick run 10 seconds.
 
 ### Results
 
-One full run on 2026-11-28, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
-with .NET 10.0.15 and the workstation GC, through the machine's benchmark
-lock. It took 91 seconds. Other processes kept the 1-minute load average at
-1.76 when it started and 2.23 when it ended, on the 10 cores. The median
-round was within 5% of the fastest for 73 of the 81 variants' runs, with a
-median of 2.1%. The 8 others were the reads of every string of the lists
-of 10,000, which allocate up to 5.4 MB a call, at 5% to 12%, and 62% and
-79% for the vector of strings' 256 characters of ASCII. The A/A pair agreed
-within 2.1%, but for 10,000 × 16 chars of ASCII: deserialize, at 0.93×.
+One full run on 2026-12-16, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
+with .NET 10.0.16 and the workstation GC, through the machine's benchmark
+lock, on the runtime of commit `f3f5dace`. It took 90 seconds. Other
+processes kept the 1-minute load average at 2.61 when it started and 1.87
+when it ended, on the 10 cores. The median round was within 5% of the
+fastest for 74 of the 81 variants' runs, with a median of 2.0%. The 7
+others were reads of every string of the lists of 10,000, which allocate
+up to 5.4 MB a call, at 5.6% to 16%, and 81% and 83% for the vector of
+strings' 256 characters of ASCII. The A/A pair agreed within 2.6%.
 
 Fastest round in µs per call, its ratio to the vector of strings', and the
 bytes that each call allocates:
 
 | Benchmark | tafla-gen [string] | tafla-gen [Name] | tafla-gen [string] A/A | Allocated by [string], [Name] |
 | --- | ---: | ---: | ---: | ---: |
-| 10 × 16 chars of ASCII: serialize | 0.117 | 0.143 (1.22×) | 0.117 (1.00×) | 232 B, 416 B |
-| 10 × 16 chars of ASCII: deserialize | 0.144 | 0.193 (1.34×) | 0.143 (0.99×) | 664 B, 664 B |
-| 10 × 16 chars of ASCII: read the last string | 0.0192 | 0.0228 (1.19×) | 0.0195 (1.01×) | 56 B, 56 B |
-| 10 × 256 chars of ASCII: serialize | 0.338 | 0.374 (1.11×) | 0.333 (0.98×) | 2,632 B, 2,816 B |
-| 10 × 256 chars of ASCII: deserialize | 0.341 | 0.404 (1.19×) | 0.341 (1.00×) | 5,464 B, 5,464 B |
-| 10 × 256 chars of ASCII: read the last string | 0.0382 | 0.0421 (1.10×) | 0.039 (1.02×) | 536 B, 536 B |
-| 10 × 8 chars of 3 bytes: serialize | 0.236 | 0.234 (0.99×) | 0.24 (1.01×) | 312 B, 496 B |
-| 10 × 8 chars of 3 bytes: deserialize | 0.269 | 0.321 (1.19×) | 0.269 (1.00×) | 504 B, 504 B |
-| 10 × 8 chars of 3 bytes: read the last string | 0.0305 | 0.0351 (1.15×) | 0.0307 (1.01×) | 40 B, 40 B |
-| 100 × 16 chars of ASCII: serialize | 1.1 | 1.34 (1.22×) | 1.09 (0.99×) | 2,032 B, 3,656 B |
-| 100 × 16 chars of ASCII: deserialize | 1.31 | 1.73 (1.33×) | 1.3 (1.00×) | 6,424 B, 6,424 B |
-| 100 × 16 chars of ASCII: read the last string | 0.0196 | 0.0234 (1.19×) | 0.0197 (1.01×) | 56 B, 56 B |
-| 100 × 256 chars of ASCII: serialize | 3.18 | 3.47 (1.09×) | 3.14 (0.99×) | 26,032 B, 27,656 B |
-| 100 × 256 chars of ASCII: deserialize | 3.36 | 3.94 (1.17×) | 3.39 (1.01×) | 54,424 B, 54,424 B |
-| 100 × 256 chars of ASCII: read the last string | 0.0381 | 0.0424 (1.11×) | 0.0387 (1.02×) | 536 B, 536 B |
-| 100 × 8 chars of 3 bytes: serialize | 1.83 | 2.16 (1.18×) | 1.84 (1.00×) | 2,832 B, 4,456 B |
-| 100 × 8 chars of 3 bytes: deserialize | 2.57 | 2.92 (1.14×) | 2.55 (0.99×) | 4,824 B, 4,824 B |
-| 100 × 8 chars of 3 bytes: read the last string | 0.0306 | 0.0348 (1.14×) | 0.0307 (1.00×) | 40 B, 40 B |
-| 10,000 × 16 chars of ASCII: serialize | 119 | 144 (1.21×) | 117 (0.98×) | 200,032 B, 360,056 B |
-| 10,000 × 16 chars of ASCII: deserialize | 148 | 184 (1.24×) | 138 (0.93×) | 640,024 B, 640,024 B |
-| 10,000 × 16 chars of ASCII: read the last string | 0.0193 | 0.0231 (1.19×) | 0.0193 (1.00×) | 56 B, 56 B |
-| 10,000 × 256 chars of ASCII: serialize | 431 | 463 (1.07×) | 428 (0.99×) | 2,600,032 B, 2,760,056 B |
-| 10,000 × 256 chars of ASCII: deserialize | 326 | 388 (1.19×) | 329 (1.01×) | 5,440,024 B, 5,440,024 B |
-| 10,000 × 256 chars of ASCII: read the last string | 0.0382 | 0.0425 (1.11×) | 0.0384 (1.00×) | 536 B, 536 B |
-| 10,000 × 8 chars of 3 bytes: serialize | 191 | 225 (1.18×) | 189 (0.99×) | 280,032 B, 440,056 B |
-| 10,000 × 8 chars of 3 bytes: deserialize | 270 | 301 (1.12×) | 269 (1.00×) | 480,024 B, 480,024 B |
-| 10,000 × 8 chars of 3 bytes: read the last string | 0.0303 | 0.0345 (1.14×) | 0.0301 (0.99×) | 40 B, 40 B |
+| 10 × 16 chars of ASCII: serialize | 0.117 | 0.143 (1.23×) | 0.116 (0.99×) | 232 B, 416 B |
+| 10 × 16 chars of ASCII: deserialize | 0.143 | 0.191 (1.33×) | 0.142 (0.99×) | 664 B, 664 B |
+| 10 × 16 chars of ASCII: read the last string | 0.0193 | 0.0231 (1.20×) | 0.0194 (1.00×) | 56 B, 56 B |
+| 10 × 256 chars of ASCII: serialize | 0.336 | 0.368 (1.10×) | 0.342 (1.02×) | 2,632 B, 2,816 B |
+| 10 × 256 chars of ASCII: deserialize | 0.341 | 0.408 (1.20×) | 0.346 (1.01×) | 5,464 B, 5,464 B |
+| 10 × 256 chars of ASCII: read the last string | 0.0391 | 0.0424 (1.08×) | 0.0391 (1.00×) | 536 B, 536 B |
+| 10 × 8 chars of 3 bytes: serialize | 0.238 | 0.235 (0.99×) | 0.239 (1.01×) | 312 B, 496 B |
+| 10 × 8 chars of 3 bytes: deserialize | 0.269 | 0.316 (1.18×) | 0.271 (1.01×) | 504 B, 504 B |
+| 10 × 8 chars of 3 bytes: read the last string | 0.0306 | 0.0345 (1.13×) | 0.0305 (1.00×) | 40 B, 40 B |
+| 100 × 16 chars of ASCII: serialize | 1.07 | 1.33 (1.24×) | 1.1 (1.02×) | 2,032 B, 3,656 B |
+| 100 × 16 chars of ASCII: deserialize | 1.3 | 1.72 (1.33×) | 1.3 (1.00×) | 6,424 B, 6,424 B |
+| 100 × 16 chars of ASCII: read the last string | 0.0192 | 0.0232 (1.21×) | 0.0192 (1.00×) | 56 B, 56 B |
+| 100 × 256 chars of ASCII: serialize | 3.17 | 3.48 (1.10×) | 3.15 (0.99×) | 26,032 B, 27,656 B |
+| 100 × 256 chars of ASCII: deserialize | 3.32 | 3.97 (1.20×) | 3.32 (1.00×) | 54,424 B, 54,424 B |
+| 100 × 256 chars of ASCII: read the last string | 0.0385 | 0.0428 (1.11×) | 0.038 (0.99×) | 536 B, 536 B |
+| 100 × 8 chars of 3 bytes: serialize | 1.82 | 2.16 (1.19×) | 1.84 (1.01×) | 2,832 B, 4,456 B |
+| 100 × 8 chars of 3 bytes: deserialize | 2.55 | 2.9 (1.14×) | 2.57 (1.01×) | 4,824 B, 4,824 B |
+| 100 × 8 chars of 3 bytes: read the last string | 0.0304 | 0.0346 (1.14×) | 0.0302 (0.99×) | 40 B, 40 B |
+| 10,000 × 16 chars of ASCII: serialize | 119 | 150 (1.26×) | 120 (1.01×) | 200,032 B, 360,056 B |
+| 10,000 × 16 chars of ASCII: deserialize | 140 | 188 (1.34×) | 141 (1.00×) | 640,024 B, 640,024 B |
+| 10,000 × 16 chars of ASCII: read the last string | 0.019 | 0.0227 (1.19×) | 0.0194 (1.02×) | 56 B, 56 B |
+| 10,000 × 256 chars of ASCII: serialize | 430 | 462 (1.08×) | 426 (0.99×) | 2,600,032 B, 2,760,056 B |
+| 10,000 × 256 chars of ASCII: deserialize | 326 | 389 (1.19×) | 335 (1.03×) | 5,440,024 B, 5,440,024 B |
+| 10,000 × 256 chars of ASCII: read the last string | 0.0385 | 0.0426 (1.11×) | 0.0394 (1.02×) | 536 B, 536 B |
+| 10,000 × 8 chars of 3 bytes: serialize | 192 | 239 (1.24×) | 193 (1.00×) | 280,032 B, 440,056 B |
+| 10,000 × 8 chars of 3 bytes: deserialize | 267 | 294 (1.10×) | 268 (1.00×) | 480,024 B, 480,024 B |
+| 10,000 × 8 chars of 3 bytes: read the last string | 0.0303 | 0.0345 (1.14×) | 0.0302 (1.00×) | 40 B, 40 B |
 
-- The vector of strings is written in 0.82–0.93 times the time of the
-  vector of tables for lists of ASCII, and in 0.85–1.01 times for strings
+- The vector of strings is written in 0.79–0.93 times the time of the
+  vector of tables for lists of ASCII, and in 0.80–1.01 times for strings
   of 3 bytes, allocating only the table, where the vector of tables
   allocates the fields of each table too.
-- Every string is read in 0.75–0.85 times the time for ASCII, and in
-  0.84–0.90 times for strings of 3 bytes. Both layouts decode each string
+- Every string is read in 0.75–0.84 times the time for ASCII, and in
+  0.85–0.91 times for strings of 3 bytes. Both layouts decode each string
   as `GetString()` decodes a string, in one pass up to 1,024 bytes, so the
   difference is the layout's: the vector of tables reads each table's
   header and its field's offset besides the string's ends. It weighs most
   beside the 16 characters of ASCII, which decode fastest.
-- The last string is found in 0.84–0.91 times the time.
+- The last string is found in 0.83–0.92 times the time.
+- Against the run of 2026-12-11, which this section had before, on
+  commit `3aa628c6` with .NET 10.0.15, every row's times are within
+  0.98–1.05 of that run's but the writes of the lists of 10,000 strings,
+  in 1.02–1.10 times the time, and the ratios above moved by at most 0.06.
+  Twelve processes, run alternately on the code of `3aa628c6` and of
+  `f3f5dace` with .NET 10.0.16, each timing those writes alone, put the
+  new code's medians within 0.99–1.01 of the old's, so the code didn't
+  slow them. Which of the runtime's update and the machine's state did
+  wasn't measured.
 - Before PR 359 and the vector's decode in one pass, both layouts decoded
   each string in two passes, counting its characters first. Against that
-  code, run on 2026-11-27, both read 256 characters of ASCII and 8 of 3
-  bytes in 0.68–0.80 of the time, and 16 of ASCII in 0.93–1.00, and the
-  ratios above moved by at most 0.05.
+  code, run on 2026-11-27, the code of 2026-11-28 read 256 characters of
+  ASCII and 8 of 3 bytes in 0.68–0.80 of the time, and 16 of ASCII in
+  0.93–1.00, which this run didn't repeat.
 
 ## Nested builders
 

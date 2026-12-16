@@ -36,7 +36,7 @@ import type {
 
 type FixedFields = typeof typescript | typeof javascript;
 
-const TARGETS: ReadonlyArray<readonly [string, FixedFields]> = [
+const TARGETS: Array<[string, FixedFields]> = [
     ['TypeScript', typescript],
     ['JavaScript', javascript]
 ];
@@ -331,7 +331,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
     });
 
     describe('tables too long for their offsets', () => {
-        it('should write a Tagged of 255 bytes, and throw the sizer’s RangeError for one more byte of label', () => {
+        it('should write a Tagged of 255 bytes, and throw the sizer’s BuildError for one more byte of label', () => {
             // The header, offsets, fields and length take 18 of the 255 bytes
             const fits = fixed.Tagged.serialize({
                 id: 1,
@@ -345,7 +345,7 @@ describe.each(TARGETS)('%s', (_, fixed) => {
                 outcomeOf(() =>
                     fixed.Tagged.serialize({ id: 1, position: ORIGIN, label: 'a'.repeat(238) })
                 )
-            ).toBe("RangeError: The table's fields make it 256 bytes, too long for uint8 offsets");
+            ).toBe("BuildError: The table's fields make it 256 bytes, too long for uint8 offsets");
         });
 
         it('should write Overflow, whose fixed fields alone are too long for uint8 offsets, field by field and throw as TableBuilder does', () => {
@@ -362,9 +362,9 @@ describe.each(TARGETS)('%s', (_, fixed) => {
 
             // The offsets, the id and then the block's 256 bytes
             expect(outcomeOf(() => fixed.Overflow.serialize({ id: 1, block: BLOCK }))).toBe(
-                "RangeError: The table's fields make it 259 bytes, too long for uint8 offsets"
+                "BuildError: The table's fields make it 259 bytes, too long for uint8 offsets"
             );
-            expect(byHand).toBe('RangeError');
+            expect(byHand).toBe('BuildError');
         });
     });
 });

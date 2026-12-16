@@ -3,6 +3,7 @@
 #ifndef TAFLA_UTF8_HPP
 #define TAFLA_UTF8_HPP
 
+#include <algorithm>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <cstring>
 
 #include "element.hpp"
+#include "utf8_blocks.hpp"
 
 namespace tafla::detail {
 
@@ -168,8 +170,14 @@ inline bool valid_utf8_from(const std::uint8_t* bytes, std::size_t index, std::s
 /// another script, a branch tests it on its own, so that reading its
 /// character needn't wait for the words and the count. `valid_utf8_from()` is
 /// left to the compiler to inline, which read the comparison's record faster
-/// than a call to it did. Every read stays within the bytes, at any
-/// alignment, and a word's high bits are its bytes' in either byte order.
+/// than a call to it did. Where the target has NEON or SSSE3, a string of 16
+/// bytes or more, of which 8 or more remain from there, is checked in blocks
+/// of 16 bytes instead, out of line, by `valid_utf8_blocks()`, from there or
+/// from 16 bytes before its end, whichever is first. Fewer than 8 are checked
+/// one by one, which took less time than a block for the character or two
+/// that end a string of ASCII, and a string shorter than 16 bytes as before.
+/// Every read stays within the bytes, at any alignment, and a word's high
+/// bits are its bytes' in either byte order.
 TAFLA_ALWAYS_INLINE bool valid_utf8(const std::uint8_t* bytes, std::size_t length) noexcept {
     std::size_t index = 0;
     if (length >= 8) {
@@ -236,6 +244,11 @@ TAFLA_ALWAYS_INLINE bool valid_utf8(const std::uint8_t* bytes, std::size_t lengt
         }
     }
 
+#if defined(TAFLA_UTF8_BLOCKS)
+    if (length >= 16 && length - index >= 8) {
+        return valid_utf8_blocks(bytes, (std::min)(index, length - 16), length);
+    }
+#endif
     return valid_utf8_from(bytes, index, length);
 }
 

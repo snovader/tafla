@@ -38,12 +38,12 @@ const GOLDEN: Array<[target: string, directory: string]> = [
 ];
 
 interface Output {
-    readonly status: number | null;
-    readonly stdout: string;
-    readonly stderr: string;
+    status: number | null;
+    stdout: string;
+    stderr: string;
 }
 
-function taflaGen(directory: string, commandArguments: readonly string[]): Output {
+function taflaGen(directory: string, commandArguments: string[]): Output {
     return spawnSync(process.execPath, [BIN, ...commandArguments], {
         cwd: directory,
         encoding: 'utf8'

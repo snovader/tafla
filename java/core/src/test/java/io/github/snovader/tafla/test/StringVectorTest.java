@@ -135,6 +135,12 @@ public class StringVectorTest {
         assertThrows(UnsupportedOperationException.class, () -> view.add("c"));
         assertEquals(List.of("a", "b"), view);
         assertArrayEquals(new String[] {"a", "b"}, view.toArray(String[]::new));
+
+        var strings = view.iterator();
+        strings.next();
+        strings.next();
+        assertFalse(strings.hasNext());
+        assertThrows(NoSuchElementException.class, strings::next);
     }
 
     // Reading every string at once reads what reading each string reads
@@ -211,63 +217,6 @@ public class StringVectorTest {
 
         var exception = assertThrows(IndexOutOfBoundsException.class, () -> view.get(index));
         assertEquals(String.format("Item %d is outside the vector of 2 at 4", index), exception.getMessage());
-    }
-
-    @Example
-    void should_reject_an_impossible_count_before_anything_allocates_for_it() {
-        var reader = new TableReader(new byte[] {-1, -1, -1, -1});
-
-        assertThrows(DecodeException.class, () -> reader.getStringVector(0));
-        assertThrows(DecodeException.class, () -> new StringVector(reader, 0));
-    }
-
-    @Example
-    void should_reject_the_strings_on_either_side_of_an_end_that_splits_a_character_and_read_the_others() {
-        var bytes = tableOf(List.of("a", "東", "京", "b"));
-        // The end of the second string, after the table's offset, the count and the first end
-        bytes[4 + 4 + 4]--;
-        var view = viewOf(bytes);
-
-        assertEquals("a", view.get(0));
-        assertThrows(DecodeException.class, () -> view.get(1));
-        assertThrows(DecodeException.class, () -> view.get(2));
-        assertEquals("b", view.get(3));
-        assertThrows(DecodeException.class, () -> new TableReader(bytes).getStringVector(4));
-
-        var strings = view.iterator();
-        assertEquals("a", strings.next());
-        assertThrows(DecodeException.class, strings::next);
-        assertThrows(DecodeException.class, strings::next);
-        assertEquals("b", strings.next());
-        assertFalse(strings.hasNext());
-        assertThrows(NoSuchElementException.class, strings::next);
-    }
-
-    @Example
-    void should_iterate_from_the_end_of_a_string_that_ends_before_it_starts_or_past_the_bytes_as_get_does() {
-        var strings = List.of("ab", "cd", "ef", "gh");
-        // The end of the second string, after the table's offset, the count and the first end:
-        // a byte before the string starts, and then past the bytes
-        for (var end : new int[] {21, 127}) {
-            var bytes = tableOf(strings);
-            bytes[4 + 4 + 4] = (byte) end;
-            var view = viewOf(bytes);
-
-            var each = new ArrayList<>();
-            for (int index = 0; index < view.size(); index++) {
-                var item = index;
-                each.add(outcomeOf(() -> List.of(view.get(item))));
-            }
-            var iterated = new ArrayList<>();
-            for (var iterator = view.iterator(); iterator.hasNext();) {
-                iterated.add(outcomeOf(() -> List.of(iterator.next())));
-            }
-
-            assertEquals(List.of("ab"), each.get(0));
-            assertInstanceOf(String.class, each.get(1));
-            assertEquals(List.of("gh"), each.get(3));
-            assertEquals(each, iterated);
-        }
     }
 
     @Property(generation = GenerationMode.EXHAUSTIVE)

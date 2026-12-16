@@ -22,7 +22,32 @@
 /// ```
 ///
 /// Strings are copied, since a `String` owns its bytes.
+///
+/// A function that reads a table, such as an item of a vector, takes its
+/// bytes and makes its reader where it reads, of the table's layout, as the
+/// views that tafla-gen generates do. There the layout is a constant, and
+/// each offset is read at its width; a reader passed in, to a function that
+/// isn't inlined, holds a layout that each read checks the offset type of.
+/// This item is of the default layout, and one read in place has no header
+/// and its parent's offset type, as `TableLayout(offsetType: .uint16)`:
+///
+/// ```swift
+/// func sumItem(_ item: RawSpan) throws(DecodeError) -> Double {
+///     let reader = TableReader(item)  // layout: .default
+///     return try reader.float64(at: reader.rootOffset(0))
+///         + reader.float64(at: reader.rootOffset(1))
+/// }
+/// ```
 public struct TableReader: ~Escapable {
+    // The getters, and the reads that they're made of, are
+    // `@inline(__always)`. The optimizer inlines from the innermost function
+    // out, and judges each by its size where the layout isn't known, which
+    // switches on its offset type at each read; inlined into the caller,
+    // where the layout is a constant, the switches fold away. Inlined at only
+    // some levels, the larger of them stayed calls, which switched on the
+    // offset type at run time. Their errors are thrown out of line, by
+    // `DecodeError`'s functions that throw.
+
     /// The bytes that the reader reads
     public let bytes: RawSpan
     /// The layout that the table was written with
@@ -43,6 +68,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the header doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public var size: Int {
         get throws(DecodeError) {
             layout.isSized ? try readPosition(at: 0) : bytes.byteCount
@@ -56,6 +82,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the header doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public var version: UInt32 {
         get throws(DecodeError) {
             precondition(layout.isVersioned, "The layout has no version")
@@ -69,6 +96,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the field's offset doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public func rootOffset(_ index: Int) throws(DecodeError) -> Int {
         precondition(index >= 0, "A negative field index")
 
@@ -85,61 +113,85 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the field's offset doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public func fieldOffset(_ index: Int, inTableAt tablePosition: Int) throws(DecodeError) -> Int {
         precondition(index >= 0, "A negative field index")
 
         guard tablePosition >= 0 else {
-            throw outOfRange(tablePosition, layout.offsetSize)
+            try throwOutOfRange(tablePosition, layout.offsetSize)
         }
 
-        let offset = try readPosition(at: saturatingSlot(of: index, from: tablePosition))
-
-        // Only a table's position that the caller made up overflows, past
-        // any bytes
-        let (position, overflow) = tablePosition.addingReportingOverflow(offset)
-        guard !overflow else {
-            throw outOfRange(tablePosition, offset)
+        // A slot past Int.max wraps to a negative position, past any end as
+        // a UInt, so that the check rejects it without checking the addition.
+        // Its error names Int.max.
+        let slot = tablePosition &+ saturatingSlot(of: index, from: 0)
+        guard contains(slot, layout.offsetSize) else {
+            try throwOutOfRange(slot < 0 ? .max : slot, layout.offsetSize)
         }
 
-        return position
+        let offset = try readPosition(unchecked: slot)
+
+        #if _pointerBitWidth(_64)
+            // The slot lies within the bytes, as checked above, and the
+            // table's position isn't past it. The bytes lie in memory, far
+            // below Int.max - UInt32.max, so adding an offset doesn't
+            // overflow.
+            return tablePosition &+ offset
+        #else
+            // Bytes of over 2 GiB reach Int.max
+            let (position, overflow) = tablePosition.addingReportingOverflow(offset)
+            guard !overflow else {
+                try throwOutOfRange(tablePosition, offset)
+            }
+
+            return position
+        #endif
     }
 
     @inlinable
+    @inline(__always)
     public func int8(at position: Int) throws(DecodeError) -> Int8 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func uint8(at position: Int) throws(DecodeError) -> UInt8 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func int16(at position: Int) throws(DecodeError) -> Int16 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func uint16(at position: Int) throws(DecodeError) -> UInt16 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func int32(at position: Int) throws(DecodeError) -> Int32 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func uint32(at position: Int) throws(DecodeError) -> UInt32 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func int64(at position: Int) throws(DecodeError) -> Int64 {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func uint64(at position: Int) throws(DecodeError) -> UInt64 {
         try scalar(at: position)
     }
@@ -150,16 +202,19 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the value doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public func float16(at position: Int) throws(DecodeError) -> Float {
         Float(try scalar(at: position, as: Float16Bits.self))
     }
 
     @inlinable
+    @inline(__always)
     public func float32(at position: Int) throws(DecodeError) -> Float {
         try scalar(at: position)
     }
 
     @inlinable
+    @inline(__always)
     public func float64(at position: Int) throws(DecodeError) -> Double {
         try scalar(at: position)
     }
@@ -170,54 +225,63 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the value doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     public func scalar<T: ArrayElement>(at position: Int, as type: T.Type = T.self) throws(DecodeError) -> T {
         try check(position, MemoryLayout<T>.size)
         return T.load(from: bytes, at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func int8Array(at position: Int) throws(DecodeError) -> ArrayView<Int8> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func uint8Array(at position: Int) throws(DecodeError) -> ArrayView<UInt8> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func int16Array(at position: Int) throws(DecodeError) -> ArrayView<Int16> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func uint16Array(at position: Int) throws(DecodeError) -> ArrayView<UInt16> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func int32Array(at position: Int) throws(DecodeError) -> ArrayView<Int32> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func uint32Array(at position: Int) throws(DecodeError) -> ArrayView<UInt32> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func int64Array(at position: Int) throws(DecodeError) -> ArrayView<Int64> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func uint64Array(at position: Int) throws(DecodeError) -> ArrayView<UInt64> {
         try array(at: position)
@@ -229,18 +293,21 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the array doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func float16Array(at position: Int) throws(DecodeError) -> ArrayView<Float16Bits> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func float32Array(at position: Int) throws(DecodeError) -> ArrayView<Float> {
         try array(at: position)
     }
 
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func float64Array(at position: Int) throws(DecodeError) -> ArrayView<Double> {
         try array(at: position)
@@ -262,15 +329,15 @@ public struct TableReader: ~Escapable {
         // behavior. A loop into the array's capacity took 85 ns to read
         // 1,000 bools, where map(_:) of the bytes took 680 ns, in Swift 6.4
         // on arm64 macOS.
-        return [Bool](unsafeUninitializedCapacity: count) { bools, initialized in
+        var bools = [Bool](unwrittenCount: count)
+        bools.withUnsafeMutableBufferPointer { bools in
             bytes.withUnsafeBytes { bytes in
                 for index in 0..<count {
-                    bools.initializeElement(at: index, to: bytes[index] != 0)
+                    bools[index] = bytes[index] != 0
                 }
             }
-
-            initialized = count
         }
+        return bools
     }
 
     /// Reads the array of `T` at `position`, as the getter of its type does.
@@ -278,6 +345,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the array doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func array<T: ArrayElement>(at position: Int, of type: T.Type = T.self) throws(DecodeError)
         -> ArrayView<T>
@@ -303,12 +371,15 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the struct doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func `struct`(at position: Int, size: Int) throws(DecodeError) -> RawSpan {
         precondition(size >= 0, "A negative struct size")
 
+        // The check keeps the struct within the bytes, so its end follows its
+        // start
         try check(position, size)
-        return bytes.extracting(unchecked: position..<position &+ size)
+        return bytes.extracting(unchecked: Range(uncheckedBounds: (position, position &+ size)))
     }
 
     /// Reads the bytes of the structs of the array at `position`, each of
@@ -320,6 +391,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the array doesn't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func structArray(at position: Int, size: Int) throws(DecodeError) -> RawSpan {
         precondition(size >= 0, "A negative struct size")
@@ -334,6 +406,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the count or the ends don't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func vector(at position: Int) throws(DecodeError) -> Vector {
         let count = try readPosition(at: position)
@@ -354,6 +427,7 @@ public struct TableReader: ~Escapable {
     /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` if
     /// the count or the ends don't lie within the bytes.
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     public func stringVector(at position: Int) throws(DecodeError) -> StringVector {
         StringVector(try vector(at: position))
@@ -361,6 +435,7 @@ public struct TableReader: ~Escapable {
 
     /// Returns the bytes of the elements after the count at `position`
     @inlinable
+    @inline(__always)
     @_lifetime(copy self)
     func arrayBytes(at position: Int, elementSize: Int) throws(DecodeError) -> RawSpan {
         let count = try readPosition(at: position)
@@ -373,17 +448,28 @@ public struct TableReader: ~Escapable {
         let length = overflow ? UInt64.max : byteLength
 
         try check(start, length)
-        return bytes.extracting(unchecked: start..<start &+ Int(truncatingIfNeeded: length))
+        let end = start &+ Int(truncatingIfNeeded: length)
+        return bytes.extracting(unchecked: Range(uncheckedBounds: (start, end)))
     }
 
     /// Reads a length or offset at `position`, as an `Int`
     @inlinable
+    @inline(__always)
     func readPosition(at position: Int) throws(DecodeError) -> Int {
-        let value = try readSlot(at: position)
+        try check(position, layout.offsetSize)
+        return try readPosition(unchecked: position)
+    }
+
+    /// Reads a length or offset at `position`, which the bytes must hold, as
+    /// an `Int`
+    @inlinable
+    @inline(__always)
+    func readPosition(unchecked position: Int) throws(DecodeError) -> Int {
+        let value = loadSlot(bytes, at: position, offsetType: layout.offsetType)
 
         // Only a 32-bit Int can't hold it, and no bytes reach it
         guard let size = Int(exactly: value) else {
-            throw .outOfRange(position: position, byteLength: UInt64(value), available: bytes.byteCount)
+            try DecodeError.throwOutOfRange(position: position, byteLength: UInt64(value), available: bytes.byteCount)
         }
 
         return size
@@ -391,6 +477,7 @@ public struct TableReader: ~Escapable {
 
     /// Reads a length, offset or header slot at `position`
     @inlinable
+    @inline(__always)
     func readSlot(at position: Int) throws(DecodeError) -> UInt32 {
         try check(position, layout.offsetSize)
         return loadSlot(bytes, at: position, offsetType: layout.offsetType)
@@ -399,6 +486,7 @@ public struct TableReader: ~Escapable {
     /// The position of the slot of field `index`, after `start`, or
     /// `Int.max`, past any bytes, if it overflows
     @inlinable
+    @inline(__always)
     func saturatingSlot(of index: Int, from start: Int) -> Int {
         let (offset, overflow) = index.multipliedReportingOverflow(by: layout.offsetSize)
         let (slot, overflowAgain) = start.addingReportingOverflow(offset)
@@ -407,25 +495,40 @@ public struct TableReader: ~Escapable {
 
     /// Checks that `byteLength` bytes at `position` lie within the bytes
     @inlinable
+    @inline(__always)
     func check(_ position: Int, _ byteLength: Int) throws(DecodeError) {
-        // The difference can't overflow, since both are non-negative
-        guard position >= 0, position <= bytes.byteCount, byteLength <= bytes.byteCount &- position else {
-            throw outOfRange(position, byteLength)
+        guard contains(position, byteLength) else {
+            try throwOutOfRange(position, byteLength)
         }
     }
 
+    /// Whether `byteLength` bytes, which isn't negative, at `position` lie
+    /// within the bytes
     @inlinable
+    @inline(__always)
+    func contains(_ position: Int, _ byteLength: Int) -> Bool {
+        // A negative position is past any end as a UInt. The difference is
+        // then the last position that the bytes fit at, and a constant length
+        // checks against the bytes once for every read of a function.
+        byteLength <= bytes.byteCount
+            && UInt(bitPattern: position) <= UInt(bitPattern: bytes.byteCount &- byteLength)
+    }
+
+    @inlinable
+    @inline(__always)
     func check(_ position: Int, _ byteLength: UInt64) throws(DecodeError) {
         guard position >= 0, position <= bytes.byteCount,
             byteLength <= UInt64(bytes.byteCount &- position)
         else {
-            throw .outOfRange(position: position, byteLength: byteLength, available: bytes.byteCount)
+            try DecodeError.throwOutOfRange(position: position, byteLength: byteLength, available: bytes.byteCount)
         }
     }
 
+    /// Throws ``DecodeError/outOfRange(position:byteLength:available:)`` for
+    /// `byteLength` bytes, which isn't negative, at `position`
     @inlinable
-    func outOfRange(_ position: Int, _ byteLength: Int) -> DecodeError {
-        .outOfRange(position: position, byteLength: UInt64(byteLength), available: bytes.byteCount)
+    func throwOutOfRange(_ position: Int, _ byteLength: Int) throws(DecodeError) -> Never {
+        try DecodeError.throwOutOfRange(position: position, byteLength: byteLength, available: bytes.byteCount)
     }
 }
 

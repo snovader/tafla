@@ -60,16 +60,3 @@ struct StringKind: Sendable {
         return ListShape(name: "\(thousands(count)) × \(name)", strings: strings)
     }
 }
-
-/// The characters of ASCII that the TypeScript suite picks from
-private let asciiCharacters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".unicodeScalars)
-
-/// A character of ASCII, as `Math.floor(random() * ASCII.length)` picks it
-private func ascii(_ random: inout Xorshift) -> Unicode.Scalar {
-    asciiCharacters[Int((random.next() * Double(asciiCharacters.count)).rounded(.down))]
-}
-
-/// One of the first 0x5000 CJK ideographs, from U+4E00, of 3 bytes in UTF-8
-private func threeBytes(_ random: inout Xorshift) -> Unicode.Scalar {
-    Unicode.Scalar(UInt32(0x4e00 + Int((random.next() * 0x5000).rounded(.down))))!
-}
