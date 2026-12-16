@@ -1,6 +1,7 @@
 package io.github.snovader.tafla.test;
 
 import io.github.snovader.tafla.OffsetType;
+import io.github.snovader.tafla.test.GeneratedMessage.Versions;
 
 import java.util.*;
 import java.util.stream.*;
@@ -10,24 +11,37 @@ import static java.util.Map.entry;
 
 /**
  * The code that tafla-gen generates from the example schemas in {@code schemas/}: every message,
- * struct and enum, and what reflection over the generated classes can't find. That's each
- * message's offset type and whether its header holds its length, which its attributes give it and
- * its code keeps private, and the scalar type of each field whose Java type more than one scalar
- * type is, as {@link GeneratedFields} describes. A new message or struct costs an entry here, and
- * the kinds of such fields, and the properties of {@link GeneratedMessagesTest} and
- * {@link GeneratedStructsTest} check it.
+ * struct and enum, and what reflection over the generated classes can't find, or mustn't be
+ * trusted to. That's what each message's attributes give it, written here as its schema writes
+ * them: its offset type and whether its header holds its length, which its code keeps private, and
+ * its versions, which its code's constants must repeat, and the scalar type of each field whose
+ * Java type more than one scalar type is, as {@link GeneratedFields} describes. A new message or
+ * struct costs an entry here, and the kinds of such fields, and the properties of
+ * {@link GeneratedMessagesTest} and {@link GeneratedStructsTest} check it.
  */
 final class GeneratedCode {
     private static final boolean SIZED = true;
     private static final boolean UNSIZED = false;
 
-    /** The headers of the messages of layouts.tafla, after their offset types */
-    private static final List<String> HEADERS = List.of("", "Sized", "Versioned", "SizedVersioned");
-
-    /** The names of the messages of layouts.tafla, whose fields are the same */
-    private static final List<String> LAYOUTS = Stream.of("Uint8", "Uint16", "Uint32")
-        .flatMap(offsets -> HEADERS.stream().map(header -> "layouts." + offsets + "Offsets" + header))
-        .toList();
+    /**
+     * The messages of layouts.tafla, whose fields are the same: each offset type, with and without
+     * the table's length and a version in its header, the largest version that the offset type
+     * holds without the length, and a small one after it
+     */
+    private static final List<GeneratedMessage> LAYOUTS = List.of(
+        message("layouts.Uint8Offsets", OffsetType.UINT8, UNSIZED),
+        message("layouts.Uint8OffsetsSized", OffsetType.UINT8, SIZED),
+        message("layouts.Uint8OffsetsVersioned", OffsetType.UINT8, UNSIZED, version(255)),
+        message("layouts.Uint8OffsetsSizedVersioned", OffsetType.UINT8, SIZED, version(0)),
+        message("layouts.Uint16Offsets", OffsetType.UINT16, UNSIZED),
+        message("layouts.Uint16OffsetsSized", OffsetType.UINT16, SIZED),
+        message("layouts.Uint16OffsetsVersioned", OffsetType.UINT16, UNSIZED, version(65_535)),
+        message("layouts.Uint16OffsetsSizedVersioned", OffsetType.UINT16, SIZED, version(1)),
+        message("layouts.Uint32Offsets"),
+        message("layouts.Uint32OffsetsSized", OffsetType.UINT32, SIZED),
+        message("layouts.Uint32OffsetsVersioned", version(4_294_967_295L)),
+        message("layouts.Uint32OffsetsSizedVersioned", OffsetType.UINT32, SIZED, version(2))
+    );
 
     /**
      * The scalar type of each field of a {@code short}, an {@code int}, a {@code long} or a
@@ -112,11 +126,11 @@ final class GeneratedCode {
     static final List<GeneratedMessage> MESSAGES = Stream.of(
         Stream.of(
             message("shapes.Point"),
-            message("shapes.Document", OffsetType.UINT32, SIZED),
+            message("shapes.Document", OffsetType.UINT32, SIZED, version(1)),
             message("shapes.ItemList"),
             message("shapes.Task")
         ),
-        LAYOUTS.stream().map(GeneratedCode::layoutsMessage),
+        LAYOUTS.stream(),
         Stream.of(
             message("all_types.Scalars"),
             message("all_types.Arrays"),
@@ -129,28 +143,28 @@ final class GeneratedCode {
 
             // Fixed fields, which the generated code lays out itself
             message("fixed_fields.Tiny", OffsetType.UINT8, SIZED),
-            message("fixed_fields.Tagged", OffsetType.UINT8, SIZED),
+            message("fixed_fields.Tagged", OffsetType.UINT8, SIZED, version(3)),
             message("fixed_fields.Header", OffsetType.UINT8, UNSIZED),
-            message("fixed_fields.Pixel", OffsetType.UINT16, SIZED),
+            message("fixed_fields.Pixel", OffsetType.UINT16, SIZED, version(2)),
             message("fixed_fields.Strip", OffsetType.UINT16, UNSIZED),
-            message("fixed_fields.Box"),
+            message("fixed_fields.Box", version(1)),
             message("fixed_fields.Track"),
             message("fixed_fields.Label"),
             message("fixed_fields.Span"),
 
             // Fields that writers leave out, and versions that read others, whose tests of their
             // own read them as one another and check the defaults of the scalars left out
-            message("presence.Record", OffsetType.UINT32, SIZED),
-            message("presence.RecordV1", OffsetType.UINT32, SIZED),
+            message("presence.Record", OffsetType.UINT32, SIZED, version(2).since(1)),
+            message("presence.RecordV1", OffsetType.UINT32, SIZED, version(1)),
             message("presence.Sample"),
             message("presence.SampleV1"),
             message("presence.Graded"),
-            message("presence.Measured", OffsetType.UINT32, SIZED),
-            message("presence.MeasuredV1", OffsetType.UINT32, SIZED),
-            message("presence.Wide"),
-            message("presence.WideV1"),
-            message("presence.Interval"),
-            message("presence.IntervalV1")
+            message("presence.Measured", OffsetType.UINT32, SIZED, version(2).since(1)),
+            message("presence.MeasuredV1", OffsetType.UINT32, SIZED, version(1)),
+            message("presence.Wide", version(4_294_967_295L).since(1)),
+            message("presence.WideV1", version(2_147_483_647)),
+            message("presence.Interval", version(2).since(1)),
+            message("presence.IntervalV1", version(1))
         )
     ).flatMap(messages -> messages).toList();
 
@@ -258,20 +272,28 @@ final class GeneratedCode {
 
     private GeneratedCode() {}
 
-    /** {@return a message of uint32 offsets and no length in its header} */
+    /** {@return a message of uint32 offsets and no length or version in its header} */
     private static GeneratedMessage message(String name) {
-        return message(name, OffsetType.UINT32, UNSIZED);
+        return new GeneratedMessage(name, OffsetType.UINT32, UNSIZED, null);
     }
 
+    /** {@return a message of uint32 offsets and a version, but no length, in its header} */
+    private static GeneratedMessage message(String name, Versions versions) {
+        return new GeneratedMessage(name, OffsetType.UINT32, UNSIZED, versions);
+    }
+
+    /** {@return a message without a version in its header} */
     private static GeneratedMessage message(String name, OffsetType offsetType, boolean sized) {
-        return new GeneratedMessage(name, offsetType, sized);
+        return new GeneratedMessage(name, offsetType, sized, null);
     }
 
-    /** {@return the message of layouts.tafla of the name}, which names its offset type and header */
-    private static GeneratedMessage layoutsMessage(String name) {
-        var offsets = name.substring("layouts.".length(), name.indexOf("Offsets"));
-        var offsetType = OffsetType.valueOf(offsets.toUpperCase(Locale.ROOT));
-        return message(name, offsetType, name.contains("Sized"));
+    private static GeneratedMessage message(String name, OffsetType offsetType, boolean sized, Versions versions) {
+        return new GeneratedMessage(name, offsetType, sized, versions);
+    }
+
+    /** {@return the versions of a message that writes {@code version} and reads it alone} */
+    private static Versions version(long version) {
+        return new Versions(version, OptionalLong.empty());
     }
 
     /** {@return the message of the table of the name}, such as {@code shapes.Point} */
@@ -303,7 +325,7 @@ final class GeneratedCode {
     private static Map<String, Map<String, ScalarType>> withLayouts(Map<String, Map<String, ScalarType>> kinds) {
         var withLayouts = new HashMap<>(kinds);
         for (var message : LAYOUTS) {
-            withLayouts.put(message + ".Fields", Map.of("id", UINT32, "values", UINT16));
+            withLayouts.put(message.name() + ".Fields", Map.of("id", UINT32, "values", UINT16));
         }
 
         return Map.copyOf(withLayouts);

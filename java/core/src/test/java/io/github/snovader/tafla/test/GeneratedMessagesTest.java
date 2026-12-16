@@ -194,6 +194,17 @@ public class GeneratedMessagesTest {
 
     // Versions
 
+    @Example
+    void the_constants_of_each_message_repeat_the_versions_that_its_schema_gives_it() {
+        var messages = new ArrayList<>(MESSAGES);
+        messages.add(OVERFLOW);
+
+        for (var message : messages) {
+            assertEquals(message.version(), message.constant("FORMAT_VERSION"), message.name() + ".FORMAT_VERSION");
+            assertEquals(message.since(), message.constant("FIRST_VERSION"), message.name() + ".FIRST_VERSION");
+        }
+    }
+
     @ForEveryMessage(versioned = true)
     void reads_its_version_and_rejects_every_other_with_DecodeException(
         GeneratedMessage message,

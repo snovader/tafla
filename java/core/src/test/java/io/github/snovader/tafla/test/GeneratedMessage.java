@@ -4,6 +4,8 @@ import io.github.snovader.tafla.OffsetType;
 import io.github.snovader.tafla.test.GeneratedFields.ViewOrder;
 import net.jqwik.api.Arbitrary;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -11,9 +13,10 @@ import java.util.OptionalLong;
 
 /**
  * A message of an example schema, with the class that tafla-gen generates of it, which reads it
- * and writes it, and the offset type and the length in the header, or not, that its attributes
- * give it, which its code keeps private. Whether it's versioned, and in which versions, its
- * {@code FORMAT_VERSION} and {@code FIRST_VERSION} say, and its fields, its {@code Fields}.
+ * and writes it, and what its attributes give it, as the schema states them: the offset type and
+ * the length in the header, or not, which its code keeps private, and its versions, if any, which
+ * its {@code FORMAT_VERSION} and {@code FIRST_VERSION} must repeat. Its fields are its
+ * {@code Fields}.
  */
 final class GeneratedMessage {
     private static final String GENERATED = "io.github.snovader.tafla.test.generated.";
@@ -23,19 +26,32 @@ final class GeneratedMessage {
     private final Class<?> fieldsType;
     private final LayoutDescription layout;
     private final OptionalLong version;
-    private final OptionalLong firstVersion;
+    private final OptionalLong since;
+
+    /**
+     * The versions of a versioned message, as its schema's attributes give them: the version that
+     * it writes, the last that it reads, and the first that it reads, when it reads a range of
+     * them, rather than its own alone
+     */
+    record Versions(long version, OptionalLong since) {
+        /** {@return the versions of a message that reads those from {@code first} to its own} */
+        Versions since(long first) {
+            return new Versions(version, OptionalLong.of(first));
+        }
+    }
 
     /**
      * @param name the schema's name and the message's, such as {@code shapes.Point}
+     * @param versions the versions that the schema gives it, or {@code null} if it isn't versioned
      * @throws IllegalArgumentException if the schema generates no such message
      */
-    GeneratedMessage(String name, OffsetType offsetType, boolean sized) {
+    GeneratedMessage(String name, OffsetType offsetType, boolean sized, @Nullable Versions versions) {
         this.name = name;
         this.type = classOf(GENERATED + name);
         this.fieldsType = classOf(type.getName() + "$Fields");
-        this.version = constant(type, "FORMAT_VERSION");
-        this.firstVersion = constant(type, "FIRST_VERSION");
-        this.layout = new LayoutDescription(sized, version.isPresent(), offsetType);
+        this.version = versions == null ? OptionalLong.empty() : OptionalLong.of(versions.version());
+        this.since = versions == null ? OptionalLong.empty() : versions.since();
+        this.layout = new LayoutDescription(sized, versions != null, offsetType);
     }
 
     private static Class<?> classOf(String name) {
@@ -43,16 +59,6 @@ final class GeneratedMessage {
             return Class.forName(name);
         } catch (ClassNotFoundException ex) {
             throw new IllegalArgumentException(name + " isn't generated", ex);
-        }
-    }
-
-    private static OptionalLong constant(Class<?> type, String name) {
-        try {
-            return OptionalLong.of(type.getField(name).getLong(null));
-        } catch (NoSuchFieldException ignored) {
-            return OptionalLong.empty();
-        } catch (IllegalAccessException ex) {
-            throw new IllegalStateException(ex);
         }
     }
 
@@ -74,14 +80,33 @@ final class GeneratedMessage {
         return version;
     }
 
+    /** {@return the first version that it reads, when it reads a range of them} */
+    OptionalLong since() {
+        return since;
+    }
+
     /** {@return the first version that it reads, its own unless it reads a range of them} */
     long firstVersion() {
-        return firstVersion.orElse(version.orElseThrow());
+        return since.orElse(version.orElseThrow());
     }
 
     /** {@return whether it reads a range of versions, rather than its own alone} */
     boolean readsVersionRange() {
-        return firstVersion.isPresent();
+        return since.isPresent();
+    }
+
+    /**
+     * {@return the value of the generated class's {@code long} constant of the name}, such as its
+     * {@code FORMAT_VERSION}, or none if it has no such constant
+     */
+    OptionalLong constant(String constantName) {
+        try {
+            return OptionalLong.of(type.getField(constantName).getLong(null));
+        } catch (NoSuchFieldException ignored) {
+            return OptionalLong.empty();
+        } catch (IllegalAccessException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     /** {@return the names of its fields, in the order of their offsets} */
