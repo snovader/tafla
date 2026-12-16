@@ -226,22 +226,22 @@ struct Generator<'a> {
     reads_into: Vec<bool>,
     /// Whether each definition is a table that a field of another holds
     nested: Vec<bool>,
-    /// What the fast path of `Fields()` reads of each table, inline
+    /// What the fast path of `ReadFields()` reads of each table, inline
     fast: Vec<FastReads>,
 }
 
-/// The most fields that the fast path of `Fields()` reads inline for a
+/// The most fields that the fast path of `ReadFields()` reads inline for a
 /// nested table or an item, its own and those of the tables that it reads
-/// inline. A larger one is read through its own `Fields()`, so that the
+/// inline. A larger one is read through its own `ReadFields()`, so that the
 /// fast path's code grows with the schema's fields, and not with every path
 /// through its nested tables.
 const MAX_FAST_INLINE: usize = 16;
 
-/// What the fast path of a table's `Fields()` reads: the fields that it reads
+/// What the fast path of a table's `ReadFields()` reads: the fields that it reads
 /// inline, its own and those of its nested tables that it reads inline, and
 /// whether it, or such a table, reads a field through the reader, or needs
 /// its position in the message, for the reader or for a nested table that it
-/// reads through that table's `Fields()`
+/// reads through that table's `ReadFields()`
 #[derive(Clone, Copy, Default)]
 struct FastReads {
     fields: usize,
@@ -287,51 +287,27 @@ struct Locals {
     vector: bool,
 }
 
-/// The state of the fast path that `Fields()` generates: the statement that
-/// it runs where a read fails, the nested tables, locals and values that it
-/// has named, and the locals that it has declared in the current scope
+/// The state of the fast path that `ReadFields()` generates: the statement
+/// that it runs where a read fails, the nested tables and locals that it has
+/// named, and the locals that it has declared in the current scope
 struct Fast {
     fail: String,
     tables: usize,
     locals: usize,
-    values: usize,
     declared_position: bool,
     declared_err: bool,
 }
 
 /// Where the fast path reads a table's fields: from the slice `table`, which
 /// starts at the table and holds at least its slots, from `slots`, and which
-/// lies at `base`, an expression, in the message, into `into`
+/// lies at `base`, an expression, in the message, into the members of
+/// `into`, a struct of fields or an item of a vector
 #[derive(Clone, Copy)]
 struct FastTable<'s> {
     table: &'s str,
     slots: usize,
     base: &'s str,
-    into: Into<'s>,
-}
-
-/// Where the fast path puts the fields of a table that it reads: into the
-/// members of a struct of fields, `members`, an expression, as an item of a
-/// vector, or into locals, of the struct that `Fields()` returns
-#[derive(Clone, Copy)]
-enum Into<'s> {
-    Members(&'s str),
-    Locals,
-}
-
-/// A member of the struct of fields that `Fields()` returns from its fast
-/// path: a field and the local that holds its value, or a nested table and
-/// its own members, which the fast path read inline
-enum Member {
-    Local {
-        name: String,
-        local: String,
-    },
-    Table {
-        name: String,
-        fields_type: String,
-        members: Vec<Member>,
-    },
+    into: &'s str,
 }
 
 /// A read of a field of `Fields()` or `readFields()` at `position`, an
@@ -350,7 +326,6 @@ impl Fast {
             fail,
             tables: 0,
             locals: 0,
-            values: 0,
             declared_position: false,
             declared_err: false,
         }
@@ -419,7 +394,7 @@ impl<'a> Generator<'a> {
         // The scalars and offsets that the generated code writes itself
         let (laid_out_scalars, wide_offsets) = self.laid_out();
 
-        // The scalars that Fields() reads on its fast path, which reads every
+        // The scalars that ReadFields() reads on its fast path, which reads every
         // offset with binary too
         let fast_scalars: Vec<Scalar> = (0..definitions.len())
             .filter(|&index| self.reads_fast(index))
@@ -981,7 +956,7 @@ impl<'a> Generator<'a> {
             "func ({READER} {name}) Fields() ({fields_type}, error) {{"
         ));
         if self.reads_fast(index) {
-            self.fast_fields(writer, index);
+            self.fields_through_read_fields(writer, index);
             writer.close("}");
             checked_fields(writer, name);
         }
@@ -1181,9 +1156,9 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Whether `Fields()` of the message or table `index` reads on a fast
-    /// path first: one that `Fields()` reads whole, with fields, whose
-    /// offsets are uint32s, as a nested table's are
+    /// Whether `ReadFields()` of the message or table `index` reads on a
+    /// fast path first, and `Fields()` through it: one that `Fields()` reads
+    /// whole, with fields, whose offsets are uint32s, as a nested table's are
     fn reads_fast(&self, index: usize) -> bool {
         let definition = self.schema.definition(index);
         let uint32 = match definition.kind {
@@ -1195,57 +1170,35 @@ impl<'a> Generator<'a> {
     }
 
     /// Whether the fast path of a table that holds the table `index` reads it
-    /// inline, rather than through its `Fields()`
+    /// inline, rather than through its `ReadFields()`
     fn fast_inline(&self, index: usize) -> bool {
         self.fast[index].fields <= MAX_FAST_INLINE
     }
 
-    /// The body of `Fields()` that reads on the fast path: it reads every
-    /// offset and fixed-size value itself, after one comparison of each
-    /// with the bytes past its table, and its nested tables, and the items
-    /// of its vectors from their uint32 ends, inline, rather than through a
-    /// call for each. Its other fields it reads through the reader. Where
-    /// any read fails, it reads the table again through `checkedFields()`,
-    /// for the error of the first field that fails. Each offset is compared
-    /// with the bytes past its table rather than added to the table's
-    /// position, so that no sum overflows an `int` on a 32-bit host, where
-    /// an offset past the largest `int` reads as negative and fails.
-    ///
-    /// It reads each field, and each field of a nested table that it reads
-    /// inline, into a local, and returns them in one composite literal,
-    /// rather than storing each into a struct of fields as it reads it. Go
-    /// returns a struct that doesn't fit in registers from the stack, in
-    /// loads of 16 bytes, and stores each field as it's assigned, a scalar
-    /// or a slice's capacity in 8 bytes, so that a load of the struct
-    /// straddled two stores, which a store can't forward to a load. The
-    /// composite literal is stored whole, in the 16-byte pairs that it's
-    /// loaded in. The Go comparison's document of 100 rows read in 0.94–0.95
-    /// of the time, in Go 1.27 on an Apple M2 Pro, with 16 instructions more.
-    fn fast_fields(&self, writer: &mut CodeWriter, index: usize) {
-        let fail = format!("return {READER}.checkedFields()");
-        let members = self.fast_path(writer, index, Into::Locals, &fail);
-
-        writer.blank();
-        fields_literal(
-            writer,
-            "return ",
-            &format!("{}Fields", self.schema.definition(index).name),
-            &members,
-            ", nil",
-        );
+    /// The body of `Fields()` of a message or table that `ReadFields()`
+    /// reads on a fast path: it reads through `ReadFields()`, into a struct
+    /// that it returns, so that the fast path is generated once. A caller
+    /// into whose code `Fields()` inlines holds the struct itself.
+    fn fields_through_read_fields(&self, writer: &mut CodeWriter, index: usize) {
+        let name = &self.schema.definition(index).name;
+        writer.line(format!("var fields {name}Fields"));
+        writer.line(format!("err := {READER}.ReadFields(&fields)"));
+        writer.line("return fields, err");
     }
 
-    /// The fast path of `Fields()` or `ReadFields()`, which reads the fields
-    /// of the message or table `index` into `into`, and runs `fail`, a
-    /// statement that returns, where a read fails, and the members that it
-    /// read into locals
-    fn fast_path(
-        &self,
-        writer: &mut CodeWriter,
-        index: usize,
-        into: Into,
-        fail: &str,
-    ) -> Vec<Member> {
+    /// The fast path of `ReadFields()`, which reads the fields of the
+    /// message or table `index` into the members of `into`, an expression,
+    /// and runs `fail`, a statement that returns, where a read fails.
+    ///
+    /// It reads every offset and fixed-size value itself, after one
+    /// comparison of each with the bytes past its table, and its nested
+    /// tables, and the items of its vectors from their uint32 ends, inline,
+    /// rather than through a call for each. Its other fields it reads
+    /// through the reader. Each offset is compared with the bytes past its
+    /// table rather than added to the table's position, so that no sum
+    /// overflows an `int` on a 32-bit host, where an offset past the largest
+    /// `int` reads as negative and fails.
+    fn fast_path(&self, writer: &mut CodeWriter, index: usize, into: &str, fail: &str) {
         let definition = self.schema.definition(index);
         let slots = definition.fields.len() * NESTED_OFFSET_SIZE;
         let mut fast = Fast::new(fail.to_owned());
@@ -1287,7 +1240,7 @@ impl<'a> Generator<'a> {
                 into,
             }
         };
-        self.fast_table(writer, index, &place, &mut fast)
+        self.fast_table(writer, index, &place, &mut fast);
     }
 
     /// A message's or table's `ReadFields()`, which reads every field into a
@@ -1295,8 +1248,11 @@ impl<'a> Generator<'a> {
     /// returning them. Go returns a struct that doesn't fit in registers on
     /// the stack, which its caller copies again into its own, in loads that
     /// straddle the stores of the return. With a fast path, `ReadFields()`
-    /// reads into the pointer on its own, and otherwise through `Fields()`.
-    /// It leaves the struct zero where it fails, as `Fields()` returns it.
+    /// reads into the pointer on its own, and `Fields()` through it, and
+    /// where any read fails, it reads the table again through
+    /// `checkedFields()`, for the error of the first field that fails.
+    /// Without one, it reads through `Fields()`. It leaves the struct zero
+    /// where it fails, as `Fields()` returns it.
     fn read_fields(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
@@ -1322,7 +1278,7 @@ impl<'a> Generator<'a> {
         }
 
         let fail = format!("return {READER}.checkedReadFields(fields)");
-        self.fast_path(writer, index, Into::Members("fields"), &fail);
+        self.fast_path(writer, index, "fields", &fail);
         writer.blank();
         writer.line("return nil");
         writer.close("}");
@@ -1346,14 +1302,14 @@ impl<'a> Generator<'a> {
     }
 
     /// The fast path's reads of the fields of the table `index`, where
-    /// `place` puts them, and the members that it read into locals
+    /// `place` puts them
     fn fast_table(
         &self,
         writer: &mut CodeWriter,
         index: usize,
         place: &FastTable,
         fast: &mut Fast,
-    ) -> Vec<Member> {
+    ) {
         let definition = self.schema.definition(index);
         let FastTable {
             table,
@@ -1370,7 +1326,6 @@ impl<'a> Generator<'a> {
             format!("{base} + position")
         };
 
-        let mut members = Vec::new();
         for (field_index, field) in definition.fields.iter().enumerate() {
             let name = exported(&field.name);
             let slot = at(table, slots + field_index * NESTED_OFFSET_SIZE);
@@ -1413,69 +1368,31 @@ impl<'a> Generator<'a> {
                 if nested_definition.fields.is_empty() {
                     continue;
                 }
-                match into {
-                    Into::Members(parent) => {
-                        let member = format!("{parent}.{name}");
-                        let into = Into::Members(&member);
-                        self.fast_nested(writer, nested, table, &in_message, into, fast);
-                    }
-                    Into::Locals => {
-                        let nested_members =
-                            self.fast_nested(writer, nested, table, &in_message, into, fast);
-                        members.push(Member::Table {
-                            name,
-                            fields_type: format!("{}Fields", nested_definition.name),
-                            members: nested_members,
-                        });
-                    }
-                }
+                let member = format!("{into}.{name}");
+                self.fast_nested(writer, nested, table, &in_message, &member, fast);
                 continue;
             }
 
-            if let Some(member) = self.fast_field(writer, field, table, &in_message, into, fast) {
-                members.push(member);
-            }
+            let member = format!("{into}.{name}");
+            self.fast_field(writer, field, table, &in_message, &member, fast);
         }
-
-        members
     }
 
     /// The fast path's read of `field` at `position` in the slice `table`,
-    /// and at `in_message` in the message, into `into`, other than of a
-    /// nested table that it reads inline, and its member where it reads it
-    /// into a local
+    /// and at `in_message` in the message, into `member`, other than of a
+    /// nested table that it reads inline
     fn fast_field(
         &self,
         writer: &mut CodeWriter,
         field: &Field,
         table: &str,
         in_message: &str,
-        into: Into,
+        member: &str,
         fast: &mut Fast,
-    ) -> Option<Member> {
+    ) {
         let fail = fast.fail.clone();
         let fail = fail.as_str();
-
-        // A scalar or a struct is declared with its value, and any other
-        // field before its read assigns it
-        let member = match into {
-            Into::Members(parent) => format!("{parent}.{}", exported(&field.name)),
-            Into::Locals => {
-                fast.values += 1;
-                let local = format!("value{}", fast.values);
-                if !matches!(
-                    field.field_type,
-                    FieldType::Scalar(_) | FieldType::Struct(_)
-                ) {
-                    writer.line(format!("var {local} {}", self.input_type(field)));
-                }
-                local
-            }
-        };
-        let assign = |value: &str| match into {
-            Into::Members(_) => format!("{member} = {value}"),
-            Into::Locals => format!("{member} := {value}"),
-        };
+        let assign = |value: &str| format!("{member} = {value}");
 
         match field.field_type {
             FieldType::Scalar(scalar) => {
@@ -1486,17 +1403,18 @@ impl<'a> Generator<'a> {
                 let name = &self.schema.definition(structure).name;
                 writer.line(assign(&format!("read{name}({table}[position:])")));
             }
-            // Read through its own Fields(), since it reads too many
+            // Read through its own ReadFields(), since it reads too many
             // fields to read inline
             FieldType::Table(nested) => {
                 fast.declare_err(writer);
                 let name = &self.schema.definition(nested).name;
-                let read =
-                    format!("({name}{{bytes: {READER}.bytes, position: {in_message}}}).Fields()");
-                assign_or(writer, &member, &read, &fast.fail);
+                let read = format!(
+                    "({name}{{bytes: {READER}.bytes, position: {in_message}}}).ReadFields(&{member})"
+                );
+                fail_or(writer, &read, &fast.fail);
             }
             FieldType::Vector(item) => {
-                self.fast_vector(writer, item, table, in_message, &member, fast);
+                self.fast_vector(writer, item, table, in_message, member, fast);
             }
             _ => {
                 // A read that declares a local declares err with it
@@ -1512,7 +1430,7 @@ impl<'a> Generator<'a> {
                 }
                 fast.locals += 1;
                 let read = WholeRead {
-                    member: &member,
+                    member,
                     position: in_message,
                     fail,
                 };
@@ -1521,28 +1439,20 @@ impl<'a> Generator<'a> {
                 self.read_whole_field(writer, fast.locals, field, &read, &mut false);
             }
         }
-
-        match into {
-            Into::Members(_) => None,
-            Into::Locals => Some(Member::Local {
-                name: exported(&field.name),
-                local: member,
-            }),
-        }
     }
 
     /// The fast path's inline reads of the nested table `nested` at
     /// `position` in the slice `table`, and at `in_message` in the message,
-    /// into `into`, and the members that it read into locals
+    /// into the members of `into`, an expression
     fn fast_nested(
         &self,
         writer: &mut CodeWriter,
         nested: usize,
         table: &str,
         in_message: &str,
-        into: Into,
+        into: &str,
         fast: &mut Fast,
-    ) -> Vec<Member> {
+    ) {
         fast.tables += 1;
         let nested_table = format!("table{}", fast.tables);
         writer.line(format!("{nested_table} := {table}[position:]"));
@@ -1559,7 +1469,7 @@ impl<'a> Generator<'a> {
             base: &nested_base,
             into,
         };
-        self.fast_table(writer, nested, &place, fast)
+        self.fast_table(writer, nested, &place, fast);
     }
 
     /// The fast path's reads of a vector of the table `item` at `position`
@@ -1617,10 +1527,12 @@ impl<'a> Generator<'a> {
         };
         writer.line(format!("start{n} = end"));
         if !inline {
-            assign_or(
+            fail_or(
                 writer,
-                &format!("{member}[index{n}]"),
-                &format!("({}{{bytes: {item_table}}}).Fields()", definition.name),
+                &format!(
+                    "({}{{bytes: {item_table}}}).ReadFields(&{member}[index{n}])",
+                    definition.name
+                ),
                 fail,
             );
             writer.close("}");
@@ -1642,7 +1554,7 @@ impl<'a> Generator<'a> {
             table: &item_table,
             slots: 0,
             base: &item_base,
-            into: Into::Members(&item_member),
+            into: &item_member,
         };
         self.fast_table(writer, item, &place, fast);
         fast.declared_err = declared_err;
@@ -2226,13 +2138,13 @@ fn fields_docs(definition: &Definition) -> Vec<String> {
 }
 
 /// The start of `checkedFields()`, whose body reads a message's or table's
-/// fields as `Fields()` did before its fast path
+/// fields as `Fields()` reads a table without a fast path
 fn checked_fields(writer: &mut CodeWriter, name: &str) {
     writer.blank();
     writer.lines(&prose(&[format!(
         "checkedFields reads every field of {} as its getters read them, for \
-         the error of the first field that fails, where Fields' own reads \
-         fail. It isn't inlined, which keeps it out of Fields' code.",
+         the error of the first field that fails, where ReadFields' own reads \
+         fail. It isn't inlined, which keeps it out of ReadFields' code.",
         article(name)
     )]));
     writer.line("//");
@@ -2301,7 +2213,7 @@ fn nested_tables(schema: &Schema) -> (Vec<bool>, Vec<bool>) {
     (nested, holds)
 }
 
-/// What the fast path of each table's `Fields()` reads, from those of the
+/// What the fast path of each table's `ReadFields()` reads, from those of the
 /// tables nested in it, which the checker keeps from nesting themselves, so
 /// that each is computed once. A vector's items are read in their own loop,
 /// and count as one field.
@@ -2714,6 +2626,14 @@ fn assign_or(writer: &mut CodeWriter, value: &str, read: &str, fail: &str) {
     writer.close("}");
 }
 
+/// The lines that run `read`, a call that returns an error, running `fail`,
+/// a statement that returns, if it fails
+fn fail_or(writer: &mut CodeWriter, read: &str, fail: &str) {
+    writer.open(format!("if err = {read}; err != nil {{"));
+    writer.line(fail);
+    writer.close("}");
+}
+
 /// The lines that run `fail`, a statement that returns, if `err` is set
 fn fail_on_error(writer: &mut CodeWriter, fail: &str) {
     writer.open("if err != nil {");
@@ -2851,134 +2771,6 @@ fn wrap(text: &str) -> Vec<String> {
         lines.push(line);
     }
     lines
-}
-
-/// A composite literal of the struct of fields `fields_type`, after `prefix`
-/// and before `suffix` on its first and last lines, with a line for each
-/// member, aligned as gofmt aligns them: the values of a run of consecutive
-/// members on one line each start in one column. A nested table's literal,
-/// on lines of its own, ends a run, and so does a name much longer or shorter
-/// than those before it, as `KeyRuns` decides.
-fn fields_literal(
-    writer: &mut CodeWriter,
-    prefix: &str,
-    fields_type: &str,
-    members: &[Member],
-    suffix: &str,
-) {
-    writer.open(format!("{prefix}{fields_type}{{"));
-
-    let mut runs = KeyRuns::default();
-    let mut run = Vec::new();
-    for member in members {
-        match member {
-            Member::Local { name, local } => {
-                if runs.starts_run(name.len()) {
-                    key_run(writer, &mut run);
-                }
-                run.push((name.as_str(), local.as_str()));
-            }
-            Member::Table {
-                name,
-                fields_type,
-                members,
-            } => {
-                runs.starts_run(0);
-                key_run(writer, &mut run);
-                fields_literal(writer, &format!("{name}: "), fields_type, members, ",");
-            }
-        }
-    }
-    key_run(writer, &mut run);
-
-    writer.close(format!("}}{suffix}"));
-}
-
-/// The lines of a run of a composite literal's members, each a name and the
-/// local that holds its value, whose values start in one column, and which
-/// it leaves empty for the next run
-fn key_run(writer: &mut CodeWriter, run: &mut Vec<(&str, &str)>) {
-    let width = run
-        .iter()
-        .map(|(name, _)| name.len() + 1)
-        .max()
-        .unwrap_or(0);
-    for (name, local) in run.drain(..) {
-        writer.line(format!("{:width$} {local},", format!("{name}:")));
-    }
-}
-
-/// gofmt's rule for which keys of a composite literal, with an element on
-/// each line, it aligns the values of, from `exprList()` of Go 1.27's
-/// `go/printer`. A key starts a run of its own after an element on several
-/// lines, and where it or the key before it is longer than 40 bytes and it's
-/// at least 2.5 times as long, or at most 1/2.5 times as long, as the mean of
-/// the keys of the run so far. Otherwise it joins the run of the key before
-/// it. The mean is gofmt's approximation of the geometric mean, from
-/// `log2ish()` and `exp2ish()`, so that a key at the threshold falls on the
-/// side that gofmt puts it.
-#[derive(Default)]
-struct KeyRuns {
-    previous: usize,
-    log_sum: f64,
-    count: u32,
-}
-
-impl KeyRuns {
-    /// Whether the next key, of `size` bytes, starts a run: 0 for the key of
-    /// an element on several lines, which is in no run
-    fn starts_run(&mut self, size: usize) -> bool {
-        const SMALL: usize = 40;
-        const RATIO: f64 = 2.5;
-
-        // A name's length is far below the 2^53 that an f64 holds exactly
-        #[expect(clippy::cast_precision_loss)]
-        let length = size as f64;
-        let previous = std::mem::replace(&mut self.previous, size);
-
-        let starts = if previous == 0 || size == 0 {
-            true
-        } else if previous <= SMALL && size <= SMALL {
-            false
-        } else {
-            let ratio = length / exp2ish(self.log_sum / f64::from(self.count));
-            RATIO * ratio <= 1.0 || RATIO <= ratio
-        };
-
-        if starts {
-            self.log_sum = 0.0;
-            self.count = 0;
-        }
-        if size > 0 {
-            self.log_sum += log2ish(size);
-            self.count += 1;
-        }
-
-        starts
-    }
-}
-
-/// gofmt's approximation of the base-2 logarithm of `size`, which is at
-/// least 1: its exponent, and its fraction in place of the fraction's
-/// logarithm
-fn log2ish(size: usize) -> f64 {
-    let exponent = usize::BITS - size.leading_zeros();
-    // A name's length is far below the 2^53 that an f64 holds exactly
-    #[expect(clippy::cast_precision_loss)]
-    let fraction = size as f64 / 2f64.powi(exponent.cast_signed());
-
-    f64::from(exponent) + 2.0 * (fraction - 1.0)
-}
-
-/// gofmt's approximation of 2 to the power of `exponent`, the inverse of
-/// `log2ish()`
-fn exp2ish(exponent: f64) -> f64 {
-    let whole = exponent.floor();
-    // A mean of `log2ish()` of lengths is within 0 to 64
-    #[expect(clippy::cast_possible_truncation)]
-    let power = 2f64.powi(whole as i32);
-
-    (1.0 + exponent - whole) * power
 }
 
 /// The fields of a struct or the constants of a block, each a name and what
