@@ -567,19 +567,30 @@ export class Range {
      * Writes `Range`s one after another at `offset` in `bytes`, as a vector
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly RangeFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Range` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Range.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Ranges, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Range.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Range.writeAt(bytes, offset + i * Range.SIZE, items[i]);
             }
 
@@ -587,7 +598,7 @@ export class Range {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Range.writeView(view, i * Range.SIZE, items[i]);
         }
     }
@@ -2207,8 +2218,9 @@ export class Span {
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
         const value3 = fields.ranges;
-        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
-        Range.writeItemsAt(writer.target(), items3, value3);
+        const count3 = value3.length;
+        const items3 = writer.reserveTableVector(3, count3, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3, count3);
 
         return writer.bytes();
     }
@@ -2240,8 +2252,9 @@ export class Span {
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
         const value3 = fields.ranges;
-        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
-        Range.writeItemsAt(writer.target(), items3, value3);
+        const count3 = value3.length;
+        const items3 = writer.reserveTableVector(3, count3, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3, count3);
 
         return writer.bytes();
     }
@@ -2276,8 +2289,9 @@ export class Span {
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
         const value3 = fields.ranges;
-        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
-        Range.writeItemsAt(writer.target(), items3, value3);
+        const count3 = value3.length;
+        const items3 = writer.reserveTableVector(3, count3, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3, count3);
 
         return writer.bytes();
     }
@@ -2313,8 +2327,9 @@ export class Span {
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
         const value3 = fields.ranges;
-        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
-        Range.writeItemsAt(writer.target(), items3, value3);
+        const count3 = value3.length;
+        const items3 = writer.reserveTableVector(3, count3, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3, count3);
 
         return lendTableScratch(
             scratch,

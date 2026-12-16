@@ -18,6 +18,16 @@ function changing<T>(first: T, then: T, reads = 1): () => T {
 }
 
 /** The error that `action` throws, by its class and its message, or `undefined` */
+/** `values` behind a `Proxy` whose length reads as `length()` returns it */
+function withLength<T>(values: T[], length: () => number): T[] {
+    return new Proxy(values, {
+        get: (target, key): unknown => {
+            const value: unknown = Reflect.get(target, key);
+            return key === 'length' ? length() : value;
+        }
+    });
+}
+
 function errorOf(action: () => unknown): string | undefined {
     try {
         action();
@@ -54,6 +64,23 @@ describe.each(TARGETS)('%s', target => {
             });
 
             expect(lent).toStrictEqual(ItemList.serialize({ items: [ITEM] }));
+        }
+    );
+
+    example(
+        'should throw for a vector whose length reads shorter after it reserves its items, rather than lend what the scratch held',
+        () => {
+            ItemList.serializeBorrowed(scratch, {
+                items: [{ value: -1, pair: { first: 3, second: 4 } }]
+            });
+            // A length of 1 for the room and the reservation, and 0 after:
+            // writeItemsAt() that read it a third time wrote no item, and
+            // lent the item above
+            const items = withLength([ITEM], changing(1, 0, 2));
+
+            expect(() => ItemList.serializeBorrowed(scratch, { items })).toThrow(
+                new TypeError('The array holds 0 Items, where 1 were reserved')
+            );
         }
     );
 
@@ -113,4 +140,57 @@ describe.each(TARGETS)('%s', target => {
             expect(errorOf(() => Record.serialize(record))).toMatch(/^RangeError: /);
         }
     );
+    describe('an array that holds fewer values than its length said', () => {
+        /** A typed array of `values` whose `length` says it holds `length` */
+        const longer = (values: number[], length: number): Float64Array => {
+            const array = new Float64Array(values);
+            Object.defineProperty(array, 'length', { value: length });
+            return array;
+        };
+
+        /**
+         * An array of `values` whose length reads `length` twice, for the
+         * room and the count, and then theirs, for the write
+         */
+        const shrinking = (values: number[], length: number): number[] => {
+            return withLength(values, changing(length, values.length, 2));
+        };
+
+        example.each([
+            ['a typed array whose length is overridden', () => longer([7], 2)],
+            ['a Proxy whose length shrinks after it’s read', () => shrinking([7], 2)]
+        ])(
+            'should write zero for the values that %s leaves out, as serialize() does, rather than what the scratch held',
+            (_, values) => {
+                Record.serializeBorrowed(scratch, { id: 1, label: 'a', values: [10, 99] });
+
+                const lent = Record.serializeBorrowed(scratch, {
+                    id: 1,
+                    label: 'a',
+                    values: values()
+                });
+
+                expect(lent).toStrictEqual(
+                    Record.serialize({ id: 1, label: 'a', values: values() })
+                );
+                expect(Array.from(new Record(lent).values() ?? [])).toStrictEqual([7, 0]);
+            }
+        );
+
+        example(
+            'should write a last value that ends in the byte that marks an unwritten array',
+            () => {
+                // A negative float64 near 2^-431, whose last byte, little-endian, is 0xa5
+                const marked = new Float64Array(
+                    new Uint8Array([0, 0, 0, 0, 0, 0, 0x50, 0xa5]).buffer
+                )[0];
+                const values = [1, marked];
+                Record.serializeBorrowed(scratch, { id: 1, label: 'a', values: [10, 99] });
+
+                const lent = Record.serializeBorrowed(scratch, { id: 1, label: 'a', values });
+
+                expect(lent).toStrictEqual(Record.serialize({ id: 1, label: 'a', values }));
+            }
+        );
+    });
 });

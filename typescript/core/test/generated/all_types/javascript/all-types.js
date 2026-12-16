@@ -2513,19 +2513,30 @@ export class Documented {
      * Writes `Documented`s one after another at `offset` in `bytes`, as an array
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly DocumentedFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Documented` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Documented.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Documenteds, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Documented.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Documented.writeAt(
                     bytes,
                     offset + i * Documented.SIZE,
@@ -2537,7 +2548,7 @@ export class Documented {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Documented.writeView(view, i * Documented.SIZE, items[i]);
         }
     }
@@ -2783,19 +2794,30 @@ export class Point {
      * Writes `Point`s one after another at `offset` in `bytes`, as an array
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly PointFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Point` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Point.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Points, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Point.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Point.writeAt(bytes, offset + i * Point.SIZE, items[i]);
             }
 
@@ -2803,7 +2825,7 @@ export class Point {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Point.writeView(view, i * Point.SIZE, items[i]);
         }
     }
@@ -2942,19 +2964,30 @@ export class Segment {
      * Writes `Segment`s one after another at `offset` in `bytes`, as an array
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly SegmentFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Segment` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Segment.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Segments, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Segment.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Segment.writeAt(bytes, offset + i * Segment.SIZE, items[i]);
             }
 
@@ -2962,7 +2995,7 @@ export class Segment {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Segment.writeView(view, i * Segment.SIZE, items[i]);
         }
     }
@@ -3207,13 +3240,14 @@ export class Path {
         const parent = writer.startTable(2);
         writer.setStruct(0, Point.serialize(fields.start));
         const value1 = fields.points;
+        const count1 = value1.length;
         const items1 = writer.reserveStructArray(
             1,
-            value1.length,
+            count1,
             Point.SIZE,
             Point.ALIGNMENT
         );
-        Point.writeItemsAt(writer.target(), items1, value1);
+        Point.writeItemsAt(writer.target(), items1, value1, count1);
         writer.endTable(parent);
     }
 
@@ -3301,22 +3335,24 @@ export class Structs {
         const writer = sizer.writer();
         writer.setStruct(0, Packed.serialize(fields.packed));
         const value1 = fields.documented;
+        const count1 = value1.length;
         const items1 = writer.reserveStructArray(
             1,
-            value1.length,
+            count1,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, value1);
+        Documented.writeItemsAt(writer.target(), items1, value1, count1);
         writer.setStruct(2, Segment.serialize(fields.segment));
         const value3 = fields.segments;
+        const count3 = value3.length;
         const items3 = writer.reserveStructArray(
             3,
-            value3.length,
+            count3,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, value3);
+        Segment.writeItemsAt(writer.target(), items3, value3, count3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -3356,22 +3392,24 @@ export class Structs {
         const writer = sizer.writer(bytes);
         writer.setStruct(0, Packed.serialize(fields.packed));
         const value1 = fields.documented;
+        const count1 = value1.length;
         const items1 = writer.reserveStructArray(
             1,
-            value1.length,
+            count1,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, value1);
+        Documented.writeItemsAt(writer.target(), items1, value1, count1);
         writer.setStruct(2, Segment.serialize(fields.segment));
         const value3 = fields.segments;
+        const count3 = value3.length;
         const items3 = writer.reserveStructArray(
             3,
-            value3.length,
+            count3,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, value3);
+        Segment.writeItemsAt(writer.target(), items3, value3, count3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -3409,22 +3447,24 @@ export class Structs {
         const writer = TableWriter.forward(bytes, 5, Structs.#LAYOUT);
         writer.setStruct(0, Packed.serialize(fields.packed));
         const value1 = fields.documented;
+        const count1 = value1.length;
         const items1 = writer.reserveStructArray(
             1,
-            value1.length,
+            count1,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, value1);
+        Documented.writeItemsAt(writer.target(), items1, value1, count1);
         writer.setStruct(2, Segment.serialize(fields.segment));
         const value3 = fields.segments;
+        const count3 = value3.length;
         const items3 = writer.reserveStructArray(
             3,
-            value3.length,
+            count3,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, value3);
+        Segment.writeItemsAt(writer.target(), items3, value3, count3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -3771,19 +3811,30 @@ export class Mark {
      * Writes `Mark`s one after another at `offset` in `bytes`, as an array
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly MarkFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Mark` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Mark.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Marks, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Mark.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Mark.writeAt(bytes, offset + i * Mark.SIZE, items[i]);
             }
 
@@ -3791,7 +3842,7 @@ export class Mark {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Mark.writeView(view, i * Mark.SIZE, items[i]);
         }
     }
@@ -4171,13 +4222,14 @@ export class Enums {
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
         const value18 = fields.marks;
+        const count18 = value18.length;
         const items18 = writer.reserveStructArray(
             18,
-            value18.length,
+            count18,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, value18);
+        Mark.writeItemsAt(writer.target(), items18, value18, count18);
         const value19 = fields.steps;
         const count19 = value19.length;
         const vector19 = writer.setVector(19, count19);
@@ -4248,13 +4300,14 @@ export class Enums {
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
         const value18 = fields.marks;
+        const count18 = value18.length;
         const items18 = writer.reserveStructArray(
             18,
-            value18.length,
+            count18,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, value18);
+        Mark.writeItemsAt(writer.target(), items18, value18, count18);
         const value19 = fields.steps;
         const count19 = value19.length;
         const vector19 = writer.setVector(19, count19);
@@ -4327,13 +4380,14 @@ export class Enums {
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
         const value18 = fields.marks;
+        const count18 = value18.length;
         const items18 = writer.reserveStructArray(
             18,
-            value18.length,
+            count18,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, value18);
+        Mark.writeItemsAt(writer.target(), items18, value18, count18);
         const value19 = fields.steps;
         const count19 = value19.length;
         const vector19 = writer.setVector(19, count19);

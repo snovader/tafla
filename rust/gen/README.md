@@ -1019,13 +1019,16 @@ time, or throws: `lendTableScratch()` throws a `BuildError` of kind
 `'not-as-sized'` for a table longer than its room, and the writer a
 `RangeError`, or its `finish()` that `BuildError`, for one longer than the
 scratch, where `serialize()` may write the table or throw another error. The
-second read of an array of structs or a vector of tables gives both its count
-and its items, so the table holds as many as it reserves, and one that a getter
-of an item shortens while it's written throws a `TypeError`, as it does in
-`serialize()`. An array's count, which an `ArrayLike` gives, is checked as
-`serialize()` checks it. A message written into the same scratch by a getter of another's
-fields, while the other is written, takes bytes of its own, and the table
-scratch is separate from the string scratch, so `serialize()`,
+second read of an array of structs or a vector of tables, and of its length,
+gives both its count and its items, so the table holds as many as it reserves,
+and an array of structs whose length reads otherwise when its items are
+written, or a vector of tables that a getter of an item shortens while it's
+written, throws a `TypeError`, as the second does in `serialize()`. An array of scalars' count, which an
+`ArrayLike` gives, is checked as `serialize()` checks it, and the elements that
+a shorter length read again leaves out are written as zero, as in
+`serialize()`'s new bytes. A message written into the same scratch by a getter
+of another's fields, while the other is written, takes bytes of its own, and
+the table scratch is separate from the string scratch, so `serialize()`,
 `serializeInto()` and a write into another scratch leave the bytes lent as
 they were. The next `serializeBorrowed()` given the same scratch, though,
 writes its message over the bytes lent before it reads its fields, so a caller

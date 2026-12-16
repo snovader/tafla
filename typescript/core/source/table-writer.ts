@@ -996,6 +996,19 @@ export class TableWriter {
     // since a writer from forward() has no sizer: the length of an
     // ArrayLike that isn't a non-negative integer would move the writer
     // back, or to a position between bytes, where later writes are dropped.
+    //
+    // A typed array's set() reads the length of the values again, which may
+    // be shorter than `count`: a Proxy's, or a typed array's whose `length`
+    // property hides its own. It then writes fewer elements, and the bytes
+    // of the others would be left as they were, which in the scratch are
+    // another message's. So the last byte of the elements is marked first:
+    // if the write leaves it marked, as it does when it writes fewer, or
+    // when the last value ends in that byte, the elements are zeroed and
+    // written again, and those left out read as zero, as in `serialize()`'s
+    // new bytes. Zeroing them before every write took 1.15–1.28 times the
+    // time to write the document of 100 rows, and marking them in a
+    // function of their own 1.03–1.09, against 1.01–1.02 here, though the
+    // setters are then too long for V8 to inline into generated code.
     /* @inline */
     #setArray<T extends number | bigint>(
         index: number,
@@ -1012,7 +1025,23 @@ export class TableWriter {
         assertCount(count);
         const elements = this.#arrayElements(count, elementSize, elementSize);
 
-        write(this._bytes, elements, values, count);
+        const end = elements + count * elementSize;
+
+        // For no elements, the mark is in the count, which #endArray() writes
+        const bytes = this._bytes;
+        const last = bytes[end - 1];
+        bytes[end - 1] = UNWRITTEN;
+        try {
+            write(bytes, elements, values, count);
+        } catch (error) {
+            // A write throws for more values than `count` before it writes
+            // any, and leaves the bytes as they were
+            bytes[end - 1] = last;
+            throw error;
+        }
+        if (bytes[end - 1] === UNWRITTEN && count !== 0) {
+            rewriteElements(bytes, elements, end, values, count, write);
+        }
         this.#endArray(index, count, elements, count * elementSize);
     }
 
@@ -1623,6 +1652,35 @@ function assertStructArraySize(size: number): void {
     if (!(Number.isInteger(size) && size > 0)) {
         throw structsError(0, size);
     }
+}
+
+/**
+ * The byte that `TableWriter` marks the last byte of an array's elements
+ * with before it writes them, an unlikely last byte: of an IEEE float, a
+ * negative one near 1e-16, or 2^-24 for a float16
+ */
+const UNWRITTEN = 0xa5;
+
+/**
+ * Zeroes the elements of an array whose write may have written fewer than
+ * `count`, between `elements` and `end`, and writes them again, so that every
+ * byte of them is written
+ */
+function rewriteElements<T extends number | bigint>(
+    bytes: Uint8Array,
+    elements: number,
+    end: number,
+    values: ArrayLike<T>,
+    count: number,
+    write: (
+        bytes: Uint8Array,
+        position: number,
+        values: ArrayLike<T>,
+        count: number
+    ) => void
+): void {
+    bytes.fill(0, elements, end);
+    write(bytes, elements, values, count);
 }
 
 function notAsSized(written: number, length: number): BuildError {

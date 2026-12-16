@@ -662,14 +662,15 @@ first commits, for code built from its source before the release.
 ### Fixed
 
 - The code generated for TypeScript and JavaScript reads an array of structs,
-  or a vector of tables, once to reserve its items and write them, and writes
-  a vector of tables' items to the count that it reserved. A getter that
-  returned another array the second time left items reserved but unwritten,
-  holding what the bytes held before, as in the caller's bytes of
-  `serializeInto()`, and an item whose getter shortened the array left the ends
-  of the items after it unwritten; it now throws a `TypeError`, as reading the
-  missing item does.
-
+  or a vector of tables, and its length, once to reserve its items and write
+  them, and writes the count of items that it reserved. `writeItemsAt()` takes
+  that count, and throws a `TypeError` for an array whose length then reads
+  otherwise. A getter that returned another array the second time, or an
+  array whose length read shorter, left items reserved but unwritten, holding
+  what the bytes held before, as in the caller's bytes of `serializeInto()`,
+  and an item whose getter shortened the array left the ends of the items
+  after it unwritten; it now throws a `TypeError`, as reading the missing item
+  does.
 - Generated TypeScript structs are written into bytes of their own.
 - The `fields()` of generated JavaScript's vectors of tables and arrays of
   structs casts its new array to the type of its items in `JSDoc`, so that

@@ -160,7 +160,12 @@ repository's first commits, for code built from its source before the release.
   non-negative integer, as `TableSizer`'s `add…Array()` methods do, since a
   writer from `TableWriter.forward()` or the constructor has no sizer. Such a
   length moved the writer back, or between bytes, where later writes were
-  dropped.
+  dropped. They also write every byte of the elements that they reserve: a typed
+  array's `set()` reads the values' length again, and the elements that it
+  leaves out, when that length is shorter, as a `Proxy`'s may be, are written as
+  zero, as in new bytes, rather than left as the bytes were. They mark the
+  elements' last byte before the write, and zero the elements and write them
+  again only if it's still marked.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit reads and stores also share

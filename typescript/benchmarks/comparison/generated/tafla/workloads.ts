@@ -775,19 +775,30 @@ export class Item {
      * Writes `Item`s one after another at `offset` in `bytes`, as a vector
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @throws {RangeError} If `bytes` end before the last `Item` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
     static writeItemsAt(
         bytes: Uint8Array,
         offset: number,
-        items: readonly ItemFields[]
+        items: readonly ItemFields[],
+        count: number
     ): void {
-        const count = items.length;
-        const length = count * Item.SIZE;
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Items, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Item.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Item.writeAt(bytes, offset + i * Item.SIZE, items[i]);
             }
 
@@ -795,7 +806,7 @@ export class Item {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Item.writeView(view, i * Item.SIZE, items[i]);
         }
     }
@@ -903,8 +914,9 @@ export class ItemList {
 
         const writer = sizer.writer();
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -929,8 +941,9 @@ export class ItemList {
 
         const writer = sizer.writer(bytes);
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -960,8 +973,9 @@ export class ItemList {
 
         const writer = TableWriter.forward(bytes, 1, ItemList.#LAYOUT);
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return lendTableScratch(
             scratch,
@@ -1093,19 +1107,30 @@ export class Triple {
      * Writes `Triple`s one after another at `offset` in `bytes`, as an array
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @throws {RangeError} If `bytes` end before the last `Triple` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
     static writeItemsAt(
         bytes: Uint8Array,
         offset: number,
-        items: readonly TripleFields[]
+        items: readonly TripleFields[],
+        count: number
     ): void {
-        const count = items.length;
-        const length = count * Triple.SIZE;
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Triples, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Triple.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Triple.writeAt(bytes, offset + i * Triple.SIZE, items[i]);
             }
 
@@ -1113,7 +1138,7 @@ export class Triple {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Triple.writeView(view, i * Triple.SIZE, items[i]);
         }
     }
@@ -1238,13 +1263,14 @@ export class Triples {
 
         const writer = sizer.writer();
         const value0 = fields.items;
+        const count0 = value0.length;
         const items0 = writer.reserveStructArray(
             0,
-            value0.length,
+            count0,
             Triple.SIZE,
             Triple.ALIGNMENT
         );
-        Triple.writeItemsAt(writer.target(), items0, value0);
+        Triple.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -1269,13 +1295,14 @@ export class Triples {
 
         const writer = sizer.writer(bytes);
         const value0 = fields.items;
+        const count0 = value0.length;
         const items0 = writer.reserveStructArray(
             0,
-            value0.length,
+            count0,
             Triple.SIZE,
             Triple.ALIGNMENT
         );
-        Triple.writeItemsAt(writer.target(), items0, value0);
+        Triple.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -1305,13 +1332,14 @@ export class Triples {
 
         const writer = TableWriter.forward(bytes, 1, Triples.#LAYOUT);
         const value0 = fields.items;
+        const count0 = value0.length;
         const items0 = writer.reserveStructArray(
             0,
-            value0.length,
+            count0,
             Triple.SIZE,
             Triple.ALIGNMENT
         );
-        Triple.writeItemsAt(writer.target(), items0, value0);
+        Triple.writeItemsAt(writer.target(), items0, value0, count0);
 
         return lendTableScratch(
             scratch,

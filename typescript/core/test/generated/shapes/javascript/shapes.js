@@ -918,19 +918,30 @@ export class Item {
      * Writes `Item`s one after another at `offset` in `bytes`, as a vector
      * of them holds them. A run shorter than 128 bytes is written with the
      * runtime's write functions, and a longer one through a `DataView`, which
-     * writes each scalar faster but takes longer to create.
+     * writes each scalar faster but takes longer to create. `count` is the
+     * number of items that the writer reserved, which `items` must hold, so
+     * that it writes every one of them and no more.
      *
      * @param {Uint8Array} bytes
      * @param {number} offset
      * @param {readonly ItemFields[]} items
+     * @param {number} count
      * @returns {void}
      * @throws {RangeError} If `bytes` end before the last `Item` does.
+     * @throws {TypeError} If `items` hold other than `count` items, or an item
+     *     isn't one.
      */
-    static writeItemsAt(bytes, offset, items) {
-        const count = items.length;
-        const length = count * Item.SIZE;
+    static writeItemsAt(bytes, offset, items, count) {
+        const held = items.length;
+        if (held !== count) {
+            throw new TypeError(
+                `The array holds ${held} Items, where ${count} were reserved`
+            );
+        }
+
+        const length = held * Item.SIZE;
         if (length < 128) {
-            for (let i = 0; i < count; i++) {
+            for (let i = 0; i < held; i++) {
                 Item.writeAt(bytes, offset + i * Item.SIZE, items[i]);
             }
 
@@ -938,7 +949,7 @@ export class Item {
         }
 
         const view = viewOf(bytes, offset, length);
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < held; i++) {
             Item.writeView(view, i * Item.SIZE, items[i]);
         }
     }
@@ -1057,8 +1068,9 @@ export class ItemList {
 
         const writer = sizer.writer();
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -1083,8 +1095,9 @@ export class ItemList {
 
         const writer = sizer.writer(bytes);
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return writer.bytes();
     }
@@ -1115,8 +1128,9 @@ export class ItemList {
 
         const writer = TableWriter.forward(bytes, 1, ItemList.#LAYOUT);
         const value0 = fields.items;
-        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
-        Item.writeItemsAt(writer.target(), items0, value0);
+        const count0 = value0.length;
+        const items0 = writer.reserveTableVector(0, count0, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0, count0);
 
         return lendTableScratch(
             scratch,
