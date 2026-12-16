@@ -10,7 +10,9 @@ import (
 	"math"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	tafla "github.com/snovader/tafla/go"
 	"github.com/snovader/tafla/go/tests/internal/tables"
@@ -519,6 +521,49 @@ func TestAVectorOfItemsTooLongFailsWithoutKeepingThem(t *testing.T) {
 		if table := must(builder.Bytes()); !bytes.Equal(table, []byte{2, 0, 0, 0}) {
 			t.Errorf("wrote % x", table)
 		}
+	}
+}
+
+// A vector recorded in place that fails, as too long or for an item's own
+// error, leaves the builder holding none of the arrays that its items set,
+// which the builder keeps by reference until it writes them: here 1,000
+// items of an array of 1,000 bytes each, in a table of uint16 offsets
+func TestAVectorThatFailsKeepsNoneOfItsItemsArrays(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+	callers := errors.New("the caller's")
+
+	for _, failing := range []int{-1, 999} {
+		builder := must(tafla.NewTableBuilder(1, layout))
+		var collected atomic.Int64
+		err := builder.SetVectorFunc(1_000, 1, func(index int, item tafla.Item) error {
+			if index == failing {
+				return callers
+			}
+			array := new([1_000]byte)
+			runtime.SetFinalizer(array, func(*[1_000]byte) { collected.Add(1) })
+			return item.SetUint8Array(array[:])
+		})
+		var buildError *tafla.BuildError
+		tooLong := errors.As(err, &buildError) && buildError.Kind == tafla.TooLong
+		if failing < 0 && !tooLong || failing >= 0 && err != callers {
+			t.Fatalf("returned %v", err)
+		}
+
+		set := int64(1_000)
+		if failing >= 0 {
+			set = int64(failing)
+		}
+		for range 100 {
+			if collected.Load() == set {
+				break
+			}
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+		if got := collected.Load(); got != set {
+			t.Errorf("failing at %d: %d of %d arrays collected", failing, got, set)
+		}
+		runtime.KeepAlive(builder)
 	}
 }
 
