@@ -175,10 +175,9 @@ struct TableBuilderTests {
     }
 
     // A builder nested in another writes the bytes that it writes alone,
-    // whether its records, and its parent's with it, are as few as a builder
-    // holds within itself or more: its scalars past the words it holds, its
-    // strings past the values, either or both, with a builder nested in it
-    // in turn
+    // whether its fields, and its parent's with it, are as few as a builder
+    // holds within itself or more: scalars of 8 bytes, strings, or both, a
+    // builder nested in it in turn, and a field after it
     @Test(arguments: [0, 1, 2, 3, 4])
     func aNestedBuilderWritesItsOwnBytesWithAnyNumberOfFields(strings: Int) throws {
         var pair = try TableBuilder(fields: 2)
@@ -297,13 +296,13 @@ struct TableBuilderTests {
     }
 
     // A table recorded in place that fails after it recorded strings and a
-    // nested builder takes their values back with its words, whether they
-    // were within the builder or had moved into its arrays, before the table
-    // or while it was recorded: the fields set afterwards are written as if
-    // the table had never been recorded
+    // nested builder takes their fields back, whether they were within the
+    // builder or had moved into its array, before the table or while it was
+    // recorded: the fields set afterwards are written as if the table had
+    // never been recorded
     @Test(arguments: [0, 1, 2, 3])
-    func aTableRecordedInPlaceThatFailsTakesBackItsValues(before: Int) throws {
-        // More values than a builder holds within itself, so its parent
+    func aTableRecordedInPlaceThatFailsTakesBackItsFields(before: Int) throws {
+        // More fields than a builder holds within itself, so its parent
         // shares them
         var nested = try TableBuilder(fields: 4)
         for index in 0..<3 {

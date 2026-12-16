@@ -1,5 +1,4 @@
-/// A field that a `TableBuilder` sets, with its value, which it checks the
-/// table's length with and then records as words, in `Records`
+/// A field that a `TableBuilder` recorded, with its value
 enum Field: Sendable {
     /// A scalar's little-endian bits, of `size` bytes
     case scalar(bits: UInt64, size: Int)
@@ -10,10 +9,12 @@ enum Field: Sendable {
     case structArray([UInt8], count: Int, alignment: Alignment)
     /// A table nested from its bytes, aligned to `alignment`
     case tableBytes([UInt8], alignment: Alignment)
-    /// A table nested from a builder or recorded in place, aligned to
-    /// `alignment`, whose fields follow this one among its parent's records,
-    /// or are in the builder's arrays, which it shares
+    /// A table nested from a builder, aligned to `alignment`, whose fields
+    /// follow this one among its parent's
     case table(TableHeader, alignment: Alignment)
+    /// A table nested from a builder, aligned to `alignment`, whose fields
+    /// are those of the builder's array, which it shares
+    case sharedTable(fields: [Field], TableHeader, alignment: Alignment)
     case vector([NestedTable])
     /// A vector of `count` tables recorded in place, `length` bytes long with
     /// its count and the ends of its items, whose items follow it among its
@@ -24,11 +25,33 @@ enum Field: Sendable {
     /// A field left out, whose offset is 0, and which takes no bytes
     case absent
 
+    /// What a slot of `Fields` without a field holds, which is never
+    /// written: a scalar of no size, which an assertion stops if it is
+    static var unset: Field { .scalar(bits: 0, size: 0) }
+
+    /// Whether this is what ``unset`` returns, which holds nothing to
+    /// release
+    var isUnset: Bool {
+        if case .scalar(bits: 0, size: 0) = self {
+            return true
+        }
+        return false
+    }
+
+    /// Whether the field was left out, so that its offset is 0
+    var isAbsent: Bool {
+        if case .absent = self {
+            return true
+        }
+        return false
+    }
+
     /// The alignment that the field needs from the table's start
     var alignment: Alignment {
         switch self {
         case .array(let values): values.alignment
-        case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment):
+        case .structArray(_, _, let alignment), .tableBytes(_, let alignment), .table(_, let alignment),
+            .sharedTable(_, _, let alignment):
             alignment
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: .one
         }
@@ -44,7 +67,7 @@ enum Field: Sendable {
         // where the sizer's position saturates; each is one expression over
         // Alignment.padding(at:), so they aren't shared.
         case .array, .structArray: alignment.padding(at: offset + width)
-        case .tableBytes, .table: alignment.padding(at: offset)
+        case .tableBytes, .table, .sharedTable: alignment.padding(at: offset)
         case .scalar, .string, .structBytes, .vector, .vectorInPlace, .stringVector, .absent: 0
         }
     }
@@ -66,7 +89,7 @@ enum Field: Sendable {
             return width + UInt64(bytes.count)
         case .tableBytes(let bytes, _):
             return UInt64(bytes.count)
-        case .table(let header, _):
+        case .table(let header, _), .sharedTable(_, let header, _):
             return UInt64(header.length)
         case .vector(let items):
             // What vectorBytes(count:width:) counts, the count and the end
