@@ -1452,11 +1452,16 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
-- `tests/generated_<schema>.rs`: the golden Rust, compiled against
-  `tafla` so that clippy and rustfmt check it, reads back what it
-  writes, writes the tables that `TableBuilder` writes by hand, rejects other
-  versions, and reads corrupted bytes as values or decode errors, through
-  its views as through its getters.
+- `tests/generated/`: the golden Rust of every example schema, compiled
+  against `tafla` so that clippy and rustfmt check it. `messages.rs` lists
+  every message in one table, and `structs.rs` every struct, and each checks
+  every property once over its table: a message writes the tables that
+  `TableBuilder` writes by hand, reads back what it writes, reads its version
+  and rejects other versions, and reads corrupted and arbitrary bytes as
+  values or decode errors, through its views as through its getters. Each
+  schema's module holds its entries in the tables and the tests of what
+  holds for one message, struct or enum alone, and `main.rs` checks that the
+  tables list every message and struct that the schemas declare.
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
