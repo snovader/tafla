@@ -177,8 +177,11 @@ MessagePack's codecs do for a message that they can't parse.
 count after 5 warm-up rounds. It then runs whole rotations of at least 30
 rounds. Each variant takes each position and follows each other variant
 equally often within rounds. Each group has an A/A copy of its reference.
-The harness keeps the suites' existing copies with separate inputs and
-adds a copy of the first loop wherever one was missing. The item reads
+Where a suite has none, the harness adds one that reuses the reference's
+loop, the same machine code, so that its ratio shows the harness's noise
+and not the placement of the code. The suites' own copies, such as the
+comparison's tafla A/A, have loops and inputs of their own, so that their
+ratios include where their code and inputs lie as well. The item reads
 also retain their second control, `tafla-gen A/A`.
 
 The [shared reporter](../../typescript/benchmarks/README.md#reporting)
