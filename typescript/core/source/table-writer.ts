@@ -465,10 +465,10 @@ export class TableSizer {
     #encodeStringVector(strings: readonly string[]): number {
         const start = this._strings;
         const scratch = this._scratch;
-        if (scratch != null && holdsScratchStrings(scratch.take)) {
+        if (scratch != null && holdsScratchStrings(scratch.take())) {
             const end = encodeScratchStringVector(start, strings, this._size);
             if (end >= 0) {
-                scratch.arrays.push(strings);
+                scratch.add(strings);
                 this._strings = end;
                 return end - start;
             }
@@ -520,13 +520,54 @@ export let copyTable: (writer: TableWriter, table: Uint8Array) => void;
  * are, and each writer copies them from the start with a cursor of its own.
  */
 class ScratchVectors {
-    declare readonly take: number;
-    declare readonly start: number;
-    readonly arrays: Array<readonly string[]> = [];
+    declare private readonly _take: number;
+    declare private readonly _start: number;
+    /** The number of vectors encoded */
+    private _count = 0;
+    /**
+     * The first vector's array, kept in the object, so that a message whose
+     * vectors that fit are one allocates nothing more: an array of them took
+     * 224 more bytes for each message, in Node 26
+     */
+    private _first: readonly string[] | undefined = undefined;
+    /** The arrays of the vectors after the first, once there are any */
+    private _rest: Array<readonly string[]> | undefined = undefined;
 
     constructor(take: number, start: number) {
-        this.take = take;
-        this.start = start;
+        this._take = take;
+        this._start = start;
+    }
+
+    /** The take of the scratch that holds the vectors */
+    take(): number {
+        return this._take;
+    }
+
+    /** Where the vectors start in the scratch */
+    start(): number {
+        return this._start;
+    }
+
+    /** Adds the array of the vector encoded next */
+    add(strings: readonly string[]): void {
+        const count = this._count;
+        if (count === 0) {
+            this._first = strings;
+        } else if (this._rest == null) {
+            this._rest = [strings];
+        } else {
+            this._rest.push(strings);
+        }
+        this._count = count + 1;
+    }
+
+    /** Whether `strings` is the array of vector `index`, counted from 0 */
+    isArray(index: number, strings: readonly string[]): boolean {
+        if (index === 0) {
+            return this._first === strings;
+        }
+
+        return index < this._count && this._rest?.[index - 1] === strings;
     }
 }
 
@@ -1279,7 +1320,7 @@ export class TableWriter {
     /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
     #useScratchStrings(scratch: ScratchVectors): void {
         this._scratch = scratch;
-        this._strings = scratch.start;
+        this._strings = scratch.start();
     }
 
     /**
@@ -1300,11 +1341,9 @@ export class TableWriter {
         strings: readonly string[]
     ): boolean {
         const copied = this._copied;
-        const arrays = scratch.arrays;
         if (
-            !holdsScratchStrings(scratch.take) ||
-            copied >= arrays.length ||
-            arrays[copied] !== strings
+            !holdsScratchStrings(scratch.take()) ||
+            !scratch.isArray(copied, strings)
         ) {
             this._scratch = undefined;
             return false;
