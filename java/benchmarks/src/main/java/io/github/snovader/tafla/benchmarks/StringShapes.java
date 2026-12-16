@@ -11,10 +11,10 @@ import java.util.function.*;
  * <p>The shapes that the TypeScript suite of {@code typescript/benchmarks/strings/} has are its
  * strings, from the same seeded generator, seeds and alphabets. In place of its shapes either side
  * of V8's lengths, the others sit either side of the lengths at which the Java libraries change how
- * they write a string: tafla's {@code Utf8.SHORT_LENGTH} of 64 {@code char}s, protobuf's length
- * prefix, whose size the number of {@code char}s doesn't tell from 43 to 127, so that protobuf
- * counts the string's bytes a second time, and msgpack-core's {@code CharsetEncoder}, which it
- * encodes with from 512.</p>
+ * they write a string: 64 {@code char}s, tafla's {@code Utf8.SHORT_LENGTH} until it moved to 32,
+ * where {@code 32-ascii} and {@code 32-3-byte} start, protobuf's length prefix, whose size the
+ * number of {@code char}s doesn't tell from 43 to 127, so that protobuf counts the string's bytes a
+ * second time, and msgpack-core's {@code CharsetEncoder}, which it encodes with from 512.</p>
  *
  * <p>A shape's name gives its length in code points, and its mix: {@code ascii} for ASCII alone,
  * {@code 3-byte} for every character of 3 bytes, and {@code one-}, {@code two-} or
