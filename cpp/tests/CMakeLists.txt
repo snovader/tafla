@@ -17,6 +17,7 @@ add_library(
     common/cases.cpp
     common/description.cpp
     common/read.cpp
+    common/rejections.cpp
     common/strategy.cpp
     common/write.cpp)
 target_include_directories(tafla_test_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

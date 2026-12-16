@@ -12,7 +12,7 @@ from struct import pack_into
 from hypothesis import given
 from hypothesis.strategies import binary, integers, lists, text
 
-from tafla import DecodeError, TableReader
+from tafla import DecodeError, DecodeErrorKind, TableReader
 from tests.generated import SETTINGS
 from tests.generated.byte_strategies import (
     Overwrite,
@@ -174,8 +174,14 @@ class TestVersions(unittest.TestCase):
         if Record.FIRST_VERSION <= version <= Record.FORMAT_VERSION:
             Record(data)
         else:
-            with self.assertRaises(DecodeError):
+            with self.assertRaises(DecodeError) as raised:
                 Record(data)
+            error = raised.exception
+            self.assertEqual(error.kind, DecodeErrorKind.VERSION_OUTSIDE_RANGE)
+            self.assertEqual(
+                (error.version, error.first, error.last),
+                (version, Record.FIRST_VERSION, Record.FORMAT_VERSION),
+            )
         self.assertEqual(Record.version_of(data), version)
 
     @SETTINGS

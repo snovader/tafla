@@ -5,7 +5,6 @@
  * the suite.
  */
 import { bench, type Group } from '@snovader/benk';
-import { printer } from '../../print.ts';
 import { LAYOUTS, type Layout } from './layouts.ts';
 import { LIST_SHAPES } from './shapes.ts';
 
@@ -91,9 +90,5 @@ function printSizes(layouts: Layout[], print: (line: string) => void): void {
     }
 }
 
-const args = process.argv.slice(2);
-const print = printer(args);
-
 checkRoundTrips(LAYOUTS);
-await bench(groups(LAYOUTS), { args, print });
-printSizes(LAYOUTS, print);
+await bench(groups(LAYOUTS), { after: print => printSizes(LAYOUTS, print) });

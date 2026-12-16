@@ -34,14 +34,14 @@
 //! `Has<Field>` property tells whether the table holds the field. An optional
 //! field is nullable in its definition's fields, and left out when it's null.
 
-use super::fixed::FixedSizes;
+use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
 use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
-    Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
-    Scalar, ScalarValue, Schema,
+    Added, Definition, Enum, Field, FieldType, Kind, Layout, OffsetType, Scalar, ScalarValue,
+    Schema,
 };
 use crate::naming::pascal_case;
 
@@ -761,7 +761,7 @@ impl Generator<'_> {
     /// caller's
     fn serialize(&self, writer: &mut CodeWriter, definition: &Definition, layout: Layout) {
         let name = &definition.name;
-        let whole = self.whole_message(definition, layout);
+        let whole = self.whole_message(definition);
         // A message of only fields of fixed sizes, which it writes whole, has
         // a constant length within its offset type
         let constant = whole.as_ref().is_some_and(|whole| whole.string.is_none());
@@ -971,37 +971,24 @@ impl Generator<'_> {
     /// positions lie within its offset type, as they do unless the message is
     /// always too long for it. A message with an optional field has no
     /// positions of its own, since a writer may leave the field out.
-    fn whole_message<'a>(
-        &self,
-        definition: &'a Definition,
-        layout: Layout,
-    ) -> Option<WholeMessage<'a>> {
-        if definition.fields.iter().any(|field| field.optional) {
-            return None;
-        }
+    fn whole_message<'a>(&self, definition: &'a Definition) -> Option<WholeMessage<'a>> {
+        let prefix = self.fixed.prefix(self.schema, definition)?;
+        let length = prefix.whole(MAX_LAID_OUT)?;
 
-        let width = layout.offset_type.size();
-        let header = layout.header_size();
-        let last = definition.fields.len() - 1;
-
-        let mut position = header + definition.fields.len() * width;
-        let mut fields = Vec::new();
-        let mut string = None;
-        for (index, field) in definition.fields.iter().enumerate() {
-            let property = member(&field.name, &definition.name);
-            fields.push((property.clone(), field, position));
-            if field.field_type == FieldType::String && index == last {
-                string = Some(property);
-                position += width;
-            } else {
-                position += self.fixed.field(self.schema, field.field_type)?;
-            }
-        }
-
-        let max = layout.offset_type.max_value().min(MAX_LAID_OUT as u64);
-        (position as u64 <= max).then_some(WholeMessage {
+        let property = |field: &Field| member(&field.name, &definition.name);
+        let fields = definition
+            .fields
+            .iter()
+            .zip(prefix.whole_positions())
+            .map(|(field, position)| (property(field), field, position))
+            .collect();
+        let string = prefix
+            .has_string()
+            .then(|| property(&definition.fields[definition.fields.len() - 1]));
+        Some(WholeMessage {
+            prefix,
             fields,
-            length: position,
+            length,
             string,
         })
     }
@@ -1019,13 +1006,13 @@ impl Generator<'_> {
         encoded: bool,
     ) {
         let name = &definition.name;
-        let width = layout.offset_type.size();
+        let prefix = &whole.prefix;
+        let width = prefix.width();
         let slot = match layout.offset_type {
             OffsetType::Uint8 => Scalar::Uint8,
             OffsetType::Uint16 => Scalar::Uint16,
             OffsetType::Uint32 => Scalar::Uint32,
         };
-        let header = layout.header_size();
 
         let mut length = whole.length.to_string();
         if let Some(string) = &whole.string {
@@ -1036,7 +1023,7 @@ impl Generator<'_> {
                     "var end = strings.Encode(0, {string}, {});",
                     self.offset_type(layout)
                 ));
-                length = format!("{} + (long)end", whole.length - width);
+                length = format!("{} + (long)end", prefix.end());
             } else {
                 writer.line(format!(
                     "var length = {}.Utf8Length({string});",
@@ -1065,7 +1052,7 @@ impl Generator<'_> {
         for (index, (_, _, position)) in whole.fields.iter().enumerate() {
             writer.line(scalar_write(
                 slot,
-                header + index * width,
+                prefix.slot(index),
                 &position.to_string(),
             ));
         }
@@ -1377,21 +1364,20 @@ impl Generator<'_> {
         );
 
         // Each field lies after the offsets and the fields before it
-        let mut offset = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let mut fields = Vec::new();
-        for (index, field) in definition.fields.iter().enumerate() {
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a table of fixed fields has positions within its size");
+        let positions = prefix.positions();
+        for (index, position) in positions.iter().enumerate() {
             writer.line(scalar_write(
                 Scalar::Uint32,
-                index * NESTED_OFFSET_SIZE,
-                &offset.to_string(),
+                prefix.slot(index),
+                &position.to_string(),
             ));
-            fields.push((member(&field.name, name), field, offset));
-            offset += self
-                .fixed
-                .field(self.schema, field.field_type)
-                .expect("a table of fixed fields holds only fields of fixed sizes");
         }
-        for (property, field, at) in fields {
+        for (field, &at) in definition.fields.iter().zip(positions) {
+            let property = member(&field.name, name);
             writer.line(match field.field_type {
                 FieldType::Scalar(scalar) => {
                     field_write(scalar, field.enumeration.is_some(), at, &property)
@@ -2018,6 +2004,7 @@ struct Cursor {
 /// property and position, the length of the table but for the string after
 /// them, and the string's property
 struct WholeMessage<'a> {
+    prefix: FixedPrefix,
     fields: Vec<(String, &'a Field, usize)>,
     length: usize,
     string: Option<String>,

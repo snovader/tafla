@@ -26,14 +26,7 @@ public record Turn(byte direction, long mask) {
      */
     public static Turn read(byte[] bytes, int offset) {
         if (offset < 0 || offset > bytes.length - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    bytes.length
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, bytes.length);
         }
 
         return new Turn(bytes[offset], (long) INT64.get(bytes, offset + 1));
@@ -46,14 +39,7 @@ public record Turn(byte direction, long mask) {
      */
     public static Turn read(ByteBuffer view, int offset) {
         if (offset < 0 || offset > view.limit() - SIZE) {
-            throw new DecodeException(
-                String.format(
-                    "Read exceeds the supplied buffer: %d bytes at %d of %d",
-                    SIZE,
-                    offset,
-                    view.limit()
-                )
-            );
+            throw DecodeException.outOfRange(offset, SIZE, view.limit());
         }
 
         return readUnchecked(view, offset);

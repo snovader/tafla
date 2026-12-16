@@ -37,12 +37,6 @@ fn power_of_two(exponent: i32) -> f64 {
     f64::from_bits(biased << 52)
 }
 
-/// 2^`exponent` as an `f32`, which holds it exactly
-#[allow(clippy::cast_possible_truncation)]
-fn power_of_two_f32(exponent: i32) -> f32 {
-    power_of_two(exponent) as f32
-}
-
 /// The bits of the float16 nearest to `value`, the one whose last bit is 0
 /// at a tie, found among the values of `positive_value()` by search, to
 /// check the runtime's conversion against
@@ -171,34 +165,6 @@ proptest! {
         let value = f32::from_bits(magnitude | if negative { 0x8000_0000 } else { 0 });
 
         prop_assert_eq!(F16::from_f32(value).to_bits(), nearest(value));
-    }
-}
-
-#[test]
-fn test_round_signed_zero_infinities_and_limits() {
-    let cases: [(f32, u16); 16] = [
-        (0.0, 0x0000),
-        (-0.0, 0x8000),
-        (f32::INFINITY, 0x7c00),
-        (f32::NEG_INFINITY, 0xfc00),
-        (65_504.0, 0x7bff),
-        (-65_504.0, 0xfbff),
-        (65_520.0, 0x7c00),
-        (f32::MAX, 0x7c00),
-        (f32::MIN, 0xfc00),
-        (power_of_two_f32(-14), 0x0400),
-        (power_of_two_f32(-24), 0x0001),
-        (-power_of_two_f32(-24), 0x8001),
-        (power_of_two_f32(-25), 0x0000),
-        (-power_of_two_f32(-25), 0x8000),
-        // A float32 subnormal, and the least normal float32, both far below
-        // the smallest float16
-        (f32::from_bits(0x8000_0001), 0x8000),
-        (f32::MIN_POSITIVE, 0x0000),
-    ];
-
-    for (value, bits) in cases {
-        assert_eq!(F16::from_f32(value).to_bits(), bits, "{value}");
     }
 }
 

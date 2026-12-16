@@ -326,9 +326,11 @@ export class Document {
 
         const version = this._reader.getVersion();
         if (version !== Document.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Document.FORMAT_VERSION} of Document, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Document.FORMAT_VERSION
+            });
         }
     }
 

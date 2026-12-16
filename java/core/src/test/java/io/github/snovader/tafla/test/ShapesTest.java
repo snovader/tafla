@@ -4,6 +4,7 @@ import io.github.snovader.tafla.*;
 import io.github.snovader.tafla.test.generated.shapes.*;
 import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
+import org.junit.jupiter.api.function.Executable;
 
 import java.time.Duration;
 import java.util.Arrays;
@@ -153,14 +154,17 @@ public class ShapesTest {
     // Decode exceptions
 
     @Property
-    void a_document_of_another_version_throws_DecodeException(
+    void a_document_of_another_version_throws_an_unsupported_version_DecodeException(
         @ForAll("documents") Document.Fields fields,
         @ForAll @LongRange(max = 0xffff_ffffL) long version
     ) {
         Assume.that(version != DOCUMENT_VERSION);
         var bytes = Tables.build(describeDocument(fields).withVersion(version)).bytes();
 
-        assertThrows(DecodeException.class, () -> new Document(bytes));
+        var error = assertThrows(DecodeException.class, () -> new Document(bytes));
+        assertEquals(DecodeException.Kind.UNSUPPORTED_VERSION, error.kind());
+        assertEquals(version, error.version());
+        assertEquals(Document.FORMAT_VERSION, error.supported());
     }
 
     @Property
@@ -276,8 +280,14 @@ public class ShapesTest {
             assertDoesNotThrow(() -> Sample.read(bytes, offset));
             assertDoesNotThrow(() -> Sample.read(view, offset));
         } else {
-            assertThrows(DecodeException.class, () -> Sample.read(bytes, offset));
-            assertThrows(DecodeException.class, () -> Sample.read(view, offset));
+            var reads = List.<Executable>of(() -> Sample.read(bytes, offset), () -> Sample.read(view, offset));
+            for (var read : reads) {
+                var error = assertThrows(DecodeException.class, read);
+                assertEquals(DecodeException.Kind.OUT_OF_RANGE, error.kind());
+                assertEquals(offset, error.position());
+                assertEquals(Sample.SIZE, error.byteLength());
+                assertEquals(bytes.length, error.available());
+            }
         }
     }
 

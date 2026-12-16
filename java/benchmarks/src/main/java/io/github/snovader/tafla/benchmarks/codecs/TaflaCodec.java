@@ -113,15 +113,17 @@ public final class TaflaCodec {
             var reader = openDocument(bytes);
             var a = reader.fieldOffset(reader.rootOffset(3), 2);
 
-            // The elements follow their count, which is of the layout's offset type, uint32. An
-            // int count makes this a counted loop, which C2 optimizes; a long one made summing 100
-            // elements 2.8 times slower.
-            var length = Math.toIntExact(reader.getUint32(a));
+            // The elements follow their count, which is of the layout's offset type, uint32. The
+            // loop advances the position up to an int end, as TableReader's array loops do, which
+            // makes it a counted loop that C2 unrolls with the elements' offsets folded into its
+            // loads. A long count made summing 100 elements 2.8 times slower, and an index times the
+            // element size 1.11 times, since C2 then added each unrolled offset on its own.
             var elements = a + Integer.BYTES;
+            var end = Math.toIntExact(elements + reader.getUint32(a) * Float.BYTES);
 
             double sum = 0;
-            for (int i = 0; i < length; i++) {
-                sum += reader.getFloat32(elements + i * Float.BYTES);
+            for (int position = elements; position < end; position += Float.BYTES) {
+                sum += reader.getFloat32(position);
             }
 
             return sum;

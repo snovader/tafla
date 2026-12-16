@@ -12,7 +12,7 @@ use pyo3::types::{PyList, PyTuple};
 use pyo3::{ffi, intern};
 
 use crate::float16;
-use crate::python::{Int, buffer_bytes, objects, with_buffer, with_bytes};
+use crate::python::{buffer_bytes, build_error_from, objects, with_buffer, with_bytes};
 
 /// Calls `f` with the bytes of `values` as elements of the array type code
 /// `code`, in the host's byte order: those of a one-dimensional, C-contiguous
@@ -444,32 +444,25 @@ fn is_host_format(format: &[u8], code: char, item_size: usize) -> bool {
 }
 
 /// The number of structs of `size` bytes in `byte_length` bytes. Raises
-/// `ValueError` if `size` is less than 1, or the bytes aren't a whole number
-/// of structs, as `tafla.table_writer.struct_count()` does.
-pub fn struct_count<'py>(byte_length: usize, size: &Int<'py>) -> PyResult<Int<'py>> {
-    check_struct_size(size)?;
-
-    // A size beyond any bytes holds none of them
-    let whole = size
-        .index()
-        .map_or(byte_length == 0, |size| byte_length.is_multiple_of(size));
-    if !whole {
-        return Err(PyValueError::new_err(format!(
-            "{byte_length} bytes aren't a whole number of {}-byte structs",
-            size.describe()?
-        )));
+/// `BuildError` if `size` is 0, or the bytes aren't a whole number of structs,
+/// as `tafla.elements.struct_count()` does.
+pub fn struct_count(py: Python<'_>, byte_length: usize, size: usize) -> PyResult<usize> {
+    if size == 0 || !byte_length.is_multiple_of(size) {
+        return Err(build_error_from(py, "not_whole_structs", |keywords| {
+            keywords.set_item("length", byte_length)?;
+            keywords.set_item("size", size)
+        }));
     }
 
-    Ok(Int::from(size.index().map_or(0, |size| byte_length / size)))
+    Ok(byte_length / size)
 }
 
 /// Raises `ValueError` if `size` is less than 1, which no struct's size is
-pub fn check_struct_size(size: &Int<'_>) -> PyResult<()> {
-    if size.lt(1)? {
-        return Err(PyValueError::new_err(format!(
-            "A struct's size must be a positive integer, not {}",
-            size.describe()?
-        )));
+pub fn check_struct_size(size: usize) -> PyResult<()> {
+    if size == 0 {
+        return Err(PyValueError::new_err(
+            "A struct's size must be a positive integer, not 0",
+        ));
     }
     Ok(())
 }

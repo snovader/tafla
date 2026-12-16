@@ -6,6 +6,7 @@ import {
     encodeScratchUtf8,
     holdsScratchStrings,
     takeStringScratch,
+    BuildError,
     TableBuilder,
     TableLayout,
     TableReader,
@@ -191,7 +192,7 @@ describe('tables longer than the offsets address', () => {
 
     // Each run writes and builds tables of up to 64 KiB
     it.prop([tablesWithLastFields], { numRuns: 30 })(
-        'should write a table as long as its offset type addresses, and throw RangeError for one a byte longer',
+        'should write a table as long as its offset type addresses, and throw BuildError for one a byte longer',
         ({ table, last }) => {
             const max = MAX_VALUES[table.layout.offsetType];
             const withBytes = (length: number): TableDescription =>
@@ -209,9 +210,11 @@ describe('tables longer than the offsets address', () => {
 
             const tooLong = withBytes(room + 1);
             expect(() => writeTable(tooLong)).toThrow(
-                new RangeError(
-                    `The table's fields make it ${max + 1} bytes, too long for ${table.layout.offsetType} offsets`
-                )
+                new BuildError({
+                    kind: 'too-long',
+                    length: max + 1,
+                    offsetType: table.layout.offsetType
+                })
             );
         }
     );
@@ -233,9 +236,7 @@ describe('tables longer than the offsets address', () => {
         sizer.addInt8Array(MAX_VALUES.uint32 + 1);
 
         expect(() => sizer.writer()).toThrow(
-            new RangeError(
-                "The table's fields make it 4294967304 bytes, too long for uint32 offsets"
-            )
+            new BuildError({ kind: 'too-long', length: 4_294_967_304, offsetType: 'uint32' })
         );
     });
 
@@ -305,7 +306,11 @@ describe('versions', () => {
     it('should check the count before the header, as TableBuilder does', () => {
         const layout = TableLayout.create({ version: 1, offsetType: 'uint8' });
         const count = new RangeError('A count must be a non-negative integer, not -1');
-        const header = new RangeError("A header of 300 fields doesn't fit in uint8 offsets");
+        const header = new BuildError({
+            kind: 'header-too-long',
+            fields: 300,
+            offsetType: 'uint8'
+        });
 
         expect(() => new TableBuilder(-1, layout)).toThrow(count);
         expect(() => new TableSizer(-1, layout)).toThrow(count);
@@ -359,7 +364,12 @@ describe('counts and sizes', () => {
     it.each([0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
         'should reject an array of structs of %s bytes, as the writer does',
         size => {
-            const error = new RangeError(`A struct's size must be a positive integer, not ${size}`);
+            // No bytes are a whole number of structs of 0 bytes, and no struct
+            // has the other sizes
+            const error =
+                size === 0
+                    ? new BuildError({ kind: 'not-whole-structs', length: 0, size })
+                    : new RangeError(`A struct's size must be a positive integer, not ${size}`);
 
             expect(() => new TableSizer(1).addStructArray(1, size, 1)).toThrow(error);
             expect(() =>
@@ -649,14 +659,14 @@ describe('fields that differ from those sized', () => {
         expect(() => writer.setString(0, 'ab')).toThrow(RangeError);
     });
 
-    it('should throw RangeError from bytes() for fields shorter than those sized', () => {
+    it('should throw BuildError from bytes() for fields shorter than those sized', () => {
         const sizer = new TableSizer(1);
         sizer.addString('ab');
         const writer = sizer.writer();
         writer.setString(0, 'a');
 
         expect(() => writer.bytes()).toThrow(
-            new RangeError("The fields wrote 9 of the table's 10 bytes")
+            new BuildError({ kind: 'not-as-sized', written: 9, length: 10 })
         );
     });
 });
@@ -1084,7 +1094,7 @@ describe('fields that generated code writes into the room reserved for them', ()
     );
 
     it.each(OFFSET_TYPES)(
-        'should return bytes as long as %s offsets address, and throw the sizer’s RangeError for a byte more',
+        'should return bytes as long as %s offsets address, and throw the sizer’s BuildError for a byte more',
         offsetType => {
             const max = MAX_VALUES[offsetType];
             const layout = TableLayout.create({ sized: true, offsetType });
@@ -1098,9 +1108,7 @@ describe('fields that generated code writes into the room reserved for them', ()
                 `The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
             );
             expect(() => TableWriter.tableBytes(1, layout, max + 1)).toThrow(
-                new RangeError(
-                    `The table's fields make it ${max + 1} bytes, too long for ${offsetType} offsets`
-                )
+                new BuildError({ kind: 'too-long', length: max + 1, offsetType })
             );
         }
     );

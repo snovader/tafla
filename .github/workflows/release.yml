@@ -1474,6 +1474,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Setup Rust toolchain
+        if: runner.os != 'macOS'
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           target: ${{ matrix.target }}
@@ -1482,6 +1483,22 @@ jobs:
           cache-key: nuget-gen-${{ matrix.target }}
           # scripts/build-gen.sh sets the flags of the build
           rustflags: ""
+
+      # On macOS, the action first installs a bash with Homebrew, which has
+      # no bottle of it for Intel: there brew warns that it doesn't support
+      # the host and compiles bash, in seven minutes, and fails the job when
+      # a download of its sources does. So macOS's runners use the rustup
+      # that they have, and build without a cache, in a minute. Use the action
+      # again once it has actions-rust-lang/setup-rust-toolchain#110, which
+      # runs on macOS's own bash.
+      - name: Setup Rust toolchain on macOS
+        if: runner.os == 'macOS'
+        working-directory: rust
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
 
       - name: Build the command
         env:
