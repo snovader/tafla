@@ -15,27 +15,38 @@ pub struct NestedStrings {
 }
 
 impl NestedStrings {
-    /// Finds the schema's tables that hold vectors of strings. A table may
-    /// hold a vector of itself, so a table holds them once any table that it
-    /// holds does, which is found by repeating until nothing changes.
+    /// Finds the schema's tables that hold vectors of strings. A table holds
+    /// them once a table that it holds does, which may be declared after it,
+    /// or be the table itself, so they're found from the tables that hold
+    /// one of their own, through the tables that hold those, each table
+    /// once.
     pub fn new(schema: &Schema) -> Self {
-        let mut tables = vec![false; schema.definitions.len()];
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for (index, definition) in schema.definitions.iter().enumerate() {
-                if tables[index] || !matches!(definition.kind, Kind::Table) {
-                    continue;
-                }
+        let definitions = &schema.definitions;
+        let mut holders = vec![Vec::new(); definitions.len()];
+        let mut found = Vec::new();
+        for (index, definition) in definitions.iter().enumerate() {
+            if !matches!(definition.kind, Kind::Table) {
+                continue;
+            }
 
-                let holds = definition
-                    .fields
-                    .iter()
-                    .any(|field| holds(&tables, field.field_type));
-                if holds {
-                    tables[index] = true;
-                    changed = true;
+            for field in &definition.fields {
+                match field.field_type {
+                    FieldType::StringVector => found.push(index),
+                    FieldType::Table(held) | FieldType::Vector(held) => holders[held].push(index),
+                    FieldType::String
+                    | FieldType::Scalar(_)
+                    | FieldType::Array(_)
+                    | FieldType::Struct(_)
+                    | FieldType::StructArray(_) => {}
                 }
+            }
+        }
+
+        let mut tables = vec![false; definitions.len()];
+        while let Some(index) = found.pop() {
+            if !tables[index] {
+                tables[index] = true;
+                found.extend(&holders[index]);
             }
         }
 
