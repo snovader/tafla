@@ -9,8 +9,9 @@ import { array, struct, table, vector } from './kinds.ts';
 import { messageOf, structOf } from './schemas.ts';
 
 // The messages and structs of schemas/fixed_fields.tafla, with the kinds of
-// their fields and their layouts. Overflow, whose fixed fields alone are too
-// long for its offsets, can never be written, and has a test of its own.
+// their fields, and their layouts and versions. Overflow, whose fixed fields
+// alone are too long for its offsets, can never be written, and has a test
+// of its own.
 
 const VEC2 = struct<Vec2Fields>({ x: 'float32', y: 'float32' });
 
@@ -51,7 +52,7 @@ export const FIXED_FIELDS_MESSAGES = [
         'fixed_fields',
         'Tagged',
         { id: 'uint32', position: VEC2, label: 'string' },
-        { offsetType: 'uint8', sized: true }
+        { offsetType: 'uint8', sized: true, version: 3 }
     ),
     messageOf(
         'fixed_fields',
@@ -63,7 +64,7 @@ export const FIXED_FIELDS_MESSAGES = [
         'fixed_fields',
         'Pixel',
         { position: VEC2, color: 'uint32' },
-        { offsetType: 'uint16', sized: true }
+        { offsetType: 'uint16', sized: true, version: 2 }
     ),
     messageOf(
         'fixed_fields',
@@ -71,7 +72,12 @@ export const FIXED_FIELDS_MESSAGES = [
         { id: 'uint32', origin: VEC2, values: array('uint16') },
         { offsetType: 'uint16' }
     ),
-    messageOf('fixed_fields', 'Box', { min: VEC2, max: VEC2, range: RANGE }),
+    messageOf(
+        'fixed_fields',
+        'Box',
+        { min: VEC2, max: VEC2, range: RANGE },
+        { version: 1 }
+    ),
     messageOf('fixed_fields', 'Track', {
         id: 'uint32',
         origin: VEC2,

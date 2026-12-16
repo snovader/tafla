@@ -78,14 +78,17 @@ function exportOf(schema: SchemaName, target: Target, name: string): unknown {
 /** A message's generated class, as the tests call it */
 export interface MessageClass {
     new (bytes: Uint8Array): object;
+    /** The version that it writes, when it's versioned */
+    FORMAT_VERSION?: number;
+    /** The first version that it reads, when it reads a range of them */
+    FIRST_VERSION?: number;
     serialize(fields: object): Uint8Array;
     serializeInto(fields: object, bytes: Uint8Array): Uint8Array;
 }
 
 /** A versioned message's generated class */
 interface VersionedClass extends MessageClass {
-    readonly FORMAT_VERSION: number;
-    readonly FIRST_VERSION?: number;
+    FORMAT_VERSION: number;
     versionOf(bytes: Uint8Array): number;
 }
 
@@ -106,9 +109,12 @@ export interface Message {
     name: string;
     shape: TableShape<object>;
     layout: LayoutDescription;
-    /** The version that it writes, when it's versioned */
+    /** The version that it writes, when it's versioned, from the schema */
     version?: number;
-    /** The first version that it reads, when it reads a range of them */
+    /**
+     * The first version that it reads, when it reads a range of them, from
+     * the schema
+     */
     firstVersion?: number;
     classIn(target: Target): MessageClass;
 }
@@ -135,17 +141,29 @@ export interface Enum {
     in(target: Target): unknown;
 }
 
-/** The layout of a message, as its attributes set it */
-export interface Layout {
+/**
+ * A message's layout and versions, as its attributes in the schema set them,
+ * written out here rather than taken from the generated code, which the
+ * tests check them against, and whether its class reads it whole
+ */
+export interface MessageOptions {
     offsetType?: OffsetType;
     sized?: boolean;
+    /** The version that it writes, which makes it versioned */
+    version?: number;
+    /** The first version that it reads, `since` in the schema */
+    firstVersion?: number;
+    /**
+     * Whether its class reads every field in one call with `fields()`, as by
+     * default: see {@link table}
+     */
+    whole?: boolean;
 }
 
 /**
  * The message `name` of a schema, with the kinds of its fields, which
  * type-check against the fields that its `serialize()` takes, in the
- * schema's order, and its layout. Whether it's versioned, and its versions,
- * are its class's.
+ * schema's order, and its layout and versions
  */
 export function messageOf<
     S extends SchemaName,
@@ -154,21 +172,21 @@ export function messageOf<
     schema: S,
     name: Name,
     kinds: Kinds<FieldsOf<S, Name>>,
-    { offsetType = 'uint32', sized = false }: Layout = {}
+    {
+        offsetType = 'uint32',
+        sized = false,
+        version,
+        firstVersion,
+        whole
+    }: MessageOptions = {}
 ): Message {
-    const classIn = (target: Target): MessageClass =>
-        exportOf(schema, target, name) as MessageClass;
-    const { FORMAT_VERSION: version, FIRST_VERSION: firstVersion } = classIn(
-        'TypeScript'
-    ) as Partial<VersionedClass>;
-
     return {
         name: `${schema}.${name}`,
-        shape: table(kinds) as TableShape<object>,
+        shape: table(kinds, { whole }) as TableShape<object>,
         layout: { sized, versioned: version != null, offsetType },
         version,
         firstVersion,
-        classIn
+        classIn: target => exportOf(schema, target, name) as MessageClass
     };
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect } from 'hypotes';
+import { describe, it as example, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { DecodeError } from 'tafla';
 import {
@@ -24,16 +24,19 @@ import {
     LONG,
     SHORT
 } from './kinds.ts';
-import { MESSAGES, VERSIONED } from './messages.ts';
+import { messageNamed, MESSAGES, VERSIONED } from './messages.ts';
 import { describeMessage, TARGETS, type Message, type VersionedMessage } from './schemas.ts';
 import type { View } from './views.ts';
 
 // Every message of the example schemas, which messages.ts lists, in the
-// generated TypeScript and JavaScript: it writes the bytes that TableBuilder
-// writes of the same fields, reads them back wherever they lie, through its
-// views in order and from the last item, reads them in one call as its
-// getters do, reads corrupted and arbitrary bytes as values or DecodeError,
-// writes into the caller's bytes, and reads its version and rejects others.
+// generated TypeScript and JavaScript: it has its schema's versions, writes
+// the bytes that TableBuilder writes of the same fields, runs of structs and
+// of fixed tables on either side of 128 bytes included, reads them back
+// wherever they lie, through its views in order and from the last item,
+// reads them in one call as its getters do where the generator reads them
+// whole, reads corrupted and arbitrary bytes as values or DecodeError in
+// each way, writes into the caller's bytes, and reads its version and
+// rejects others.
 
 /**
  * Fields of a message of any values, whose table fits its offsets. Only
@@ -58,12 +61,12 @@ function outcomeOf(write: () => Uint8Array): Uint8Array | string {
 }
 
 /** What `read` returns, or the DecodeError that it throws, and no other error */
-function readOrDecodeError(read: () => unknown): unknown {
+function readOrDecodeError<T>(read: () => T): T | DecodeError {
     try {
         return read();
     } catch (error) {
         expect(error).toBeInstanceOf(DecodeError);
-        return error;
+        return error as DecodeError;
     }
 }
 
@@ -89,36 +92,151 @@ const OUTSIDE_STRUCT_INDICES: fc.Arbitrary<(length: number) => number> = fc.oneo
     fc.constant(() => Number.NaN)
 );
 
+/** Fields of a message whose run of structs or of fixed tables has `length` items */
+interface Run {
+    name: string;
+    /** The field of the run, for the test's name */
+    field: string;
+    lengths: number[];
+    fieldsOf(length: number): object;
+}
+
+const POINT = { x: 1.5, y: -0 };
+
+const RANGE = { start: 5, end: 6 };
+
+const PACKED = {
+    int8: -1,
+    uint8: 2,
+    int16: -3,
+    uint16: 4,
+    int32: -5,
+    uint32: 6,
+    int64: -7n,
+    uint64: 8n,
+    float32: 9.5,
+    float64: -10.25,
+    bool: true,
+    float16: 0.5
+};
+
+const EMPTY_STRUCTS = {
+    packed: PACKED,
+    documented: [],
+    segment: { start: POINT, end: POINT },
+    segments: [],
+    path: { start: POINT, points: [] }
+};
+
+/**
+ * Messages whose runs of structs and of tables of fixed size the generated
+ * code writes through a DataView from 128 bytes, with the most items below
+ * that and the fewest from it: 8 Ranges of 16 bytes, 19 Documented of 7, 8
+ * Segments of 16, 16 Points of 8, and 5 Items of 28
+ */
+const RUNS: Run[] = [
+    {
+        name: 'fixed_fields.Span',
+        field: 'ranges',
+        lengths: [7, 8, 20],
+        fieldsOf: length => ({
+            name: 'span',
+            range: RANGE,
+            frame: { origin: POINT, range: { start: 7, end: 8 }, flags: 0xa5a5 },
+            ranges: itemsOf(length, i => ({ start: i, end: 2 * i }))
+        })
+    },
+    {
+        name: 'all_types.Structs',
+        field: 'documented',
+        lengths: [18, 19],
+        fieldsOf: length => ({
+            ...EMPTY_STRUCTS,
+            documented: itemsOf(length, i => ({
+                one: i,
+                two: 0x100 + i,
+                undocumented: 0x1_0000 + i
+            }))
+        })
+    },
+    {
+        name: 'all_types.Structs',
+        field: 'segments',
+        lengths: [7, 8],
+        fieldsOf: length => ({
+            ...EMPTY_STRUCTS,
+            segments: itemsOf(length, i => ({ start: { x: i, y: -i }, end: { x: i + 0.5, y: -0 } }))
+        })
+    },
+    {
+        name: 'all_types.Structs',
+        field: 'path.points',
+        lengths: [15, 16],
+        fieldsOf: length => ({
+            ...EMPTY_STRUCTS,
+            path: { start: POINT, points: itemsOf(length, i => ({ x: i, y: -i - 0.5 })) }
+        })
+    },
+    {
+        name: 'shapes.ItemList',
+        field: 'items',
+        lengths: [4, 5],
+        fieldsOf: length => ({
+            items: itemsOf(length, i => ({ value: i + 0.25, pair: { first: -i, second: i * 2 } }))
+        })
+    }
+];
+
+function itemsOf<T>(length: number, item: (index: number) => T): T[] {
+    return Array.from({ length }, (_, index) => item(index));
+}
+
 describe.each(TARGETS)('%s', target => {
     describe.each(MESSAGES)('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
 
-        /** Reads every field of a message's bytes through its getters */
+        /**
+         * Reads every field of a message's bytes in each way: through its
+         * getters in order and from the last item, and with every fields().
+         * Each way runs whatever the others read, and gives its values or its
+         * DecodeError, and any other error fails the test.
+         */
         function readAll(bytes: Uint8Array): unknown {
-            const reader = new Message(bytes);
+            const reader = readOrDecodeError(() => new Message(bytes));
+            if (reader instanceof DecodeError) {
+                return reader;
+            }
 
             return {
-                inOrder: readFields(message.shape, reader, IN_ORDER),
-                fromLast: readFields(message.shape, reader, fromLast(bytes.length)),
-                whole: wholeReadsIn(message.shape, reader)
+                inOrder: readOrDecodeError(() => readFields(message.shape, reader, IN_ORDER)),
+                fromLast: readOrDecodeError(() =>
+                    readFields(message.shape, reader, fromLast(bytes.length))
+                ),
+                whole: readOrDecodeError(() => wholeReadsIn(message.shape, reader))
             };
         }
 
         /**
          * Reads bytes as `readAll()` does from slices of two buffers that hold
          * different bytes around them, and expects the same values or
-         * DecodeError from both, which a read outside the bytes would make
+         * DecodeErrors from both, which a read outside the bytes would make
          * differ
          */
         function expectReadWithin(bytes: Uint8Array, byteOffset: number): void {
             const zeros = sliceOf(bytes, { byteOffset, fill: 0x00 });
             const ones = sliceOf(bytes, { byteOffset, fill: 0xff });
 
-            expect(readOrDecodeError(() => readAll(zeros))).toStrictEqual(
-                readOrDecodeError(() => readAll(ones))
-            );
+            expect(readAll(zeros)).toStrictEqual(readAll(ones));
         }
+
+        example(
+            'should write and read the versions of its schema, and none where it has none',
+            () => {
+                expect(Message.FORMAT_VERSION).toBe(message.version);
+                expect(Message.FIRST_VERSION).toBe(message.firstVersion);
+            }
+        );
 
         it.prop([fields])('should write the bytes that TableBuilder writes', values => {
             const byHand = buildTable(describeMessage(message, values)).bytes();
@@ -149,7 +267,7 @@ describe.each(TARGETS)('%s', target => {
         );
 
         it.prop([fields, SLICES])(
-            'should read every field in one call with fields(), where a table or a view has it, as its getters read them, wherever its bytes lie',
+            'should read every field in one call with fields(), in each table and view that the generator reads whole and in no other, as its getters read them, wherever its bytes lie',
             (values, slice) => {
                 const bytes = sliceOf(Message.serialize(values), slice);
 
@@ -209,6 +327,26 @@ describe.each(TARGETS)('%s', target => {
                     )
                 );
                 expect(bytes).toStrictEqual(new Uint8Array(bytes.length).fill(fill));
+            }
+        );
+    });
+
+    describe.each(RUNS)('$name of $field', run => {
+        const message = messageNamed(run.name);
+        const Message = message.classIn(target);
+
+        example.each(run.lengths)(
+            'should write a run of %i items, below 128 bytes or from them, as TableBuilder does, and read it back',
+            length => {
+                const values = run.fieldsOf(length);
+                const bytes = Message.serialize(values);
+                const reader = new Message(bytes);
+
+                expect(bytes).toStrictEqual(buildTable(describeMessage(message, values)).bytes());
+                expect(readFields(message.shape, reader, IN_ORDER)).toEqual(values);
+                for (const { path, whole, getters } of wholeReadsIn(message.shape, reader)) {
+                    expect(whole, path).toEqual(getters);
+                }
             }
         );
     });

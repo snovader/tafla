@@ -9,7 +9,7 @@ import type {
 } from './shapes/typescript/shapes.ts';
 
 // The messages, structs and enums of schemas/shapes.tafla, with the kinds
-// of their fields
+// of their fields, and the layout and version of Document
 
 const COLUMNS = table<ColumnsFields>({
     base: 'int64',
@@ -46,7 +46,7 @@ export const SHAPES_MESSAGES = [
         'shapes',
         'Document',
         { x: 'float64', y: 'float64', name: 'string', columns: COLUMNS },
-        { sized: true }
+        { sized: true, version: 1 }
     ),
     messageOf('shapes', 'ItemList', { items: vector(ITEM) }),
     messageOf('shapes', 'Task', {

@@ -57,6 +57,8 @@ export interface ArrayKind<
 export interface TableShape<F = unknown> {
     kind: 'table';
     fields: Record<string, Kind>;
+    /** Whether its class reads every field in one call with `fields()` */
+    whole: boolean;
     /** The type of the fields that write the table, for the type checker */
     fieldsType?: F;
 }
@@ -73,6 +75,8 @@ export interface StructShape<F = unknown> {
 export interface VectorKind<F = unknown> {
     kind: 'vector';
     item: TableShape<F>;
+    /** Whether its view reads every item in one call with `fields()` */
+    whole: boolean;
 }
 
 /** An array of structs, whose view reads each struct when it's asked for */
@@ -120,8 +124,30 @@ type RequiredKindOf<V> = [V] extends [bigint]
                     ? VectorKind<Item> | StructArrayKind<Item>
                     : TableShape<V> | StructShape<V>;
 
-export function table<F>(fields: Kinds<F>): TableShape<F> {
-    return { kind: 'table', fields };
+/**
+ * Whether the class of a table or the view of a vector reads it whole, with
+ * `fields()`. tafla-gen generates `fields()` for every table and vector but
+ * those whose reads could take more bytes than the table or the vector
+ * holds, as a corrupted offset can repeat its bytes for each item:
+ *
+ * - a table that holds a field that may be missing, optional or added by a
+ *   later version or revision, whose getter checks for it,
+ * - a vector whose tables hold more than scalars, structs and such tables,
+ * - a table that holds such a vector, or a table that isn't read whole.
+ *
+ * The tables name these for each, rather than work them out from the kinds,
+ * so that a fields() that the generated code leaves out, or adds, fails.
+ * Every array of structs has `fields()`.
+ */
+export interface Whole {
+    whole?: boolean;
+}
+
+export function table<F>(
+    fields: Kinds<F>,
+    { whole = true }: Whole = {}
+): TableShape<F> {
+    return { kind: 'table', fields, whole };
 }
 
 export function struct<F>(fields: Kinds<F>): StructShape<F> {
@@ -134,8 +160,11 @@ export function array<Element extends ScalarType | 'bool'>(
     return { kind: 'array', element };
 }
 
-export function vector<F>(item: TableShape<F>): VectorKind<F> {
-    return { kind: 'vector', item };
+export function vector<F>(
+    item: TableShape<F>,
+    { whole = true }: Whole = {}
+): VectorKind<F> {
+    return { kind: 'vector', item, whole };
 }
 
 export function structs<F>(item: StructShape<F>): StructArrayKind<F> {
@@ -300,7 +329,9 @@ function readView<T>(
 /**
  * What a message's or a table's `fields()` reads, and every view's
  * `fields()` and getters of a struct by index, beside what the getters read
- * of it, with typed arrays copied to plain arrays, at the getters' path
+ * of it, with typed arrays copied to plain arrays, at the getters' path. Of
+ * a table or a view that isn't read whole, or of one that is but has no
+ * `fields()`, it's the type of its `fields`, beside the type expected.
  */
 export interface WholeRead {
     path: string;
@@ -310,9 +341,9 @@ export interface WholeRead {
 
 /**
  * Reads every `fields()` of a table, of each table nested in it and of the
- * views of its vectors and arrays of structs, where they have one, and each
- * field of a struct of an array by index through the array's getter, beside
- * what the getters read of each
+ * views of its vectors and arrays of structs, where they're read whole, and
+ * each field of a struct of an array by index through the array's getter,
+ * beside what the getters read of each
  */
 export function wholeReadsIn(
     shape: TableShape,
@@ -320,15 +351,11 @@ export function wholeReadsIn(
     path = ''
 ): WholeRead[] {
     const getters = reader as Getters;
-    const reads: WholeRead[] = [];
-
-    if ('fields' in getters) {
-        reads.push({
-            path: `${path}fields()`,
-            whole: withPlainArrays(getters.fields()),
-            getters: readFields(shape, reader, IN_ORDER)
-        });
-    }
+    const reads = [
+        wholeRead(getters, shape.whole, path, () =>
+            readFields(shape, reader, IN_ORDER)
+        )
+    ];
 
     for (const { name, kind, value } of nestedIn(shape, getters)) {
         const at = `${path}${name}().`;
@@ -349,15 +376,10 @@ function viewReadsIn(
     path: string
 ): WholeRead[] {
     const getters = view as unknown as Getters;
-    const reads: WholeRead[] = [];
-
-    if ('fields' in getters) {
-        reads.push({
-            path: `${path}fields()`,
-            whole: withPlainArrays(getters.fields()),
-            getters: readValue(kind, view, IN_ORDER)
-        });
-    }
+    const whole = kind.kind === 'structs' || kind.whole;
+    const reads = [
+        wholeRead(getters, whole, path, () => readValue(kind, view, IN_ORDER))
+    ];
 
     for (let index = 0; index < view.length(); index++) {
         const item = view.get(index);
@@ -380,6 +402,29 @@ function viewReadsIn(
     }
 
     return reads;
+}
+
+/**
+ * What `fields()` reads of a table or a view that's read whole, beside what
+ * `read` reads through its getters, or else the type of its `fields`
+ */
+function wholeRead(
+    getters: Getters,
+    whole: boolean,
+    path: string,
+    read: () => unknown
+): WholeRead {
+    const method = typeof getters.fields;
+    if (!whole || method !== 'function') {
+        const expected = whole ? 'function' : 'undefined';
+        return { path: `${path}fields`, whole: method, getters: expected };
+    }
+
+    return {
+        path: `${path}fields()`,
+        whole: withPlainArrays(getters.fields()),
+        getters: read()
+    };
 }
 
 /** A view that a getter returns, and the kind of its field */
@@ -705,6 +750,12 @@ export interface Sizes {
     elements: number;
     /** The most tables of a vector in a message's own fields */
     items: number;
+    /**
+     * How long fast-check draws arrays and vectors within these, `'='`
+     * for its default size, which caps them near 10 elements whatever their
+     * most, and `'max'` for any length up to it
+     */
+    size: fc.SizeForArbitrary;
 }
 
 /** The most tables of a vector nested in a table of a vector */
@@ -717,7 +768,12 @@ const NESTED_ITEMS = 3;
 const VECTOR_DEPTH = 3;
 
 /** Fields of tables of a few hundred bytes at most */
-export const SHORT: Sizes = { strings: STRINGS, elements: 8, items: 8 };
+export const SHORT: Sizes = {
+    strings: STRINGS,
+    elements: 8,
+    items: 8,
+    size: '='
+};
 
 /**
  * Fields of tables of up to tens of kilobytes, too long for `uint8` offsets
@@ -725,9 +781,13 @@ export const SHORT: Sizes = { strings: STRINGS, elements: 8, items: 8 };
  * of tables of fixed size from 128 bytes through a DataView
  */
 export const LONG: Sizes = {
-    strings: fc.oneof(STRINGS, fc.string({ unit: 'binary', maxLength: 100 })),
+    strings: fc.oneof(
+        STRINGS,
+        fc.string({ unit: 'binary', maxLength: 100, size: 'max' })
+    ),
     elements: 100,
-    items: 24
+    items: 24,
+    size: 'max'
 };
 
 /** Arbitrary fields of a table or a struct */
@@ -757,7 +817,7 @@ function valuesOf(
     depth: number
 ): fc.Arbitrary<unknown> {
     const arrays = <T>(values: fc.Arbitrary<T>): fc.Arbitrary<T[]> =>
-        fc.array(values, { maxLength: sizes.elements });
+        fc.array(values, { maxLength: sizes.elements, size: sizes.size });
 
     if (typeof kind === 'string') {
         switch (kind) {
@@ -808,5 +868,8 @@ function vectorsOf(
     }
 
     const maxLength = depth === 0 ? sizes.items : NESTED_ITEMS;
-    return fc.array(recordOf(item, sizes, depth + 1), { maxLength });
+    return fc.array(recordOf(item, sizes, depth + 1), {
+        maxLength,
+        size: sizes.size
+    });
 }

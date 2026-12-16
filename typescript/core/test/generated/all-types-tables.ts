@@ -27,7 +27,14 @@ import {
 import { enumOf, messageOf, structOf } from './schemas.ts';
 
 // The messages, structs and enums of schemas/all_types.tafla, with the kinds
-// of their fields: an enum's the integer type that stores it
+// of their fields: an enum's the integer type that stores it.
+//
+// A vector of tables that hold strings, arrays or vectors isn't read whole,
+// since a corrupted offset could make each item read the same bytes, and
+// nor is a table that holds one, such as a tree, which can hold itself.
+
+/** Not read whole, as a vector of tables of more than fixed fields, or a table of one */
+const NOT_WHOLE = { whole: false };
 
 /** A field of every scalar type, then a bool and a float16 */
 const SCALARS: Kinds<PackedFields> = {
@@ -52,12 +59,15 @@ const INNER = table<InnerFields>({ name: 'string', values: array('float64') });
 const OUTER = table<OuterFields>({ count: 'uint32', inner: INNER });
 
 /** A table that holds a vector of its own type, which its getter finds */
-const TREE: TableShape<TreeFields> = table<TreeFields>({
-    value: 'int32',
-    get children() {
-        return vector(TREE);
-    }
-});
+const TREE: TableShape<TreeFields> = table<TreeFields>(
+    {
+        value: 'int32',
+        get children() {
+            return vector(TREE, NOT_WHOLE);
+        }
+    },
+    NOT_WHOLE
+);
 
 const KEYWORDS = table<KeywordsFields>({
     class: 'uint8',
@@ -112,18 +122,24 @@ export const ALL_TYPES_MESSAGES = [
         bool: array('bool'),
         float16: array('float16')
     }),
-    messageOf('all_types', 'Nested', {
-        label: 'string',
-        outer: OUTER,
-        trees: vector(TREE)
-    }),
+    messageOf(
+        'all_types',
+        'Nested',
+        { label: 'string', outer: OUTER, trees: vector(TREE, NOT_WHOLE) },
+        NOT_WHOLE
+    ),
     messageOf('all_types', 'Reserved', { keywords: KEYWORDS }),
-    messageOf('all_types', 'StringVectors', {
-        id: 'uint32',
-        tags: 'strings',
-        labels: LABELS,
-        entries: vector(ENTRY)
-    }),
+    messageOf(
+        'all_types',
+        'StringVectors',
+        {
+            id: 'uint32',
+            tags: 'strings',
+            labels: LABELS,
+            entries: vector(ENTRY, NOT_WHOLE)
+        },
+        NOT_WHOLE
+    ),
     messageOf(
         'all_types',
         'NarrowStringVectors',
@@ -137,28 +153,33 @@ export const ALL_TYPES_MESSAGES = [
         segments: structs(SEGMENT),
         path: PATH
     }),
-    messageOf('all_types', 'Enums', {
-        level: 'uint8',
-        levels: array('uint8'),
-        direction: 'int8',
-        directions: array('int8'),
-        unit: 'uint16',
-        units: array('uint16'),
-        change: 'int16',
-        changes: array('int16'),
-        status: 'uint32',
-        statuses: array('uint32'),
-        sign: 'int32',
-        signs: array('int32'),
-        mask: 'uint64',
-        masks: array('uint64'),
-        extent: 'int64',
-        extents: array('int64'),
-        word: 'uint8',
-        mark: MARK,
-        marks: structs(MARK),
-        steps: vector(STEP)
-    })
+    messageOf(
+        'all_types',
+        'Enums',
+        {
+            level: 'uint8',
+            levels: array('uint8'),
+            direction: 'int8',
+            directions: array('int8'),
+            unit: 'uint16',
+            units: array('uint16'),
+            change: 'int16',
+            changes: array('int16'),
+            status: 'uint32',
+            statuses: array('uint32'),
+            sign: 'int32',
+            signs: array('int32'),
+            mask: 'uint64',
+            masks: array('uint64'),
+            extent: 'int64',
+            extents: array('int64'),
+            word: 'uint8',
+            mark: MARK,
+            marks: structs(MARK),
+            steps: vector(STEP, NOT_WHOLE)
+        },
+        NOT_WHOLE
+    )
 ];
 
 export const ALL_TYPES_STRUCTS = [
