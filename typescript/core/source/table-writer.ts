@@ -76,11 +76,11 @@ export class TableSizer {
     private _scratch: ScratchVectors | undefined = undefined;
     /**
      * Where the next vector of strings that the sizer encodes goes in the
-     * scratch, or, once it counts them, as it does once one didn't fit, the
-     * bitwise complement of where the vectors that it encoded end: -1 for
-     * none. The scratch's take and start lie in `_scratch`, so that the
-     * class's field initializer stays within the 27 bytes of bytecode that
-     * Node 24 inlines without counting it.
+     * scratch, or -1 once it counts them, as it does once one didn't fit, or
+     * the scratch was taken since. The scratch's take and start lie in
+     * `_scratch`, and the writers find where each vector ends from its count
+     * and ends there, so that the class's field initializer stays within the
+     * 27 bytes of bytecode that Node 24 inlines without counting it.
      */
     private _strings = -1;
 
@@ -475,7 +475,7 @@ export class TableSizer {
         }
 
         // The vectors added from now on are counted
-        this._strings = ~start;
+        this._strings = -1;
         return stringVectorBytes(strings, this._size);
     }
 
@@ -563,8 +563,11 @@ class ScratchVectors {
 
     /** Whether `strings` is the array of vector `index`, counted from 0 */
     isArray(index: number, strings: readonly string[]): boolean {
+        // A writer may be given undefined, where a getter returns a vector
+        // for the check of its presence and not for the read of its value,
+        // which the first vector's field is before it's added
         if (index === 0) {
-            return this._first === strings;
+            return this._count > 0 && this._first === strings;
         }
 
         return index < this._count && this._rest?.[index - 1] === strings;

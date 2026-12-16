@@ -1522,4 +1522,18 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
             }
         }
     );
+
+    // A vector that doesn't fit has the sizer count it and every vector after
+    // it, even from the last position whose complement is 0
+    it.each([0x1_0000, 2 ** 31, 2 ** 32 - 1])(
+        'should count every vector from a position of %d, past the room that the scratch keeps',
+        position => {
+            const vector = ['a'];
+            const table = vectorsTable([vector, vector, []]);
+
+            expect(outcomeOf(() => writeTableWithStringScratch(table, position))).toStrictEqual(
+                outcomeOf(() => writeTable(table))
+            );
+        }
+    );
 });
