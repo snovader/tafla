@@ -1,5 +1,6 @@
 import type {
     Corruption,
+    DecodeErrorDescription,
     FieldDescription,
     InvalidCase,
     LayoutDescription,
@@ -153,7 +154,9 @@ export const PRESENCE_SUITE: Suite = {
     valid: VALID_CASES,
     equivalent: [],
     invalid: invalidCases(),
-    conversions: []
+    conversions: [],
+    reads: [],
+    rejections: []
 };
 
 function invalidCases(): InvalidCase[] {
@@ -166,21 +169,25 @@ function invalidCases(): InvalidCase[] {
             'The table of absent-first-field ends within its first offset, so that the field reads as neither absent nor present',
             'absent-first-field',
             { kind: 'truncate', length: 2 },
-            0
+            0,
+            outOfRange(0, 4, 2)
         ),
         invalidCase(
             'absent-offset-truncated',
             'The table of absent-every-field ends within its second offset',
             'absent-every-field',
             { kind: 'truncate', length: 6 },
-            1
+            1,
+            outOfRange(4, 4, 6)
         ),
         invalidCase(
             'absent-nested-offset-truncated',
             'The nested table of absent-nested-last ends within its second offset',
             'absent-nested-last',
             { kind: 'truncate', length: 15 },
-            1
+            1,
+            // The second offset of the table nested at 9
+            outOfRange(13, 4, 15)
         ),
         invalidCase(
             'present-after-absent-offset-past-end',
@@ -188,6 +195,9 @@ function invalidCases(): InvalidCase[] {
             'absent-fields',
             overwrite(offsetPosition(fields, 4), littleEndian(fieldsEnd, 4)),
             4
+            // No error: a 64-bit host fails to read the string's length at
+            // 2^32 - 1, but Go on a 32-bit host fails for the offset, which
+            // its int doesn't hold
         )
     ];
 }
@@ -214,9 +224,10 @@ function invalidCase(
     description: string,
     validName: string,
     corruption: Corruption,
-    field: number
+    field: number,
+    error?: DecodeErrorDescription
 ): InvalidCase {
-    return {
+    const invalid: InvalidCase = {
         name,
         description,
         file: `invalid/${name}.bin`,
@@ -224,6 +235,16 @@ function invalidCase(
         corruption,
         field
     };
+
+    return error == null ? invalid : { ...invalid, error };
+}
+
+function outOfRange(
+    position: number,
+    byteLength: number,
+    available: number
+): DecodeErrorDescription {
+    return { kind: 'out-of-range', position, byteLength, available };
 }
 
 function overwrite(at: number, bytes: number[]): Corruption {

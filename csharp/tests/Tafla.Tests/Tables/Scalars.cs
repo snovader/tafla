@@ -212,10 +212,13 @@ public static class Scalars
 
     /// <summary>Sets an array field with the setter of its type.</summary>
     public static void SetArray<T>(T target, ArrayField array)
+        where T : ITarget, allows ref struct => SetArray(target, array.Type, array.Bits);
+
+    /// <summary>Sets an array of a type, of the elements of the bits, with the setter of its type.</summary>
+    public static void SetArray<T>(T target, ScalarType type, IEnumerable<ulong> bits)
         where T : ITarget, allows ref struct
     {
-        var bits = array.Bits;
-        switch (array.Type)
+        switch (type)
         {
             case ScalarType.Int8:
                 target.SetInt8Array(Values(bits, value => (sbyte)value));
@@ -275,7 +278,7 @@ public static class Scalars
         return new ArrayField(type, bits);
     }
 
-    private static T[] Values<T>(Seq<ulong> bits, Func<ulong, T> value) => [.. bits.Select(value)];
+    private static T[] Values<T>(IEnumerable<ulong> bits, Func<ulong, T> value) => [.. bits.Select(value)];
 
     private static Seq<ulong> Bits<T>(ReadOnlySpan<T> values, Func<T, ulong> bits)
     {

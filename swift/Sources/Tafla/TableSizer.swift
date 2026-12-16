@@ -141,8 +141,10 @@ public struct TableSizer: Sendable {
         let length = try byteLength
         var failure: BuildError?
 
-        let bytes = [UInt8](unsafeUninitializedCapacity: length) { buffer, initialized in
-            let memory = UnsafeMutableRawBufferPointer(buffer)
+        // Bytes that the writer writes every one of, unless it fails, when
+        // they're thrown away
+        var bytes = [UInt8](unwrittenCount: length)
+        bytes.withUnsafeMutableBytes { memory in
             var writer = TableWriter(bytes: memory, fields: fieldCount, layout: layout)
             write(&writer)
 
@@ -150,8 +152,6 @@ public struct TableSizer: Sendable {
             // which writes into the bytes of another table
             precondition(writer.output.base == memory.baseAddress, "The writer was exchanged")
 
-            // Every byte before the writer's position was written once
-            initialized = writer.output.position
             failure = writer.failure(length: length)
         }
 

@@ -3,6 +3,7 @@ use std::{iter::FusedIterator, str};
 use crate::{
     DecodeError, OffsetType,
     table_reader::decode_str,
+    utf8,
     vector::{Ends, Vector},
 };
 
@@ -99,8 +100,8 @@ impl<'a> StringVector<'a> {
     /// each would. When a check fails, each string is read on its own, to
     /// find the first that fails.
     ///
-    /// Checking the run once makes one call of `is_ascii()` or
-    /// `str::from_utf8()` rather than one for each string, checks ASCII a
+    /// Checking the run once makes one call of `is_ascii()` or of the
+    /// check of UTF-8 rather than one for each string, checks ASCII a
     /// word at a time across the strings' ends, and leaves no end of a run of
     /// ASCII to check: lists of 10 to 10,000 strings of 16 and 256 characters
     /// of ASCII were read in 0.34–0.92 times the time that reading each
@@ -179,9 +180,10 @@ where
         return slice_strings(run, start, ends, |_| true);
     }
 
-    // Each end must fall on a character's boundary, so that each string is
-    // valid UTF-8 on its own
-    let run = str::from_utf8(run).ok()?;
+    // With SIMD from 16 bytes, where the target has it, and then each end
+    // must fall on a character's boundary, so that each string is valid
+    // UTF-8 on its own
+    let run = utf8::from_utf8(run).ok()?;
     slice_strings(run.as_bytes(), start, ends, |to| run.is_char_boundary(to))
 }
 

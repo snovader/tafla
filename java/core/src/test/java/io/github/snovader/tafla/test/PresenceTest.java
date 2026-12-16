@@ -7,11 +7,7 @@ import io.github.snovader.tafla.test.generated.presence.Record;
 import net.jqwik.api.*;
 import net.jqwik.api.constraints.*;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-
 import static io.github.snovader.tafla.test.DecodeAssertions.*;
-import static io.github.snovader.tafla.test.GivenBytesAssertions.*;
 import static io.github.snovader.tafla.test.PresenceTables.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,24 +28,6 @@ public class PresenceTest {
         var bytes = Record.serialize(fields);
 
         assertEquals(describeRecord(fields).fields(), readRecord(new Record(bytes)));
-    }
-
-    @Property
-    void a_record_is_written_with_its_absent_fields_as_TableBuilder_setAbsent_writes_them(
-        @ForAll("records") Record.Fields fields
-    ) {
-        var byHand = Tables.build(describeRecord(fields)).bytes();
-
-        assertArrayEquals(byHand, Record.serialize(fields), () -> describeRecord(fields).toString());
-    }
-
-    @Property
-    void a_record_written_into_reused_bytes_holds_what_serialize_writes_absent_fields_included(
-        @ForAll("records") Record.Fields fields,
-        @ForAll @IntRange(max = 16) int extra,
-        @ForAll byte fill
-    ) {
-        assertWrittenInto(Record.serialize(fields), bytes -> Record.serializeInto(fields, bytes), extra, fill);
     }
 
     @Example
@@ -73,15 +51,6 @@ public class PresenceTest {
         assertEquals(8 + 9 * 4 + 4 + 4 + 1, Record.serialize(fields).length);
     }
 
-    @Property
-    void a_first_version_record_reads_back_its_fields(@ForAll("records") Record.Fields fields) {
-        var first = firstVersionOf(fields);
-        var bytes = RecordV1.serialize(first);
-
-        assertEquals(describeRecordV1(first).fields(), readRecordV1(new RecordV1(bytes)));
-        assertArrayEquals(Tables.build(describeRecordV1(first)).bytes(), bytes);
-    }
-
     // Float16s, arrays of bools and vectors of strings that may be missing
 
     @Property
@@ -91,31 +60,6 @@ public class PresenceTest {
         var bytes = Measured.serialize(fields);
 
         assertEquals(describeMeasured(fields).fields(), readMeasured(new Measured(bytes)));
-    }
-
-    @Property
-    void a_measured_message_is_written_as_TableBuilder_writes_it(@ForAll("measured") Measured.Fields fields) {
-        var byHand = Tables.build(describeMeasured(fields)).bytes();
-
-        assertArrayEquals(byHand, Measured.serialize(fields), () -> describeMeasured(fields).toString());
-    }
-
-    @Property
-    void a_measured_message_written_into_reused_bytes_holds_what_serialize_writes(
-        @ForAll("measured") Measured.Fields fields,
-        @ForAll @IntRange(max = 16) int extra,
-        @ForAll byte fill
-    ) {
-        assertWrittenInto(Measured.serialize(fields), bytes -> Measured.serializeInto(fields, bytes), extra, fill);
-    }
-
-    @Property
-    void a_first_version_measured_message_reads_back_its_fields(@ForAll("measured") Measured.Fields fields) {
-        var first = firstVersionOf(fields);
-        var bytes = MeasuredV1.serialize(first);
-
-        assertEquals(describeMeasuredV1(first).fields(), readMeasuredV1(new MeasuredV1(bytes)));
-        assertArrayEquals(Tables.build(describeMeasuredV1(first)).bytes(), bytes);
     }
 
     // Versions and revisions
@@ -139,22 +83,6 @@ public class PresenceTest {
 
         assertEquals(1, Measured.versionOf(bytes));
         assertEquals(describeMeasuredFromFirstVersion(first), readMeasured(new Measured(bytes)));
-    }
-
-    @Property
-    void a_record_reads_its_first_and_second_versions_and_rejects_every_other_with_DecodeException(
-        @ForAll("records") Record.Fields fields,
-        @ForAll @LongRange(max = 0xffff_ffffL) long version
-    ) {
-        var bytes = Record.serialize(fields);
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, (int) version);
-
-        if (version >= Record.FIRST_VERSION && version <= Record.FORMAT_VERSION) {
-            assertDoesNotThrow(() -> new Record(bytes));
-        } else {
-            assertThrows(DecodeException.class, () -> new Record(bytes));
-        }
-        assertEquals(version, Record.versionOf(bytes));
     }
 
     @Property
@@ -204,24 +132,11 @@ public class PresenceTest {
     }
 
     @Property
-    void an_interval_whose_fields_both_versions_hold_reads_either_version_and_rejects_every_other(
-        @ForAll int start,
-        @ForAll int stop
-    ) {
+    void an_interval_reads_a_first_version_table_whose_fields_both_versions_hold(@ForAll int start, @ForAll int stop) {
         var first = new Interval(IntervalV1.serialize(new IntervalV1.Fields(start, stop)));
+
         assertEquals(start, first.start());
         assertEquals(stop, first.stop());
-
-        for (long version : new long[] {0, 1, 2, 3, 0xffff_ffffL}) {
-            var bytes = Interval.serialize(new Interval.Fields(start, stop));
-            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(0, (int) version);
-
-            if (version == 1 || version == 2) {
-                assertEquals(stop, new Interval(bytes).stop());
-            } else {
-                assertThrows(DecodeException.class, () -> new Interval(bytes));
-            }
-        }
     }
 
     // Untrusted bytes

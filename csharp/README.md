@@ -149,14 +149,20 @@ and of tables that a later revision of their format reads.
   another vector, copy it with `ToArray()`, since a `NestedTable` holds
   memory rather than a span.
 - **Strings are decoded.** `GetString()` checks that the bytes are valid
-  UTF-8 and decodes them into a new `string`: in one pass for a string of up
-  to 1,024 bytes, and in two for a longer one, which count its characters
-  and then decode them. A string of 129 to 1,024 bytes that isn't ASCII is
-  decoded into 1,024 chars that each thread allocates once, and from them
-  copied into the `string`. They hold the last such string that the thread
-  read until it reads another, or ends, so a secret read as a string may
-  stay in memory after the `string` itself is collected. Each read of a
-  string of a vector of strings checks and decodes it too, in the same way.
+  UTF-8 and decodes them into a new `string`. A string of up to 128 bytes is
+  decoded in one pass. A longer one is first checked for ASCII, 1,024 bytes
+  at a time, and if it's ASCII, it's widened into the `string`. One of more
+  than 1,024 bytes that isn't ASCII has the characters after the whole
+  1,024-byte chunks of ASCII that it starts with counted, and is then
+  decoded in one pass into a `string` of that length. A read of such a
+  string that isn't valid UTF-8 may allocate the `string`, up to 2 bytes
+  for each of its bytes, before the decode finds it invalid and throws. One
+  of 129 to 1,024 bytes that isn't ASCII is decoded in one pass into 1,024
+  chars that each thread allocates once, and from them copied into the
+  `string`. They hold the last such string that the thread read until it
+  reads another, or ends, so a secret read as a string may stay in memory
+  after the `string` itself is collected. Each read of a string of a vector
+  of strings checks and decodes it too, in the same way.
   `GetStringVector()` returns the vector as a `StringVector`, a `ref struct`
   over the bytes, as a `Vector` is: its indexer decodes one string from its
   two ends, and `ToArray()` and its enumerator decode every string, in
@@ -268,11 +274,67 @@ and `ReserveTableBytes()` returns each one's bytes, for the caller to write
 its offsets and its fields at the positions that it works out. A message of
 such fields, and a string after them, is written whole without a sizer and a
 writer, into the bytes that `TableWriter.CreateTableBytes()` returns with
-its header, after `TableSizer.Utf8Length()` counts the string. On an Apple M2
+its header, once the string's length in UTF-8 is known, which
+`TableSizer.Utf8Length()` counts. On an Apple M2
 Pro with .NET 10, tafla-gen's code wrote a vector of 100 tables of a
 `float32` and a nested table of two `float32`s in 0.31 of the time that
 writing each field took, and a table of three 8-byte scalars and a 16-byte
-string in 0.67 of the time.
+string, counted, in 0.67 of the time.
+
+A sizer's `AddString()` counts a string's UTF-8, and the writer's
+`SetString()` then encodes it, so each string is read twice. A
+`StringScratch` encodes a table's strings once instead: `Rent()` takes the
+thread's scratch bytes, of up to 64 KiB, `StringScratch.MaxRoom`, with room
+for the most bytes that the strings can take, the sum of each string's
+`Room()`, its count and 3 bytes for each UTF-16 code unit; `Encode()`
+writes each string where the one before it ended, as it lies in the table,
+its count and then its UTF-8, and returns where it ends; the sizer's
+`AddEncodedStrings()` adds the strings by their length there; and the
+writer's `SetEncodedStrings()` copies the strings of adjacent fields into
+the table at once, and writes their offsets. `Return()` then gives the
+scratch back to the thread:
+
+```csharp
+string timeZone = "Europe/Stockholm";
+string city = "Stockholm";
+
+var room = StringScratch.Room(timeZone, OffsetType.UInt32) + StringScratch.Room(city, OffsetType.UInt32);
+var strings = StringScratch.Rent(room); // at most StringScratch.MaxRoom
+var end = strings.Encode(0, timeZone, OffsetType.UInt32);
+end = strings.Encode(end, city, OffsetType.UInt32);
+
+var sizer = new TableSizer(3, Layout);
+sizer.AddFloat64();
+sizer.AddEncodedStrings(end);
+
+var writer = sizer.CreateWriter();
+writer.SetFloat64(0, 59.3293);
+writer.SetEncodedStrings(1, count: 2, strings.Encoded(0, end));
+strings.Return();
+byte[] encoded = writer.Bytes; // the bytes of SetString() for each string
+```
+
+It's for the code that tafla-gen generates, whose messages' `Serialize()`
+writes their own strings this way, and counts strings that may take more
+room than a scratch has. A scratch is the renter's alone until it's
+returned: code that runs on the thread in between and writes a table of its
+own rents another, which is allocated, and a scratch that isn't returned, as
+when the table is too long and the sizer throws, is left to the collector.
+The scratch is never shortened, so a thread that writes tables with strings
+keeps up to 64 KiB for them.
+
+The generated code encodes a message's vectors of strings into the scratch
+too, its own and those of its nested tables and vectors' items, after the
+message's own strings, with a `StringCursor` that it passes by `ref` beside
+the sizer and the writer. The number of such vectors is known only as
+they're added, so the cursor encodes each only if the most that it may
+take, 3 bytes for each code unit, fits in what's left of
+`StringScratch.MaxRoom`, doubling the scratch for it, and counts the first
+vector that may not fit and every vector after it, which the writer then
+encodes. `StringCursor.Lazy()` rents the thread's scratch only once a vector
+is encoded, and the default value counts every vector, as `SerializeInto()`
+does. A nested table's strings are counted: encoding each into the scratch
+and copying it took longer than encoding it into the table.
 
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
@@ -326,7 +388,8 @@ the values, and leaves the builder as it was:
   created with, and `TooLong` for one that would make the table too long for
   its offset type, with the length that it would make it, before writing any
   of it. `SetStructArray()` throws `NotWholeStructs` for bytes that aren't a
-  whole number of structs.
+  whole number of structs, or a struct size of 0, which no bytes are a whole
+  number of.
 - `ToArray()`, and nesting a builder, throw `Incomplete` while fields are left
   to set.
 - `SetTable(fields, fill)` and `SetVector(count, fields, fill)` throw
@@ -364,13 +427,15 @@ throw the argument exceptions of .NET's own APIs:
 | `StringVector`'s indexer                        | `ArgumentOutOfRangeException` for an index that isn't a string's                          |
 | `TableLayout.OffsetType`                        | `ArgumentOutOfRangeException` for a value that isn't an offset type                       |
 | `new TableBuilder()`                            | `ArgumentOutOfRangeException` for a negative number of fields |
-| `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a struct size below 1 |
+| `SetTable()`, `SetStructArray()`                | `ArgumentOutOfRangeException` for an alignment other than 1, 2, 4 or 8, or a negative struct size |
 | `SetString()`, `SetStringVector()`, `SetTable()`, `NestedTable` | `ArgumentNullException` for a null string, builder or array                 |
 | `SetTable()` and `SetVector()` with a `fill`    | `ArgumentOutOfRangeException` for a negative number of fields or count, `ArgumentNullException` for a null `fill`, and while `fill` runs, `ToArray()` and nesting the builder throw `InvalidOperationException` |
 | `new TableSizer()`                              | As `new TableBuilder()`                                                                   |
-| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
+| `TableSizer`'s and `TableWriter`'s methods      | `ArgumentOutOfRangeException` for a negative count, number of fields or struct size, a size of 0 of an array of structs that a method takes the count of, or an alignment other than 1, 2, 4 or 8, and `ArgumentNullException` for a null string |
 | `TableWriter`'s field indices, `SetItemEnd()`   | `ArgumentOutOfRangeException` for an offset or item end that lies outside the writer's bytes. Within them, it writes over another slot or field |
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
+| `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
+| `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
 
 ## Conversions
 
@@ -438,7 +503,7 @@ band. Run the commands below from this directory:
 
 ```sh
 dotnet format --verify-no-changes
-dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
+dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
 dotnet build
 dotnet test
 dotnet test -p:TaflaPortable=true
@@ -545,6 +610,12 @@ The tests in `tests/Tafla.Tests` are:
   and of every boundary: signed zero, NaN, integer limits, empty arrays, the
   limits of each offset type, strings outside the Basic Multilingual Plane
   and unaligned bytes.
+- `StringScratchTests`: a table whose own strings are encoded once, into a
+  `StringScratch`, holds the bytes that the builder writes, for the
+  descriptions' tables with strings of any UTF-16 code units and absent
+  fields among them, with room below, at and above a scratch's, and is
+  rejected as a sizer that counts its strings rejects it; a scratch rented
+  while another is holds its own strings.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what
@@ -555,7 +626,12 @@ The tests in `tests/Tafla.Tests` are:
   `NamesTests` runs the code of `tests/names.tafla`, of names that would
   clash in C#, and `PresenceTests` the code of `schemas/presence.tafla`, of
   optional fields and fields added by later versions and revisions, which its
-  readers find missing from older tables.
+  readers find missing from older tables. `EncodedStringsTests` checks that
+  `Serialize()`, which encodes a message's strings once, writes what
+  `SerializeInto()` writes after counting them, and throws what it throws:
+  for strings of any code units, with room either side of a scratch's, in
+  messages too long for their offset types, and in messages written while
+  another is and on two threads at once.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.
@@ -582,7 +658,10 @@ that escapes a target is a finding, as are a hang and a run out of memory:
   finding, since the target makes none of the mistakes of a caller that
   those are for. So is a read that allocates more than the string or copy
   that it returns, or, when it throws, more than 4 KiB for its exception,
-  where the most measured was 1,672 bytes. Rust's target reads at every
+  where the most measured was 1,672 bytes. Only the read of a string of more
+  than 1,024 bytes that isn't valid UTF-8 may allocate more: the `string`
+  that its characters were counted for, of at most 2 bytes for each of its
+  bytes, besides its exception. Rust's target reads at every
   position of every input instead, which C++'s doesn't either: a .NET
   exception takes about 3 µs to throw and catch, and most reads of arbitrary
   bytes throw.
@@ -637,7 +716,8 @@ earlier runs grew, uploading what fails.
 
 tafla-gen's `csharp` target generates a file of C# from a schema, whose
 readers read its messages and tables through a `TableReader`, and whose
-fields write them with a `TableSizer` and a `TableWriter`, as
+fields write them with a `TableSizer` and a `TableWriter`, a message's own
+strings through a `StringScratch`, as
 [its README](../rust/gen/README.md) describes. The code that it generates
 from the example schemas at the root of the repository is its golden output,
 which `rust/gen/tests/golden.rs` keeps as it generates it: regenerate it with
@@ -649,7 +729,8 @@ analyzers of trimming and ahead-of-time compilation. Its
 off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
-of `tests/names.tafla`, which `rust/gen/tests/csharp_schemas.rs` keeps.
+of `tests/names.tafla`, and `tests/cursor` that of `tests/cursor.tafla`,
+which `rust/gen/tests/csharp_schemas.rs` keeps.
 
 A field that may be missing from a table, optional or added `since` a
 version, reads as `null` where the table lacks it when it's a string or a

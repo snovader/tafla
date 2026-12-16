@@ -217,7 +217,7 @@ pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 8] = [
 /// The schemas of the strings suites, which are copies of one schema, since
 /// the suites write and read the same table. Each directory holds the
 /// generated code and nothing else.
-pub const STRINGS_SCHEMAS: [BenchmarkSchema; 4] = [
+pub const STRINGS_SCHEMAS: [BenchmarkSchema; 7] = [
     BenchmarkSchema {
         target: "typescript",
         schema: "typescript/benchmarks/strings/strings.tafla",
@@ -237,9 +237,27 @@ pub const STRINGS_SCHEMAS: [BenchmarkSchema; 4] = [
         package: None,
     },
     BenchmarkSchema {
+        target: "go",
+        schema: "go/benchmarks/strings.tafla",
+        directory: "go/benchmarks/generated/strings",
+        package: None,
+    },
+    BenchmarkSchema {
         target: "cpp",
         schema: "cpp/benchmarks/strings.tafla",
         directory: "cpp/benchmarks/generated/strings",
+        package: None,
+    },
+    BenchmarkSchema {
+        target: "csharp",
+        schema: "csharp/benchmarks/strings.tafla",
+        directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/Strings",
+        package: None,
+    },
+    BenchmarkSchema {
+        target: "swift",
+        schema: "swift/benchmarks/strings.tafla",
+        directory: "swift/benchmarks/Sources/GeneratedStrings",
         package: None,
     },
 ];
@@ -304,6 +322,17 @@ pub const PRESENCE_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
     target: "typescript",
     schema: "typescript/benchmarks/presence/presence.tafla",
     directory: "typescript/benchmarks/presence/generated/tafla",
+    package: None,
+}];
+
+/// The schema of the TypeScript tests of strings that follow one another,
+/// which only the TypeScript that tafla-gen generates encodes as runs, and
+/// the directory of its generated code, which the tests of the TypeScript
+/// runtime run
+pub const STRING_RUNS_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
+    target: "typescript",
+    schema: "typescript/core/test/string-runs/string-runs.tafla",
+    directory: "typescript/core/test/string-runs/generated",
     package: None,
 }];
 

@@ -329,15 +329,15 @@ public struct TableReader: ~Escapable {
         // behavior. A loop into the array's capacity took 85 ns to read
         // 1,000 bools, where map(_:) of the bytes took 680 ns, in Swift 6.4
         // on arm64 macOS.
-        return [Bool](unsafeUninitializedCapacity: count) { bools, initialized in
+        var bools = [Bool](unwrittenCount: count)
+        bools.withUnsafeMutableBufferPointer { bools in
             bytes.withUnsafeBytes { bytes in
                 for index in 0..<count {
-                    bools.initializeElement(at: index, to: bytes[index] != 0)
+                    bools[index] = bytes[index] != 0
                 }
             }
-
-            initialized = count
         }
+        return bools
     }
 
     /// Reads the array of `T` at `position`, as the getter of its type does.

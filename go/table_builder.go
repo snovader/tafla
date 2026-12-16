@@ -425,9 +425,9 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
-	header, err := b.nestedHeader(fields)
-	if err != nil {
-		return err
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		return b.nestedHeaderError(fields)
 	}
 
 	// Room for the table's field and a value for each of its own, as a
@@ -440,7 +440,7 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	start := len(b.values)
 	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
 	b.startInPlace(fields, header)
-	err = fill(Item{builder: b})
+	err := fill(Item{builder: b})
 	if err == nil {
 		err = b.checkComplete()
 	}
@@ -471,11 +471,15 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 //
 // It fails with TooLong before recording any item if the vector's count and
 // the ends of its items alone make the table too long, with the length that
-// they make it, or after recording them if the items do. It fails otherwise
-// as SetTableFunc does, for each item, and returns what fill returns, leaving
-// the builder as it was in each case. It panics if count or fields is
-// negative. If fill panics, the builder is left recording the item, and
-// mustn't be used again.
+// they make it, or once fill has set every item if the items do, with the
+// length that they make it. The builder stops keeping the items' fields once
+// they make the table too long, so however long such a vector is, it
+// allocates no more than the longest table that fits would, and the item
+// that makes it too long, which it keeps until fill has set it. It fails
+// otherwise as SetTableFunc does, for each item, and returns what fill
+// returns, leaving the builder as it was in each case. It panics if count or
+// fields is negative. If fill panics, the builder is left recording the
+// item, and mustn't be used again.
 func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, item Item) error) error {
 	if count < 0 {
 		panic("tafla: a vector can't hold " + strconv.Itoa(count) + " items")
@@ -494,17 +498,51 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	if err := b.checkLength(b.set(), length); err != nil {
 		return err
 	}
-	// Only an item fails for its header, as its builder would
-	header, err := b.nestedHeader(fields)
-	if err != nil && count > 0 {
-		return err
+	// Only an item fails for its header, as its builder would, but negative
+	// fields panic
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		if err := b.nestedHeaderError(fields); count > 0 {
+			return err
+		}
 	}
 
+	limit := uint64(b.maxLength)
 	parent := b.counters()
 	start := len(b.values)
 	b.values = append(b.values, field{length: count, bits: uint64(fields), fieldType: fieldType{kind: vectorInPlaceField}})
 
-	for index := range count {
+	// The first item reserves room for the others, once it shows what an item
+	// records, so that recording them grows the values once, unless they record
+	// more. Against room for one value per field of each item, reserved before
+	// the first, which nested tables recorded in place outgrow, the benchmarks'
+	// vector of 100 nested tables took 8% less time and 26% fewer bytes. It
+	// doesn't if it makes the vector too long, as each item after it may. Such a
+	// vector fails once every item is counted, so it keeps none of their fields.
+	// The first item is recorded apart from the others, which leaves them the
+	// one comparison that each made before they were checked against the limit:
+	// with a second, to tell the first, the vector of 100,000 tables of a uint32
+	// took 3-5% longer. A function that recorded an item, called in both places,
+	// would be too large to inline.
+	if count > 0 {
+		b.startInPlace(fields, header)
+		err := fill(0, Item{builder: b})
+		if err == nil {
+			err = b.checkComplete()
+		}
+		if err != nil {
+			b.rollBack(parent, start)
+			return err
+		}
+
+		length += uint64(b.length)
+		if length > limit {
+			b.truncate(start + 1)
+		} else {
+			b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
+		}
+	}
+	for index := 1; index < count; index++ {
 		b.startInPlace(fields, header)
 		err := fill(index, Item{builder: b})
 		if err == nil {
@@ -516,14 +554,8 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		}
 
 		length += uint64(b.length)
-		// Room for the other items, once the first shows what one records,
-		// so that recording them grows the values once, unless they record
-		// more. Against room for one value per field of each item, reserved
-		// before the first, which nested tables recorded in place outgrow,
-		// the benchmarks' vector of 100 nested tables took 8% less time and
-		// 26% fewer bytes.
-		if index == 0 {
-			b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
+		if length > limit {
+			b.truncate(start + 1)
 		}
 	}
 
@@ -666,9 +698,25 @@ func (b *TableBuilder) restore(counters counters) {
 }
 
 // nestedHeader returns the length of the offsets of a table of fields fields
-// nested in this one in place, in the default layout of its offset type
-func (b *TableBuilder) nestedHeader(fields int) (uint32, error) {
-	return TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+// nested in this one in place, in the default layout of its offset type,
+// and whether they fit in it: no more fields than that layout's maxFields.
+// Negative fields are more, as a uint64. Its callers call nestedHeaderError
+// when they don't fit, rather than headerLength for every table, whose call
+// took a third of the instructions that recording a table of 2 float32s
+// added to SetTableFunc's.
+func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
+	if uint64(fields) > (TableLayout{offsetType: b.layout.offsetType}).maxFields() {
+		return 0, false
+	}
+
+	return uint32(fields) * uint32(b.width), true
+}
+
+// nestedHeaderError returns the error of a nested table's offsets that don't
+// fit, as headerLength does, which panics if fields is negative
+func (b *TableBuilder) nestedHeaderError(fields int) error {
+	_, err := TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+	return err
 }
 
 // startInPlace starts counting the fields of a table of fields fields that
@@ -693,10 +741,20 @@ func (b *TableBuilder) inPlace(start int, length uint64, alignment Alignment) {
 // rollBack removes what was recorded from start, and counts the fields of
 // the table of counters again, leaving the builder as it was
 func (b *TableBuilder) rollBack(counters counters, start int) {
+	b.truncate(start)
+	b.restore(counters)
+}
+
+// truncate removes the values recorded from start. It isn't inlined, so that
+// in SetVectorFunc, an item that fits the table branches straight back to
+// the loop's start, rather than past the truncation, as the loop's first
+// item did before its items were checked against the limit.
+//
+//go:noinline
+func (b *TableBuilder) truncate(start int) {
 	// Cleared, so that the builder doesn't keep their values
 	clear(b.values[start:])
 	b.values = b.values[:start]
-	b.restore(counters)
 }
 
 // setAt returns the number of the table's fields that were set when it had
@@ -754,6 +812,16 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 			f.write(writer, index, offsetType)
 			continue
 		}
+		// A table recorded in place is written here too, rather than through
+		// writeInPlace, which costs a frame more for each nested table, and
+		// a level more of recursion for each level of nesting
+		if f.kind == tableInPlaceField {
+			writer.SetTable(index, f.alignment)
+			parent := writer.StartTable(f.length)
+			next = writeFields(writer, values, next, f.length, offsetType)
+			writer.EndTable(parent)
+			continue
+		}
 
 		next = f.writeInPlace(writer, index, values, next, offsetType)
 	}
@@ -763,7 +831,8 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 
 // writeInPlace writes field index, a table or a vector of tables recorded in
 // place, whose fields start at values[next], and returns the index after
-// them
+// them. writeFields writes a table itself, and field.write one of no fields
+// through it.
 func (f *field) writeInPlace(writer *TableWriter, index int, values []field, next int, offsetType OffsetType) int {
 	if f.kind == tableInPlaceField {
 		writer.SetTable(index, f.alignment)

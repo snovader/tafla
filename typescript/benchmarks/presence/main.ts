@@ -6,7 +6,7 @@
  * range of versions, against one that reads its own; and writes.
  * `benchmarks/README.md` describes the suite.
  */
-import { bench, type Group, type Variant } from 'benk';
+import { bench, type Group, type Variant } from '@snovader/benk';
 import {
     Exact,
     Full,

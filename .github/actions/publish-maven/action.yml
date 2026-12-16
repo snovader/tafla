@@ -1,0 +1,51 @@
+name: "Publish to Maven Central"
+description: >-
+  Builds a project of the Java build, signs its artifacts and uploads them to
+  the Central Portal as a deployment, which it publishes once the portal has
+  validated it. Without a key, signing fails rather than publishing unsigned
+  artifacts. The job runs in java's checkout.
+
+inputs:
+  project:
+    description: "The project to publish, such as core"
+    required: true
+  generator-module:
+    description: "tafla-gen's WebAssembly module, which the project gen runs, in place of building one"
+    required: false
+    default: ""
+  username:
+    description: "The Central Portal's user token's name"
+    required: true
+  password:
+    description: "The Central Portal's user token's password"
+    required: true
+  signing-key:
+    description: "The armored secret key that signs the artifacts"
+    required: true
+  signing-password:
+    description: "The key's passphrase"
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Java
+      uses: actions/setup-java@v6
+      with:
+        distribution: "microsoft"
+        java-version: 25
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Publish to Maven Central
+      shell: bash
+      working-directory: java
+      env:
+        PROJECT: ${{ inputs.project }}
+        TAFLA_GEN_WASM: ${{ inputs.generator-module }}
+        ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ inputs.username }}
+        ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ inputs.password }}
+        ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ inputs.signing-key }}
+        ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ inputs.signing-password }}
+      run: ./gradlew ":$PROJECT:publishToMavenCentral"

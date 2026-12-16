@@ -9,9 +9,16 @@ namespace Tafla.Benchmarks.Codecs;
 /// generator writes from their attributes: their members in order, without names or tags, in .NET's
 /// little-endian layout, and each array of unmanaged values, such as a column or the items, with one
 /// copy of its memory. It has no tables or structs of its own, so it writes the vector of nested
-/// tables and the array of structs alike, as an array of the items' three float32s.
+/// tables and the array of structs alike, as an array of the items' three float32s. The strings
+/// suite's strings are an array of strings, which its default options write in UTF-8.
 /// </summary>
-internal readonly struct MemoryPackCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct MemoryPackCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     public string Name => "MemoryPack";
 
@@ -53,6 +60,13 @@ internal readonly struct MemoryPackCodec : IRecordCodec, IDocumentCodec, IListCo
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Sample DeserializeSample(byte[] bytes) => MemoryPackSerializer.Deserialize<Sample>(bytes);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings) => MemoryPackSerializer.Serialize(strings);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes) =>
+        MemoryPackSerializer.Deserialize<string[]>(bytes) ?? throw Missing();
 
     /// <summary>The bytes held null, which no workload is</summary>
     private static InvalidDataException Missing() => new("The bytes hold null");

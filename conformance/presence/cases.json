@@ -237,7 +237,8 @@
             "file": "invalid/absent-first-offset-truncated.bin",
             "case": "absent-first-field",
             "corruption": { "kind": "truncate", "length": 2 },
-            "field": 0
+            "field": 0,
+            "error": { "kind": "out-of-range", "position": 0, "byteLength": 4, "available": 2 }
         },
         {
             "name": "absent-offset-truncated",
@@ -245,7 +246,8 @@
             "file": "invalid/absent-offset-truncated.bin",
             "case": "absent-every-field",
             "corruption": { "kind": "truncate", "length": 6 },
-            "field": 1
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 4, "byteLength": 4, "available": 6 }
         },
         {
             "name": "absent-nested-offset-truncated",
@@ -253,7 +255,8 @@
             "file": "invalid/absent-nested-offset-truncated.bin",
             "case": "absent-nested-last",
             "corruption": { "kind": "truncate", "length": 15 },
-            "field": 1
+            "field": 1,
+            "error": { "kind": "out-of-range", "position": 13, "byteLength": 4, "available": 15 }
         },
         {
             "name": "present-after-absent-offset-past-end",
@@ -264,5 +267,7 @@
             "field": 4
         }
     ],
-    "conversions": []
+    "conversions": [],
+    "reads": [],
+    "rejections": []
 }

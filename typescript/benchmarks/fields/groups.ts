@@ -1,4 +1,4 @@
-import type { Group, Variant } from 'benk';
+import type { Group, Variant } from '@snovader/benk';
 import { TableBuilder, type TableReader } from 'tafla';
 
 type TypedArray =

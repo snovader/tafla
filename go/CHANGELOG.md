@@ -36,6 +36,11 @@ first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with a `*DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `*DecodeError` of each invalid table of the conformance suite
+  has the kind and numbers that the suite describes, and so do those of its
+  reads at the limits of each getter's bytes. Its `*BuildError` of each of the
+  suite's rejections does too, and the largest table next to each builds,
+  except, on a 32-bit host, one longer than an `int` holds.
 - `TableBuilder.SetTableFunc()` and `SetVectorFunc()` record a nested table,
   or each item of a vector, in place among the builder's own fields, through
   an `Item` that their function sets the fields on, rather than from a
@@ -145,6 +150,44 @@ first commits, for code built from its source before the release.
   Apple M2 Pro, the benchmarks' hand-written readers take 0.91–0.97 of the
   time on the rows that read offsets: the record about 20.7 ns rather than
   22.4, and the vector of 100 nested tables 1.21 µs rather than 1.34.
+- `TableReader.GetString()` and `StringVector`'s `Get()` and `Strings()`
+  check a string of up to 256 bytes for ASCII 16 bytes at a time before
+  `utf8.Valid()` checks the rest, if any, rather than leave it all to
+  `utf8.Valid()`, which in Go 1.27 checks the bytes after its last whole
+  word one at a time. They return the same strings and errors. In Go 1.27
+  on an Apple M2 Pro, a string of 16 bytes of ASCII is checked in about
+  3 ns rather than 13, and the benchmarks deserialize the record in 0.67 of
+  the time by hand and 0.83 through tafla-gen's code, the document of 100
+  rows by hand in 0.87, and the lists suite's vectors of tables of a string
+  of ASCII in 0.64–0.81. A string of characters outside ASCII is checked
+  about a nanosecond more slowly, so that the lists of 8 characters of
+  3 bytes read in 1.02–1.06 of the time. tafla-gen's code reads the
+  document of 100 rows in 1.07 of the time, though it executes 154 fewer
+  instructions.
+- On arm64, `TableReader.GetString()` and `StringVector`'s `Get()` and
+  `Strings()` check the bytes of a string after its run of ASCII 16 at a
+  time with NEON, in assembly, by the algorithm that the C++ and Rust
+  runtimes use, when 16 or more remain, rather than leave them to
+  `utf8.Valid()`, which checks a character at a time. Other architectures,
+  shorter rests and builds with the `purego` tag still use `utf8.Valid()`.
+  They return the same strings and errors. In Go 1.27 on an Apple M2 Pro,
+  the strings suite reads 16 strings of 256 characters of 3 bytes in about
+  1.15 µs rather than 6.2, ahead of FlatBuffers' 1.36, and its other shapes
+  outside ASCII in 0.30–0.82 of the time; the lists suite reads vectors of
+  strings of 8 characters of 3 bytes in 0.33–0.48, and vectors of tables of
+  one in 0.63–0.70. A string whose rest is shorter than 16 bytes still goes
+  to `utf8.Valid()`, after a choice that the readers make themselves, so
+  that it takes no more calls than before: 8 characters with one of 2 bytes,
+  and 33 with the last of 2 bytes, read in 1.02–1.03 of the time, and in
+  1.01–1.02 on GitHub's Neoverse N2.
+- On amd64, the same reads check the rest with SSSE3, in assembly, where
+  CPUID finds it, as on every amd64 processor since 2011, and with
+  `utf8.Valid()` elsewhere. In Go 1.27 on GitHub's runners, AMD EPYC
+  processors of Zen 4 and Zen 5, the strings suite reads 16 strings of 256
+  characters of 3 bytes in 0.17–0.18 of the time, about 1.0 µs rather than
+  5.6, ahead of FlatBuffers' 1.4, its other shapes outside ASCII in
+  0.28–0.79, and 1,024 characters of ASCII in 0.71–0.76. A string whose rest
+  is shorter than 16 bytes reads in 0.99–1.00 of the time.
 - `TableBuilder` records a scalar without computing its length through the
   general case, keeps its fields in registers rather than copying them
   through the stack, and writes a scalar with its offset in one 8-byte
@@ -160,10 +203,26 @@ first commits, for code built from its source before the release.
   vector of 100 nested tables in 4.4 µs rather than 5.6. In the nesting
   suite, a table of 20,000 uint32s recorded in place takes about 150 µs
   rather than 450, and from builders 140 µs rather than 210.
+- A table recorded in place costs less to record and write:
+  `SetTableFunc()` and `SetVectorFunc()` compute the nested table's offsets
+  without a call, `TableWriter.SetTable()` doesn't set up padding for a
+  table that needs no alignment, and the builder writes each table
+  recorded in place without a call of its own. The bytes written and the
+  errors are the same. The benchmarks' hand-written vector of 100 nested
+  tables serializes in about 4.0 µs rather than 4.3, and in the nesting
+  suite a chain of 200 tables recorded in place takes about 13.3 µs rather
+  than 14.7, as long as from builders.
 
 ### Fixed
 
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
+- `TableBuilder.SetVectorFunc()` and `Item.SetVectorFunc()` stop keeping the
+  items of a vector once they make the table too long, and still fail with
+  `TooLong` and the length that all of them make it once every item is set.
+  They kept every item, and reserved room for all of them, before failing:
+  a vector of 30,000 tables of 30 strings of 200 bytes, in a table of uint16
+  offsets, allocated 28.8 MB, or 171 MB if its first item was short, and
+  now 92 KB at most.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/go

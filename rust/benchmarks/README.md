@@ -84,7 +84,7 @@ the allocations and bytes of each benchmark's call.
   counterpart to tafla's reads: an archive that's read in place after it's
   validated. It archives a `Vec` of a struct inline, so its vector of nested
   tables and its array of structs are the same archive.
-- flatbuffers' latest Rust release is 25.12.19, where the TypeScript
+- flatbuffers' latest Rust release is 26.12.11, where the TypeScript
   comparison uses flatbuffers 25.9.23.
 - `yarn bench`'s benchmarks of each getter and setter aren't ported.
 - Criterion doesn't interleave the codecs; see [Method](#method).
@@ -95,7 +95,7 @@ the allocations and bytes of each benchmark's call.
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `tafla` (`core/`)                      | The reference that the others are compared with.                                                                                        |
 | tafla-gen's code                       | tafla's tables, written and read by the code that tafla-gen generates.                                                                  |
-| `flatbuffers` 25.12.19                 | Zero-copy tables with offsets and vectors, like tafla.                                                                                  |
+| `flatbuffers` 26.12.11                 | Zero-copy tables with offsets and vectors, like tafla.                                                                                  |
 | `prost` 0.14.4                         | The most used protobuf crate, with packed repeated floats.                                                                              |
 | `rmp-serde` 1.3.1, `serde` 1.0.229     | MessagePack through serde: a schemaless format, whose tables are maps with their keys.                                                  |
 | `rkyv` 0.8.18                          | Zero-copy archives of Rust types, read in place after bytecheck validates them, as tafla's reads check every range.                     |
@@ -119,17 +119,19 @@ comparison uses its counterpart:
   in `src/codecs/tafla_gen/`. A message's `serialize()` counts the table's
   length with a `TableSizer`, and then writes every field, nested tables
   included, into a `Vec` of that capacity with a `TableWriter`, in one
-  allocation. Its readers borrow strings and columns, as tafla's do. They
-  hold their bytes, and each getter reads them with a `TableReader` in the
-  table's layout, a constant, as the hand-written reads make theirs, so that
-  the getters compile for that layout wherever a reader is passed. It takes
-  the workloads' types, as the other codecs do, so it collects the generated
-  fields of the vector's items and the generated structs of the array into a
-  `Vec` in each call, as the prost codec collects its messages, since the
-  generated code writes them from slices. The generated getters of the
-  vector and of the array return views, whose `iter()` the codec reads into
-  the workload's items. Every suite has a copy of the schema; after changing
-  them, regenerate the code as `gen/README.md` describes.
+  allocation. A table whose fields' sizes the schema fixes is written whole:
+  the record's fields at constant positions, before its name, and each item
+  of the vector as the bytes of its `to_bytes()`. Its readers borrow strings
+  and columns, as tafla's do. They hold their bytes, and each getter reads
+  them with a `TableReader` in the table's layout, a constant, as the
+  hand-written reads make theirs, so that the getters compile for that
+  layout wherever a reader is passed. It takes the workloads' types, as the
+  other codecs do: the generated vector and array of structs take the
+  workload's items as they are, and convert each, with `From`, into the
+  item's generated fields or struct as they write it. The generated getters
+  of the vector and of the array return views, whose `iter()` the codec
+  reads into the workload's items. Every suite has a copy of the schema;
+  after changing them, regenerate the code as `gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder`, which
   starts empty and doubles as it grows, and each table with flatc's
   `create()` and its arguments. Columns are written from slices with
@@ -287,6 +289,22 @@ they were.
 ## Limitations
 
 - Criterion doesn't interleave the codecs, as above.
+- Rebuilding alone moves the smallest workloads. In a harness that linked
+  two identical copies of tafla's and tafla-gen's codecs into one binary, the
+  copies differed by up to 13.7% on tafla-gen's write of the record and 22.6%
+  on its read of the array of structs, by an amount that stayed the same
+  within a build and changed from one build to the next, as the code landed
+  at other addresses. The documents and the vector moved by less than 1.5%.
+  The A/A pairs here show one build's noise only, so a difference of less
+  than about 10% on the record or the array of structs, between two codecs or
+  two builds, may be placement alone.
+- Within one build, some rows take one of two times, 4% to 14% apart, in
+  each process, as the address space's randomization places the code, as
+  [#371](https://github.com/snovader/tafla/issues/371) describes: the reads
+  of the array of structs, prost's write of the fixed-size record and
+  tafla-gen's write of the record, among others. The results take the
+  fastest of three processes for each benchmark, which makes the faster time
+  likelier but doesn't assure it.
 - The Apple M2 Pro has 6 performance and 4 efficiency cores, and macOS can move
   the benchmark's thread to an efficiency core when others are busy.
 - Only a little-endian host was timed. On a big-endian host, tafla's
@@ -298,9 +316,18 @@ they were.
   message's capacity, or reused with `reset()`, would make writing cheaper,
   but the TypeScript comparison doesn't reuse its builder either.
 - prost copies the input's columns into its message, which a caller that
-  builds its values in prost's messages wouldn't. tafla-gen's codec collects
-  the vector's and the array's items into the generated types, which a caller
-  that holds its values in them wouldn't, but borrows the columns.
+  builds its values in prost's messages wouldn't.
+- rmp-serde packs each item of the vector as one flat map of its three
+  floats, from the workloads' flat `Item`, as msgpackr does in TypeScript.
+  tafla, tafla-gen, FlatBuffers and prost nest a table or message of `first`
+  and `second` in each item.
+- rkyv reads only aligned bytes: `access()` returns an error for an archive
+  that isn't aligned, so the harness keeps its bytes in the `AlignedVec` that
+  `to_bytes()` returns. tafla reads bytes at any address, and `to_cow()`
+  copies an array that isn't aligned.
+- rkyv's vector of nested tables is an array of structs, the same archive as
+  its array of structs, so tafla's array of structs is the like-for-like
+  comparison with it.
 - The allocation counts depend on the allocator's sizes only through
   `realloc()`'s new sizes, which each crate chooses, and not on what macOS's
   allocator rounds them to.
@@ -317,170 +344,178 @@ they were.
 - rkyv validates the record's archive once, in `access()`, where bytecheck
   checks the name's UTF-8 with simdutf8, and then reads each field at a fixed
   offset. tafla reads each field at the offset that the table stores, and
-  checks each read's range. In a separate measurement, interleaved in one
-  binary, rkyv read the record in 4.1 ns and tafla-gen in 6.9 ns, and
-  reading its fields at fixed positions, with the same check of the name,
-  took 3.2 ns. The stored offsets and the range checks make the difference,
-  rather than the fields' alignment. tafla's runtime checks the name for
-  ASCII first, without a dependency, and took about 12 ns with
-  `str::from_utf8()` alone.
+  checks each read's range, and here reads the record in 5.0 ns against
+  rkyv's 5.3 ns. Before tafla's getters were inlined into their callers, in
+  a separate measurement interleaved in one binary, rkyv read the record in
+  4.1 ns and tafla-gen in 6.9 ns, and reading its fields at fixed positions,
+  with the same check of the name, took 3.2 ns. tafla's runtime checks a
+  short name for ASCII first, in place, without a dependency, and took
+  about 12 ns with `str::from_utf8()` alone.
 
 ## Results
 
-One full run on 2026-11-01, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
-with rustc 1.99.1 and Criterion 0.8.2. It took 8 minutes. Other processes kept
-the 1-minute load average between 1.3 and 1.9 on the 10 cores, with a median
-of 1.5. The median sample was within 5% of the fastest for 59 of the 62
-benchmarks, and tafla's read of the record within 7%. FlatBuffers' reads of
-the record and of the fixed-size record changed speed in steps during the run:
-the fixed-size record's first samples took 23 ns per call and the others 47 to
-56 ns, which put its median 105% above its fastest sample, and the record's
-took 42 to 90 ns, with a median 42% above. They did the same in an earlier
-run under more load, with a 1-minute load average between 1.6 and 3.2, whose
-fastest samples were all within 3.3% of these but rkyv's write of the record,
-6.3% slower.
+One sequence of runs on 2026-12-15, of `main` at 1ca5d4a3, on an Apple M2
+Pro with 32 GB in macOS 27.0.1, with rustc 1.100.0, the workspace's release
+profile and Criterion 0.8.2. It held the machine's benchmark lock throughout:
+this comparison, then the [strings comparison](#strings) and the
+[lists of strings](#lists-of-strings), and then the `allocation` and
+`encoding` binaries. Each of the comparison's 19 groups ran in a `cargo bench`
+of its own, three times, saved as three Criterion baselines, with the three
+taking turns to go first, and `report --baseline` pooled them, so that each
+benchmark's fastest sample is the fastest of three processes'. Each process
+started once the 1-minute load average was below 3, on the 10 cores, and it
+was between 1.97 and 3.59 at their starts and ends, with a median of 2.34.
+The median sample was within 5% of the fastest for 95 of the 99 benchmarks,
+and at most 9.9% above it, for tafla-gen's read of the fixed-size record.
+
+The three processes' fastest samples agreed within 2% for 84 of the 99
+benchmarks and within 5% for 94. Of the others, rkyv's write of the large
+document took 15.3, 15.5 and 18.5 µs, and FlatBuffers' 106 to 112 µs.
+tafla-gen's write of the record, by 10.5%, and tafla's and rkyv's reads of
+the array of structs, by 10.2% and 8.5%, are rows that take one of two times
+in each process, as [Limitations](#limitations) describes.
 
 Fastest sample in µs per call, and its ratio to tafla's:
 
-| Benchmark                                          |    tafla |    flatbuffers |          prost |       rmp-serde |             rkyv |      to_le_bytes |
-| -------------------------------------------------- | -------: | -------------: | -------------: | --------------: | ---------------: | ---------------: |
-| record: serialize                                  |   0.0785 |  0.277 (3.53×) | 0.0484 (0.62×) |   0.131 (1.67×) |   0.0620 (0.79×) |                  |
-| record: deserialize                                |   0.0126 | 0.0415 (3.29×) | 0.0388 (3.08×) |  0.0454 (3.60×) |  0.00557 (0.44×) |                  |
-| document of 100 rows: serialize                    |    0.164 |  0.591 (3.61×) |  0.565 (3.45×) |   1.227 (7.48×) |    0.191 (1.16×) |                  |
-| document of 100 rows: deserialize                  |   0.0341 |  0.374 (11.0×) |  1.336 (39.2×) |   1.383 (40.6×) |   0.0842 (2.47×) |                  |
-| document of 100 rows: sum a column per element     |   0.0356 |  0.166 (4.67×) |  1.360 (38.2×) |   1.428 (40.1×) |   0.0383 (1.08×) |                  |
-| document of 100,000 rows: serialize                |     17.9 |  109.2 (6.11×) |  440.1 (24.6×) |   765.4 (42.8×) |     19.2 (1.07×) |                  |
-| document of 100,000 rows: deserialize              |   0.0341 |  220.8 (6473×) | 757.5 (22203×) | 1249.3 (36620×) |      15.3 (448×) |                  |
-| document of 100,000 rows: sum a column per element |     85.6 |   85.8 (1.00×) |  827.8 (9.67×) |  1341.9 (15.7×) |     85.6 (1.00×) |                  |
-| vector of 100 nested tables: serialize             |    9.027 |  3.544 (0.39×) |  1.404 (0.16×) |   2.634 (0.29×) | 0.0382 (0.0042×) |                  |
-| vector of 100 nested tables: deserialize           |    0.302 |  5.011 (16.6×) |  2.439 (8.07×) |   4.184 (13.8×) |   0.0306 (0.10×) |                  |
-| fixed-size record: serialize                       | 0.000709 |   0.167 (236×) | 0.0232 (32.7×) |   0.0807 (114×) |   0.0198 (27.9×) | 0.000710 (1.00×) |
-| fixed-size record: deserialize                     |  0.00117 | 0.0232 (19.7×) | 0.0107 (9.12×) |  0.0296 (25.2×) | 0.000992 (0.85×) | 0.000665 (0.57×) |
+| Benchmark                                          |    tafla |    flatbuffers |          prost |        rmp-serde |             rkyv |      to_le_bytes |
+| -------------------------------------------------- | -------: | -------------: | -------------: | ---------------: | ---------------: | ---------------: |
+| record: serialize                                  |   0.0587 |  0.296 (5.05×) | 0.0494 (0.84×) |    0.134 (2.29×) |   0.0621 (1.06×) |                  |
+| record: deserialize                                |  0.00499 | 0.0403 (8.08×) | 0.0412 (8.26×) |   0.0448 (8.98×) |  0.00528 (1.06×) |                  |
+| document of 100 rows: serialize                    |    0.113 |  0.605 (5.34×) |  0.556 (4.91×) |    1.262 (11.1×) |    0.188 (1.66×) |                  |
+| document of 100 rows: deserialize                  |  0.00968 |  0.361 (37.3×) |   1.341 (139×) |     1.376 (142×) |   0.0811 (8.37×) |                  |
+| document of 100 rows: sum a column per element     |   0.0356 |  0.160 (4.50×) |  1.397 (39.2×) |    1.441 (40.5×) |   0.0422 (1.18×) |                  |
+| document of 100,000 rows: serialize                |     16.1 |  106.1 (6.59×) |  440.2 (27.3×) |    824.0 (51.2×) |     15.3 (0.95×) |                  |
+| document of 100,000 rows: deserialize              |  0.00968 | 218.4 (22554×) | 759.9 (78481×) | 1265.4 (130675×) |     15.3 (1578×) |                  |
+| document of 100,000 rows: sum a column per element |     85.5 |   85.7 (1.00×) |  850.4 (9.94×) |   1351.4 (15.8×) |     85.5 (1.00×) |                  |
+| vector of 100 nested tables: serialize             |    3.148 |  3.683 (1.17×) |  1.350 (0.43×) |    2.806 (0.89×) |  0.0402 (0.013×) |                  |
+| vector of 100 nested tables: deserialize           |    0.233 |  5.013 (21.5×) |  2.474 (10.6×) |    3.255 (14.0×) |   0.0306 (0.13×) |                  |
+| array of 100 structs: serialize                    |    0.145 |  0.573 (3.96×) |  0.925 (6.39×) |    1.382 (9.55×) |   0.0402 (0.28×) |                  |
+| array of 100 structs: deserialize                  |   0.0285 |  0.100 (3.52×) |  1.918 (67.2×) |    1.540 (54.0×) |   0.0282 (0.99×) |                  |
+| fixed-size record: serialize                       | 0.000709 |   0.179 (253×) | 0.0226 (31.9×) |    0.0837 (118×) |   0.0197 (27.8×) | 0.000707 (1.00×) |
+| fixed-size record: deserialize                     |  0.00117 | 0.0234 (19.9×) | 0.0104 (8.89×) |   0.0269 (22.9×) | 0.000986 (0.84×) | 0.000665 (0.57×) |
 
-- tafla reads a document in 34 ns, at 100 rows and at 100,000 alike, since its
+- tafla reads a document in 9.7 ns at 100 rows and at 100,000, since its
   columns are slices of the bytes. rkyv reads in place too, but copies its
-  columns into `Vec`s, in 15 µs for 100,000 rows. FlatBuffers copies them
-  through its iterator in 221 µs, and prost and rmp-serde parse every
-  element, in 0.76 and 1.25 ms.
-- tafla writes the large document in 18 µs and rkyv in 19 µs, both copying the
-  columns whole. FlatBuffers, prost and rmp-serde write them element by
-  element, 6 to 43 times slower. Copying the columns into prost's message took
-  about 16 µs of its 440 µs, in a separate measurement.
-- Summing the 100,000 floats takes 86 µs through tafla's, FlatBuffers' and
+  columns into `Vec`s, in 81 ns for 100 rows and 15.3 µs for 100,000.
+  FlatBuffers copies them through its iterator in 218 µs, and prost and
+  rmp-serde parse every element, in 0.76 and 1.27 ms.
+- tafla writes the large document in 16.1 µs and rkyv in 15.3 µs, both
+  copying the columns whole. FlatBuffers, prost and rmp-serde write them
+  element by element, 6.6 to 51 times slower than tafla. Copying the columns
+  into prost's message took about 16 µs of its write, in a separate
+  measurement. This write moves from process to process: tafla's three took
+  16.1 to 16.5 µs, and rkyv's 15.3 to 18.5 µs. rkyv, with the same code,
+  took 19.3 µs on 2026-11-14 and 15.5 µs on 2026-11-08, so which of the two
+  writes it faster changes from run to run.
+- Summing the 100,000 floats takes 85.5 µs through tafla's, FlatBuffers' and
   rkyv's accessors alike, bound by the additions. Summing 100 takes tafla
-  36 ns, rkyv 38 ns and FlatBuffers 166 ns. FlatBuffers' extra 130 ns doesn't
+  36 ns, rkyv 42 ns and FlatBuffers 160 ns. FlatBuffers' extra 124 ns doesn't
   grow with the rows, which suggests that it's opening the document, which
   `flatbuffers::root()` verifies. prost and rmp-serde decode the whole
   document first.
-- rkyv reads the record in 5.6 ns, at fixed offsets once it's validated,
-  against tafla's 12.6 ns and the others' 39 to 45 ns. prost writes it
-  fastest, in 48 ns, then rkyv in 62 ns and tafla in 79 ns.
-- The vector of 100 nested tables is the shape that tafla handles worst, as in
-  the other languages: 9.0 µs to write, against prost's 1.4 µs, rmp-serde's
-  2.6 µs and FlatBuffers' 3.5 µs, and each of its 200 tables is a builder with
-  an allocation of its own. rkyv, whose items are 12 bytes each, inline,
-  writes the vector in 38 ns and reads it in 31 ns, against tafla's 0.30 µs.
+- tafla reads the record in 5.0 ns, rkyv in 5.3 ns, at fixed offsets once
+  it's validated, and the others in 40 to 45 ns. prost writes it fastest, in
+  49 ns, then tafla in 59 ns and rkyv in 62 ns.
+- tafla's builder records the vector of 100 nested tables in place, and
+  writes it in 3.1 µs, against prost's 1.35 µs, rmp-serde's 2.8 µs and
+  FlatBuffers' 3.7 µs, in 4 allocations of 32,536 bytes, most of them the
+  builder's records of the items and their fields. A builder for each of its
+  200 tables took 8.8 µs, in 208 allocations, on 2026-11-13. rkyv's vector
+  is an array of structs, whose items are 12 bytes each, inline: it writes
+  it in 40 ns and reads it in 31 ns, against tafla's 0.23 µs, and compares
+  like for like with tafla's array of structs.
+- When the builder began to record nested tables in place, the small
+  document's write took longer than when its columns were nested from a
+  builder of their own: in an interleaved measurement on 2026-11-14, of
+  tafla's write built at each commit, it took 168 ns before the builder
+  recorded tables in place, 175 ns after, with the columns from a builder
+  still, and 197 ns once the codec recorded them in place. The builder has
+  since inlined the recording of a field into each setter, and frees its
+  records as a whole in `into_bytes()`, and the write takes 113 ns.
+- tafla writes the 100 structs in 145 ns, against 3.1 µs for the same items as
+  nested tables, and reads them in 29 ns, against 233 ns. rkyv, whose archive
+  is the same for both shapes, writes them in 40 ns and reads them in 28 ns,
+  and tafla-gen's code writes them in 34 ns.
+- FlatBuffers writes its vector of structs in 573 ns and reads it in 100 ns,
+  including `flatbuffers::root()`'s verification. prost and rmp-serde write
+  and parse each struct's three fields, in 0.93 to 1.4 µs and 1.5 to 1.9 µs.
 - tafla and `to_le_bytes` write the fixed-size record in 0.71 ns alike, with
   the same code. Reading it takes `from_le_bytes()` 0.67 ns, rkyv 0.99 ns and
   tafla's `TableReader` getters 1.17 ns, which check each read's range. The
-  other crates allocate a `Vec` for each record, and take 20 to 167 ns to
-  write it and 11 to 30 ns to read it.
+  other crates allocate a `Vec` for each record, and take 20 to 179 ns to
+  write it and 10 to 27 ns to read it.
 
-The array of 100 structs was added after that run, and timed on the same day
-with the vector of nested tables, in their groups alone:
-`cargo bench -p tafla-benchmarks --bench comparison -- 'structs|nested tables'`.
-Another session
-ran benchmarks meanwhile, which kept the 1-minute load average between 3.2 and
-3.8. The median sample was within 5% of the fastest for 19 of the 20
-benchmarks, and at most 5% above it, and the vector's fastest samples were
-within 8% of the full run's.
-
-| Benchmark                                |  tafla |   flatbuffers |         prost |     rmp-serde |             rkyv |
-| ---------------------------------------- | -----: | ------------: | ------------: | ------------: | ---------------: |
-| vector of 100 nested tables: serialize   |  9.044 | 3.530 (0.39×) | 1.375 (0.15×) | 2.836 (0.31×) | 0.0405 (0.0045×) |
-| vector of 100 nested tables: deserialize |  0.278 | 5.047 (18.2×) | 2.483 (8.95×) | 4.271 (15.4×) |   0.0309 (0.11×) |
-| array of 100 structs: serialize          |  0.140 | 0.583 (4.17×) | 0.982 (7.01×) | 1.390 (9.93×) |   0.0404 (0.29×) |
-| array of 100 structs: deserialize        | 0.0286 | 0.102 (3.56×) | 1.934 (67.7×) | 1.537 (53.8×) |   0.0307 (1.08×) |
-
-- tafla writes the 100 structs in 140 ns, against 9.0 µs for the same items as
-  nested tables, and reads them in 29 ns, against 278 ns. rkyv, whose archive
-  is the same for both shapes, writes them in 40 ns and reads them in 31 ns.
-- FlatBuffers writes its vector of structs in 583 ns and reads it in 102 ns,
-  including `flatbuffers::root()`'s verification. prost and rmp-serde write and
-  parse each struct's three fields, in 1.0 to 1.4 µs and 1.5 to 1.9 µs.
-
-tafla-gen's codec was added after those runs, and timed on 2026-11-02 in two
-runs of tafla's and tafla-gen's benchmarks, followed by the `allocation`
-binary. They alternated with two runs of the code before its readers held
-their bytes rather than a `TableReader`, in the order old, new, new, old. The
-1-minute load average was between 2.6 and 4.5 at the runs' starts and ends.
-The median sample was within 5% of the fastest for 79 of the 88 benchmarks,
-and at most 12% above it. tafla's fastest samples were within 4.1% of the
-run before, with a median difference of 1.0%. tafla and tafla-gen wrote the
-fixed-size record, with the same code, in 0.709 and 0.710 ns.
-
-Faster of the two runs' fastest samples in µs per call, and tafla-gen's ratio
-to tafla's:
+tafla-gen's code, in the same run, and its ratio to tafla's:
 
 | Benchmark                                          |    tafla |        tafla-gen |
 | -------------------------------------------------- | -------: | ---------------: |
-| record: serialize                                  |   0.0796 |   0.0315 (0.40×) |
-| record: deserialize                                |   0.0128 |   0.0116 (0.91×) |
-| document of 100 rows: serialize                    |    0.162 |   0.0841 (0.52×) |
-| document of 100 rows: deserialize                  |   0.0339 |   0.0214 (0.63×) |
-| document of 100 rows: sum a column per element     |   0.0358 |   0.0364 (1.02×) |
-| document of 100,000 rows: serialize                |     17.9 |     19.0 (1.06×) |
-| document of 100,000 rows: deserialize              |   0.0339 |   0.0215 (0.63×) |
-| document of 100,000 rows: sum a column per element |     85.9 |     85.9 (1.00×) |
-| vector of 100 nested tables: serialize             |    9.253 |    0.978 (0.11×) |
-| vector of 100 nested tables: deserialize           |    0.276 |    0.469 (1.70×) |
-| array of 100 structs: serialize                    |    0.142 |    0.153 (1.08×) |
-| array of 100 structs: deserialize                  |   0.0309 |   0.0310 (1.00×) |
-| fixed-size record: serialize                       | 0.000709 | 0.000710 (1.00×) |
-| fixed-size record: deserialize                     |  0.00118 | 0.000771 (0.65×) |
+| record: serialize                                  |   0.0587 |   0.0200 (0.34×) |
+| record: deserialize                                |  0.00499 |  0.00499 (1.00×) |
+| document of 100 rows: serialize                    |    0.113 |   0.0441 (0.39×) |
+| document of 100 rows: deserialize                  |  0.00968 |  0.00968 (1.00×) |
+| document of 100 rows: sum a column per element     |   0.0356 |   0.0357 (1.00×) |
+| document of 100,000 rows: serialize                |     16.1 |     16.0 (0.99×) |
+| document of 100,000 rows: deserialize              |  0.00968 |  0.00968 (1.00×) |
+| document of 100,000 rows: sum a column per element |     85.5 |     85.5 (1.00×) |
+| vector of 100 nested tables: serialize             |    3.148 |   0.119 (0.038×) |
+| vector of 100 nested tables: deserialize           |    0.233 |    0.244 (1.05×) |
+| array of 100 structs: serialize                    |    0.145 |   0.0338 (0.23×) |
+| array of 100 structs: deserialize                  |   0.0285 |   0.0312 (1.09×) |
+| fixed-size record: serialize                       | 0.000709 | 0.000709 (1.00×) |
+| fixed-size record: deserialize                     |  0.00117 | 0.000766 (0.65×) |
 
 Bytes allocated per call, and the allocations and reallocations that ask for
 them, which the `allocation` binary counts:
 
 | Benchmark                                          |         tafla |     tafla-gen |    flatbuffers |          prost |      rmp-serde |          rkyv | to_le_bytes |
 | -------------------------------------------------- | ------------: | ------------: | -------------: | -------------: | -------------: | ------------: | ----------: |
-| record: serialize                                  |       252 (2) |        60 (1) |        296 (7) |         63 (2) |        120 (4) |        80 (2) |             |
+| record: serialize                                  |       444 (2) |        60 (1) |        296 (7) |         63 (2) |        120 (4) |        80 (2) |             |
 | record: deserialize                                |         0 (0) |         0 (0) |          0 (0) |         16 (1) |          0 (0) |         0 (0) |             |
-| document of 100 rows: serialize                    |     1,680 (3) |     1,296 (1) |     4,136 (11) |      2,459 (5) |      4,088 (9) |     3,600 (4) |             |
+| document of 100 rows: serialize                    |     1,680 (2) |     1,296 (1) |     4,136 (11) |      2,459 (5) |      4,088 (9) |     3,600 (4) |             |
 | document of 100 rows: deserialize                  |         0 (0) |         0 (0) |      1,200 (3) |     3,040 (19) |      1,200 (3) |     1,200 (3) |             |
 | document of 100 rows: sum a column per element     |         0 (0) |         0 (0) |          0 (0) |     3,040 (19) |      1,200 (3) |         0 (0) |             |
-| document of 100,000 rows: serialize                | 1,200,480 (3) | 1,200,096 (1) | 4,194,344 (21) |  2,387,519 (5) | 4,194,296 (19) | 3,670,032 (4) |             |
+| document of 100,000 rows: serialize                | 1,200,480 (2) | 1,200,096 (1) | 4,194,344 (21) |  2,387,519 (5) | 4,194,296 (19) | 3,670,032 (4) |             |
 | document of 100,000 rows: deserialize              |         0 (0) |         0 (0) |  1,200,000 (3) | 3,145,696 (49) |  1,200,000 (3) | 1,200,000 (3) |             |
 | document of 100,000 rows: sum a column per element |         0 (0) |         0 (0) |          0 (0) | 3,145,696 (49) |  1,200,000 (3) |         0 (0) |             |
-| vector of 100 nested tables: serialize             |  32,536 (208) |     4,408 (2) |     8,632 (13) |      3,500 (2) |     8,184 (10) |     2,048 (1) |             |
-| vector of 100 nested tables: deserialize           |     1,200 (1) |     3,600 (2) |      1,200 (1) |      5,232 (7) |      1,200 (1) |     1,200 (1) |             |
-| array of 100 structs: serialize                    |     2,456 (3) |     3,608 (3) |     5,336 (12) |      2,900 (2) |      4,088 (9) |     2,048 (1) |             |
+| vector of 100 nested tables: serialize             |    32,536 (4) |     3,208 (1) |     8,632 (13) |      3,500 (2) |     8,184 (10) |     2,048 (1) |             |
+| vector of 100 nested tables: deserialize           |     1,200 (1) |     1,200 (1) |      1,200 (1) |      5,232 (7) |      1,200 (1) |     1,200 (1) |             |
+| array of 100 structs: serialize                    |     2,792 (3) |     1,208 (1) |     5,336 (12) |      2,900 (2) |      4,088 (9) |     2,048 (1) |             |
 | array of 100 structs: deserialize                  |     1,200 (1) |     1,200 (1) |      1,200 (1) |      3,024 (6) |      1,200 (1) |     1,200 (1) |             |
 | fixed-size record: serialize                       |         0 (0) |         0 (0) |        104 (5) |         16 (1) |         56 (3) |        16 (1) |       0 (0) |
 | fixed-size record: deserialize                     |         0 (0) |         0 (0) |          0 (0) |          0 (0) |          0 (0) |         0 (0) |       0 (0) |
 
-- tafla-gen writes the vector of 100 nested tables in 0.98 µs, against 9.3 µs
-  with tafla's builders, in 2 allocations against 208: the table's bytes, and
-  the `Vec` of the items' generated fields that the codec collects from the
-  workload's. It writes the record and the small document twice as fast, in
-  32 and 84 ns against 80 and 162 ns, each in one allocation of the table's
-  exact length.
-- The large document takes 19.0 µs against 17.9 µs, both copying the
-  columns' 1.2 MB into the table, which tafla-gen allocates once and the
-  builder grows into three allocations.
-- The array of structs takes 153 ns against 142 ns. The codec collects the
-  generated structs from the workload's items, the generated code writes them
-  into a `Vec`, and the writer copies that into the table: 3,608 bytes against
-  2,456. The generated code has since written the structs straight into the
-  table, with `TableWriter::set_structs()`, in 2,408 bytes.
-- tafla-gen reads the record's and the documents' fields 9% to 37% faster
-  than the hand-written reads, and sums the column in about the same time.
-  Its getter of the vector collects the items' readers into a `Vec` of 2,400
-  bytes first, so the vector takes 0.47 µs against 0.28 µs. Its view reads
-  the items as fast as the hand-written reads, as the next section shows.
-- tafla-gen reads the fixed-size record with `from_le_bytes()`, in 0.77 ns,
-  against 1.18 ns with `TableReader`'s getters, and 0.67 ns with
-  `to_le_bytes`'s `from_le_bytes()` in the full run above.
+- tafla-gen writes the vector of 100 nested tables in 119 ns, against 3.1 µs
+  with tafla's builder, in one allocation against 4: the table's 3,208
+  bytes. Each item's fields have sizes that the schema fixes, so the
+  generated code sizes the 100 items in one call, and copies each item's
+  bytes whole, from its `to_bytes()`, converting each of the workload's
+  items as it writes it.
+- tafla-gen writes the record and the small document 2.9 and 2.6 times as
+  fast as tafla's builder, in 20 and 44 ns against 59 and 113 ns, each in one
+  allocation of the table's exact length. It writes the record whole, its
+  fields at constant positions before its name, without a sizer.
+- tafla-gen and tafla's builder write the large document in 16.0 and
+  16.1 µs, since the builder writes through the same `TableWriter`, into a
+  table of its exact length. Both copy the columns' 1.2 MB into it, and the
+  builder's other allocation is its record of fields, 384 bytes: room for 8
+  fields of 48 bytes, which the document's four fields and its columns'
+  four, recorded among them, fill.
+- tafla-gen writes the array of structs in 34 ns, against 145 ns, and faster
+  than rkyv, in 40 ns. The generated code writes the structs straight into
+  the table with `TableWriter::set_structs()`, converting each of the
+  workload's items as it writes it: 1,208 bytes in one allocation, the
+  table's, against the builder's 2,792 in 3.
+- tafla-gen reads the record and the documents in the same time as the
+  hand-written reads, since both inline every getter, and sums the column in
+  the same time. It reads the vector in 244 ns against 233 ns, and the array
+  of structs in 31 ns against 29 ns, a read that takes one of two times in
+  each process. Its getter of the vector returns a view, which reads each
+  item when it's asked for, so reading the vector allocates only the
+  workload's `Vec` of items, as tafla's does.
+- tafla, tafla-gen and `to_le_bytes` write the fixed-size record, with the
+  same code, in 0.707 to 0.709 ns. tafla-gen reads it with `from_le_bytes()`,
+  in 0.77 ns, against 1.17 ns with `TableReader`'s getters, and 0.67 ns with
+  `to_le_bytes`'s `from_le_bytes()`.
 
 `cargo run -p tafla-benchmarks --bin encoding` printed:
 
@@ -506,8 +541,8 @@ Truncated document of 100000 rows: deserialize()
   prost                 24 B  returned an error: failed to decode Protobuf message: Document.name: buffer und
   rmp-serde         749619 B  returned an error: IO error while reading data: failed to fill whole buffer
   rmp-serde             24 B  returned an error: IO error while reading data: unexpected end of file
-  rkyv              600036 B  returned an error: unaligned pointer: ptr 0x0000007682bbe7ac unaligned for alig
-  rkyv                  24 B  returned an error: subtree pointer overran range: ptr 0x0000000102ca12c0 size 5
+  rkyv              600036 B  returned an error: unaligned pointer: ptr 0x00000078077be7ac unaligned for alig
+  rkyv                  24 B  returned an error: subtree pointer overran range: ptr 0x0000000103a6d360 size 5
 ```
 
 Every crate rejects the truncated document with an error, and none panics.
@@ -523,39 +558,44 @@ for each struct and a type byte for each float.
 
 ### Reading items through views
 
-The four groups that read tafla's items, from the two runs of tafla's and
-tafla-gen's benchmarks above, of `cargo bench -p tafla-benchmarks --bench
-comparison -- /tafla`, which include the groups that `-- item` runs.
+The four groups that read tafla's items, and the group that reads the
+vector of sized tables, from the same run.
+`cargo bench -p tafla-benchmarks --bench comparison -- item` runs them alone.
 
-Faster of the two runs' fastest samples in µs, and its ratio to
-`TableReader`'s by hand:
+Fastest sample in µs, and its ratio to `TableReader`'s by hand:
 
-| Benchmark                                       |   tafla |       tafla-gen |  tafla-gen view | tafla-gen view A/A |
-| ----------------------------------------------- | ------: | --------------: | --------------: | -----------------: |
-| vector of 100 nested tables: read the last item | 0.00794 |   0.132 (16.6×) | 0.00614 (0.77×) |    0.00617 (0.78×) |
-| vector of 100 nested tables: sum every item     |   0.216 |   0.455 (2.11×) |   0.221 (1.02×) |      0.220 (1.02×) |
-| array of 100 structs: read the last item        | 0.00206 | 0.00206 (1.00×) | 0.00206 (1.00×) |    0.00205 (1.00×) |
-| array of 100 structs: sum every item            |  0.0592 |  0.0574 (0.97×) |  0.0575 (0.97×) |     0.0574 (0.97×) |
+| Benchmark                                       |   tafla |       tafla-gen |   tafla-gen A/A |
+| ----------------------------------------------- | ------: | --------------: | --------------: |
+| vector of 100 nested tables: read the last item | 0.00411 | 0.00409 (1.00×) | 0.00411 (1.00×) |
+| vector of 100 nested tables: sum every item     |   0.181 |   0.181 (1.00×) |   0.181 (1.00×) |
+| array of 100 structs: read the last item        | 0.00205 | 0.00205 (1.00×) | 0.00205 (1.00×) |
+| array of 100 structs: sum every item            |  0.0590 |  0.0574 (0.97×) |  0.0574 (0.97×) |
+| vector of 100 sized tables: read the last item  | 0.00411 |                 |                 |
 
-Only tafla-gen's getter of the vector allocates: 2,400 bytes, a `Vec` of the
-100 items' readers.
+None of them allocates.
 
-- `iter()` of the vector's view sums every item in 221 ns, as `TableReader`'s
-  getters by hand do in 216 ns, against 455 ns through the getter, which
-  collects the items' readers into the `Vec` and reads each back from it.
+- `iter()` of the vector's view, which the generated getter `items()`
+  returns, sums every item in 181 ns, as `TableReader`'s getters by hand do.
   The view's loop compiles to the same instructions as the hand-written one:
   each generated getter reads with a `TableReader` in the table's layout, a
-  constant. Readers that held a `TableReader` took 437 to 449 ns in the old
-  code's runs: a function that takes a reader and isn't inlined, as the one
-  that sums an item wasn't, read the reader's layout from memory, and
-  branched on its offset size at every read.
-- `get()` of the view reads the last item in 6.1 ns, against 132 ns through
-  the getter, which collects every item's reader first, and 7.9 ns by hand,
-  where the compiler calls `field_offset()` out of line for one of the reads.
-- The getter of an array of structs already returns an iterator, and its
-  `last()` takes as long as `get()` of the view, 2.1 ns, as the compiler
-  reads only the last struct. Every way sums the array in 57 to 60 ns. The
-  view adds `get(i)` for any other struct.
+  constant. Readers that held a `TableReader` took 437 to 449 ns in runs of
+  the code before, on 2026-11-02: a function that takes a reader and isn't
+  inlined, as the one that sums an item wasn't, read the reader's layout from
+  memory, and branched on its offset size at every read. A getter that
+  collected the items' readers into a `Vec` first took 466 ns, on
+  2026-11-13.
+- `get()` of the view reads the last item in 4.1 ns, as the hand-written
+  reads do, now that the reader's `field_offset()` and `get_in_place()` are
+  inlined into them: on 2026-11-14 the view took 6.5 ns and the reads by hand
+  8.0 ns, where the compiler called `field_offset()` out of line for one of
+  the reads. A getter that collected every item's reader first took 141 ns,
+  on 2026-11-13.
+- `Vector::get()` reads the last of the vector of sized tables, as a table
+  of its own, from its start to its end, in 4.1 ns, as long as
+  `get_in_place()` reads the last nested table.
+- The view of an array of structs reads its last struct in 2.1 ns, as the
+  hand-written reads do, since the compiler reads only the last struct, and
+  every way sums the array in 57 to 59 ns.
 
 ## Strings
 
@@ -572,6 +612,9 @@ the length of each string in bytes, they are:
 - ASCII of 8, 16, 64, 256 and 1,024 bytes
 - 8 characters with one of 2 bytes, 16 with two of 2 bytes, 15 with one of 4
   bytes, and 8, 32 and 256 characters of 3 bytes
+- 31 and 33 characters with the last of 2 bytes, 16 characters of 2 bytes
+  and of 3 bytes, and 40 with every fourth of 2 bytes, as in Latin prose:
+  32 to 50 bytes, which part blocks of 16 bytes below a chunk of 64
 - 64 bytes of characters of 2, 3 and 4 bytes, and about 1,024 bytes of them:
   32 and 512 characters of 2 bytes, 22 and 342 of 3 bytes, which take 66 and
   1,026 bytes, and 16 and 256 of 4 bytes
@@ -584,21 +627,27 @@ TypeScript suite's generator, with its seeds, its alphabets and its lengths
 in characters, so that the shapes that both suites have hold the same bytes,
 and `tests/string_workloads.rs` checks every shape against a hash of the
 bytes that the TypeScript generator made of it. The TypeScript suite's shapes
-of 31 to 33 characters sit on V8's limits, and are left out. The shapes that
-the C++ suite has too, such as 512 characters of 2 bytes, take its seeds, and
-hold its strings, and those of 22, 342 and 1,023 characters are Rust's alone.
+of 32 and 33 characters of ASCII sit on V8's limits, and are left out. The
+shapes that the C++ suite has too, such as 512 characters of 2 bytes, take
+its seeds, and hold its strings, and those of 16 characters of 2 and 3
+bytes, of 40 characters, and of 22, 342 and 1,023 characters are Rust's
+alone.
 
-tafla's `get_str()` checks whether a string is ASCII, and then checks it with
-`str::from_utf8()` if it isn't. It tests 8 bytes at a time below 64 bytes,
-as `is_ascii()` does, and calls `is_ascii()` from 64, which on aarch64 tests
-blocks of 64 bytes with NEON. `str::from_utf8()` skips ASCII two words at a
-time where they're aligned and checks every other character on its own.
-simdutf8, with which rkyv's
-bytecheck checks strings, checks blocks of 64 bytes with NEON, and strings
-shorter than 64 bytes with `str::from_utf8()`. So the shapes of 64 and 1,024
-bytes that aren't ASCII part a check character by character from one with
-SIMD, and those with one character of 2 bytes first or last show what a check
-that skips ASCII first costs when the character comes late.
+tafla's `get_str()` checks whether a string is ASCII, and then checks it as
+UTF-8 if it isn't. It tests 8 bytes at a time below 64 bytes, as
+`is_ascii()` does, and calls `is_ascii()` from 64, which on aarch64 tests
+blocks of 64 bytes with NEON. From 16 bytes, it checks UTF-8 with a
+validator of its own, with NEON on aarch64 and SSSE3 on x86-64: Keiser and
+Lemire's lookups, 16 bytes at a time, which skip chunks of 64 bytes of
+ASCII. Shorter strings, and every string on other targets, it checks with
+`str::from_utf8()`, which skips ASCII two words at a time where they're
+aligned and checks every other character on its own. simdutf8, with which
+rkyv's bytecheck checks strings, checks blocks of 64 bytes with NEON, and
+strings shorter than 64 bytes with `str::from_utf8()`. So the shapes of 16
+to 64 bytes that aren't ASCII part tafla's check from simdutf8's, those of
+1,024 bytes compare the two with SIMD, and those with one character of 2
+bytes first or last show what a check that skips ASCII first costs when the
+character comes late.
 
 Each crate writes the 16 strings as it would an array of them, except tafla,
 whose string fields the comparison times, rather than a vector of strings,
@@ -655,7 +704,7 @@ group's codecs in the order that the results list them, or in reverse with
 the rounds that `--save-baseline` saved and pools their samples, in the
 order that the first round named ran them, and fails if a benchmark is in
 some of the rounds that it names and not in the others. A round takes about
-9 minutes. A
+11 minutes. A
 regular expression selects shapes, such as `-- '× 64 chars'`, and the quick
 run's options above run every benchmark briefly. `allocation --strings`
 counts each call's allocations, and `encoding --strings` prints each crate's
@@ -691,134 +740,138 @@ encoded sizes.
 
 ### Results
 
-Four rounds on 2026-11-27 and 28, on the Apple M2 Pro with 32 GB in macOS
+Four rounds in the sequence of the comparison's [Results](#results), on
+2026-12-15, of `main` at 1ca5d4a3, on the Apple M2 Pro with 32 GB in macOS
 27.0.1, with rustc 1.100.0 and the workspace's release profile, Criterion
-0.8.2, flatbuffers 25.12.19, prost 0.14.6, rmp-serde 1.3.1, and rkyv 0.8.18
-with bytecheck 0.8.3 and simdutf8 0.1.5. Each round took 9 minutes, and they
+0.8.2, flatbuffers 26.12.11, prost 0.14.6, rmp-serde 1.3.1, and rkyv 0.8.18
+with bytecheck 0.8.3 and simdutf8 0.1.5. Each round took 11 minutes, and they
 ran each group's codecs in alternating order: forward, reverse, forward,
-reverse. The six shapes that take the C++ suite's seeds, and the two of
-1,023 characters, were timed again on 2026-11-28 with the strings that they
-now hold, in four rounds of their own of 3 minutes each, in the same order.
-The 1-minute load average was between 1.31 and 2.83 at the rounds' starts and
-ends, on the 10 cores, and below 3 as each started. The four
-rounds' fastest samples were within 5% of each other for 288 of the 308
-benchmarks, and within 10.3% for all of them, and the median of the four
-rounds' samples was within 5% of the fastest for 276, and at most 10.9% above
-it. tafla's A/A pair was within 2.5% of tafla's in every benchmark, and
-within 2% in 42 of the 44. Some rows moved between rounds with their A/A
-pair: tafla's read of 16 characters with two of 2 bytes took 231 ns in the
-first two rounds and 217 ns in the last two, which had less load, and its
-A/A pair's did the same. Whether the load moved them or the modes that a
-process takes as [#371](https://github.com/snovader/tafla/issues/371)
-describes, which each round, a process of its own, could fall into, wasn't
-measured.
+reverse. The 1-minute load average was between 1.26 and 1.97 at the rounds'
+starts and ends, on the 10 cores, and below 3 as each started. The four
+rounds' fastest samples were within 5% of each other for 370 of the 378
+benchmarks, and within 16.3% for all of them, and the median of the four
+rounds' samples was within 5% of the fastest for 360, and at most 15.1%
+above it. The rows that moved most were rkyv's writes of about 1,024 bytes,
+which took one of two times from round to round: 0.85 to 0.88 µs or 0.98
+to 0.99 µs for 256 characters of 4 bytes. tafla's A/A pair was within 2.8%
+of tafla's in every benchmark, and within 2% in 44 of the 54.
 
 Fastest sample of the four rounds in µs per call, and its ratio to tafla's,
 with the length of each string in bytes:
 
-| Serialize 16 strings of       | Bytes | tafla |      tafla-gen |   flatbuffers |          prost |     rmp-serde |           rkyv |
-| ----------------------------- | ----: | ----: | -------------: | ------------: | -------------: | ------------: | -------------: |
-| empty                         |     0 | 0.182 | 0.0516 (0.28×) | 0.384 (2.11×) | 0.0854 (0.47×) | 0.105 (0.58×) | 0.0569 (0.31×) |
-| 8 chars of ASCII              |     8 | 0.205 | 0.0706 (0.34×) | 0.446 (2.17×) |  0.367 (1.79×) | 0.235 (1.15×) | 0.0620 (0.30×) |
-| 8 chars, one of 2 bytes       |     9 | 0.200 | 0.0697 (0.35×) | 0.447 (2.23×) |  0.367 (1.83×) | 0.235 (1.17×) |  0.255 (1.27×) |
-| 16 chars of ASCII             |    16 | 0.222 | 0.0867 (0.39×) | 0.441 (1.99×) |  0.376 (1.69×) | 0.270 (1.22×) |  0.267 (1.20×) |
-| 16 chars, two of 2 bytes      |    18 | 0.219 | 0.0860 (0.39×) | 0.443 (2.02×) |  0.399 (1.82×) | 0.267 (1.22×) |  0.229 (1.04×) |
-| 15 chars, one of 4 bytes      |    18 | 0.220 | 0.0847 (0.39×) | 0.444 (2.02×) |  0.398 (1.81×) | 0.265 (1.21×) |  0.229 (1.04×) |
-| 8 chars of 3 bytes            |    24 | 0.223 | 0.0912 (0.41×) | 0.508 (2.27×) |  0.404 (1.81×) | 0.275 (1.23×) |  0.235 (1.05×) |
-| 64 chars of ASCII             |    64 | 0.206 | 0.0777 (0.38×) | 0.603 (2.93×) |  0.394 (1.92×) | 0.292 (1.42×) |  0.285 (1.39×) |
-| 32 chars of 2 bytes           |    64 | 0.203 | 0.0756 (0.37×) | 0.587 (2.89×) |  0.389 (1.92×) | 0.286 (1.41×) |  0.274 (1.35×) |
-| 16 chars of 4 bytes           |    64 | 0.203 | 0.0756 (0.37×) | 0.591 (2.91×) |  0.392 (1.93×) | 0.283 (1.39×) |  0.278 (1.37×) |
-| 22 chars of 3 bytes           |    66 | 0.209 | 0.0769 (0.37×) | 0.603 (2.89×) |  0.404 (1.93×) | 0.291 (1.39×) |  0.253 (1.21×) |
-| 32 chars of 3 bytes           |    96 | 0.207 | 0.0806 (0.39×) | 0.595 (2.88×) |  0.409 (1.98×) | 0.306 (1.48×) |  0.250 (1.21×) |
-| 256 chars of ASCII            |   256 | 0.258 |  0.112 (0.44×) | 0.996 (3.87×) |  0.474 (1.84×) | 0.379 (1.47×) |  0.412 (1.60×) |
-| 255 chars, first of 2 bytes   |   256 | 0.261 |  0.112 (0.43×) | 0.978 (3.75×) |  0.480 (1.84×) | 0.378 (1.45×) |  0.399 (1.53×) |
-| 255 chars, last of 2 bytes    |   256 | 0.257 |  0.113 (0.44×) | 0.975 (3.80×) |  0.482 (1.88×) | 0.373 (1.45×) |  0.400 (1.56×) |
-| 256 chars of 3 bytes          |   768 | 0.358 |  0.199 (0.56×) | 1.534 (4.28×) |  0.785 (2.19×) | 0.613 (1.71×) |  0.582 (1.63×) |
-| 1,024 chars of ASCII          | 1,024 | 0.396 |  0.259 (0.65×) | 2.330 (5.89×) |  0.930 (2.35×) | 0.715 (1.81×) |  0.933 (2.36×) |
-| 1,023 chars, first of 2 bytes | 1,024 | 0.399 |  0.244 (0.61×) | 2.343 (5.87×) |  0.920 (2.30×) | 0.732 (1.83×) |  0.961 (2.41×) |
-| 1,023 chars, last of 2 bytes  | 1,024 | 0.400 |  0.249 (0.62×) | 2.299 (5.75×) |  0.912 (2.28×) | 0.737 (1.84×) |  0.962 (2.41×) |
-| 512 chars of 2 bytes          | 1,024 | 0.393 |  0.247 (0.63×) | 2.299 (5.86×) |  0.912 (2.32×) | 0.721 (1.84×) |  0.961 (2.45×) |
-| 256 chars of 4 bytes          | 1,024 | 0.397 |  0.242 (0.61×) | 2.289 (5.76×) |  0.913 (2.30×) | 0.715 (1.80×) |  0.963 (2.43×) |
-| 342 chars of 3 bytes          | 1,026 | 0.395 |  0.244 (0.62×) | 2.388 (6.04×) |  0.852 (2.15×) | 0.742 (1.88×) |  0.906 (2.29×) |
+| Serialize 16 strings of        | Bytes | tafla |      tafla-gen |   flatbuffers |          prost |     rmp-serde |           rkyv |
+| ------------------------------ | ----: | ----: | -------------: | ------------: | -------------: | ------------: | -------------: |
+| empty                          |     0 | 0.137 | 0.0395 (0.29×) | 0.397 (2.90×) | 0.0879 (0.64×) | 0.108 (0.79×) | 0.0576 (0.42×) |
+| 8 chars of ASCII               |     8 | 0.141 | 0.0631 (0.45×) | 0.454 (3.22×) |  0.366 (2.60×) | 0.234 (1.66×) | 0.0619 (0.44×) |
+| 8 chars, one of 2 bytes        |     9 | 0.143 | 0.0594 (0.41×) | 0.443 (3.09×) |  0.370 (2.58×) | 0.234 (1.63×) |  0.257 (1.79×) |
+| 16 chars of ASCII              |    16 | 0.143 | 0.0759 (0.53×) | 0.451 (3.15×) |  0.381 (2.66×) | 0.267 (1.87×) |  0.266 (1.86×) |
+| 16 chars, two of 2 bytes       |    18 | 0.174 | 0.0767 (0.44×) | 0.453 (2.61×) |  0.405 (2.34×) | 0.269 (1.55×) |  0.226 (1.30×) |
+| 15 chars, one of 4 bytes       |    18 | 0.174 | 0.0774 (0.45×) | 0.455 (2.62×) |  0.407 (2.34×) | 0.262 (1.51×) |  0.225 (1.30×) |
+| 8 chars of 3 bytes             |    24 | 0.180 | 0.0819 (0.45×) | 0.523 (2.91×) |  0.411 (2.29×) | 0.278 (1.55×) |  0.230 (1.28×) |
+| 16 chars of 2 bytes            |    32 | 0.185 | 0.0875 (0.47×) | 0.515 (2.79×) |  0.422 (2.28×) | 0.286 (1.55×) |  0.277 (1.50×) |
+| 31 chars, last of 2 bytes      |    32 | 0.183 | 0.0874 (0.48×) | 0.519 (2.83×) |  0.422 (2.30×) | 0.290 (1.58×) |  0.281 (1.53×) |
+| 33 chars, last of 2 bytes      |    34 | 0.178 | 0.0879 (0.49×) | 0.526 (2.96×) |  0.431 (2.43×) | 0.292 (1.64×) |  0.259 (1.46×) |
+| 16 chars of 3 bytes            |    48 | 0.196 | 0.0994 (0.51×) | 0.537 (2.74×) |  0.447 (2.28×) | 0.309 (1.58×) |  0.268 (1.37×) |
+| 40 chars, every 4th of 2 bytes |    50 | 0.195 |  0.101 (0.52×) | 0.532 (2.72×) |  0.456 (2.34×) | 0.309 (1.58×) |  0.268 (1.37×) |
+| 64 chars of ASCII              |    64 | 0.163 | 0.0620 (0.38×) | 0.618 (3.80×) |  0.395 (2.43×) | 0.286 (1.76×) |  0.269 (1.65×) |
+| 32 chars of 2 bytes            |    64 | 0.163 | 0.0621 (0.38×) | 0.617 (3.79×) |  0.401 (2.46×) | 0.286 (1.76×) |  0.271 (1.67×) |
+| 16 chars of 4 bytes            |    64 | 0.163 | 0.0617 (0.38×) | 0.616 (3.79×) |  0.400 (2.46×) | 0.286 (1.76×) |  0.271 (1.67×) |
+| 22 chars of 3 bytes            |    66 | 0.163 | 0.0610 (0.38×) | 0.614 (3.78×) |  0.409 (2.51×) | 0.287 (1.76×) |  0.240 (1.48×) |
+| 32 chars of 3 bytes            |    96 | 0.164 | 0.0652 (0.40×) | 0.616 (3.75×) |  0.420 (2.56×) | 0.307 (1.87×) |  0.240 (1.46×) |
+| 256 chars of ASCII             |   256 | 0.204 |  0.104 (0.51×) | 1.010 (4.95×) |  0.486 (2.38×) | 0.372 (1.82×) |  0.391 (1.91×) |
+| 255 chars, first of 2 bytes    |   256 | 0.205 |  0.104 (0.51×) | 1.012 (4.94×) |  0.484 (2.36×) | 0.370 (1.81×) |  0.389 (1.90×) |
+| 255 chars, last of 2 bytes     |   256 | 0.200 |  0.103 (0.52×) | 1.008 (5.03×) |  0.484 (2.42×) | 0.368 (1.84×) |  0.388 (1.94×) |
+| 256 chars of 3 bytes           |   768 | 0.302 |  0.193 (0.64×) | 1.532 (5.07×) |  0.783 (2.59×) | 0.618 (2.05×) |  0.573 (1.90×) |
+| 1,024 chars of ASCII           | 1,024 | 0.349 |  0.251 (0.72×) | 2.531 (7.26×) |  0.915 (2.62×) | 0.727 (2.09×) |  0.913 (2.62×) |
+| 1,023 chars, first of 2 bytes  | 1,024 | 0.343 |  0.241 (0.70×) | 2.494 (7.28×) |  0.913 (2.66×) | 0.735 (2.14×) |  0.894 (2.61×) |
+| 1,023 chars, last of 2 bytes   | 1,024 | 0.341 |  0.241 (0.71×) | 2.517 (7.38×) |  0.912 (2.67×) | 0.733 (2.15×) |  0.963 (2.82×) |
+| 512 chars of 2 bytes           | 1,024 | 0.333 |  0.241 (0.72×) | 2.514 (7.56×) |  0.913 (2.75×) | 0.717 (2.15×) |  0.963 (2.90×) |
+| 256 chars of 4 bytes           | 1,024 | 0.343 |  0.241 (0.70×) | 2.532 (7.38×) |  0.911 (2.66×) | 0.722 (2.11×) |  0.849 (2.48×) |
+| 342 chars of 3 bytes           | 1,026 | 0.335 |  0.243 (0.73×) | 2.551 (7.61×) |  0.853 (2.54×) | 0.744 (2.22×) |  0.824 (2.46×) |
 
-| Deserialize 16 strings of     | Bytes |  tafla |      tafla-gen |   flatbuffers |         prost |      rmp-serde |           rkyv |
-| ----------------------------- | ----: | -----: | -------------: | ------------: | ------------: | -------------: | -------------: |
-| empty                         |     0 | 0.0391 | 0.0465 (1.19×) | 0.151 (3.85×) | 0.180 (4.60×) | 0.0929 (2.37×) | 0.0506 (1.29×) |
-| 8 chars of ASCII              |     8 | 0.0435 | 0.0439 (1.01×) | 0.217 (4.99×) | 0.579 (13.3×) |  0.151 (3.47×) | 0.0727 (1.67×) |
-| 8 chars, one of 2 bytes       |     9 |  0.148 |  0.156 (1.05×) | 0.223 (1.50×) | 0.615 (4.14×) |  0.178 (1.20×) |  0.172 (1.16×) |
-| 16 chars of ASCII             |    16 | 0.0479 | 0.0488 (1.02×) | 0.251 (5.23×) | 0.552 (11.5×) |  0.182 (3.80×) | 0.0737 (1.54×) |
-| 16 chars, two of 2 bytes      |    18 |  0.217 |  0.244 (1.12×) | 0.295 (1.36×) | 0.748 (3.44×) |  0.270 (1.24×) |  0.261 (1.20×) |
-| 15 chars, one of 4 bytes      |    18 |  0.207 |  0.214 (1.03×) | 0.316 (1.53×) | 0.718 (3.46×) |  0.252 (1.22×) |  0.253 (1.22×) |
-| 8 chars of 3 bytes            |    24 |  0.257 |  0.257 (1.00×) | 0.349 (1.36×) | 0.831 (3.24×) |  0.285 (1.11×) |  0.293 (1.14×) |
-| 64 chars of ASCII             |    64 | 0.0487 | 0.0534 (1.10×) | 0.273 (5.62×) | 0.585 (12.0×) |  0.221 (4.55×) | 0.0698 (1.43×) |
-| 32 chars of 2 bytes           |    64 |  0.563 |  0.550 (0.98×) | 0.644 (1.14×) | 1.097 (1.95×) |  0.590 (1.05×) |  0.158 (0.28×) |
-| 16 chars of 4 bytes           |    64 |  0.490 |  0.505 (1.03×) | 0.584 (1.19×) | 1.000 (2.04×) |  0.531 (1.08×) |  0.158 (0.32×) |
-| 22 chars of 3 bytes           |    66 |  0.685 |  0.688 (1.00×) | 0.844 (1.23×) | 1.288 (1.88×) |  0.751 (1.10×) |  0.261 (0.38×) |
-| 32 chars of 3 bytes           |    96 |  0.935 |  0.938 (1.00×) | 1.095 (1.17×) | 1.544 (1.65×) |  1.024 (1.09×) |  0.257 (0.27×) |
-| 256 chars of ASCII            |   256 | 0.0769 | 0.0737 (0.96×) | 0.328 (4.27×) | 0.881 (11.5×) |  0.266 (3.46×) |  0.102 (1.32×) |
-| 255 chars, first of 2 bytes   |   256 |  0.232 |  0.243 (1.05×) | 0.327 (1.41×) | 0.885 (3.81×) |  0.271 (1.17×) |  0.190 (0.82×) |
-| 255 chars, last of 2 bytes    |   256 |  0.275 |  0.292 (1.06×) | 0.347 (1.27×) | 0.955 (3.48×) |  0.298 (1.08×) |  0.205 (0.75×) |
-| 256 chars of 3 bytes          |   768 |  6.570 |  6.574 (1.00×) | 6.724 (1.02×) | 7.384 (1.12×) |  6.662 (1.01×) |  1.091 (0.17×) |
-| 1,024 chars of ASCII          | 1,024 |  0.168 |  0.162 (0.96×) | 0.615 (3.67×) | 1.335 (7.96×) |  0.543 (3.23×) |  0.180 (1.07×) |
-| 1,023 chars, first of 2 bytes | 1,024 |  0.470 |  0.471 (1.00×) | 0.613 (1.30×) | 1.371 (2.92×) |  0.545 (1.16×) |  0.315 (0.67×) |
-| 1,023 chars, last of 2 bytes  | 1,024 |  0.590 |  0.589 (1.00×) | 0.629 (1.07×) | 1.370 (2.32×) |  0.553 (0.94×) |  0.383 (0.65×) |
-| 512 chars of 2 bytes          | 1,024 |  8.311 |  8.314 (1.00×) | 8.486 (1.02×) | 9.206 (1.11×) |  8.406 (1.01×) |  1.429 (0.17×) |
-| 256 chars of 4 bytes          | 1,024 |  7.068 |  7.081 (1.00×) | 7.165 (1.01×) | 7.847 (1.11×) |  7.127 (1.01×) |  1.429 (0.20×) |
-| 342 chars of 3 bytes          | 1,026 |  8.725 |  8.730 (1.00×) | 8.885 (1.02×) | 9.551 (1.09×) |  8.821 (1.01×) |  1.531 (0.18×) |
+| Deserialize 16 strings of      | Bytes |  tafla |      tafla-gen |   flatbuffers |         prost |      rmp-serde |           rkyv |
+| ------------------------------ | ----: | -----: | -------------: | ------------: | ------------: | -------------: | -------------: |
+| empty                          |     0 | 0.0411 | 0.0303 (0.74×) | 0.151 (3.68×) | 0.185 (4.50×) | 0.0943 (2.29×) | 0.0506 (1.23×) |
+| 8 chars of ASCII               |     8 | 0.0431 | 0.0382 (0.89×) | 0.217 (5.03×) | 0.576 (13.4×) |  0.154 (3.57×) | 0.0742 (1.72×) |
+| 8 chars, one of 2 bytes        |     9 |  0.127 |  0.125 (0.98×) | 0.227 (1.79×) | 0.627 (4.94×) |  0.174 (1.37×) |  0.165 (1.30×) |
+| 16 chars of ASCII              |    16 | 0.0433 | 0.0382 (0.88×) | 0.256 (5.91×) | 0.553 (12.8×) |  0.183 (4.24×) | 0.0705 (1.63×) |
+| 16 chars, two of 2 bytes       |    18 |  0.110 | 0.0992 (0.90×) | 0.295 (2.67×) | 0.767 (6.94×) |  0.271 (2.45×) |  0.259 (2.34×) |
+| 15 chars, one of 4 bytes       |    18 |  0.110 | 0.0986 (0.90×) | 0.323 (2.93×) | 0.723 (6.57×) |  0.252 (2.29×) |  0.251 (2.28×) |
+| 8 chars of 3 bytes             |    24 |  0.111 | 0.0992 (0.89×) | 0.355 (3.20×) | 0.831 (7.49×) |  0.290 (2.61×) |  0.291 (2.63×) |
+| 16 chars of 2 bytes            |    32 |  0.108 | 0.0953 (0.89×) | 0.395 (3.67×) | 0.871 (8.09×) |  0.335 (3.12×) |  0.320 (2.97×) |
+| 31 chars, last of 2 bytes      |    32 |  0.120 |  0.107 (0.89×) | 0.276 (2.29×) | 0.900 (7.49×) |  0.229 (1.90×) |  0.209 (1.74×) |
+| 33 chars, last of 2 bytes      |    34 |  0.143 |  0.132 (0.93×) | 0.289 (2.03×) | 0.833 (5.84×) |  0.231 (1.62×) |  0.231 (1.62×) |
+| 16 chars of 3 bytes            |    48 |  0.123 |  0.114 (0.93×) | 0.547 (4.46×) | 1.070 (8.72×) |  0.484 (3.94×) |  0.533 (4.34×) |
+| 40 chars, every 4th of 2 bytes |    50 |  0.148 |  0.137 (0.93×) | 0.581 (3.93×) | 1.093 (7.40×) |  0.535 (3.62×) |  0.584 (3.95×) |
+| 64 chars of ASCII              |    64 | 0.0493 | 0.0472 (0.96×) | 0.280 (5.67×) | 0.597 (12.1×) |  0.224 (4.55×) | 0.0701 (1.42×) |
+| 32 chars of 2 bytes            |    64 |  0.157 |  0.151 (0.96×) | 0.659 (4.20×) | 1.126 (7.17×) |  0.591 (3.76×) |  0.162 (1.03×) |
+| 16 chars of 4 bytes            |    64 |  0.158 |  0.153 (0.97×) | 0.586 (3.72×) | 1.013 (6.43×) |  0.546 (3.46×) |  0.161 (1.02×) |
+| 22 chars of 3 bytes            |    66 |  0.178 |  0.170 (0.96×) | 0.851 (4.79×) | 1.328 (7.47×) |  0.756 (4.25×) |  0.263 (1.48×) |
+| 32 chars of 3 bytes            |    96 |  0.198 |  0.183 (0.93×) | 1.099 (5.56×) | 1.578 (7.98×) |  1.026 (5.18×) |  0.258 (1.30×) |
+| 256 chars of ASCII             |   256 | 0.0723 | 0.0708 (0.98×) | 0.336 (4.65×) | 0.900 (12.5×) |  0.271 (3.75×) |  0.103 (1.43×) |
+| 255 chars, first of 2 bytes    |   256 |  0.185 |  0.190 (1.03×) | 0.334 (1.80×) | 0.905 (4.89×) |  0.277 (1.50×) |  0.196 (1.06×) |
+| 255 chars, last of 2 bytes     |   256 |  0.208 |  0.200 (0.96×) | 0.347 (1.66×) | 0.959 (4.60×) |  0.298 (1.43×) |  0.207 (0.99×) |
+| 256 chars of 3 bytes           |   768 |  1.076 |  1.070 (0.99×) | 6.722 (6.25×) | 7.393 (6.87×) |  6.661 (6.19×) |  1.091 (1.01×) |
+| 1,024 chars of ASCII           | 1,024 |  0.169 |  0.161 (0.95×) | 0.630 (3.73×) | 1.382 (8.17×) |  0.550 (3.25×) |  0.182 (1.08×) |
+| 1,023 chars, first of 2 bytes  | 1,024 |  0.295 |  0.304 (1.03×) | 0.627 (2.12×) | 1.399 (4.73×) |  0.548 (1.85×) |  0.322 (1.09×) |
+| 1,023 chars, last of 2 bytes   | 1,024 |  0.412 |  0.406 (0.98×) | 0.639 (1.55×) | 1.401 (3.40×) |  0.555 (1.35×) |  0.393 (0.95×) |
+| 512 chars of 2 bytes           | 1,024 |  1.410 |  1.405 (1.00×) | 8.486 (6.02×) | 9.370 (6.65×) |  8.409 (5.96×) |  1.429 (1.01×) |
+| 256 chars of 4 bytes           | 1,024 |  1.410 |  1.404 (1.00×) | 7.165 (5.08×) | 7.908 (5.61×) |  7.126 (5.05×) |  1.429 (1.01×) |
+| 342 chars of 3 bytes           | 1,026 |  1.429 |  1.418 (0.99×) | 8.884 (6.22×) | 9.551 (6.68×) |  8.822 (6.17×) |  1.531 (1.07×) |
 
 Reads:
 
-- rkyv reads strings of 64 bytes or more of characters of 2 to 4 bytes in
-  0.17 to 0.38 of tafla's time, since simdutf8 checks them with NEON: 1.43 to
-  1.53 µs for 16 strings of about 1,024 bytes, against tafla's 7.07 to 8.73
-  µs. What such text adds to a read, over ASCII of the same length, is 6.9 to
-  8.6 µs in tafla and 1.25 to 1.35 µs in rkyv: `str::from_utf8()` checks
-  about 2 GB a second of it, and simdutf8 12 to 13. flatbuffers, prost and
-  rmp-serde check with `str::from_utf8()` too, and take 1.01 to 1.12 times
-  tafla's time for 768 bytes and more of such text. Below 64 bytes simdutf8
-  checks with `str::from_utf8()`, and rkyv takes 1.14 to 1.22 times tafla's
-  time.
-- tafla reads 16 strings of ASCII in 39 to 49 ns up to 64 bytes, and of 1,024
-  bytes in 168 ns, where `is_ascii()` checks more than 100 GB a second.
-  rkyv reads ASCII in 1.07 to 1.67 times tafla's time, and flatbuffers,
-  rmp-serde and prost in 3.2 to 13 times, since `str::from_utf8()` skips
+- tafla checks strings of 16 bytes or more that aren't ASCII with its own
+  validator, with NEON here, and reads 16 strings of about 1,024 bytes of
+  characters of 2 to 4 bytes in 1.40 to 1.43 µs, as rkyv does with simdutf8,
+  in 1.43 to 1.53 µs. What such text adds to a read, over ASCII of the same
+  length, is 1.24 to 1.26 µs in tafla and 1.25 to 1.35 µs in rkyv, about 13
+  GB a second. flatbuffers, prost and rmp-serde check with
+  `str::from_utf8()`, which checks about 2 GB a second of such text, and take
+  5 to 6.9 times tafla's time for 768 bytes and more of it.
+- Below 64 bytes simdutf8 checks with `str::from_utf8()`, and rkyv takes 1.62
+  to 4.33 times tafla's time for the strings of 16 to 50 bytes that aren't
+  ASCII. From 64 to 96 bytes it takes 1.02 to 1.48 times. Strings shorter
+  than 16 bytes tafla checks with `str::from_utf8()` too: 8 characters with
+  one of 2 bytes take it 127 ns, rkyv 165 ns, rmp-serde 174 ns and
+  flatbuffers 227 ns.
+- tafla reads 16 strings of ASCII in 41 to 49 ns up to 64 bytes, and of 1,024
+  bytes in 169 ns, where `is_ascii()` checks more than 100 GB a second.
+  rkyv reads ASCII in 1.08 to 1.72 times tafla's time, and flatbuffers,
+  rmp-serde and prost in 3.3 to 13 times, since `str::from_utf8()` skips
   ASCII only two words at a time and they have more of their own work: for
-  16 empty strings, tafla takes 39 ns, rkyv 51 ns, rmp-serde 93 ns,
-  flatbuffers' verification 151 ns and prost 180 ns.
-- A character of 2 bytes last in 1,023 bytes of ASCII adds 0.42 µs to tafla's
-  read, where one first adds 0.30 µs: `is_ascii()` reads to the last
-  character, and `str::from_utf8()` then checks the string from its start.
-  rmp-serde, which checks it once, reads that shape in 0.94 of tafla's time.
-  At 256 bytes, one last adds 43 ns more than one first.
-- tafla-gen's getters read in 0.96 to 1.19 of the time that tafla's
-  `get_str()` by hand takes, and more slowly for short strings: 46.5 ns
-  against 39.1 ns for 16 empty strings, and 53.4 ns against 48.7 ns for 64
-  bytes of ASCII. [#366](https://github.com/snovader/tafla/issues/366) tracks
-  it.
-- prost allocates each string, in 19 allocations a read, and takes 1.65 to 13
-  times tafla's time, but 1.09 to 1.12 times for 768 bytes and more of
-  characters of 2 to 4 bytes, where both spend most of the read in
-  `str::from_utf8()`.
+  16 empty strings, tafla takes 41 ns, rkyv 51 ns, rmp-serde 94 ns,
+  flatbuffers' verification 151 ns and prost 185 ns.
+- A character of 2 bytes last in 1,023 bytes of ASCII adds 0.24 µs to tafla's
+  read, where one first adds 0.13 µs: `is_ascii()` reads to the last
+  character, and the validator then checks the string from its start. rkyv,
+  which checks it once, reads that shape in 0.95 of tafla's time. At 256
+  bytes, one last adds 23 ns more than one first.
+- tafla-gen's getters read in 0.74 to 1.03 of the time that tafla's
+  `get_str()` by hand takes: 30 ns against 41 ns for 16 empty strings, and
+  47 ns against 49 ns for 64 bytes of ASCII.
+- prost allocates each string, in 19 allocations a read, and takes 3.4 to 13
+  times tafla's time.
 
 Writes:
 
-- tafla-gen writes the table in 0.28 to 0.65 of the time of tafla's builder,
+- tafla-gen writes the table in 0.29 to 0.73 of the time of tafla's builder,
   in one allocation of the table's exact length. The builder also allocates
-  a `Vec` of 768 bytes for the records of the 16 fields, and takes 182 ns
-  for 16 empty strings against tafla-gen's 52 ns.
-- rkyv writes strings of up to 8 bytes in 57 to 62 ns, within their slots, in
+  a `Vec` of 768 bytes for the records of the 16 fields, and takes 137 ns
+  for 16 empty strings against tafla-gen's 40 ns.
+- rkyv writes strings of up to 8 bytes in 58 to 62 ns, within their slots, in
   one allocation. Longer ones follow the array, in an `AlignedVec` that grows
-  in 5 or 6 allocations, and take 1.04 to 1.63 times tafla's time up to 768
-  bytes and 2.29 to 2.45 times at about 1,024.
+  in 5 or 6 allocations, and take 1.28 to 1.94 times tafla's time up to 768
+  bytes and 2.46 to 2.89 times at about 1,024.
 - prost copies each string into its message, in 18 allocations, and takes
-  1.69 to 2.35 times tafla's time, but 0.47 times for empty strings.
-  rmp-serde takes 1.15 to 1.88 times, in 6 allocations, but 0.58 times for
-  empty strings, and flatbuffers 1.99 to 6.04 times, as its builder doubles
+  2.28 to 2.74 times tafla's time, but 0.64 times for empty strings.
+  rmp-serde takes 1.51 to 2.22 times, in 6 allocations, but 0.79 times for
+  empty strings, and flatbuffers 2.6 to 7.6 times, as its builder doubles
   from empty by copying: 65,576 bytes in 15 allocations for strings of 1,024
   bytes.
 - What the strings hold doesn't change a write, and a longer string doesn't
-  always take longer: tafla writes 16 strings of 64 bytes in 0.206 µs and of
-  16 bytes in 0.222 µs, and tafla-gen in 78 and 87 ns. This wasn't
+  always take longer: tafla-gen writes 16 strings of 64 bytes in 62 ns and of
+  16 bytes in 76 ns, where tafla takes 163 and 143 ns. This wasn't
   investigated.
 
 `allocation --strings` counts no allocation in a read but prost's, which
@@ -877,52 +930,59 @@ every way reads them back.
 
 ### Results
 
-One full run on 2026-11-27, on an Apple M2 Pro with 32 GB in macOS 27.0.1,
-with Rust 1.100.0, through the machine's benchmark lock. Other processes
-kept the 1-minute load average at 1.95 when it started, on the 10 cores.
-Criterion's median sample was within 4% of the fastest for every benchmark,
-and the A/A pair agreed within 2%.
+Three rounds in the sequence of the comparison's [Results](#results), on
+2026-12-15, of `main` at 1ca5d4a3, on the Apple M2 Pro with 32 GB in macOS
+27.0.1, with rustc 1.100.0, each a process of its own of 2 minutes and a
+quarter, which `report --baseline` pooled. The 1-minute load average was
+between 1.25 and 2.00 at the rounds' starts and ends, on the 10 cores. The
+three rounds' fastest samples agreed within 2% for 65 of the 81 benchmarks,
+and within 5.7% for all of them. Criterion's median sample was within 5% of
+the fastest for 79, and at most 5.8% above it, and the A/A pair agreed within
+2%.
 
-Fastest sample in µs per call, and its ratio to the vector of strings':
+Fastest sample of the three rounds in µs per call, and its ratio to the
+vector of strings':
 
 | Benchmark | tafla-gen [string] | tafla-gen [Name] | tafla-gen [string] A/A |
 | --- | ---: | ---: | ---: |
-| 10 × 16 chars of ASCII: serialize | 0.0656 | 0.117 (1.78×) | 0.0658 (1.00×) |
-| 10 × 16 chars of ASCII: deserialize | 0.0308 | 0.0575 (1.87×) | 0.0308 (1.00×) |
-| 10 × 16 chars of ASCII: read the last string | 0.00381 | 0.00618 (1.62×) | 0.00381 (1.00×) |
-| 10 × 256 chars of ASCII: serialize | 0.0799 | 0.129 (1.61×) | 0.0799 (1.00×) |
-| 10 × 256 chars of ASCII: deserialize | 0.0484 | 0.0796 (1.64×) | 0.0484 (1.00×) |
-| 10 × 256 chars of ASCII: read the last string | 0.00528 | 0.00765 (1.45×) | 0.00529 (1.00×) |
-| 10 × 8 chars of 3 bytes: serialize | 0.0693 | 0.120 (1.73×) | 0.0692 (1.00×) |
-| 10 × 8 chars of 3 bytes: deserialize | 0.169 | 0.192 (1.14×) | 0.171 (1.01×) |
-| 10 × 8 chars of 3 bytes: read the last string | 0.0166 | 0.0194 (1.17×) | 0.0166 (1.00×) |
-| 100 × 16 chars of ASCII: serialize | 0.434 | 0.852 (1.96×) | 0.429 (0.99×) |
-| 100 × 16 chars of ASCII: deserialize | 0.118 | 0.399 (3.38×) | 0.117 (0.99×) |
-| 100 × 16 chars of ASCII: read the last string | 0.00378 | 0.00617 (1.63×) | 0.00382 (1.01×) |
-| 100 × 256 chars of ASCII: serialize | 0.594 | 1.016 (1.71×) | 0.593 (1.00×) |
-| 100 × 256 chars of ASCII: deserialize | 0.302 | 0.554 (1.83×) | 0.302 (1.00×) |
-| 100 × 256 chars of ASCII: read the last string | 0.00528 | 0.00765 (1.45×) | 0.00528 (1.00×) |
-| 100 × 8 chars of 3 bytes: serialize | 0.463 | 0.902 (1.95×) | 0.465 (1.00×) |
-| 100 × 8 chars of 3 bytes: deserialize | 1.414 | 1.671 (1.18×) | 1.424 (1.01×) |
-| 100 × 8 chars of 3 bytes: read the last string | 0.0165 | 0.0190 (1.15×) | 0.0167 (1.01×) |
-| 10,000 × 16 chars of ASCII: serialize | 40.3 | 83.8 (2.08×) | 40.5 (1.00×) |
-| 10,000 × 16 chars of ASCII: deserialize | 19.2 | 37.6 (1.96×) | 19.3 (1.01×) |
-| 10,000 × 16 chars of ASCII: read the last string | 0.00380 | 0.00617 (1.62×) | 0.00373 (0.98×) |
-| 10,000 × 256 chars of ASCII: serialize | 76.8 | 101.0 (1.32×) | 76.2 (0.99×) |
-| 10,000 × 256 chars of ASCII: deserialize | 45.5 | 54.3 (1.19×) | 45.6 (1.00×) |
-| 10,000 × 256 chars of ASCII: read the last string | 0.00527 | 0.00763 (1.45×) | 0.00528 (1.00×) |
-| 10,000 × 8 chars of 3 bytes: serialize | 43.7 | 86.4 (1.98×) | 43.3 (0.99×) |
-| 10,000 × 8 chars of 3 bytes: deserialize | 143.4 | 163.8 (1.14×) | 144.2 (1.01×) |
-| 10,000 × 8 chars of 3 bytes: read the last string | 0.0166 | 0.0189 (1.14×) | 0.0165 (0.99×) |
+| 10 × 16 chars of ASCII: serialize | 0.0349 | 0.0637 (1.82×) | 0.0349 (1.00×) |
+| 10 × 16 chars of ASCII: deserialize | 0.0296 | 0.0383 (1.29×) | 0.0296 (1.00×) |
+| 10 × 16 chars of ASCII: read the last string | 0.00410 | 0.00439 (1.07×) | 0.00410 (1.00×) |
+| 10 × 256 chars of ASCII: serialize | 0.0698 | 0.0780 (1.12×) | 0.0697 (1.00×) |
+| 10 × 256 chars of ASCII: deserialize | 0.0473 | 0.0573 (1.21×) | 0.0476 (1.00×) |
+| 10 × 256 chars of ASCII: read the last string | 0.00528 | 0.00646 (1.22×) | 0.00527 (1.00×) |
+| 10 × 8 chars of 3 bytes: serialize | 0.0592 | 0.0685 (1.16×) | 0.0595 (1.01×) |
+| 10 × 8 chars of 3 bytes: deserialize | 0.0534 | 0.0816 (1.53×) | 0.0532 (1.00×) |
+| 10 × 8 chars of 3 bytes: read the last string | 0.00754 | 0.00782 (1.04×) | 0.00760 (1.01×) |
+| 100 × 16 chars of ASCII: serialize | 0.216 | 0.476 (2.21×) | 0.216 (1.00×) |
+| 100 × 16 chars of ASCII: deserialize | 0.0917 | 0.211 (2.30×) | 0.0913 (1.00×) |
+| 100 × 16 chars of ASCII: read the last string | 0.00410 | 0.00439 (1.07×) | 0.00410 (1.00×) |
+| 100 × 256 chars of ASCII: serialize | 0.582 | 0.640 (1.10×) | 0.583 (1.00×) |
+| 100 × 256 chars of ASCII: deserialize | 0.274 | 0.397 (1.45×) | 0.273 (1.00×) |
+| 100 × 256 chars of ASCII: read the last string | 0.00523 | 0.00646 (1.23×) | 0.00528 (1.01×) |
+| 100 × 8 chars of 3 bytes: serialize | 0.449 | 0.504 (1.12×) | 0.448 (1.00×) |
+| 100 × 8 chars of 3 bytes: deserialize | 0.318 | 0.643 (2.02×) | 0.318 (1.00×) |
+| 100 × 8 chars of 3 bytes: read the last string | 0.00761 | 0.00792 (1.04×) | 0.00762 (1.00×) |
+| 10,000 × 16 chars of ASCII: serialize | 19.8 | 46.4 (2.34×) | 19.8 (1.00×) |
+| 10,000 × 16 chars of ASCII: deserialize | 9.410 | 20.4 (2.17×) | 9.278 (0.99×) |
+| 10,000 × 16 chars of ASCII: read the last string | 0.00411 | 0.00438 (1.07×) | 0.00409 (1.00×) |
+| 10,000 × 256 chars of ASCII: serialize | 75.2 | 78.5 (1.04×) | 74.8 (1.00×) |
+| 10,000 × 256 chars of ASCII: deserialize | 35.2 | 42.7 (1.21×) | 35.9 (1.02×) |
+| 10,000 × 256 chars of ASCII: read the last string | 0.00528 | 0.00646 (1.22×) | 0.00528 (1.00×) |
+| 10,000 × 8 chars of 3 bytes: serialize | 43.1 | 49.4 (1.15×) | 43.1 (1.00×) |
+| 10,000 × 8 chars of 3 bytes: deserialize | 29.6 | 61.8 (2.09×) | 29.6 (1.00×) |
+| 10,000 × 8 chars of 3 bytes: read the last string | 0.00753 | 0.00773 (1.03×) | 0.00762 (1.01×) |
 
-- The vector of strings is written in 0.48–0.76 times the time of the
-  vector of tables, whose tables the generated code writes one by one.
-- Every string is read in 0.30–0.84 times the time for lists of ASCII,
+- The vector of strings is written in 0.43–0.55 times the time of the vector
+  of tables, whose tables the generated code writes one by one, for strings
+  of 16 bytes of ASCII, and in 0.86–0.96 times for the strings of 24 and 256
+  bytes, whose copies take more of the time.
+- Every string is read in 0.43–0.83 times the time for lists of ASCII,
   whose run `to_vec()` checks as UTF-8 at once and slices without checking
-  its ends, and in 0.85–0.88 times for strings of 3 bytes, whose ends it
+  its ends, and in 0.48–0.65 times for strings of 3 bytes, whose ends it
   checks for character boundaries.
-- The last string is found in 0.61–0.69 times the time for strings of
-  ASCII, and 0.86–0.88 times for strings of 3 bytes, without a reader of a
+- The last string is found in 0.81–0.94 times the time for strings of
+  ASCII, and 0.96–0.97 times for strings of 3 bytes, without a reader of a
   table around it.
 
 The figures in `core/src/string_vector.rs` come from shorter runs of the

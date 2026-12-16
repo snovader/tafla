@@ -128,11 +128,22 @@ impl Expr {
             Self::Object(entries) => {
                 let entries: Vec<String> = entries
                     .iter()
-                    .map(|(key, value)| format!("{key}: {value}"))
+                    .map(|(key, value)| object_entry(key, value))
                     .collect();
                 format!("{{ {} }}", entries.join(", "))
             }
         }
+    }
+}
+
+/// An entry of an object literal, in shorthand when its value is the variable
+/// that its key names
+#[cfg(feature = "typescript")]
+fn object_entry(key: &str, value: &str) -> String {
+    if key == value {
+        key.to_owned()
+    } else {
+        format!("{key}: {value}")
     }
 }
 
@@ -173,7 +184,11 @@ impl Style {
                     } else {
                         ""
                     };
-                    lines.push(format!("{}{key}: {value}{comma}", self.indent));
+                    lines.push(format!(
+                        "{}{}{comma}",
+                        self.indent,
+                        object_entry(key, value)
+                    ));
                 }
                 lines.push(format!("}}{suffix}"));
                 lines

@@ -843,7 +843,11 @@ func (w *TableWriter) ReserveTableBytes(byteLength int) []byte {
 // a multiple of alignment, whose fields then follow between
 // [TableWriter.StartTable] and [TableWriter.EndTable].
 func (w *TableWriter) SetTable(index int, alignment Alignment) {
-	w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	// A table that needs no alignment, as one of scalars and strings, which
+	// most tables nested in place are, skips the setup of padding it by 0
+	if alignment != Align1 {
+		w.pad(int(alignment.padding(uint64(w.position - w.table))))
+	}
 	w.setOffset(index)
 }
 

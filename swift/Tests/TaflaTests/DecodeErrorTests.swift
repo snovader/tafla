@@ -162,58 +162,24 @@ struct DecodeErrorTests {
         }
     }
 
-    @Test func throwsOutOfRangeWithTheReadAndTheBytes() throws {
-        let bytes: [UInt8] = [4, 0, 0, 0, 0xff, 1, 0]
+    // Positions are Ints, which the suite's positions can't be: a negative
+    // one fails with the decode error
+    @Test func throwsOutOfRangeForANegativePosition() throws {
+        try withSpan(of: [4, 0, 0, 0]) { bytes throws in
+            #expect(throws: DecodeError.outOfRange(position: -1, byteLength: 1, available: 4)) {
+                _ = try TableReader(bytes).int8(at: -1)
+            }
+        }
+    }
 
-        try withSpan(of: bytes) { bytes throws in
-            let reader = TableReader(bytes)
-
-            // An offset past the end, and a value
-            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 4, available: 7)) {
-                _ = try reader.rootOffset(1)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 4, byteLength: 8, available: 7)) {
-                _ = try reader.float64(at: reader.rootOffset(0))
-            }
-            #expect(throws: DecodeError.outOfRange(position: 8, byteLength: 1, available: 7)) {
-                _ = try reader.uint8(at: 8)
-            }
-            #expect(throws: DecodeError.outOfRange(position: -1, byteLength: 1, available: 7)) {
-                _ = try reader.int8(at: -1)
-            }
-
-            // The size in a sized header, and the version after it
-            let sized = TableReader(
-                bytes.extracting(4..<7), layout: TableLayout(sized: true, version: 0, offsetType: .uint16))
+    // The suite reads no header: a sized header's size, and the version
+    // after it, are read as their slots
+    @Test func readsTheSizeAndVersionOfAHeaderAsTheirSlots() throws {
+        try withSpan(of: [0xff, 1, 0]) { bytes throws in
+            let sized = TableReader(bytes, layout: TableLayout(sized: true, version: 0, offsetType: .uint16))
             #expect(try sized.size == 0x1ff)
             #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 2, available: 3)) {
                 _ = try sized.version
-            }
-
-            // A count of 0x1ff elements, of 2 bytes each, after the count
-            let short = TableReader(bytes.extracting(4..<7), layout: TableLayout(offsetType: .uint16))
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x3fe, available: 3)) {
-                _ = try short.uint16Array(at: 0)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x3fe, available: 3)) {
-                _ = try short.float16Array(at: 0)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x1ff, available: 3)) {
-                _ = try short.boolArray(at: 0)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x1ff, available: 3)) {
-                _ = try short.string(at: 0)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 0, byteLength: 4, available: 3)) {
-                _ = try short.struct(at: 0, size: 4)
-            }
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x1ff * 3, available: 3)) {
-                _ = try short.structArray(at: 0, size: 3)
-            }
-
-            // A vector of 0x1ff items, whose ends lie past the bytes
-            #expect(throws: DecodeError.outOfRange(position: 2, byteLength: 0x3fe, available: 3)) {
-                _ = try short.vector(at: 0)
             }
         }
     }
@@ -233,8 +199,9 @@ struct DecodeErrorTests {
         }
     }
 
-    // A vector of uint8 offsets: its count, the ends of its items, counted
-    // from the vector's position, and the items
+    // The suite's reads are of uint32 offsets, and this of the narrowest
+    // type's. A vector of uint8 offsets: its count, the ends of its items,
+    // counted from the vector's position, and the items
     @Test func rejectsAVectorItemThatEndsBeforeItStartsOrPastTheBytes() throws {
         let vector: [UInt8] = [3, 5, 4, 9, 0xaa]
 
@@ -259,14 +226,13 @@ struct DecodeErrorTests {
         }
     }
 
+    // The kinds of invalid UTF-8 that the suite's reads don't hold, which
+    // read a continuation byte first, a sequence cut short, an overlong
+    // encoding of two bytes and a surrogate
     @Test(
         arguments: [
-            [0x80],  // A continuation byte first
-            [0xc0, 0x80],  // An overlong encoding of U+0000
             [0xe0, 0x9f, 0xbf],  // An overlong encoding of U+07FF
-            [0xed, 0xa0, 0x80],  // The surrogate U+D800
             [0xf4, 0x90, 0x80, 0x80],  // U+110000, past the last code point
-            [0xe2, 0x82],  // A sequence cut short
             [0x61, 0xff],  // A byte that UTF-8 never holds
         ] as [[UInt8]])
     func rejectsInvalidUTF8(_ utf8: [UInt8]) throws {

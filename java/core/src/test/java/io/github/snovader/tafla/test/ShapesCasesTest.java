@@ -1,5 +1,6 @@
 package io.github.snovader.tafla.test;
 
+import io.github.snovader.tafla.test.GeneratedFields.ViewOrder;
 import io.github.snovader.tafla.test.generated.shapes.*;
 import jakarta.json.*;
 import net.jqwik.api.*;
@@ -9,7 +10,6 @@ import java.nio.charset.*;
 import java.nio.file.*;
 import java.util.*;
 
-import static io.github.snovader.tafla.test.ShapesTables.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class ShapesCasesTest {
     private static final Path DIRECTORY = Path.of(System.getProperty("tafla.conformance"), "generated");
     private static final JsonObject SHAPES = readShapes();
+    private static final GeneratedStruct STRUCT = GeneratedCode.structNamed("shapes.Sample");
 
     /** A case of {@code shapes.json}, which shows as its name when a property fails */
     record ShapesCase(JsonObject description) {
@@ -80,16 +81,11 @@ public class ShapesCasesTest {
 
     /** {@return the case's fields, written with the generated code} */
     private static byte[] serialize(ShapesCase shapesCase) {
-        var fields = shapesCase.fields();
+        var fields = fieldsOf(shapesCase);
 
-        return switch (shapesCase.type()) {
-            case "Point" -> Point.serialize(pointOf(fields));
-            case "Document" -> Document.serialize(documentOf(fields));
-            case "ItemList" -> ItemList.serialize(itemListOf(fields));
-            case "Sample" -> sampleOf(fields).serialize();
-            case "Task" -> Task.serialize(taskOf(fields));
-            default -> throw unknownType(shapesCase);
-        };
+        return shapesCase.type().equals("Sample")
+            ? STRUCT.serialize(fields)
+            : messageOf(shapesCase).serialize(fields);
     }
 
     /**
@@ -97,34 +93,41 @@ public class ShapesCasesTest {
      * {@link #describeBytes} describes the values read
      */
     private static Object describeFields(ShapesCase shapesCase) {
-        var fields = shapesCase.fields();
+        var fields = fieldsOf(shapesCase);
 
-        return switch (shapesCase.type()) {
-            case "Point" -> describePoint(pointOf(fields));
-            case "Document" -> describeDocument(documentOf(fields));
-            case "ItemList" -> describeItemList(itemListOf(fields));
-            case "Sample" -> describeSample(sampleOf(fields));
-            case "Task" -> describeTask(taskOf(fields));
-            default -> throw unknownType(shapesCase);
-        };
+        return shapesCase.type().equals("Sample")
+            ? STRUCT.describe(fields)
+            : messageOf(shapesCase).describe(fields).fields();
     }
 
     /** {@return the description of every field that the generated code reads from the case's bytes} */
     private static Object describeBytes(ShapesCase shapesCase) {
         var bytes = shapesCase.bytes();
 
-        return switch (shapesCase.type()) {
-            case "Point" -> describePoint(readPoint(new Point(bytes)));
-            case "Document" -> describeDocument(readDocument(new Document(bytes)));
-            case "ItemList" -> describeItemList(readItemList(new ItemList(bytes)));
-            case "Sample" -> describeSample(Sample.read(bytes, 0));
-            case "Task" -> describeTask(readTask(new Task(bytes)));
-            default -> throw unknownType(shapesCase);
-        };
+        return shapesCase.type().equals("Sample")
+            ? STRUCT.describe(STRUCT.read(bytes, 0))
+            : messageOf(shapesCase).read(bytes, ViewOrder.ITERATED);
     }
 
-    private static IllegalArgumentException unknownType(ShapesCase shapesCase) {
-        return new IllegalArgumentException(shapesCase.type() + " isn't a message or struct of shapes.tafla");
+    /** {@return the generated message of the case} */
+    private static GeneratedMessage messageOf(ShapesCase shapesCase) {
+        return GeneratedCode.messageNamed("shapes." + shapesCase.type());
+    }
+
+    /** {@return the fields of the case, as the record that its type's generated code writes} */
+    private static Object fieldsOf(ShapesCase shapesCase) {
+        var fields = shapesCase.fields();
+
+        return switch (shapesCase.type()) {
+            case "Point" -> pointOf(fields);
+            case "Document" -> documentOf(fields);
+            case "ItemList" -> itemListOf(fields);
+            case "Sample" -> sampleOf(fields);
+            case "Task" -> taskOf(fields);
+            default -> throw new IllegalArgumentException(
+                shapesCase.type() + " isn't a message or struct of shapes.tafla"
+            );
+        };
     }
 
     // The fields of each type, from the JSON of a case

@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
+import { TARGETS } from './schemas.ts';
 import {
     read,
     serialize,
@@ -7,7 +8,6 @@ import {
     SHAPES_CASES,
     SHAPES_DIRECTORY
 } from './shapes-cases.ts';
-import { SHAPES } from './shapes-tables.ts';
 
 // The code generated from schemas/shapes.tafla writes the tables of
 // conformance/generated, which the code generated in every language writes
@@ -56,12 +56,12 @@ describe('the checked-in cases (run `yarn conformance:generate` to update them)'
     });
 });
 
-describe.each(SHAPES)('%s', (_, shapes) => {
+describe.each(TARGETS)('%s', target => {
     it.each(SHAPES_CASES)('should write $name byte for byte', shapesCase => {
-        expect(serialize(shapes, shapesCase)).toStrictEqual(bytesOf(shapesCase.name));
+        expect(serialize(target, shapesCase)).toStrictEqual(bytesOf(shapesCase.name));
     });
 
     it.each(SHAPES_CASES)('should read back the fields of $name', ({ name, type, fields }) => {
-        expect(read(shapes, type, bytesOf(name))).toEqual(fields);
+        expect(read(target, type, bytesOf(name))).toEqual(fields);
     });
 });

@@ -1,13 +1,8 @@
 import { toJsonNumber } from '../conformance/description.ts';
 import { formatSuiteJson } from '../conformance/files.ts';
-import {
-    readDocument,
-    readItemList,
-    readPoint,
-    readSample,
-    readTask,
-    type Shapes
-} from './shapes-tables.ts';
+import { readFields, IN_ORDER } from './kinds.ts';
+import { MESSAGES, STRUCTS } from './messages.ts';
+import { SCHEMAS, type Target } from './schemas.ts';
 import type {
     DocumentFields,
     ItemListFields,
@@ -157,8 +152,10 @@ export const SHAPES_CASES: ShapesCase[] = [
     }
 ];
 
-/** Writes a case's table or struct with a language's generated code */
-export function serialize(shapes: Shapes, shapesCase: ShapesCase): Uint8Array {
+/** Writes a case's table or struct with a target's generated code */
+export function serialize(target: Target, shapesCase: ShapesCase): Uint8Array {
+    const shapes = SCHEMAS.shapes[target];
+
     switch (shapesCase.type) {
         case 'Point':
             return shapes.Point.serialize(shapesCase.fields);
@@ -177,28 +174,31 @@ export function serialize(shapes: Shapes, shapesCase: ShapesCase): Uint8Array {
     }
 }
 
-/** Reads every field of bytes as a case's type, with a language's generated code */
+/** Reads every field of bytes as a case's type, with a target's generated code */
 export function read(
-    shapes: Shapes,
+    target: Target,
     type: ShapesCase['type'],
     bytes: Uint8Array
-): ShapesCase['fields'] {
-    switch (type) {
-        case 'Point':
-            return readPoint(new shapes.Point(bytes));
-
-        case 'Document':
-            return readDocument(new shapes.Document(bytes));
-
-        case 'ItemList':
-            return readItemList(new shapes.ItemList(bytes));
-
-        case 'Sample':
-            return readSample(new shapes.Sample(bytes));
-
-        case 'Task':
-            return readTask(new shapes.Task(bytes));
+): unknown {
+    const name = `shapes.${type}`;
+    const message = MESSAGES.find(entry => entry.name === name);
+    if (message != null) {
+        return readFields(
+            message.shape,
+            new (message.classIn(target))(bytes),
+            IN_ORDER
+        );
     }
+
+    const struct = STRUCTS.find(entry => entry.name === name);
+    if (struct == null) {
+        throw new Error(`No ${name} in the tables`);
+    }
+    return readFields(
+        struct.shape,
+        new (struct.classIn(target))(bytes),
+        IN_ORDER
+    );
 }
 
 /** The directory of the cases, at the root of the repository */
@@ -220,7 +220,7 @@ export function writeShapesCases(cases: ShapesCase[]): ShapesFiles {
     const descriptions = cases.map(shapesCase => {
         const { name, description, type, fields } = shapesCase;
         const file = `shapes/${name}.bin`;
-        tables.set(file, serialize(typescript, shapesCase));
+        tables.set(file, serialize('TypeScript', shapesCase));
 
         return { name, description, type, file, fields: toJson(fields) };
     });

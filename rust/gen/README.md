@@ -433,14 +433,54 @@ another where the writer reserves them, rather than into bytes of their own:
 a run of fewer than 128 bytes with `writeAt()`, and a longer one through a
 `DataView` with `writeView()`, which writes each scalar faster but takes
 longer to create, the longest for bytes of up to 64 that V8 keeps on its heap.
+A TypeScript or JavaScript message's `serialize()` encodes the message's own
+strings once, into the runtime's string scratch, bytes that it keeps between
+calls, which gives each string's UTF-8 length, and so the table's, without
+counting it first. It reads every string, takes the scratch with
+`takeStringScratch()`, and encodes each with `encodeScratchString()`, the
+strings of fields that follow one another as they lie in the table, each as
+its count and its UTF-8. The sizer adds such a run with `addStringRun()`,
+which returns its position, one copy with `copyScratchStrings()` moves it
+into the table's bytes, the generated code writes each string's offset, and
+the writer's `reserveStringRun()` moves past the run. A message that's
+written whole, with one string after its fields of fixed size, encodes the
+string's UTF-8 alone, with `encodeScratchUtf8()`, and writes its count. The strings are copied before any other field is written,
+and if sizing the table read the fields, whose getters could serialize
+another message, `holdsScratchStrings()` first tells whether the scratch
+still holds them. The scratch has room for 3 bytes for each UTF-16 code unit,
+and keeps up to 64 KiB: a message whose strings may need more, or whose
+strings the scratch no longer holds, is written by its private
+`#serializeSized()`, which counts each string with the sizer and then encodes
+it, as `serializeInto()` does. A message's vectors of strings, its own and
+those of its nested tables and vectors' items, are encoded into the scratch
+too, after its own strings, by its sizer, which `serialize()` makes with the
+scratch with `TableSizer.withStringScratch()`, taking it for no strings of its
+own with `takeStringScratch(0, 0)` if it has none. The sizer encodes each
+vector, with its count and ends, as `size()` adds it, and the
+`setStringVector()` of the writer that its `stringScratchWriter()` returns
+copies the next vector that the sizer encoded as `write()` writes it, so the
+nested tables' code is the same as `serializeInto()`'s. It copies a vector only
+when it's given the array that the sizer encoded, so a getter that returns
+another vector for the writer than for the sizer, or leaves one out for one
+pass, gets what `serializeInto()` writes. Their number is known only as they're added, so the sizer
+encodes a vector only if the most that it may take, 3 bytes for each code unit,
+fits in what's left of the scratch's 64 KiB, lengthening the scratch for it,
+and counts the first vector that may not fit and every vector after it, and
+the writer encodes every vector once the scratch was taken since. Messages
+without vectors of strings make their sizer and writer as before. The strings
+of nested tables are counted: encoding each into the scratch and copying it
+took longer than encoding it into the table. The bytes and the errors are the
+same either way.
 C# writes such a message whole too, into the bytes that the runtime's
-`TableWriter.CreateTableBytes()` returns with its header, after
-`TableSizer.Utf8Length()` counts its string, and a nested table of only
+`TableWriter.CreateTableBytes()` returns with its header, once its string's
+length in UTF-8 is known, and a nested table of only
 those fields with its fields' `PutTo()`, at constant positions in the bytes
 that the runtime's `TableWriter.ReserveTableBytes()` reserves for it, whose
 length its parent's sizer adds with `TableSizer.AddTableBytes()`, for every
 item of a vector of them at once. Its `SerializeInto()` writes field by
-field. Each nested
+field. A C# message's `Serialize()` encodes the message's own strings once,
+as [C#'s strings](#c-strings) describes, rather than counting their UTF-8
+for the table's length and then encoding them. Each nested
 table has an `ALIGNMENT`, which its parent pads it to: the largest alignment
 of its arrays and nested tables. Structs are read and written whole, and
 arrays of
@@ -797,14 +837,19 @@ A message's `<Name>Fields` writes it with `serialize()`, which sizes it with
 the runtime's `TableSizer` and writes it with its `TableWriter`, every field
 in turn and a struct's scalars one after another, without laying out fields
 of fixed size itself as Go, C++, Rust, TypeScript and C# do. A nested table's
-`add(to:)` and `write(to:)` are forced inline into their parent's, with
-`@inline(always)` from Swift 6.3, which makes them `@inlinable` too, and
-`@inline(__always)` in Swift 6.2, so that the message's layout is a constant
-in the writes of the tables nested in it, rather than loaded from the writer
-at each field. A table that holds itself, or whose methods write more than 8
-fields with those of the tables inlined into them, is left to the optimizer,
-so that the code of tables nested many levels deep grows linearly. A struct
-reads itself from the start of bytes with `init(_:)`, and writes itself with
+`write(to:)` is forced inline into its parent's, with `@inline(always)` from
+Swift 6.3, which makes it `@inlinable` too, and `@inline(__always)` in Swift
+6.2, so that the message's layout is a constant in the writes of the tables
+nested in it, rather than loaded from the writer at each field. Its
+`add(to:)` is forced inline too where a vector holds it, or a table that
+nests it, so that its parent sizes each item without a call. That of a table
+sized once is left to the optimizer: forced inline, a document's columns made
+its serialization some 5% slower. The rule is one for each table, so a table
+that a vector holds has its `add(to:)` forced inline where it's nested once
+too. A table that holds itself, or whose methods write more than 8 fields
+with those of the tables inlined into them, is left to the optimizer, so that
+the code of tables nested many levels deep grows linearly. A struct reads
+itself from the start of bytes with `init(_:)`, and writes itself with
 `serialize()`, and an array of structs with `serializeArray(_:)`.
 
 C#'s namespace is `--package`, or the schema's file name in `PascalCase`:
@@ -899,6 +944,95 @@ message into the start of bytes that the caller owns, through the runtime's
 `TableSizer.CreateWriter(bytes)`, and returns its length, as Java's
 `serializeInto()` does. Bytes shorter than the message throw an
 `ArgumentException` before any of them is written.
+
+### C# strings
+
+A table's length depends on the length of its strings in UTF-8, which .NET
+knows only by counting it or by encoding it. A C# message's `Serialize()`
+encodes the message's own strings once, into scratch bytes that the runtime's
+`StringScratch` keeps for each thread, which gives their lengths, allocates
+the table at its exact length, writes every other field straight into it,
+and copies the strings in. Strings of adjacent fields lie in the scratch as
+they do in the table, each after its count, so one copy writes all of them,
+and an optional string that's null takes no bytes there either:
+
+```csharp
+public byte[] Serialize()
+{
+    var room =
+        global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
+        + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32);
+    if (room <= global::Tafla.StringScratch.MaxRoom)
+    {
+        // The strings are encoded once, into the thread's scratch, and copied into the table
+        var strings = global::Tafla.StringScratch.Rent(room);
+        var end0 = strings.Encode(0, Key, global::Tafla.OffsetType.UInt32);
+        end0 = strings.Encode(end0, Name, global::Tafla.OffsetType.UInt32);
+
+        var sizer = new global::Tafla.TableSizer(3, Entry.TableLayout);
+        sizer.AddEncodedStrings(end0);
+        sizer.AddUInt32Array(Values.Length);
+
+        var writer = sizer.CreateWriter();
+        writer.SetEncodedStrings(0, count: 2, strings.Encoded(0, end0));
+        writer.SetUInt32Array(2, Values.Span);
+        strings.Return();
+
+        return writer.Bytes;
+    }
+
+    // Strings that may take more room than a scratch has are counted, and then encoded
+    return SerializeCounted();
+}
+```
+
+The strings' room in the scratch is the most that their UTF-8 can take, 3
+bytes for each UTF-16 code unit, and their counts, which the code adds up
+from their lengths without reading them. A thread keeps at most 64 KiB of
+scratch, `StringScratch.MaxRoom`, so a message whose strings may take more,
+such as one string of more than 21,844 code units, is counted with a
+`TableSizer` and then encoded into the table by its `TableWriter`, as
+`SerializeInto()` writes every message, and as `Serialize()` wrote every
+message before. That is the fields' private `SerializeCounted()`, a method
+of its own that the JIT doesn't inline, so that the code of `Serialize()`
+holds only the path that nearly every message takes. A field named
+`serialize_counted` is the property `SerializeCounted_`. Either way the
+bytes and the errors are the same: a null string throws an
+`ArgumentNullException`, and a message too long for its offset type a
+`BuildException` that names its length, before the table is allocated.
+
+A message's vectors of strings, its own and those of its nested tables and
+vectors' items, are encoded into the scratch too, after its own strings, by
+a `StringCursor` that `Serialize()` makes there, or with
+`StringCursor.Lazy()` for a message without strings of its own, which rents
+the thread's scratch only once a vector is encoded. A table that holds
+vectors of strings, in itself or in the tables nested in it, takes the
+cursor by `ref` in its `AddTo()` and `WriteTo()`, beside the sizer and the
+writer: the cursor's `AddStringVector()` encodes each vector whole, with its
+count and ends, as the sizer adds it, and after `Rewind()`, its
+`SetStringVector()` copies it into the table:
+
+```csharp
+internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
+{
+    var parent = sizer.StartTable(2);
+    sizer.AddString(Key);
+    strings.AddStringVector(ref sizer, Aliases.Span);
+    sizer.EndTable(parent);
+}
+```
+
+Their number is known only as they're added, so the cursor encodes a vector
+only if the most that it may take, 3 bytes for each code unit, fits in
+what's left of the scratch's 64 KiB, doubling the scratch for it, and the
+first vector that may not fit, and every vector after it, is counted and
+encoded into the table, as `SetStringVector()` writes it. A nested table's
+strings are counted: encoding each into the scratch and copying it took
+longer than encoding it into the table. `SerializeInto()` and
+`SerializeCounted()` pass a cursor's default value, which counts every
+vector, so no method is generated twice. A message that's written while
+another is, on the same thread, such as by the `MemoryManager<T>` of a
+field's memory, rents a scratch of its own.
 
 ### Items of the caller's types
 
@@ -1297,8 +1431,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 - `tests/benchmarks.rs`: the code generated from each language's comparison
   suite's `workloads.tafla` matches the files in the suite, and the suites'
   copies of the schema are the same. So do the code generated from each
-  strings suite's `strings.tafla` and the copies of that schema, and from
-  each lists suite's `lists.tafla`.
+  strings suite's `strings.tafla` and the copies of that schema, from each
+  lists suite's `lists.tafla`, and from the TypeScript tests' schema of runs
+  of strings, `typescript/core/test/string-runs/string-runs.tafla`, whose
+  generated code lies beside it and is run by the tests there.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose
@@ -1316,17 +1452,23 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
-- `tests/generated_<schema>.rs`: the golden Rust, compiled against
-  `tafla` so that clippy and rustfmt check it, reads back what it
-  writes, writes the tables that `TableBuilder` writes by hand, rejects other
-  versions, and reads corrupted bytes as values or decode errors, through
-  its views as through its getters.
+- `tests/generated/`: the golden Rust of every example schema, compiled
+  against `tafla` so that clippy and rustfmt check it. `messages.rs` lists
+  every message in one table, and `structs.rs` every struct, and each checks
+  every property once over its table: a message writes the tables that
+  `TableBuilder` writes by hand, reads back what it writes, reads its version
+  and rejects other versions, and reads corrupted and arbitrary bytes as
+  values or decode errors, through its views as through its getters. Each
+  schema's module holds its entries in the tables and the tests of what
+  holds for one message, struct or enum alone, and `main.rs` checks that the
+  tables list every message and struct that the schemas declare.
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
 - `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, matches the file that the C# build
-  compiles and its tests run.
+  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
+  the vectors of strings that a message's `StringCursor` encodes, matches the
+  files that the C# build compiles and its tests run.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
@@ -1372,7 +1514,10 @@ and `STRINGS_SCHEMAS` lists where:
 | TypeScript | `typescript/benchmarks/strings/strings.tafla`, `typescript/benchmarks/strings/generated/tafla/`                          |
 | Java       | `java/benchmarks/src/main/tafla/strings.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/strings/` |
 | Rust       | `rust/benchmarks/strings.tafla`, `rust/benchmarks/src/codecs/tafla_gen_strings/`                                         |
+| Go         | `go/benchmarks/strings.tafla`, `go/benchmarks/generated/strings/`                                                        |
 | C++        | `cpp/benchmarks/strings.tafla`, `cpp/benchmarks/generated/strings/`                                                      |
+| C#         | `csharp/benchmarks/strings.tafla`, `csharp/benchmarks/Tafla.Benchmarks/Generated/Strings/`                               |
+| Swift      | `swift/benchmarks/strings.tafla`, `swift/benchmarks/Sources/GeneratedStrings/`, a module                                 |
 
 The suites of lists of strings, which compare vectors of strings with
 vectors of tables of one string each, have a schema of their own too, and

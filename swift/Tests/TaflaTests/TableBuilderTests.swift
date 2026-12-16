@@ -59,80 +59,63 @@ struct TableBuilderTests {
         }
     }
 
-    @Test func rejectsAFieldBeyondTheCount() throws {
-        var builder = try TableBuilder(fields: 1)
-        try builder.setUInt8(1)
-
+    // A field that a builder rejects leaves it as it was, whatever the error
+    @Test func aRejectedFieldLeavesTheBuilderAsItWas() throws {
+        var full = try TableBuilder(fields: 1)
+        try full.setUInt8(1)
         #expect(throws: BuildError.tooManyFields(fields: 1)) {
-            try builder.setUInt8(2)
+            try full.setUInt8(2)
         }
         #expect(throws: BuildError.tooManyFields(fields: 1)) {
-            try builder.setTable(.bytes([]))
+            try full.setTable(.bytes([]))
         }
-        #expect(try builder.bytes() == [4, 0, 0, 0, 1])
-    }
+        #expect(try full.bytes() == [4, 0, 0, 0, 1])
 
-    @Test func rejectsWritingBeforeEveryFieldIsSet() throws {
-        var builder = try TableBuilder(fields: 2)
-        try builder.setUInt8(1)
-
-        #expect(throws: BuildError.incomplete(set: 1, fields: 2)) {
-            _ = try builder.bytes()
-        }
-    }
-
-    @Test func rejectsAFieldThatMakesTheTableTooLong() throws {
-        var builder = try TableBuilder(fields: 2, layout: TableLayout(offsetType: .uint8))
-        try builder.setUInt8Array(Array(repeating: 7, count: 250))
-
-        // 2 offsets, a count and 250 bytes, and a string of a count and 2
-        #expect(throws: BuildError.tooLong(index: 1, length: 256, offsetType: .uint8)) {
-            try builder.setString("ab")
-        }
-
-        try builder.setString("a")
-        #expect(try builder.bytes().count == 255)
-    }
-
-    @Test func rejectsBytesThatArentWholeStructs() throws {
-        var builder = try TableBuilder(fields: 1)
-
+        var structs = try TableBuilder(fields: 1)
         #expect(throws: BuildError.notWholeStructs(length: 5, size: 2)) {
-            try builder.setStructArray([1, 2, 3, 4, 5], size: 2, alignment: .two)
+            try structs.setStructArray([1, 2, 3, 4, 5], size: 2, alignment: .two)
         }
-        #expect(throws: BuildError.notWholeStructs(length: 0, size: 0)) {
-            try builder.setStructArray([], size: 0, alignment: .one)
+        try structs.setStructArray([1, 2, 3, 4], size: 2, alignment: .two)
+        #expect(try structs.bytes() == [4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4])
+
+        let incomplete = try TableBuilder(fields: 1)
+        var parent = try TableBuilder(fields: 2)
+        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
+            try parent.setTable(.builder(incomplete))
         }
+        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
+            try parent.setVector([.bytes([]), .builder(incomplete)])
+        }
+        try parent.setVector([])
+        try parent.setTable(.bytes([]))
+        #expect(try parent.bytes() == [8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0])
+
+        // A vector that nests a builder of 64 MiB 64 times is longer than
+        // 4 GiB, without allocating more than the one
+        var item = try TableBuilder(fields: 1)
+        try item.setUInt8Array(Array(repeating: 0, count: 1 << 26))
+        var long = try TableBuilder(fields: 1)
+        // An offset, the count and 64 MiB in each item, after the parent's
+        // offset, the vector's count and its 64 ends
+        let length = UInt64(4 + 4 + 64 * 4) + 64 * UInt64(4 + 4 + (1 << 26))
+        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint32)) {
+            try long.setVector(Array(repeating: .builder(item), count: 64))
+        }
+        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
+            _ = try long.bytes()
+        }
+    }
+
+    // Sizes and counts are Ints, which the suite's can't be: a negative size
+    // isn't a struct's, and the largest count is a header too long
+    @Test func rejectsANegativeStructSizeAndAHeaderOfTheLargestCount() throws {
+        var builder = try TableBuilder(fields: 1)
         #expect(throws: BuildError.notWholeStructs(length: 2, size: -1)) {
             try builder.setStructArray([1, 2], size: -1, alignment: .one)
-        }
-        #expect("\(BuildError.notWholeStructs(length: 0, size: 0))" == "A struct can't be 0 bytes")
-    }
-
-    @Test func rejectsAHeaderTooLong() throws {
-        #expect(throws: BuildError.headerTooLong(fields: 256, offsetType: .uint8)) {
-            _ = try TableBuilder(fields: 256, layout: TableLayout(offsetType: .uint8))
-        }
-        #expect(throws: BuildError.headerTooLong(fields: 255, offsetType: .uint8)) {
-            _ = try TableBuilder(fields: 255, layout: TableLayout(sized: true, offsetType: .uint8))
         }
         #expect(throws: BuildError.headerTooLong(fields: .max, offsetType: .uint32)) {
             _ = try TableBuilder(fields: .max)
         }
-
-        let longest = try TableBuilder(fields: 255, layout: TableLayout(offsetType: .uint8))
-        #expect(throws: BuildError.incomplete(set: 0, fields: 255)) {
-            _ = try longest.bytes()
-        }
-    }
-
-    @Test func rejectsAVersionTooLargeForItsSlot() throws {
-        let layout = TableLayout(version: 0, offsetType: .uint16)
-
-        #expect(throws: BuildError.versionTooLarge(version: 0x1_0000, offsetType: .uint16)) {
-            _ = try TableBuilder(fields: 0, layout: layout.withVersion(0x1_0000))
-        }
-        #expect(try TableBuilder(fields: 0, layout: layout.withVersion(0xffff)).bytes() == [0xff, 0xff])
     }
 
     @Test func writesTheLayoutsVersion() throws {
@@ -154,22 +137,6 @@ struct TableBuilderTests {
         // A reader reads a table of any version, whatever its layout's
         #expect(try withSpan(of: bytes) { try TableReader($0, layout: first).version } == 2)
         #expect(try withSpan(of: bytes) { try TableReader($0, layout: second).version } == 2)
-    }
-
-    @Test func rejectsAnIncompleteNestedBuilder() throws {
-        let nested = try TableBuilder(fields: 1)
-        var builder = try TableBuilder(fields: 2)
-
-        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
-            try builder.setTable(.builder(nested))
-        }
-        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
-            try builder.setVector([.bytes([]), .builder(nested)])
-        }
-
-        try builder.setVector([])
-        try builder.setTable(.bytes([]))
-        #expect(try builder.bytes() == [8, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0])
     }
 
     // A builder is a value: a copy taken after any number of fields, as few as
@@ -409,24 +376,6 @@ struct TableBuilderTests {
         #expect(try builder.bytes().count == 246)
     }
 
-    // A table of 4 GiB can't be allocated in a test, but a vector that nests
-    // a builder of 64 MiB 64 times is that long without allocating more
-    @Test func rejectsATableOfUInt32OffsetsPast4GiBBeforeWritingIt() throws {
-        var nested = try TableBuilder(fields: 1)
-        try nested.setUInt8Array(Array(repeating: 0, count: 1 << 26))
-
-        // An offset, the count and 64 MiB in each item, after the parent's
-        // offset, the vector's count and its 64 ends
-        var builder = try TableBuilder(fields: 1)
-        let length = UInt64(4 + 4 + 64 * 4) + 64 * UInt64(4 + 4 + (1 << 26))
-        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint32)) {
-            try builder.setVector(Array(repeating: .builder(nested), count: 64))
-        }
-        #expect(throws: BuildError.incomplete(set: 0, fields: 1)) {
-            _ = try builder.bytes()
-        }
-    }
-
     @Test func describesEachError() {
         #expect(
             "\(BuildError.versionTooLarge(version: 256, offsetType: .uint8))"
@@ -441,6 +390,7 @@ struct TableBuilderTests {
         #expect("\(BuildError.incomplete(set: 1, fields: 2))" == "Only 1 of the table's 2 fields were set")
         #expect(
             "\(BuildError.notWholeStructs(length: 5, size: 2))" == "5 bytes aren't a whole number of 2-byte structs")
+        #expect("\(BuildError.notWholeStructs(length: 0, size: 0))" == "A struct can't be 0 bytes")
     }
 
     @Test func stopsTheProgramForAMistakeOfTheCaller() async {

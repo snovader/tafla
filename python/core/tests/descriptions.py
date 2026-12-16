@@ -18,6 +18,7 @@ type.
 
 import struct
 import sys
+from collections.abc import Callable
 from functools import cache, partial
 from math import inf, nan
 from typing import Any, Literal
@@ -188,6 +189,10 @@ def _struct_arrays(types: list[str]) -> SearchStrategy[Description]:
 STRUCT_ARRAY_FIELDS: SearchStrategy[Description] = STRUCT_TYPES.flatmap(_struct_arrays)
 
 
+# The strategy of a table's fields, from the levels of tables that may be nested
+# below it and its offset type
+type FieldLists = Callable[[int, OffsetType], SearchStrategy[list[Description]]]
+
 LAYOUTS: SearchStrategy[Description] = fixed_dictionaries(
     {
         "sized": booleans(),
@@ -205,9 +210,11 @@ def tables(
     header: bool = True,
     offset_types: tuple[OffsetType, ...] = OFFSET_TYPES,
     parent_offset_type: OffsetType | None = None,
+    field_lists: FieldLists | None = None,
 ) -> Description:
     """Descriptions of tables with up to ``depth`` levels of tables nested
     below them. ``header=False`` leaves out the size and version slots.
+    ``field_lists`` draws the fields, by default of every kind.
 
     The offset type is drawn first, from ``offset_types`` and more often the
     parent's, so that the table's own nested tables can share it and be read in
@@ -222,7 +229,7 @@ def tables(
     else:
         drawn = draw(sampled_from((parent_offset_type, *offset_types)))
 
-    fields = draw(_field_lists(depth, drawn))
+    fields = draw((field_lists or _field_lists)(depth, drawn))
 
     drawn_size = offset_size_of(drawn)
     wider = [each for each in offset_types if offset_size_of(each) >= drawn_size]
