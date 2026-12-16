@@ -66,22 +66,6 @@ let scratch = new Uint8Array(INITIAL_BYTES);
 let takes = 0;
 
 /**
- * The vectors of strings that the sizer that holds the scratch encoded into
- * it, in order, which its writer copies only when it's given the same
- * array, so that a vector that a getter returns for one pass and not the
- * other can't move the others into the wrong fields. The writer clears each
- * as it gets to it, and the others are replaced by the next sizer's: the
- * arrays kept are those whose strings fit in the scratch.
- */
-const vectors: Array<readonly string[] | undefined> = [];
-
-/** The number of vectors that the sizer encoded */
-let encodedVectors = 0;
-
-/** The number of vectors that the writer got to */
-let writtenVectors = 0;
-
-/**
  * Takes the scratch for strings of `units` UTF-16 code units in all, whose
  * counts take `countBytes` bytes there, from whoever took it before. The
  * strings are then encoded from position 0, one after another, with
@@ -252,8 +236,7 @@ function lengthenKeeping(kept: number, length: number): void {
 /**
  * Encodes a vector of `strings` at `position` in the scratch, as it lies in
  * a table of offsets of `offsetSize` bytes: its count, the end of each
- * string from the vector's position, and each string's UTF-8, for a sizer,
- * which `isScratchStringVector()` then knows by `strings`.
+ * string from the vector's position, and each string's UTF-8, for a sizer.
  * It's encoded only if the most that it can take, 3 bytes for each code
  * unit, fits in the scratch, so that no vector is encoded and then dropped,
  * and its strings' lengths are read only until they're known not to fit.
@@ -289,30 +272,8 @@ export function encodeScratchStringVector(
         );
     }
     setSlot(scratch, position, offsetSize, count);
-    vectors[encodedVectors++] = strings;
 
     return end;
-}
-
-/**
- * Starts the vectors that a sizer encodes with `encodeScratchStringVector()`
- * and its writer copies, once the sizer holds the scratch
- */
-export function startScratchStringVectors(): void {
-    encodedVectors = 0;
-    writtenVectors = 0;
-}
-
-/**
- * Whether `strings` is the vector that the sizer encoded next, which the
- * writer then copies, for a writer that holds the scratch
- */
-export function isScratchStringVector(strings: readonly string[]): boolean {
-    const index = writtenVectors++;
-    const encoded = vectors[index];
-    vectors[index] = undefined;
-
-    return encoded === strings;
 }
 
 /**

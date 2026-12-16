@@ -1439,6 +1439,47 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable([['a', 'b']])));
     });
 
+    it('should have each writer of the sizer copy the vectors that it is given, whatever the other writes', () => {
+        const [a, b] = [['a'], ['b']];
+        const sizer = TableSizer.withStringScratch(
+            2,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(a);
+        sizer.addStringVector(b);
+        const first = sizer.stringScratchWriter();
+        const second = sizer.stringScratchWriter();
+
+        first.setStringVector(0, a);
+        second.setStringVector(0, b);
+        first.setStringVector(1, b);
+        second.setStringVector(1, a);
+
+        expect(first.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['b']])));
+        expect(second.bytes()).toStrictEqual(writeTable(vectorsTable([['b'], ['a']])));
+    });
+
+    it('should have every writer of the sizer write an array changed since as the sizer encoded it', () => {
+        const vector = ['a', 'b'];
+        const sizer = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(vector);
+        vector[1] = 'c';
+
+        const expected = writeTable(vectorsTable([['a', 'b']]));
+        for (let i = 0; i < 3; i++) {
+            const writer = sizer.stringScratchWriter();
+            writer.setStringVector(0, vector);
+            expect(writer.bytes()).toStrictEqual(expected);
+        }
+    });
+
     it('should count the vectors added once the scratch was taken since, rather than write over the vectors of whoever took it', () => {
         const outer = TableSizer.withStringScratch(
             2,
