@@ -188,8 +188,9 @@ benchmark runs whole rotations of at least 30 rounds.
   library's method, so that nothing is shared between their loops; Go has no
   JIT feedback to share. Each call goes through the codec's interface, an
   indirect call of about a nanosecond, which the variants share. The A/A copy
-  runs the first variant's loop again, and its ratio to the first shows the
-  harness's noise within a process.
+  that `Measure()` adds reuses the first variant's loop, the same machine
+  code at the same addresses, so its ratio to the first shows the harness's
+  noise within a process, and not what the placement of the code costs.
 - Each round starts after a garbage collection, as `go test`'s benchmarks
   do, so that one variant's garbage isn't collected in another's round, and
   the collections that a variant's allocations cause within its round count
