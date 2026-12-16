@@ -123,6 +123,32 @@ commits, for code built from its source before the release.
   tafla-gen's code wrote the lists suite's vectors of 10 and 100 strings
   that fit in 0.68–0.87 of the time, on an Apple M2 Pro with .NET 10, and
   those of 10,000 strings, which don't, in 0.98–1.03.
+- `BufferWriterTable`, which writes a table forward into the memory of an
+  `IBufferWriter<byte>`, for code that knows the table's fields, such as
+  tafla-gen's `SerializeTo()`, without a sizer. `BufferWriterTable.Get()`
+  asks the buffer writer for the table's room, the most bytes that the
+  table can take, of up to `BufferWriterTable.MaxRoom`, an array's most,
+  without advancing it; `CreateWriter()` returns a `TableWriter` that writes
+  the fields forward into that memory, each string encoded once, straight
+  into it, `Bytes` and `Encode()` write a table that code lays out itself,
+  and `Finish()` writes the header, advances the buffer writer by the
+  table's length and returns it. Memory that isn't an array's is written
+  through an array of `ArrayPool<byte>.Shared` and copied, which is given
+  back once: finishing the table again, or a copy of it, throws an
+  `InvalidOperationException`. A field that ends past the room throws a
+  `BuildException` of kind `NotAsSized`, and a table too long for its
+  offset type one of kind `TooLong`, before the buffer writer advances, and
+  a buffer writer that gives less than the room throws an
+  `ArgumentException`, even for a table that its memory would hold.
+  `BufferWriterTable.Write()` copies a table written otherwise, asking for
+  its length alone. tafla-gen's code wrote the record into a kept
+  `ArrayBufferWriter<byte>` in 0.76 of the time that it took to write it
+  into new bytes, the document of 100 rows in 0.60, the document of 100,000
+  rows in 0.20, and tables of 16 strings in 0.55 to 0.88, without
+  allocating, on an Apple M2 Pro with .NET 10.
+- `StringScratch.VectorRoom()`, the room of a vector of strings in a table
+  of an offset type, its count, its ends and 3 bytes for each UTF-16 code
+  unit, as `StringScratch.Room()` gives a string's.
 
 ### Changed
 

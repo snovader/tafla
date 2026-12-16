@@ -336,9 +336,72 @@ is encoded, and the default value counts every vector, as `SerializeInto()`
 does. A nested table's strings are counted: encoding each into the scratch
 and copying it took longer than encoding it into the table.
 
+A table can also be written straight into the memory of a caller's
+`IBufferWriter<byte>`, such as an `ArrayBufferWriter<byte>` or a
+`PipeWriter`, without a sizer and without bytes of its own, with a
+`BufferWriterTable`. `BufferWriterTable.Get()` asks the buffer writer for
+the table's room, the most bytes that it can take, without advancing it:
+its header and offsets, its fields' sizes, the padding of its arrays and
+nested tables, and the `StringScratch.Room()` of each string, 3 bytes for
+each UTF-16 code unit and its count. `CreateWriter()` returns a writer that
+writes the fields forward into that memory, each string encoded once,
+straight into it, and `Finish()` writes the header, advances the buffer
+writer past the table, and returns its length:
+
+```csharp
+// The layout's header of 8 bytes, 3 offsets of 4 bytes each, and then the fields
+var room =
+    8
+    + 3 * sizeof(uint)
+    + sizeof(double)
+    + StringScratch.Room(timeZone, OffsetType.UInt32)
+    + StringScratch.Room(city, OffsetType.UInt32);
+var table = BufferWriterTable.Get(bufferWriter, room); // at most BufferWriterTable.MaxRoom
+var writer = table.CreateWriter(3, Layout);
+writer.SetFloat64(0, 59.3293);
+writer.SetString(1, timeZone);
+writer.SetString(2, city);
+int length = table.Finish(writer, 3, Layout); // the buffer writer advanced past the table
+```
+
+It's for the code that tafla-gen generates, whose messages' `SerializeTo()`
+writes them this way. The room may be up to `BufferWriterTable.MaxRoom`,
+the most bytes of an array. It's the most that the table can take, so a
+table of ASCII strings asks for about 3 times its length, which a buffer
+writer that grows, as an `ArrayBufferWriter<byte>` or a `PipeWriter` does,
+gives at once. A buffer writer that gives less, such as one of a fixed
+buffer that's nearly full, rejects the table with an `ArgumentException`,
+even one that its memory would hold: write such a table into new bytes, and
+copy it with `BufferWriterTable.Write()`, which asks for its length alone.
+Counting the strings first, to ask for the exact length, took 1.34 to 1.56
+times as long in the buffer writers suite, and falling back to a copy when
+the buffer writer gives too little took 1.06 to 1.12 times as long for
+messages that fit, so neither is done. A field that ends past the room
+throws a `BuildException` of kind `NotAsSized`, and `Finish()` one of kind
+`TooLong` for a table too long for its offset type, as a sizer does. A
+field that throws, or a table that's too long, leaves the buffer writer as
+it was, but for its memory past what it holds, and nothing else may write
+into the buffer writer while the table is written.
+
+Memory that isn't an array's, such as native memory, is written into an
+array of `ArrayPool<byte>.Shared`, and `Finish()` asks the buffer writer for
+memory of the table's length, a second time, copies the table into it and
+gives the array back, as it does when it rejects the table as too long. A
+table that isn't finished leaves the array to the collector. A
+`BufferWriterTable` is a value, whose copies share the array, so finishing
+it again, or a copy of it, throws an `InvalidOperationException`, and the
+array is given back once. Finish a table once in any memory: in an array's,
+a table finished again would advance the buffer writer again. Writing into
+the memory as a `Span<byte>` instead, with no pooled array or copy, made
+`SerializeTo()` 0.84 to 0.92 of the time, but `TableWriter` would have to be
+a `ref struct`, which lambdas can't capture, and in that build
+`SerializeInto()` wrote the document of 100 rows in 1.13 times the time.
+
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
-table's bytes undefined, though every write stays within the writer's bytes.
+table's bytes undefined, though every write stays within the writer's bytes,
+which for a `BufferWriterTable` are the array that it's written into, bytes
+that the buffer writer held before the table among them.
 Fields that differ from those that the sizer counted, in their lengths or
 number, never write past the table, even in reused bytes longer than it.
 Hand-written tables use `TableBuilder`, which checks every field. Both are
@@ -436,6 +499,9 @@ throw the argument exceptions of .NET's own APIs:
 | `TableSizer.CreateWriter(byte[])`               | `ArgumentException` for bytes shorter than the table, before any of them is written      |
 | `StringScratch.Room()`, `Rent()`                | `ArgumentNullException` for a null string, and `ArgumentOutOfRangeException` for more room than `StringScratch.MaxRoom` |
 | `StringScratch.Encode()`, `Encoded()`           | `ArgumentOutOfRangeException` for a position outside the scratch. Strings encoded past the room that it was rented with are cut short |
+| `StringScratch.VectorRoom()`                    | `ArgumentNullException` for a null string                                                 |
+| `BufferWriterTable.Get()`, `Write()`            | `ArgumentNullException` for a null buffer writer, `ArgumentOutOfRangeException` for a negative room or one more than `BufferWriterTable.MaxRoom`, and `ArgumentException` for a buffer writer that gives fewer bytes than were asked for, which leaves it as it was |
+| `BufferWriterTable.CreateWriter()`, `Finish()`, `Encode()` | As `new TableSizer()` and its writer, and `BuildException` of kind `NotAsSized` for a header, field or string that ends past the room, or of kind `TooLong` for a table too long for its offset type, before the buffer writer advances. `Finish()` throws `ArgumentOutOfRangeException` for a length outside the room, and `InvalidOperationException` for a table in pooled memory that was finished before |
 
 ## Conversions
 
@@ -616,6 +682,13 @@ The tests in `tests/Tafla.Tests` are:
   fields among them, with room below, at and above a scratch's, and is
   rejected as a sizer that counts its strings rejects it; a scratch rented
   while another is holds its own strings.
+- `BufferWriterTableTests`: a table written forward into a buffer writer's
+  memory, after the bytes that it holds, in an array's memory or memory
+  that isn't an array's, holds the bytes that the builder writes, for the
+  descriptions' tables, and is rejected as a sizer rejects it, with a field,
+  header or string past its room, as too long for its offset type, or for a
+  buffer writer that gives too little, leaving the buffer writer as it was
+  and giving the pool's bytes back.
 - `ExampleTests`: the examples above.
 - `Generated/`: the code that tafla-gen generates from the example schemas
   at the root of the repository, in `tests/Tafla.Generated`, writes what
@@ -631,7 +704,13 @@ The tests in `tests/Tafla.Tests` are:
   `SerializeInto()` writes after counting them, and throws what it throws:
   for strings of any code units, with room either side of a scratch's, in
   messages too long for their offset types, and in messages written while
-  another is and on two threads at once.
+  another is and on two threads at once. `BufferWriterTests` checks that
+  `SerializeTo()` writes what `Serialize()` writes, after a buffer writer's
+  bytes, and throws what it throws, leaving the buffer writer as it was, for
+  strings of any code units, messages longer than a scratch, and a buffer
+  writer that holds a message but not its room, and `GeneratedMessageTests`
+  checks it for every example message, in an array's memory and in memory
+  that isn't an array's.
 
 The property tests run 256 cases each, on every core, and print the seed of
 a failing case, which `CsCheck_Seed=<seed> dotnet test` runs again.
@@ -717,7 +796,8 @@ earlier runs grew, uploading what fails.
 tafla-gen's `csharp` target generates a file of C# from a schema, whose
 readers read its messages and tables through a `TableReader`, and whose
 fields write them with a `TableSizer` and a `TableWriter`, a message's own
-strings through a `StringScratch`, as
+strings through a `StringScratch`, or into a caller's buffer writer with a
+`BufferWriterTable`, as
 [its README](../rust/gen/README.md) describes. The code that it generates
 from the example schemas at the root of the repository is its golden output,
 which `rust/gen/tests/golden.rs` keeps as it generates it: regenerate it with

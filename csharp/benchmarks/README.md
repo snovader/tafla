@@ -1050,3 +1050,47 @@ dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --quick
 
 `--run`, `--rounds` and the comparison's other options apply to it too, and
 `--quick` runs each row briefly, to check that it works, as CI does.
+
+## Buffer writers
+
+`dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- buffer-writers`
+compares how the code that tafla-gen generates writes the comparison's
+record and documents of 100 and 100,000 rows, and tables of 16 strings of
+the strings suite's shapes of 16 and 1,024 characters of ASCII and of 342
+characters of 3 bytes, through the comparison's tafla-gen codec's fields:
+
+- **Serialize**, into new bytes, and its **A/A** copy.
+- **SerializeInto**, into the start of bytes of the message's length that
+  the call keeps.
+- **SerializeTo array**, into an `ArrayBufferWriter<byte>` that the call
+  keeps and resets with `ResetWrittenCount()`, as a caller that writes many
+  messages keeps one, so that it grows once, to the message's room.
+- **SerializeTo pipe**, into the `PipeWriter` of a `Pipe` that the call
+  keeps, without pausing, whose reader takes what the pipe holds before a
+  call once it holds 64 KiB, so that the writer rents segments of the pipe's
+  pool as messages fill them, and its reader gives them back.
+- **counted, exact array**, the alternative to `SerializeTo()`'s room that
+  counts the message's strings with a `TableSizer` first and asks the
+  `ArrayBufferWriter<byte>` for its exact length, written with
+  `BufferWriterTable` and a forward `TableWriter` as `SerializeTo()` writes.
+- **Serialize, copied to pipe**, `Serialize()`'s new bytes copied into the
+  pipe, with `BufferWriterTable.Write()`, as code without `SerializeTo()`
+  writes a message into a pipe.
+
+Before timing, every variant must hold the bytes of `Serialize()`, in its
+bytes or its buffer writer. The suite runs with the comparison's harness
+and method, interleaved, and each codec's operation is marked
+`NoInlining`. A variant that keeps a buffer writer grows it with a call
+before each of its samples, outside the timed region, and lets it go after
+the sample, so that a buffer writer grown to the document of 100,000 rows
+doesn't sit on the large object heap while the other variants run.
+
+```sh
+uptime
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- buffer-writers
+dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- buffer-writers --quick
+```
+
+`--run`, `--rounds` and the comparison's other options apply to it too, and
+`--quick` runs each row briefly, to check that it works, as CI does. A full
+run takes about 35 seconds.
