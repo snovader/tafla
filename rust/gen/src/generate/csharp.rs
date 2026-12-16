@@ -6,7 +6,11 @@
 //! `Serialize()` encodes its own strings once, into the thread's
 //! `StringScratch`, which gives the sizer their lengths, and copies them
 //! into the table, and returns its fields' `SerializeCounted()` for strings
-//! that may take more room than a scratch has. Structs are `readonly
+//! that may take more room than a scratch has. A `StringCursor` continues
+//! the scratch with its vectors of strings, its own and those of its nested
+//! tables and vectors' items, while they fit, which the nested tables that
+//! hold them take in `AddTo()` and `WriteTo()` beside the sizer and the
+//! writer. Structs are `readonly
 //! record struct`s, read from and written into spans of their bytes with
 //! `BinaryPrimitives`. Enums are C# `enum`s of their integer types, which
 //! hold any integer of the type, as a field of an enum does, so that a field
@@ -32,6 +36,7 @@
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::indefinite_article;
+use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
 use super::{GeneratedFile, Options};
 use crate::model::{
@@ -205,6 +210,7 @@ pub fn generate(
     let generator = Generator {
         schema,
         fixed: FixedSizes::new(schema, MAX_LAID_OUT),
+        strings: NestedStrings::new(schema),
         runtime: format!("global::{}", options.runtime.as_deref().unwrap_or(RUNTIME)),
     };
 
@@ -270,6 +276,9 @@ struct Generator<'a> {
     /// The byte length of each table whose fields' sizes the schema fixes,
     /// which the code writes whole rather than field by field
     fixed: FixedSizes,
+    /// Which tables hold vectors of strings, which a message's `Serialize()`
+    /// encodes into a scratch with a `StringCursor` as it sizes them
+    strings: NestedStrings,
     /// The runtime's namespace from `global::`, which its types are named in
     runtime: String,
 }
@@ -741,7 +750,7 @@ impl Generator<'_> {
             Kind::Message(layout) => self.serialize(writer, definition, layout),
             Kind::Table => match self.fixed.table(index) {
                 Some(size) => self.put_to(writer, definition, size),
-                None => self.add_to_and_write_to(writer, definition),
+                None => self.add_to_and_write_to(writer, index),
             },
             Kind::Struct(_) => unreachable!("structs are their own fields"),
         }
@@ -777,13 +786,24 @@ impl Generator<'_> {
         writer.line("{");
         writer.indent();
         let strings = EncodedStrings::of(definition);
-        if strings.is_empty() {
+        let cursor = self.message_cursor(definition, false);
+        let counted = self.message_cursor(definition, true);
+        if !strings.is_empty() {
+            self.serialize_encoded(
+                writer,
+                definition,
+                layout,
+                whole.as_ref(),
+                &strings,
+                cursor.as_ref(),
+            );
+        } else if let Some(cursor) = &cursor {
+            self.serialize_nested(writer, definition, cursor);
+        } else {
             match &whole {
                 Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
-                None => self.serialize_body(writer, definition, false),
+                None => self.serialize_body(writer, definition, false, None),
             }
-        } else {
-            self.serialize_encoded(writer, definition, layout, whole.as_ref(), &strings);
         }
         writer.close("}");
         writer.blank();
@@ -815,13 +835,75 @@ impl Generator<'_> {
         writer.line("public int SerializeInto(byte[] bytes)");
         writer.line("{");
         writer.indent();
-        self.serialize_body(writer, definition, true);
+        self.counted_cursor(writer, counted.as_ref());
+        self.serialize_body(writer, definition, true, counted.as_ref());
         writer.close("}");
 
         if !strings.is_empty() {
             writer.blank();
-            self.serialize_counted(writer, definition, layout, whole.as_ref(), constant);
+            self.serialize_counted(
+                writer,
+                definition,
+                layout,
+                whole.as_ref(),
+                constant,
+                counted.as_ref(),
+            );
         }
+    }
+
+    /// The cursor of a message's vectors of strings: its own, and those of
+    /// its nested tables and vectors of tables. It has none when it holds no
+    /// vector of strings. A `counted` body, which counts every string, adds
+    /// and writes the message's own vectors of strings with its sizer and
+    /// writer, and has a cursor only for its tables, whose `AddTo()` and
+    /// `WriteTo()` take one.
+    fn message_cursor(&self, definition: &Definition, counted: bool) -> Option<Cursor> {
+        definition
+            .fields
+            .iter()
+            .any(|field| match field.field_type {
+                FieldType::String => false,
+                FieldType::StringVector => !counted,
+                field_type => self.strings.field(field_type),
+            })
+            .then_some(Cursor { vectors: !counted })
+    }
+
+    /// The local `strings` of a body that counts every string and encodes it
+    /// into the table: a cursor without a scratch, which the nested tables'
+    /// `AddTo()` and `WriteTo()` take
+    fn counted_cursor(&self, writer: &mut CodeWriter, cursor: Option<&Cursor>) {
+        if cursor.is_some() {
+            writer.line(format!(
+                "var strings = default({});",
+                self.runtime_type("StringCursor")
+            ));
+        }
+    }
+
+    /// The body of the `Serialize()` of a message that has no strings of its
+    /// own, but holds vectors of strings: the cursor encodes them into the
+    /// thread's scratch as the sizer adds them, while they fit in it, and the
+    /// writer copies them from there, so that no string is read twice. It
+    /// rents the scratch only once one fits. Those that don't are counted and
+    /// encoded into the table, so the message needs no other method for them.
+    fn serialize_nested(&self, writer: &mut CodeWriter, definition: &Definition, cursor: &Cursor) {
+        writer.line(
+            "// The strings are encoded once, into the thread's scratch, and copied into the table",
+        );
+        writer.line(format!(
+            "var strings = {}.Lazy();",
+            self.runtime_type("StringCursor")
+        ));
+        self.serialize_sized(
+            writer,
+            definition,
+            false,
+            &[],
+            Some(cursor),
+            Some("strings"),
+        );
     }
 
     /// The `SerializeCounted()` of a message with strings of its own, which
@@ -837,6 +919,7 @@ impl Generator<'_> {
         layout: Layout,
         whole: Option<&WholeMessage>,
         constant: bool,
+        cursor: Option<&Cursor>,
     ) {
         let name = &definition.name;
         summary(
@@ -867,9 +950,10 @@ impl Generator<'_> {
         writer.line("private byte[] SerializeCounted()");
         writer.line("{");
         writer.indent();
+        self.counted_cursor(writer, cursor);
         match whole {
             Some(whole) => self.serialize_whole(writer, definition, layout, whole, false),
-            None => self.serialize_body(writer, definition, false),
+            None => self.serialize_body(writer, definition, false, cursor),
         }
         writer.close("}");
     }
@@ -1022,8 +1106,16 @@ impl Generator<'_> {
         layout: Layout,
         whole: Option<&WholeMessage>,
         strings: &[EncodedStrings],
+        cursor: Option<&Cursor>,
     ) {
         let scratch = self.runtime_type("StringScratch");
+        // Where a cursor encodes the message's other strings after its own,
+        // it's `strings`, and the scratch that it continues is `scratch`
+        let local = if cursor.is_some() {
+            "scratch"
+        } else {
+            "strings"
+        };
 
         let rooms: Vec<String> = strings
             .iter()
@@ -1045,13 +1137,20 @@ impl Generator<'_> {
         writer.line(
             "// The strings are encoded once, into the thread's scratch, and copied into the table",
         );
-        writer.line(format!("var strings = {scratch}.Rent(room);"));
+        writer.line(format!("var {local} = {scratch}.Rent(room);"));
         if let Some(whole) = whole {
             self.serialize_whole(writer, definition, layout, whole, true);
         } else {
-            self.encodes(writer, definition, layout, strings);
+            self.encodes(writer, definition, layout, strings, local);
+            if cursor.is_some() {
+                let end = strings.last().expect("a message's runs").end();
+                writer.line(format!(
+                    "var strings = new {}(scratch, {end});",
+                    self.runtime_type("StringCursor")
+                ));
+            }
             writer.blank();
-            self.serialize_sized(writer, definition, false, strings);
+            self.serialize_sized(writer, definition, false, strings, cursor, Some(local));
         }
         writer.close("}");
         writer.blank();
@@ -1071,6 +1170,7 @@ impl Generator<'_> {
         definition: &Definition,
         layout: Layout,
         strings: &[EncodedStrings],
+        scratch: &str,
     ) {
         let offset_type = self.offset_type(layout);
         for run in strings {
@@ -1083,7 +1183,7 @@ impl Generator<'_> {
                 } else {
                     (format!("{end} = "), end.clone())
                 };
-                let encode = format!("strings.Encode({start}, {property}, {offset_type})");
+                let encode = format!("{scratch}.Encode({start}, {property}, {offset_type})");
                 // An absent string takes no bytes, so the run ends where it starts
                 let value = if field.optional {
                     format!("{property} is null ? {start} : {encode}")
@@ -1108,19 +1208,33 @@ impl Generator<'_> {
     /// The body of a message's `Serialize()` or, `into` the caller's bytes,
     /// `SerializeInto()`: the sizer, the writer, the fields, and what the
     /// method returns
-    fn serialize_body(&self, writer: &mut CodeWriter, definition: &Definition, into: bool) {
-        self.serialize_sized(writer, definition, into, &[]);
+    fn serialize_body(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        into: bool,
+        cursor: Option<&Cursor>,
+    ) {
+        self.serialize_sized(writer, definition, into, &[], cursor, None);
     }
 
     /// The body of [`Self::serialize_body`], which takes the `strings` that a
-    /// scratch holds from it, and returns the scratch once they're written
+    /// scratch holds from it, and the message's other strings from its
+    /// `cursor`. Where the body encodes strings, into the local `scratch`, it
+    /// returns the scratch once they're written, and the cursor, which holds
+    /// it then, starts copying the strings that it encoded once the writer
+    /// is made.
     fn serialize_sized(
         &self,
         writer: &mut CodeWriter,
         definition: &Definition,
         into: bool,
         strings: &[EncodedStrings],
+        cursor: Option<&Cursor>,
+        scratch: Option<&str>,
     ) {
+        let encodes = scratch.is_some();
+        let scratch = scratch.unwrap_or("strings");
         let name = &definition.name;
         let arguments = vec![
             text(definition.fields.len().to_string()),
@@ -1135,7 +1249,7 @@ impl Generator<'_> {
             ),
             ";",
         );
-        self.sizes(writer, definition, strings);
+        self.sizes(writer, definition, strings, cursor);
         writer.blank();
 
         writer.line(if into {
@@ -1143,8 +1257,11 @@ impl Generator<'_> {
         } else {
             "var writer = sizer.CreateWriter();"
         });
-        self.writes(writer, definition, strings);
-        if !strings.is_empty() {
+        if encodes && cursor.is_some() {
+            writer.line("strings.Rewind();");
+        }
+        self.writes(writer, definition, strings, cursor, scratch);
+        if encodes {
             writer.line("strings.Return();");
         }
         writer.blank();
@@ -1157,9 +1274,21 @@ impl Generator<'_> {
 
     /// A table's `AddTo()`, which adds its fields to its parent's sizer, and
     /// `WriteTo()`, which writes them where its parent's writer is
-    fn add_to_and_write_to(&self, writer: &mut CodeWriter, definition: &Definition) {
+    fn add_to_and_write_to(&self, writer: &mut CodeWriter, index: usize) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         let fields = definition.fields.len();
+        // A table that holds vectors of strings takes the cursor of its
+        // message's vectors, which encodes them into a scratch or counts them
+        let cursor = self
+            .strings
+            .table(index)
+            .then_some(Cursor { vectors: true });
+        let parameter = if cursor.is_some() {
+            format!(", ref {} strings", self.runtime_type("StringCursor"))
+        } else {
+            String::new()
+        };
 
         summary(
             writer,
@@ -1170,13 +1299,13 @@ impl Generator<'_> {
             )],
         );
         writer.line(format!(
-            "internal void AddTo(ref {} sizer)",
+            "internal void AddTo(ref {} sizer{parameter})",
             self.runtime_type("TableSizer")
         ));
         writer.line("{");
         writer.indent();
         writer.line(format!("var parent = sizer.StartTable({fields});"));
-        self.sizes(writer, definition, &[]);
+        self.sizes(writer, definition, &[], cursor.as_ref());
         writer.line("sizer.EndTable(parent);");
         writer.close("}");
         writer.blank();
@@ -1190,13 +1319,13 @@ impl Generator<'_> {
             )],
         );
         writer.line(format!(
-            "internal void WriteTo(ref {} writer)",
+            "internal void WriteTo(ref {} writer{parameter})",
             self.runtime_type("TableWriter")
         ));
         writer.line("{");
         writer.indent();
         writer.line(format!("var parent = writer.StartTable({fields});"));
-        self.writes(writer, definition, &[]);
+        self.writes(writer, definition, &[], cursor.as_ref(), "strings");
         writer.line("writer.EndTable(parent);");
         writer.close("}");
     }
@@ -1252,7 +1381,13 @@ impl Generator<'_> {
     /// The calls that add a table's fields to its sizer, in order: those of
     /// `strings`, which a scratch holds, by the lengths that they have there,
     /// a run of adjacent fields at once, and an absent one among them as 0.
-    fn sizes(&self, writer: &mut CodeWriter, definition: &Definition, strings: &[EncodedStrings]) {
+    fn sizes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        strings: &[EncodedStrings],
+        cursor: Option<&Cursor>,
+    ) {
         for (index, field) in definition.fields.iter().enumerate() {
             if let Some(run) = EncodedStrings::holding(strings, index) {
                 if index == run.first {
@@ -1263,7 +1398,7 @@ impl Generator<'_> {
 
             let property = member(&field.name, &definition.name);
             if !field.optional {
-                self.size(writer, field.field_type, &property);
+                self.size(writer, field.field_type, &property, cursor);
                 continue;
             }
 
@@ -1274,6 +1409,7 @@ impl Generator<'_> {
                 writer,
                 field.field_type,
                 &present(field.field_type, &property),
+                cursor,
             );
             writer.close("}");
         }
@@ -1281,9 +1417,28 @@ impl Generator<'_> {
 
     /// The calls that add a field of `field_type` to its table's sizer, whose
     /// value is `value`
-    fn size(&self, writer: &mut CodeWriter, field_type: FieldType, value: &str) {
+    fn size(
+        &self,
+        writer: &mut CodeWriter,
+        field_type: FieldType,
+        value: &str,
+        cursor: Option<&Cursor>,
+    ) {
+        // A table that holds vectors of strings adds them with the cursor
+        let strings = |index| {
+            if self.strings.table(index) {
+                ", ref strings"
+            } else {
+                ""
+            }
+        };
         let call = match field_type {
-            FieldType::StringVector => format!("sizer.AddStringVector({value}.Span);"),
+            FieldType::StringVector => match cursor {
+                Some(cursor) if cursor.vectors => {
+                    format!("strings.AddStringVector(ref sizer, {value}.Span);")
+                }
+                _ => format!("sizer.AddStringVector({value}.Span);"),
+            },
             FieldType::Scalar(scalar) => format!("sizer.Add{}();", method_name(scalar)),
             FieldType::Array(Scalar::Bool) => format!("sizer.AddBoolArray({value}.Length);"),
             FieldType::Array(scalar) => {
@@ -1305,7 +1460,7 @@ impl Generator<'_> {
                 ));
                 match self.fixed.table(index) {
                     Some(size) => format!("sizer.AddTableBytes(1, size: {size});"),
-                    None => format!("{value}.AddTo(ref sizer);"),
+                    None => format!("{value}.AddTo(ref sizer{});", strings(index)),
                 }
             }
             FieldType::Vector(index) => {
@@ -1320,7 +1475,7 @@ impl Generator<'_> {
                 writer.line(format!("foreach (ref readonly var item in {value}.Span)"));
                 writer.line("{");
                 writer.indent();
-                writer.line("item.AddTo(ref sizer);");
+                writer.line(format!("item.AddTo(ref sizer{});", strings(index)));
                 writer.close("}");
                 return;
             }
@@ -1332,7 +1487,14 @@ impl Generator<'_> {
     /// an optional field as absent when it's null, and those of `strings`
     /// with a copy from the scratch that holds them, a run of adjacent
     /// fields at once.
-    fn writes(&self, writer: &mut CodeWriter, definition: &Definition, strings: &[EncodedStrings]) {
+    fn writes(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        strings: &[EncodedStrings],
+        cursor: Option<&Cursor>,
+        scratch: &str,
+    ) {
         for (index, field) in definition.fields.iter().enumerate() {
             let property = member(&field.name, &definition.name);
             if let Some(run) = EncodedStrings::holding(strings, index) {
@@ -1341,7 +1503,7 @@ impl Generator<'_> {
                 }
 
                 let write = format!(
-                    "writer.SetEncodedStrings({index}, count: {}, strings.Encoded({}, {}));",
+                    "writer.SetEncodedStrings({index}, count: {}, {scratch}.Encoded({}, {}));",
                     run.count,
                     run.start,
                     run.end()
@@ -1361,7 +1523,7 @@ impl Generator<'_> {
             }
 
             if !field.optional {
-                self.write(writer, index, field, &property);
+                self.write(writer, index, field, &property, cursor);
                 continue;
             }
 
@@ -1369,7 +1531,13 @@ impl Generator<'_> {
             writer.line(format!("writer.SetAbsent({index});"));
             writer.close("}");
             open_block(writer, "else");
-            self.write(writer, index, field, &present(field.field_type, &property));
+            self.write(
+                writer,
+                index,
+                field,
+                &present(field.field_type, &property),
+                cursor,
+            );
             writer.close("}");
         }
     }
@@ -1377,11 +1545,29 @@ impl Generator<'_> {
     /// The calls that write field `index`, whose value is `value`. The locals
     /// of a vector or an array of structs are named after the field's index,
     /// so that they're distinct.
-    fn write(&self, writer: &mut CodeWriter, index: usize, field: &Field, value: &str) {
-        let call = match field.field_type {
-            FieldType::StringVector => {
-                format!("writer.SetStringVector({index}, {value}.Span);")
+    fn write(
+        &self,
+        writer: &mut CodeWriter,
+        index: usize,
+        field: &Field,
+        value: &str,
+        cursor: Option<&Cursor>,
+    ) {
+        // A table that holds vectors of strings writes them with the cursor
+        let strings = |table| {
+            if self.strings.table(table) {
+                ", ref strings"
+            } else {
+                ""
             }
+        };
+        let call = match field.field_type {
+            FieldType::StringVector => match cursor {
+                Some(cursor) if cursor.vectors => {
+                    format!("strings.SetStringVector(ref writer, {index}, {value}.Span);")
+                }
+                _ => format!("writer.SetStringVector({index}, {value}.Span);"),
+            },
             FieldType::Scalar(Scalar::Bool) => {
                 format!("writer.SetUInt8({index}, {value} ? (byte)1 : (byte)0);")
             }
@@ -1443,7 +1629,7 @@ impl Generator<'_> {
                 ));
                 match self.fixed.table(table) {
                     Some(size) => format!("{value}.PutTo(writer.ReserveTableBytes({size}));"),
-                    None => format!("{value}.WriteTo(ref writer);"),
+                    None => format!("{value}.WriteTo(ref writer{});", strings(table)),
                 }
             }
             FieldType::Vector(table) => {
@@ -1451,7 +1637,7 @@ impl Generator<'_> {
                     Some(size) => {
                         format!("items{index}[item].PutTo(writer.ReserveTableBytes({size}));")
                     }
-                    None => format!("items{index}[item].WriteTo(ref writer);"),
+                    None => format!("items{index}[item].WriteTo(ref writer{});", strings(table)),
                 };
                 writer.line(format!("var items{index} = {value}.Span;"));
                 writer.line(format!(
@@ -1786,6 +1972,17 @@ impl Generator<'_> {
     }
 }
 
+/// The `StringCursor` of a message's vectors of strings, the local
+/// `strings` of its serializers and the parameter of its nested tables'
+/// `AddTo()` and `WriteTo()`, which encodes them into a scratch as the sizer
+/// adds them and copies them as the writer writes them, or counts them and
+/// encodes them into the table
+struct Cursor {
+    /// Whether the table's vectors of strings are the cursor's: those of
+    /// every table but a message whose body counts its strings
+    vectors: bool,
+}
+
 /// The fields of a message that `Serialize()` writes whole, each with its
 /// property and position, the length of the table but for the string after
 /// them, and the string's property
@@ -1800,8 +1997,9 @@ struct WholeMessage<'a> {
 /// `Serialize()` encodes into a scratch one after another, as they lie in the
 /// table, and writes with one copy. An optional string is a run of its own,
 /// since the table holds it only when it isn't null. The strings of nested
-/// tables and vectors' items, and vectors of strings, aren't among them:
-/// their tables count them and encode them into the table.
+/// tables and vectors' items aren't among them: their tables count them and
+/// encode them into the table. The message's `StringCursor` encodes its
+/// vectors of strings after the runs.
 struct EncodedStrings {
     /// The index of the run's first field
     first: usize,
@@ -2610,13 +2808,14 @@ mod tests {
 
     /// A message's own strings are encoded into a scratch, those of adjacent
     /// fields as one run and an optional one as a run of its own, and written
-    /// with a copy of each run, where `SerializeCounted()`, `SerializeInto()`
-    /// and a nested table count them
+    /// with a copy of each run, where `SerializeCounted()` and
+    /// `SerializeInto()` count them. A nested table without strings takes no
+    /// cursor.
     #[test]
     fn test_serialize_encodes_a_messages_strings_in_runs() {
         let source = "message Entry {\n    key: string;\n    name: string;\n    count: uint32;\n    \
                       note: string?;\n    values: [uint8];\n    inner: Inner;\n}\n\
-                      table Inner {\n    label: string;\n    values: [uint8];\n}\n";
+                      table Inner {\n    count: uint32;\n    values: [uint8];\n}\n";
         let schema = crate::parse(source).unwrap();
         let code = &generate(&schema, "entries", "header", &Options::default())[0].contents;
 
@@ -2663,8 +2862,8 @@ mod tests {
         }
 
         // The strings are counted where a scratch has no room for them, by
-        // SerializeCounted(), which the JIT doesn't inline, by SerializeInto()
-        // and by the nested table
+        // SerializeCounted(), which the JIT doesn't inline, and by
+        // SerializeInto()
         let counted = "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private byte[] SerializeCounted()
     {
@@ -2674,8 +2873,8 @@ mod tests {
         assert!(code.contains(counted), "{code}");
         assert_eq!(code.matches("sizer.AddString(Key);").count(), 2, "{code}");
         assert_eq!(code.matches("writer.SetString(1, Name);").count(), 2);
-        assert_eq!(code.matches("sizer.AddString(Label);").count(), 1);
         assert_eq!(code.matches("StringScratch.Rent").count(), 1);
+        assert!(!code.contains("StringCursor"), "{code}");
     }
 
     /// A message of fixed fields and a string after them is written whole,
@@ -2713,22 +2912,159 @@ mod tests {
         assert!(code.contains(counted), "{code}");
     }
 
-    /// A message whose strings are all in nested tables, vectors' items and
-    /// vectors of strings counts them, without a scratch
+    /// A message without strings of its own encodes its vectors of strings,
+    /// and those of its nested tables and vectors' items, with a cursor that
+    /// rents the thread's scratch once one fits, which its nested tables that
+    /// hold vectors of strings take, while a table's own strings are counted,
+    /// and `SerializeInto()` counts every string, with a cursor without a
+    /// scratch for its tables, and the message has no `SerializeCounted()`
     #[test]
-    fn test_serialize_of_a_message_without_strings_of_its_own_uses_no_scratch() {
+    fn test_serialize_of_a_message_with_vectors_of_strings_encodes_them_with_a_cursor() {
         let source = "message Catalog {\n    id: uint32;\n    names: [string];\n    entries: [Entry];\n    \
-                      first: Entry;\n}\ntable Entry {\n    name: string;\n}\n";
+                      first: Entry;\n    point: Point;\n    note: Note;\n}\n\
+                      table Entry {\n    name: string;\n    tags: [string];\n}\n\
+                      table Point {\n    x: float32;\n    values: [uint8];\n}\n\
+                      table Note {\n    text: string;\n}\n";
         let schema = crate::parse(source).unwrap();
         let code = &generate(&schema, "catalogs", "header", &Options::default())[0].contents;
 
-        assert!(!code.contains("StringScratch"), "{code}");
-        assert!(!code.contains("EncodedStrings"), "{code}");
-        assert!(!code.contains("SerializeCounted"), "{code}");
+        let serialize = "    public byte[] Serialize()
+    {
+        // The strings are encoded once, into the thread's scratch, and copied into the table
+        var strings = global::Tafla.StringCursor.Lazy();
+        var sizer = new global::Tafla.TableSizer(6, Catalog.TableLayout);
+        sizer.AddUInt32();
+        strings.AddStringVector(ref sizer, Names.Span);
+        sizer.AddVector(Entries.Length);
+        foreach (ref readonly var item in Entries.Span)
+        {
+            item.AddTo(ref sizer, ref strings);
+        }
+        sizer.AddTable(alignment: 1);
+        First.AddTo(ref sizer, ref strings);
+        sizer.AddTable(alignment: 1);
+        Point.AddTo(ref sizer);
+        sizer.AddTable(alignment: 1);
+        Note.AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        strings.Rewind();
+        writer.SetUInt32(0, Id);
+        strings.SetStringVector(ref writer, 1, Names.Span);
+";
+        let returned = "        Note.WriteTo(ref writer);
+        strings.Return();
+
+        return writer.Bytes;
+    }
+";
+        let into = "    public int SerializeInto(byte[] bytes)
+    {
+        var strings = default(global::Tafla.StringCursor);
+        var sizer = new global::Tafla.TableSizer(6, Catalog.TableLayout);
+        sizer.AddUInt32();
+        sizer.AddStringVector(Names.Span);
+";
+        let entry = "    internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
+    {
+        var parent = sizer.StartTable(2);
+        sizer.AddString(Name);
+        strings.AddStringVector(ref sizer, Tags.Span);
+        sizer.EndTable(parent);
+    }
+";
+        let note = "    internal void AddTo(ref global::Tafla.TableSizer sizer)
+    {
+        var parent = sizer.StartTable(1);
+        sizer.AddString(Text);
+        sizer.EndTable(parent);
+    }
+";
+        for expected in [serialize, returned, into, entry, note] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        assert!(code.contains("writer.SetString(0, Name);"), "{code}");
+        assert!(
+            code.contains("strings.SetStringVector(ref writer, 1, Tags.Span);"),
+            "{code}"
+        );
+        assert!(
+            code.contains("writer.SetStringVector(1, Names.Span);"),
+            "{code}"
+        );
+        assert_eq!(code.matches("strings.Rewind();").count(), 1, "{code}");
         assert_eq!(
-            code.matches("sizer.AddStringVector(Names.Span);").count(),
+            code.matches("item.AddTo(ref sizer, ref strings);").count(),
             2
         );
+        assert!(!code.contains("StringScratch"), "{code}");
+        assert!(!code.contains("SerializeCounted"), "{code}");
+    }
+
+    /// A message whose strings are a table's own strings, without a vector of
+    /// strings, takes no cursor: they're counted and encoded into the table
+    #[test]
+    fn test_serialize_of_a_message_with_only_nested_strings_counts_them() {
+        let source = "message Shelf {\n    id: uint32;\n    books: [Book];\n}\n\
+                      table Book {\n    title: string;\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "shelves", "header", &Options::default())[0].contents;
+
+        assert!(!code.contains("StringCursor"), "{code}");
+        assert!(!code.contains("StringScratch"), "{code}");
+        assert_eq!(code.matches("sizer.AddString(Title);").count(), 1, "{code}");
+    }
+
+    /// A message with strings of its own and a vector of strings in a nested
+    /// table encodes its own into the scratch, which the cursor then
+    /// continues with the vector, and its `SerializeCounted()` counts both,
+    /// with a cursor without a scratch for the table
+    #[test]
+    fn test_serialize_continues_the_messages_own_strings_with_a_cursor() {
+        let source = "message Page {\n    title: string;\n    body: Body;\n}\n\
+                      table Body {\n    text: string;\n    lines: [string];\n}\n";
+        let schema = crate::parse(source).unwrap();
+        let code = &generate(&schema, "pages", "header", &Options::default())[0].contents;
+
+        let encodes = "            var scratch = global::Tafla.StringScratch.Rent(room);
+            var end0 = scratch.Encode(0, Title, global::Tafla.OffsetType.UInt32);
+            var strings = new global::Tafla.StringCursor(scratch, end0);
+
+            var sizer = new global::Tafla.TableSizer(2, Page.TableLayout);
+            sizer.AddEncodedStrings(end0);
+            sizer.AddTable(alignment: 1);
+            Body.AddTo(ref sizer, ref strings);
+
+            var writer = sizer.CreateWriter();
+            strings.Rewind();
+            writer.SetEncodedStrings(0, count: 1, scratch.Encoded(0, end0));
+            writer.SetTable(1, alignment: 1);
+            Body.WriteTo(ref writer, ref strings);
+            strings.Return();
+";
+        let counted = "    private byte[] SerializeCounted()
+    {
+        var strings = default(global::Tafla.StringCursor);
+        var sizer = new global::Tafla.TableSizer(2, Page.TableLayout);
+        sizer.AddString(Title);
+        sizer.AddTable(alignment: 1);
+        Body.AddTo(ref sizer, ref strings);
+
+        var writer = sizer.CreateWriter();
+        writer.SetString(0, Title);
+        writer.SetTable(1, alignment: 1);
+        Body.WriteTo(ref writer, ref strings);
+
+        return writer.Bytes;
+    }
+";
+        let body = "        sizer.AddString(Text);
+        strings.AddStringVector(ref sizer, Lines.Span);
+";
+        for expected in [encodes, counted, body] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        assert_eq!(code.matches("strings.Return();").count(), 1, "{code}");
     }
 
     #[test]

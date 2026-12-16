@@ -984,12 +984,38 @@ bytes and the errors are the same: a null string throws an
 `ArgumentNullException`, and a message too long for its offset type a
 `BuildException` that names its length, before the table is allocated.
 
-Only a message's own string fields are encoded this way. The strings of its
-nested tables and of its vectors' items, and its vectors of strings, are
-counted by the sizer and encoded into the table by the writer, and a message
-without a string field of its own is written as before. A message that's
-written while another is, on the same thread, such as by the
-`MemoryManager<T>` of a field's memory, rents a scratch of its own.
+A message's vectors of strings, its own and those of its nested tables and
+vectors' items, are encoded into the scratch too, after its own strings, by
+a `StringCursor` that `Serialize()` makes there, or with
+`StringCursor.Lazy()` for a message without strings of its own, which rents
+the thread's scratch only once a vector is encoded. A table that holds
+vectors of strings, in itself or in the tables nested in it, takes the
+cursor by `ref` in its `AddTo()` and `WriteTo()`, beside the sizer and the
+writer: the cursor's `AddStringVector()` encodes each vector whole, with its
+count and ends, as the sizer adds it, and after `Rewind()`, its
+`SetStringVector()` copies it into the table:
+
+```csharp
+internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
+{
+    var parent = sizer.StartTable(2);
+    sizer.AddString(Key);
+    strings.AddStringVector(ref sizer, Aliases.Span);
+    sizer.EndTable(parent);
+}
+```
+
+Their number is known only as they're added, so the cursor encodes a vector
+only if the most that it may take, 3 bytes for each code unit, fits in
+what's left of the scratch's 64 KiB, doubling the scratch for it, and the
+first vector that may not fit, and every vector after it, is counted and
+encoded into the table, as `SetStringVector()` writes it. A nested table's
+strings are counted: encoding each into the scratch and copying it took
+longer than encoding it into the table. `SerializeInto()` and
+`SerializeCounted()` pass a cursor's default value, which counts every
+vector, so no method is generated twice. A message that's written while
+another is, on the same thread, such as by the `MemoryManager<T>` of a
+field's memory, rents a scratch of its own.
 
 ### Items of the caller's types
 
@@ -1418,8 +1444,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   the tables of `conformance/generated`, as the code generated in every
   language does.
 - `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, matches the file that the C# build
-  compiles and its tests run.
+  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
+  the vectors of strings that a message's `StringCursor` encodes, matches the
+  files that the C# build compiles and its tests run.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with

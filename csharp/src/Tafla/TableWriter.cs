@@ -166,6 +166,9 @@ public struct TableWriter
     /// <summary>The offset size, the width of offsets, counts, item ends and header slots</summary>
     private readonly int Width => _offsetType.Size;
 
+    /// <summary>The offset type of the table's offsets, counts, item ends and header slots, which a <see cref="StringCursor"/> reads its vectors' by</summary>
+    internal readonly OffsetType OffsetType => _offsetType;
+
     /// <summary>
     /// Starts the fields of a nested table or vector item of <paramref name="fields"/> fields, after
     /// its parent's <see cref="SetTable"/> or <see cref="SetVector"/>.
@@ -466,6 +469,13 @@ public struct TableWriter
     /// </summary>
     /// <exception cref="BuildException">The field ends past the table.</exception>
     public void SetStruct(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
+
+    /// <summary>
+    /// Writes field <paramref name="index"/>, a string or a vector of strings that a
+    /// <see cref="StringCursor"/> encoded, from its bytes as they lie in the table, without padding.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    internal void SetEncoded(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
 
     /// <summary>
     /// Returns the <paramref name="size"/> bytes of field <paramref name="index"/>, a struct, for the

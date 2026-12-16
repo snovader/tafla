@@ -843,15 +843,19 @@ values that the TypeScript suite printed. tafla-gen's code of
 `Tafla.Benchmarks/Generated/Lists/`, writes each list in two ways:
 
 - **tafla-gen [string]**, the vector of strings, `StringList`: its
-  `…Fields` counts the strings' UTF-8 with a `TableSizer` and encodes each
-  string straight into the table with a `TableWriter`, and its getter
+  `…Fields` encodes the strings once, with a `StringCursor`, into the
+  thread's `StringScratch` as its `TableSizer` adds them, which gives their
+  lengths, and copies them into the table with a `TableWriter`, the vector
+  at once, or counts and encodes a vector that may need more than the
+  scratch's 64 KiB, as the lists of 10,000 strings do, and its getter
   returns a `StringVector`, whose `ToArray()` reads every string, each
   string's end once, and whose indexer reads the last from its two ends.
   It runs again as **A/A**, a copy whose loop is instantiated with a type
   of its own, as in the comparison.
 - **tafla-gen [Name]**, a vector of tables of one string each, `NameList`,
   which is how a schema held a list of strings before the vector of strings:
-  the codec creates the generated fields of each table in each call, as the
+  its `…Fields` counts each table's string and encodes it into the table.
+  The codec creates the generated fields of each table in each call, as the
   comparison's tafla-gen codec creates the vector's items, reads every
   string in order through the view's enumerator, each table's end once,
   and the last string through its indexer.
