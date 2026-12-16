@@ -993,6 +993,15 @@ private:
         owned_.erase(owned_.begin() + static_cast<std::ptrdiff_t>(owned), owned_.end());
     }
 
+    /// Removes what an item of a vector recorded once the vector makes the
+    /// table too long, as `truncate()` does, but out of line, which keeps the
+    /// first item of `set_vector()` small enough for clang to peel off its
+    /// loop: with `truncate()` inline, it didn't, and the deep tree of the
+    /// benchmarks took 4% longer
+    TAFLA_COLD void drop_item(std::size_t values, std::size_t owned) noexcept {
+        truncate(values, owned);
+    }
+
     /// The offset size, the width of offsets, counts and lengths: 2 to the
     /// power of the offset type's enumerator, a shift, where `offset_size()`
     /// compiled to two compare-and-select pairs in each setter
@@ -1695,12 +1704,12 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
             restore(parent);
             if (index == 0) {
                 if (bytes > limit) {
-                    truncate(values + 1, owned);
+                    drop_item(values + 1, owned);
                 } else {
                     reserve_items_like(values_.size() - values - 1, count, least, header, limit - bytes);
                 }
             } else if (bytes > limit) [[unlikely]] {
-                truncate(values + 1, owned);
+                drop_item(values + 1, owned);
             }
         }
 
