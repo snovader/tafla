@@ -67,6 +67,33 @@ public class HarnessTests
         );
     }
 
+    [Fact]
+    public void WritesTheRecordedRoundsAndTieringOptionsForTheReporter()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var run = Run.Start("builders", Options);
+            var batch = Builders.All(includeLong: false).Where(benchmark => benchmark.Batch == "chain of 10").ToList();
+            var result = Batch.Measure(batch, Options);
+            run.Add(result);
+            run.Finish(path);
+
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            var root = json.RootElement;
+            Assert.Equal(2, root.GetProperty("schema").GetInt32());
+            Assert.Equal(Options.TieringPasses, root.GetProperty("options").GetProperty("tieringPasses").GetInt32());
+            var copy = root.GetProperty("groups")[0].GetProperty("variants")[1];
+            Assert.True(copy.GetProperty("aa").GetBoolean());
+            Assert.Equal(result.Measurements[1].Samples, copy.GetProperty("samples").EnumerateArray().Select(value => value.GetDouble()));
+            Assert.Equal(result.Measurements[1].Positions, copy.GetProperty("positions").EnumerateArray().Select(value => value.GetInt32()));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static Variant[] Variants(int count) =>
-        [.. Enumerable.Range(0, count).Select(index => new Variant(index.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => { }, () => true))];
+        [.. Enumerable.Range(0, count).Select(index => new Variant(index.ToString(System.Globalization.CultureInfo.InvariantCulture), calls => Thread.SpinWait(checked((int)calls)), () => true))];
 }

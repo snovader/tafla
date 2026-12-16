@@ -77,7 +77,7 @@ foreach (var batch in Batch.Split(benchmarks))
 run.Finish(arguments.Json);
 Console.WriteLine($"End: {Machine.Uptime()}");
 Console.WriteLine(
-    $"Took {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s, {options.Rounds} rounds of {options.SampleTime.TotalMilliseconds} ms "
+    $"Took {Stopwatch.GetElapsedTime(started).TotalSeconds:F0} s, at least {options.Rounds} rounds of {options.SampleTime.TotalMilliseconds} ms "
         + $"after {options.TieringPasses} tiering passes and {options.WarmupRounds} warm-up rounds"
 );
 if (arguments.Strings)

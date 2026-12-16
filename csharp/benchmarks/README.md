@@ -231,10 +231,10 @@ at least 30 rounds.
 The command prints each benchmark's fastest rounds as it goes, and with
 `--json <path>` writes every round to a file. The reporter that every
 language's suites share, in `typescript/benchmarks/report/`, compares the
-rounds with benk, as the TypeScript suite's, and prints the tables: each
-group's time by its fastest round where every call takes under 1 µs and
-allocates under 1 KiB, and by its median round otherwise, each ratio to the
-group's first variant, and each ratio's range over several processes. A
+rounds with benk. It reports median times and paired per-round ratios by
+default and the ratio of fastest rounds with `--lead fastest`. It gives the
+range of each ratio across processes. The JSON includes tiering passes,
+the GC mode and module IDs for the benchmark and runtime assemblies. A
 process has one placement of the code and the heap, which all of its rounds
 share, so the rounds of one process, and its A/A copy, can't show how a
 ratio varies between processes: on 2026-12-13, in four processes, a ratio of
@@ -243,8 +243,8 @@ protobuf's read of the document of 100,000 rows, as the results describe.
 [Reporting](../../typescript/benchmarks/README.md#reporting) describes the
 reporter.
 
-Until 2026-12-14, the harness ran the variants in alternating order, and
-reported the fastest round of one process. The results below are from it.
+The published results below used the previous alternating harness and
+its fastest rounds.
 In four processes, the rotating order agreed with the alternating order but
 for two benchmarks of the document of 100,000 rows, tafla's write and
 tafla-gen's read, which took 4% to 11% longer in alternating order in every
@@ -258,7 +258,7 @@ Run the comparison through the reporter, from `typescript/`, which runs it in
 ```sh
 uptime
 dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
-yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks
+yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll
 dotnet run -c Release --project ../csharp/benchmarks/Tafla.Benchmarks -- encoding
 ```
 
@@ -267,7 +267,7 @@ minutes. `--processes` sets the processes, and `--out` the directory that
 keeps their runs, which `yarn bench:report` reports again from the files:
 
 ```sh
-yarn bench:report --processes 3 --out runs -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks --run 'document of 100,000 rows'
+yarn bench:report --processes 3 --out runs -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll --run 'document of 100,000 rows'
 yarn bench:report runs/*.json
 ```
 
@@ -632,7 +632,7 @@ encoded sizes after the timings.
 ```sh
 uptime
 dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
-yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks strings
+yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll strings
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- strings --quick
 ```
 
@@ -896,7 +896,7 @@ tiering passes, and each codec's operation is marked `NoInlining`.
 ```sh
 uptime
 dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
-yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks lists
+yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll lists
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- lists --quick
 ```
 
@@ -1072,8 +1072,8 @@ with `--long`.
 ```sh
 uptime
 dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
-yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks builders
-yarn bench:report -- ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks builders --long
+yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll builders
+yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll builders --long
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --quick
 ```
 

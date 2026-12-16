@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -26,6 +27,8 @@ internal sealed record Result(string Name, Measurement[] Measurements)
 /// </summary>
 internal sealed record Run(
     int Schema,
+    string Revision,
+    string Build,
     string Suite,
     RunRuntime Runtime,
     RunOptions Options,
@@ -34,7 +37,7 @@ internal sealed record Run(
 )
 {
     /// <summary>The schema of a run, which the reporter checks</summary>
-    private const int RunSchema = 1;
+    private const int RunSchema = 2;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -42,6 +45,9 @@ internal sealed record Run(
     public static Run Start(string suite, HarnessOptions options) =>
         new(
             RunSchema,
+            Environment.GetEnvironmentVariable("TAFLA_REVISION") ?? "",
+            // The executable can be the same app host for different assemblies.
+            $"{Environment.GetEnvironmentVariable("TAFLA_BUILD") ?? "dotnet"}/{typeof(Run).Module.ModuleVersionId}/{typeof(Tafla.TableBuilder).Module.ModuleVersionId}",
             suite,
             new RunRuntime(
                 ".NET",
@@ -50,7 +56,7 @@ internal sealed record Run(
                 RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
                 Environment.ProcessorCount
             ),
-            new RunOptions(options.Rounds, options.WarmupRounds, options.SampleTime.TotalMilliseconds),
+            new RunOptions(options.Rounds, options.WarmupRounds, options.SampleTime.TotalMilliseconds, options.TieringPasses, GCSettings.IsServerGC),
             [Machine.Uptime(), ""],
             []
         );
@@ -87,7 +93,7 @@ internal sealed record Run(
 internal sealed record RunRuntime(string Name, string Version, string Platform, string Arch, int Cpus);
 
 /// <summary>A run's options, its sample time in milliseconds, as benk's</summary>
-internal sealed record RunOptions(int Rounds, int WarmupRounds, double SampleTime);
+internal sealed record RunOptions(int Rounds, int WarmupRounds, double SampleTime, int TieringPasses, bool ServerGC);
 
 internal sealed record RunGroup(string Name, RunVariant[] Variants);
 
