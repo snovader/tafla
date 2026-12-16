@@ -45,7 +45,7 @@ export function reportLines(runs: Run[], lead: Lead = 'median'): string[] {
     const compared = compare(runs, lead);
 
     const lines = describe(runs);
-    for (const table of tablesOf(compared, runs.length)) {
+    for (const table of tablesOf(compared, runs.length, lead)) {
         lines.push('', ...table);
     }
     lines.push(...notesOf(compared));
@@ -124,7 +124,11 @@ interface Section {
  * every variant of its groups, in the order that they first come, and a
  * group that lacks one leaves its cell empty.
  */
-function tablesOf(compared: Compared[], processes: number): string[][] {
+function tablesOf(
+    compared: Compared[],
+    processes: number,
+    lead: Lead
+): string[][] {
     const sections = new Map<string, Section>();
     for (const group of compared) {
         const reference = group.across.variants[0].name;
@@ -142,7 +146,7 @@ function tablesOf(compared: Compared[], processes: number): string[][] {
     const tables: string[][] = [];
     for (const section of sections.values()) {
         tables.push(
-            timesTable(section, processes),
+            timesTable(section, processes, lead),
             spreadTable(section, processes)
         );
         if (
@@ -185,11 +189,15 @@ function labels(columns: Column[]): string[] {
 }
 
 /**
- * Each variant's time by its group's lead, the median of the processes',
- * and its ratio to the first variant's: the median of the processes'
- * ratios, or both ratios in process order with two
+ * Each variant's time by the report's lead, which every group shares, the
+ * median of the processes', and its ratio to the first variant's: the
+ * median of the processes' ratios, or both ratios in process order with two
  */
-function timesTable({ columns, groups }: Section, processes: number): string[] {
+function timesTable(
+    { columns, groups }: Section,
+    processes: number,
+    lead: Lead
+): string[] {
     const names = labels(columns);
     const ratio =
         processes >= 3
@@ -199,13 +207,12 @@ function timesTable({ columns, groups }: Section, processes: number): string[] {
               : "the process's";
 
     return [
-        `Time per call, by the round that each group leads with, the median over the processes, and its ratio to ${possessive(names[0])}, ${ratio}:`,
+        `Time per call of each variant's ${lead} round, the median over the processes, and its ratio to ${possessive(names[0])}, ${ratio}:`,
         '',
         ...markdown(
-            ['Benchmark', 'Round', ...names],
+            ['Benchmark', ...names],
             groups.map(group => [
                 group.across.name,
-                group.across.lead,
                 ...cellsIn(
                     columns,
                     group,

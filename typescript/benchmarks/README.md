@@ -1177,16 +1177,17 @@ in C#, by more than 5% for 29 of 99 ratios in Go and 14 of 121 in C#, and by up
 to 19% and 73%. So the reporter runs several processes, and gives each ratio's
 range over them, as benk's `--processes` does.
 
-Every group uses the same statistic, so adding a slower codec cannot change how
-the others compare. For each reference variant, the report gives
+Every group uses the same statistic, which the heading of the times table names,
+so adding a slower codec cannot change how the others compare. For each
+reference variant, the report gives
 
 1. The median time per call in each process and the median of the paired
    per-round ratios to the reference. `--lead fastest` uses each variant's
-   fastest round and the ratio of fastest times instead. Either option also
-   works before `--` when launching processes. Times and ratios are summarized
-   separately across processes. With two processes both ratios appear in process
-   order. With three or more, benk reports their median (the higher middle value
-   for an even count).
+   fastest round and the ratio of fastest times instead, for every group. Either
+   option also works before `--` when launching processes. Times and ratios are
+   summarized separately across processes. With two processes both ratios appear
+   in process order. With three or more, benk reports their median (the higher
+   middle value for an even count).
 2. The observed range of those ratios across processes. For one process the 95%
    interval always estimates the median paired ratio, even with
    `--lead fastest`. It describes variation within that process alone.

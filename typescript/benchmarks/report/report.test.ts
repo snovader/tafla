@@ -1,5 +1,5 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rotation } from '@snovader/benk';
@@ -41,9 +41,11 @@ it('reports paired medians and labels their interval when fastest rounds disagre
     expect(lines).toContain('1.10–1.10');
     expect(lines).toContain('A/A');
     expect(lines).toContain('990 B (1)');
+    expect(lines).toContain("Time per call of each variant's median round,");
 
     const fastest = reportLines(runs, 'fastest').join('\n');
     expect(fastest).toContain('800 ns (0.89×)');
+    expect(fastest).toContain("Time per call of each variant's fastest round,");
     expect(fastest).toContain('95% intervals for the median of paired per-round ratios');
 });
 
@@ -71,25 +73,103 @@ it('rejects runs from different builds, runtimes, or timing options', () => {
     }
 });
 
-it('checks metadata and the recorded groups when reading saved runs', async () => {
+it('reads a saved run that it checked', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
     const path = join(dir, 'run.json');
     try {
         const first = run(990);
         await writeFile(path, JSON.stringify(first));
         expect(await readRun(path)).toStrictEqual(first);
-        const invalid = run(990);
-        invalid.groups[0].variants[0].positions.fill(0);
-        for (const change of [
-            invalid,
-            { runtime: null },
-            { load: [] },
-            { options: {} },
-            { groups: [] },
-            { schema: 0 }
-        ]) {
-            await writeFile(path, JSON.stringify(Object.assign(run(990), change)));
-            await expect(readRun(path)).rejects.toThrow(/schema/);
+    } finally {
+        await rm(dir, { recursive: true });
+    }
+});
+
+/** A change to a saved run, and the reason that its error gives */
+const INVALID_RUNS: Array<[reason: string, change: (run: Run) => unknown]> = [
+    ['its schema is 0', run => Object.assign(run, { schema: 0 })],
+    ["its suite isn't a string", run => Object.assign(run, { suite: 1 })],
+    ["its revision isn't a string", run => Object.assign(run, { revision: null })],
+    ["its build isn't a string", run => Object.assign(run, { build: undefined })],
+    ["its runtime isn't an object", run => Object.assign(run, { runtime: null })],
+    ["its runtime.version isn't a string", run => Object.assign(run.runtime, { version: 1 })],
+    ["its runtime.cpus isn't a positive integer", run => Object.assign(run.runtime, { cpus: 0 })],
+    ["its options.rounds isn't a positive integer", run => Object.assign(run, { options: {} })],
+    [
+        "its options.warmupRounds isn't an integer of 0 or more",
+        run => Object.assign(run.options, { warmupRounds: -1 })
+    ],
+    [
+        "its options.sampleTime isn't a positive number",
+        run => Object.assign(run.options, { sampleTime: 0 })
+    ],
+    [
+        "its options.tieringPasses isn't an integer of 0 or more, or missing",
+        run => Object.assign(run.options, { tieringPasses: 0.5 })
+    ],
+    [
+        "its options.serverGC isn't a boolean, or missing",
+        run => Object.assign(run.options, { serverGC: 1 })
+    ],
+    ["its load isn't two strings", run => Object.assign(run, { load: [] })],
+    ['it has no groups', run => Object.assign(run, { groups: [] })],
+    ["its groups[0].name isn't a string", run => Object.assign(run.groups[0], { name: 1 })],
+    ['group "record" has no variants', run => Object.assign(run.groups[0], { variants: [] })],
+    [
+        'group "record" has no A/A copy',
+        run => Object.assign(run.groups[0].variants[2], { aa: false })
+    ],
+    [
+        'the samples of variant "other" of group "record" isn\'t an array',
+        run => Object.assign(run.groups[0].variants[1], { samples: {} })
+    ],
+    [
+        'the heapBytes of variant "other" of group "record" isn\'t a number or null',
+        run => Object.assign(run.groups[0].variants[1], { heapBytes: '990' })
+    ],
+    [
+        'group "record" has 30 rounds, fewer than its options.rounds, 36',
+        run => Object.assign(run.options, { rounds: 36 })
+    ],
+    [
+        'variant "other" of group "record" has 29 samples and 30 positions, for the first variant\'s 30 rounds',
+        run => run.groups[0].variants[1].samples.pop()
+    ],
+    [
+        'group "record" has 27 rounds, which aren\'t whole rotations of its 6 orders',
+        run => {
+            run.options.rounds = 27;
+            for (const variant of run.groups[0].variants) {
+                variant.samples.length = 27;
+                variant.positions.length = 27;
+            }
+        }
+    ],
+    [
+        'variant "base" of group "record" is at position 0 in round 1, where benk\'s rotation() puts it at 2',
+        run => run.groups[0].variants[0].positions.fill(0)
+    ]
+];
+
+it('says why a saved run is not a run of the schema', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+    const path = join(dir, 'run.json');
+    try {
+        const expectReason = async (reason: string): Promise<void> => {
+            await expect(readRun(path)).rejects.toThrow(
+                new Error(
+                    `Expected ${path} to be a run of a benchmark suite, of schema ${RUN_SCHEMA}, but ${reason}`
+                )
+            );
+        };
+
+        await writeFile(path, '1');
+        await expectReason("it isn't an object");
+        for (const [reason, change] of INVALID_RUNS) {
+            const invalid = run(990);
+            change(invalid);
+            await writeFile(path, JSON.stringify(invalid));
+            await expectReason(reason);
         }
     } finally {
         await rm(dir, { recursive: true });
@@ -103,6 +183,14 @@ it('shows a variant named A/A alongside the reference copy in every table', () =
 
     const headers = lines.filter(line => line.startsWith('| Benchmark'));
     expect(headers).toHaveLength(3);
+    expect(headers[0].split('|').map(cell => cell.trim())).toStrictEqual([
+        '',
+        'Benchmark',
+        'base',
+        'A/A',
+        'A/A (control)',
+        ''
+    ]);
     for (const header of headers) {
         expect(header.split('|').map(cell => cell.trim())).toEqual(
             expect.arrayContaining(['A/A', 'A/A (control)'])
@@ -116,12 +204,32 @@ it('shows a variant named A/A alongside the reference copy in every table', () =
     expect(bytes).toContain('990 B (1)');
 });
 
-function launch(out: string, command: string[], build?: string): SpawnSyncReturns<string> {
+function launch(
+    out: string,
+    command: string[],
+    { build, cwd }: { build?: string; cwd?: string } = {}
+): SpawnSyncReturns<string> {
+    const env: NodeJS.ProcessEnv = { ...process.env, TAFLA_BUILD: build };
+    delete env.TAFLA_REVISION;
+
     return spawnSync(
         process.execPath,
         [join(import.meta.dirname, 'main.ts'), '--processes', '2', '--out', out, '--', ...command],
-        { encoding: 'utf8', env: { ...process.env, TAFLA_BUILD: build } }
+        { cwd, encoding: 'utf8', env }
     );
+}
+
+/** A suite that writes a run with the build and revision that it's given, and then runs the code */
+async function writeSuite(path: string, code = ''): Promise<void> {
+    const script = `#!/usr/bin/env node
+const fs = require('node:fs');
+const run = ${JSON.stringify(run(990))};
+run.build = process.env.TAFLA_BUILD;
+run.revision = process.env.TAFLA_REVISION;
+fs.writeFileSync(process.argv[3], JSON.stringify(run));
+${code}
+`;
+    await writeFile(path, script, { mode: 0o755 });
 }
 
 it('refuses to reuse saved runs, including leftovers from a longer run', async () => {
@@ -160,22 +268,65 @@ it.skipIf(process.platform === 'win32')(
         const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
         try {
             const executable = join(dir, 'suite.cjs');
-            const script = `#!/usr/bin/env node
-const fs = require('node:fs');
-const run = ${JSON.stringify(run(990))};
-run.build = process.env.TAFLA_BUILD;
-fs.writeFileSync(process.argv[3], JSON.stringify(run));
-fs.appendFileSync(__filename, '// rebuilt\\n');
-`;
-            await writeFile(executable, script, { mode: 0o755 });
+            await writeSuite(executable, "fs.appendFileSync(__filename, '// rebuilt\\n');");
             const changed = launch(join(dir, 'automatic'), [executable]);
             expect(changed.status).toBe(1);
             expect(changed.stderr).toContain('executable changed');
             expect(changed.stdout).toBe('');
 
-            const explicit = launch(join(dir, 'explicit'), [executable], 'my-build');
+            const explicit = launch(join(dir, 'explicit'), [executable], { build: 'my-build' });
             expect(explicit.status).toBe(0);
             expect(explicit.stdout).toContain('Build my-build.');
+        } finally {
+            await rm(dir, { recursive: true });
+        }
+    }
+);
+
+function git(cwd: string, ...args: string[]): string {
+    const result = spawnSync(
+        'git',
+        [
+            '-c',
+            'user.name=tafla',
+            '-c',
+            'user.email=tafla@example.com',
+            '-c',
+            'commit.gpgsign=false',
+            '-c',
+            'core.hooksPath=/dev/null',
+            ...args
+        ],
+        { cwd, encoding: 'utf8' }
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+}
+
+it.skipIf(process.platform === 'win32')(
+    'records the checkout, marked dirty where tracked files changed',
+    async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+        try {
+            const executable = join(dir, 'suite.cjs');
+            await writeSuite(executable);
+            const repository = join(dir, 'repository');
+            await mkdir(repository);
+            git(repository, 'init', '--quiet');
+            await writeFile(join(repository, 'tracked.txt'), 'committed');
+            git(repository, 'add', 'tracked.txt');
+            git(repository, 'commit', '--quiet', '--no-verify', '--message', 'Commit');
+            const head = git(repository, 'rev-parse', 'HEAD');
+
+            await writeFile(join(repository, 'untracked.txt'), 'new');
+            const clean = launch(join(dir, 'clean'), [executable], { cwd: repository });
+            expect(clean.status, clean.stderr).toBe(0);
+            expect(clean.stdout).toContain(`Revision ${head}.`);
+
+            await writeFile(join(repository, 'tracked.txt'), 'changed');
+            const dirty = launch(join(dir, 'dirty'), [executable], { cwd: repository });
+            expect(dirty.status, dirty.stderr).toBe(0);
+            expect(dirty.stdout).toContain(`Revision ${head}-dirty.`);
         } finally {
             await rm(dir, { recursive: true });
         }

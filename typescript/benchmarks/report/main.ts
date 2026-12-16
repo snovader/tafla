@@ -134,10 +134,25 @@ async function outputDirectory(directory?: string): Promise<string> {
     return out;
 }
 
-/** The checkout at launch. A binary built elsewhere can supply its own revision. */
+/**
+ * The checkout at launch, with `-dirty` where tracked files have changes
+ * that it hasn't committed. A binary built elsewhere can supply its own
+ * revision.
+ */
 function checkout(): string {
-    const git = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
-    return git.status === 0 ? git.stdout.trim() : '';
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+    if (head.status !== 0) {
+        return '';
+    }
+
+    const status = spawnSync(
+        'git',
+        ['status', '--porcelain', '--untracked-files=no'],
+        { encoding: 'utf8' }
+    );
+    // A checkout whose status git can't give can't be shown to be clean.
+    const dirty = status.status !== 0 || status.stdout !== '';
+    return `${head.stdout.trim()}${dirty ? '-dirty' : ''}`;
 }
 
 /** Identify the executable when given its path. A wrapper can supply TAFLA_BUILD. */
