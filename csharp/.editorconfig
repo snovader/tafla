@@ -72,7 +72,7 @@ dotnet_diagnostic.IDE1006.severity = warning
 # after the format's types, such as Int8 and String
 dotnet_diagnostic.CA1720.severity = none
 
-[tests/{Tafla.Generated,names}/**.cs]
+[tests/{Tafla.Generated,names,cursor}/**.cs]
 # tafla-gen's code of the example schemas and the tests' own, whose header marks it as generated, which analyzers and
 # `dotnet format` skip in users' projects. Here the build's analyzers check it as the rest, and
 # `dotnet format whitespace --folder` with `--include-generated` its formatting, which plain

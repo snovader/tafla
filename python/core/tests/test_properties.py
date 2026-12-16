@@ -5,6 +5,7 @@ as values or fail with ``DecodeError``, and their builders reject what they
 can't write."""
 
 import struct
+import sys
 import unittest
 from collections.abc import Callable, Iterator
 from contextlib import suppress
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import NamedTuple
 
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis.strategies import (
     DataObject,
     DrawFn,
@@ -355,16 +356,12 @@ _GETTERS: dict[str, _Getter] = {
     "get_string_vector_item": _last_string,
 }
 
-# Positions and indices that a caller gives: around the bytes, around the
-# limits of the C ssize_t that struct takes positions as, of more digits than
-# Python converts to a string by default, and any
+# Positions and indices that a caller gives, from 0 to sys.maxsize, which
+# the classes take: around the bytes, near the largest, and any
 _POSITIONS = one_of(
-    integers(-8, 72),
-    integers(2**63 - 16, 2**63 + 16),
-    integers(-(2**63) - 16, -(2**63) + 16),
-    integers(2**15000 - 16, 2**15000 + 16),
-    integers(-(2**15000) - 16, -(2**15000) + 16),
-    integers(),
+    integers(0, 72),
+    integers(sys.maxsize - 16, sys.maxsize),
+    integers(0, sys.maxsize),
 )
 
 
@@ -643,6 +640,11 @@ def draw_boundary(table: Description, data: DataObject) -> Boundary:
 
 
 class TestBuilderLimits(unittest.TestCase):
+    # Each example writes a field as long as the table's offset type
+    # addresses, such as an array of 65,535 bytes, and takes time in
+    # proportion to it, which can pass Hypothesis's deadline of 200 ms
+
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_writes_the_longest_last_field_that_the_offset_type_addresses(
         self, table: Description, data: DataObject
@@ -658,6 +660,7 @@ class TestBuilderLimits(unittest.TestCase):
             comparable_table(read_table(built, longest)), comparable_table(longest)
         )
 
+    @settings(deadline=None)
     @given(tables(offset_types=("uint8", "uint16")), data())
     def test_a_too_long_field_raises_from_its_setter_and_leaves_the_builder_as_it_was(
         self, table: Description, data: DataObject

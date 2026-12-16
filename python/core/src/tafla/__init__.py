@@ -143,8 +143,17 @@ before the pure-Python ones are used. ``IMPLEMENTATION`` says which:
 A native method does in one call what the pure-Python one does in several
 Python calls, so the tables that generated code writes and reads take about
 half the time with the native classes. Both implementations' docstrings
-describe the same behavior, and the tests compare them call by call, errors
-and their messages included. They differ only in these ways:
+describe the same behavior. For the calls that generated code makes, with
+positions, indices and counts from 0 to ``sys.maxsize``, though a vector
+item's index may be any int, and values of each field's type or listed in
+Conversions, they write the same bytes, read the same values and raise an
+exception of the same class for each failure that the docstrings describe,
+which the tests check call by call. Beyond that, such as for a negative
+field index or a value whose ``__index__()`` raises, each raises
+``TypeError``, ``ValueError``, ``OverflowError`` or the argument's own error,
+or writes undefined bytes within the table, as a field index outside its
+table does, and they may differ. ``tests/test_implementations.py`` states the
+contract in full. They differ also in these ways:
 
 - A ``TableWriter`` is for one thread at a time. Free-threaded Python runs
   threads in parallel, and a native writer then raises ``RuntimeError`` for a
@@ -159,8 +168,8 @@ and their messages included. They differ only in these ways:
   thread at a time too: a native one raises ``RuntimeError`` for a call
   while another thread's call to it runs, where the pure-Python one, a
   generator, raises ``ValueError``.
-- A ``TypeError`` for using the API wrongly, such as for bytes that aren't
-  C-contiguous, may be worded differently.
+- An error's message may be worded differently, and its ``__cause__`` may
+  differ, though its class is the same.
 - The native classes can't be subclassed: Python raises ``TypeError`` for a
   class derived from one.
 
@@ -181,35 +190,36 @@ and the pure-Python classes:
 - **Buffers of the field's element type are copied as bytes.** That includes
   an ``array`` of the type code and a numpy array of the type. Anything else,
   such as a list or an array of another type, is converted as ``array()``
-  converts an iterable, at about 13 ns per element: a table of 27,028 floats
-  took 5 µs to write from an ``array("f")`` and 0.36 ms from a list. The
+  converts an iterable, at about 14 ns per element: a table of 27,028 floats
+  took 3.9 µs to write from an ``array("f")`` and 0.38 ms from a list. The
   native classes convert an exact list or tuple of ints, floats and bools
-  themselves, at about 0.5 ns per element.
+  themselves, at about 0.5 ns per element: they wrote that table in 18 µs
+  from the list, and in 3.2 µs from the ``array("f")``.
 - **Array reads return views.** A view shares the bytes' storage, so it's free
   and reflects later changes to the bytes. Unlike typed arrays in JavaScript,
   a ``memoryview`` reads elements at any alignment, so arrays received at an
   odd offset are views too. On a big-endian host, arrays of multi-byte
   elements are copies, with each element's bytes swapped to the host's order.
 - **Read arrays whole.** Each scalar getter is a call with a range check:
-  summing a 27,028-element float32 array with ``get_float32()`` took 3.4 ms,
-  against 0.24 ms through the array's view.
+  summing a 27,028-element float32 array with ``get_float32()`` took 2.2 ms,
+  against 0.23 ms with ``sum()`` of the array's view.
 - **Nest builders rather than bytes.** ``set_table()`` and ``set_vector()``
   write a ``TableBuilder`` straight into its parent when the parent is
   finalized, so the outermost table allocates and writes all the bytes once.
   A table nested as bytes was built into a buffer of its own and is copied, as
   is a builder that was finalized already or whose layout has a header or
   another offset type. A vector of 100 tables that each nest another took
-  0.27 ms to build from builders and 0.42 ms from bytes, and a table nesting
-  27,028 rows of three columns took 16 µs and 31 µs.
+  0.25 ms to build from builders and 0.36 ms from bytes, and a table nesting
+  27,028 rows of three columns took 15 µs and 23 µs.
 - **Record vectors of small tables in place.** ``set_vector_in_place()`` and
   ``set_table_in_place()`` record nested tables among their parent's fields,
   from a function that sets them, rather than from a builder for each. The
-  vector of 100 tables that each nest another took 0.19 ms so, against
-  0.25 ms from builders, and held 18 KB at its peak rather than 39 KB. A
+  vector of 100 tables that each nest another took 0.20 ms so, against
+  0.25 ms from builders, and held 18 KB at its peak rather than 37 KB. A
   table built elsewhere, or nested more than once, still needs a builder.
 - **Small tables cost their calls.** Each field is a few Python calls to set
   and to write, so a table of two float64s, an int64 and a 16-byte string took
-  2.6 µs, far more than allocating and copying its 60 bytes.
+  2.1 µs, far more than allocating and copying its 60 bytes.
 
 Conversions
 -----------
@@ -246,13 +256,10 @@ A value in an array of bools                1 if it's true, as ``bool()``
                                             takes it, and 0 if it's false,
                                             or its error from the setter if
                                             its truth raises
-A value whose ``__index__()`` or            Its error from an array and from
-``__float__()`` raises                      an integer scalar, but
-                                            ``ValueError`` from a float scalar,
-                                            and from an integer scalar for an
-                                            error that ``struct`` raises
-                                            itself: ``OverflowError``,
-                                            ``IndexError`` or ``struct.error``
+A value whose ``__index__()`` or            Its error from an array, and from
+``__float__()`` raises                      a scalar its error or
+                                            ``ValueError``, which the
+                                            implementations needn't agree on
 ==========================================  ===================================
 
 Validation and errors
@@ -261,11 +268,11 @@ Validation and errors
 Validation is always on:
 
 - Every read checks its range against the bytes the ``TableReader`` was given
-  and raises ``DecodeError`` if it would leave them, at any position, however
-  large. Strings must be valid UTF-8, and so must each string of a vector of
-  strings, on its own, which is checked when it's read, and vector items must
-  start no later than they end. A truncated or corrupted buffer therefore
-  raises rather than returning values from outside it.
+  and raises ``DecodeError`` if it would leave them, at any position from 0 to
+  ``sys.maxsize``. Strings must be valid UTF-8, and so must each string of a
+  vector of strings, on its own, which is checked when it's read, and vector
+  items must start no later than they end. A truncated or corrupted buffer
+  therefore raises rather than returning values from outside it.
 - ``DecodeError`` is a ``ValueError``. Its message gives the read's position
   and length and the bytes available, and an invalid string's error has the
   ``UnicodeDecodeError`` as its cause. Positions, lengths and indices of more
@@ -274,9 +281,42 @@ Validation is always on:
   string. So no error fails to build, whatever that limit is.
   ``DecodeError.out_of_range()`` builds the error of a read outside the bytes,
   as the structs that tafla-gen generates raise it.
+- A ``DecodeError``'s ``kind``, a ``DecodeErrorKind``, says what failed, as
+  the conformance suite names it: ``out-of-range``, with the read's
+  ``position`` and ``byte_length`` and the bytes ``available``,
+  ``invalid-utf8``, with the ``position`` of the string's length, or of a
+  string of a vector of strings, ``item-ends-before-start``, with the
+  item's ``position`` and ``end``, ``unsupported-version``, with the
+  header's ``version`` and the version that the reader reads, ``supported``,
+  and ``version-outside-range``, with the header's ``version`` and the
+  ``first`` and ``last`` versions that the reader reads. ``TableReader``
+  doesn't compare versions: the code that tafla-gen generates raises the
+  last two, built by ``DecodeError.unsupported_version()`` and
+  ``DecodeError.version_outside_range()``. An error built from a message
+  alone has no kind.
 - Checks can't tell a value that was corrupted within range from a real one,
   such as an offset that points at another field. A format that needs that
   guarantee can add a checksum.
+
+A table that a builder or writer can't write raises ``BuildError``, a
+``ValueError``. A ``TableBuilder`` is left as it was. Its ``kind``, a
+``BuildErrorKind``, says why, as the conformance suite names it, and its
+attributes describe it:
+
+- ``version-too-large``, from ``TableLayout``, for a ``version`` too large
+  for the header slot of its ``offset_type``.
+- ``header-too-long``, from ``TableBuilder()`` and ``TableWriter()``, for a
+  header of ``fields`` offsets longer than ``offset_type`` addresses.
+- ``too-many-fields``, from a setter, for a field past the builder's
+  ``fields``.
+- ``too-long``, from a setter, for the field at ``index`` that makes the
+  table ``length`` bytes, too long for its ``offset_type``. A
+  ``TableWriter``, which doesn't count fields, gives no ``index``.
+- ``incomplete``, from ``finalize()``, ``bytes()`` and the setters that nest
+  a builder, for a table with ``fields_set`` of its ``fields`` set.
+- ``not-whole-structs``, from ``set_struct_array()``, for bytes of
+  ``length`` that aren't a whole number of structs of ``size``, or a size
+  less than 1.
 
 Using the API wrongly raises other errors, whatever the bytes:
 
@@ -284,25 +324,22 @@ Using the API wrongly raises other errors, whatever the bytes:
   ``TypeError`` where it's taken as bytes: by ``TableReader()``, whose reads
   return views of the bytes rather than of a copy, and as a struct, or a table
   or vector item, by a builder's setter. Array setters convert it instead.
-- ``TableLayout`` raises ``ValueError`` for a version that doesn't fit in its
-  offset type, and ``TypeError`` for one that isn't an integer.
-- ``TableBuilder`` raises ``ValueError`` for more or fewer fields than it was
-  created with, or arrays, structs or tables given as buffers whose lengths
-  changed before ``finalize()`` so that the table's did, which leaves it
-  unfinalized. A field that would make the table too long for its
-  ``offset_type`` raises ``ValueError`` from its setter and isn't added. A
-  value that its field's type can't hold raises as Conversions lists. A field
-  set after ``finalize()`` raises ``TypeError``.
+- ``TableLayout`` raises ``ValueError`` for a negative version, and
+  ``TypeError`` for one that isn't an integer.
+- ``TableBuilder`` raises ``ValueError`` for arrays, structs or tables given
+  as buffers whose lengths changed before ``finalize()`` so that the
+  table's did, which leaves it unfinalized. A value that its field's type
+  can't hold raises as Conversions lists. A field set after ``finalize()``
+  raises ``TypeError``.
 - ``TableWriter`` raises the errors of ``TableBuilder`` for the same values,
-  but from the setter that writes them, and ``ValueError`` for a table too
+  but from the setter that writes them, and ``BuildError`` for a table too
   long for its ``offset_type`` from the setter whose offset or count doesn't
   fit, or from ``bytes()``. It doesn't check the order of its calls, as the
   next section describes.
 - An alignment other than 1, 2, 4 or 8 raises ``ValueError`` from
   ``set_struct_array()`` and ``set_table()``.
 - A struct size less than 1 raises ``ValueError`` from
-  ``set_struct_array()`` and ``get_struct_array()``, and so do bytes that
-  aren't a whole number of structs from ``set_struct_array()``.
+  ``get_struct_array()``.
 - ``get_vector_offset()`` raises ``IndexError`` for an item outside the
   vector, and so do ``get_vector_item_offset()`` and
   ``get_string_vector_item()``, and a ``StringVector`` for a string outside
@@ -341,7 +378,7 @@ Hand-written tables use ``TableBuilder``, which checks every field.
 """
 
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
-from .errors import DecodeError
+from .errors import BuildError, BuildErrorKind, DecodeError, DecodeErrorKind
 from .float16 import float16_bits
 from .implementation import (
     IMPLEMENTATION,
@@ -357,7 +394,10 @@ from .types import OffsetSize, OffsetType
 __all__ = [
     "IMPLEMENTATION",
     "TableReader",
+    "BuildError",
+    "BuildErrorKind",
     "DecodeError",
+    "DecodeErrorKind",
     "FixedFields",
     "OffsetSize",
     "OffsetType",

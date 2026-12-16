@@ -87,6 +87,48 @@ public class StringsTests
         }
     }
 
+    /// <summary>
+    /// tafla-gen encodes the 16 strings once, into the thread's scratch, and copies them into the table
+    /// at once, and counts strings that may take more room than a scratch has. Strings of different
+    /// lengths, empty ones, lone surrogates and characters outside the Basic Multilingual Plane among
+    /// them, with one as long as a scratch has room for, or <paramref name="longer"/>, are the
+    /// builder's bytes
+    /// </summary>
+    [Theory]
+    [InlineData(-21_000)]
+    [InlineData(-2)]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(50_000)]
+    public void TaflaGenWritesTheBuildersBytesOfStringsWithAnyRoom(int longer)
+    {
+        var strings = new string[StringShapes.Count];
+        for (var index = 0; index < strings.Length; index++)
+        {
+            strings[index] = (index % 4) switch
+            {
+                0 => "",
+                1 => new string('a', index) + "\ud83e\udd80",
+                2 => "\udc00" + new string('é', index) + "\ud800",
+                _ => new string('€', index),
+            };
+        }
+
+        // The longest that fills a scratch with the others: each string has a count of 4 bytes there
+        strings[5] = "";
+        var others = strings.Sum(value => StringScratch.Room(value, OffsetType.UInt32));
+        var longest = (int)(StringScratch.MaxRoom - others) / 3;
+        Assert.Equal(StringScratch.MaxRoom, others + 3 * longest);
+
+        strings[5] = new string('€', longest + longer);
+        var written = default(TaflaGenCodec).SerializeStrings(strings);
+
+        Assert.Equal(default(TaflaCodec).SerializeStrings(strings), written);
+        Assert.Equal(strings[5], default(TaflaGenCodec).DeserializeStrings(written)[5]);
+    }
+
     /// <summary>The first 16 UTF-16 code units of a string, or all of a shorter one</summary>
     private static string Start(string value) => value.Length > 16 ? value[..16] : value;
 

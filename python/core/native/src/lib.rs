@@ -1,8 +1,11 @@
 //! The native implementation of the classes of tafla's Python runtime that
 //! the code that tafla-gen generates uses: `TableLayout`, `FixedFields`,
 //! `TableWriter`, `TableReader` and `StringVector`, with the pure-Python
-//! classes' API,
-//! conversions and errors. `tafla` imports them from this module, `_native`,
+//! classes' API and conversions. For calls within the contract that
+//! `tests/test_implementations.py` states, they write the same bytes, read
+//! the same values and raise the same exception classes; outside it, they
+//! only stay within the bytes, and don't reproduce what the pure-Python
+//! classes do. `tafla` imports them from this module, `_native`,
 //! unless it's missing or `TAFLA_PUREPYTHON` is set, and the pure-Python
 //! classes otherwise.
 //!

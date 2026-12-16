@@ -1,7 +1,7 @@
 //! What the tests of the generated Rust share: the values of a table's fields,
 //! which the tests read back with the generated getters and build the same
-//! table from by hand with `TableBuilder`, and arbitrary values, placements
-//! and corruptions of tables.
+//! table from by hand with `TableBuilder`, the ways to read a view's items,
+//! and arbitrary values, placements and corruptions of tables.
 
 // Each test crate uses a part of these
 #![allow(dead_code)]
@@ -12,7 +12,8 @@ use proptest::arbitrary::Arbitrary;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use tafla::{
-    Alignment, ArrayView, BuildError, DecodeError, Element, F16, TableBuilder, TableLayout,
+    Alignment, ArrayView, BuildError, DecodeError, Element, F16, StringVector, TableBuilder,
+    TableLayout,
 };
 
 /// The cases of each property: enough to draw every kind of edge value
@@ -99,6 +100,11 @@ pub enum Value {
     /// place, in the default layout
     Vector(Vec<Vec<Value>>),
     StringVector(Vec<String>),
+    /// An optional field that the table doesn't hold, which is written with
+    /// an offset of 0, or a field that a later version or revision appended
+    /// to a table without it. Its getter returns `None`, or a scalar's
+    /// default.
+    Absent,
 }
 
 impl Value {
@@ -140,6 +146,38 @@ impl Value {
                 .collect(),
         )
     }
+
+    pub fn struct_array(
+        size: usize,
+        alignment: Alignment,
+        items: impl IntoIterator<Item = Vec<Self>>,
+    ) -> Self {
+        Self::StructArray {
+            size,
+            alignment,
+            items: items.into_iter().collect(),
+        }
+    }
+
+    /// The value of an optional field: `Absent` when there's none
+    pub fn optional<T>(field: Option<T>, value: impl FnOnce(T) -> Self) -> Self {
+        field.map_or(Self::Absent, value)
+    }
+
+    /// The value as a getter reads it once it's written: a float16 as the
+    /// float16 that it rounds to, and every other value as it is
+    pub fn stored(self) -> Self {
+        match self {
+            Self::F16(Bits(value)) => Self::f16(value),
+            other => other,
+        }
+    }
+}
+
+/// A struct's scalars as they read back once they're written, as
+/// [`Value::stored()`] gives each
+pub fn stored(scalars: Vec<Value>) -> Vec<Value> {
+    scalars.into_iter().map(Value::stored).collect()
 }
 
 /// The elements of an array that a getter read
@@ -181,6 +219,101 @@ pub fn vector(items: impl IntoIterator<Item = Fields>) -> Result<Value, DecodeEr
         .map(|fields| fields.into_iter().collect::<Result<Vec<_>, _>>())
         .collect::<Result<_, _>>()
         .map(Value::Vector)
+}
+
+/// The value of an optional field whose getter read `field`, as
+/// [`Value::optional()`] gives it, when the value of what it holds may fail
+/// to read, as a nested table's does
+pub fn optional<T>(
+    field: Option<T>,
+    value: impl FnOnce(T) -> Result<Value, DecodeError>,
+) -> Result<Value, DecodeError> {
+    field.map_or(Ok(Value::Absent), value)
+}
+
+/// The value of a scalar that a table may lack, from what its getter and its
+/// `has_<field>()` read: `Absent` where the table lacks it, after checking
+/// that the getter returns `default` there
+///
+/// # Panics
+///
+/// Panics if the getter of a field that the table lacks returns another
+/// value than the default.
+pub fn defaulted<T>(
+    name: &str,
+    read: Result<T, DecodeError>,
+    has: Result<bool, DecodeError>,
+    default: T,
+    value: impl Fn(T) -> Value,
+) -> Result<Value, DecodeError> {
+    let read = value(read?);
+    if has? {
+        return Ok(read);
+    }
+
+    assert_eq!(read, value(default), "{name} reads as its default");
+    Ok(Value::Absent)
+}
+
+/// Ways to read a view's items: by index from the last, as a reader that
+/// skips items would, and in order with its iterator
+#[derive(Clone, Copy, Debug)]
+pub enum ViewOrder {
+    FromLast,
+    Iterated,
+}
+
+impl ViewOrder {
+    pub const ALL: [Self; 2] = [Self::FromLast, Self::Iterated];
+
+    /// The view's items in order, from `get()` or `iter()`. Reading them by
+    /// index checks first that `get()` finds no item past the last.
+    pub fn items<T>(
+        self,
+        len: usize,
+        get: impl Fn(usize) -> Option<T>,
+        iter: impl Iterator<Item = T>,
+    ) -> Vec<T> {
+        match self {
+            Self::FromLast => {
+                assert!(get(len).is_none(), "an item past the view's last");
+                let mut items: Vec<T> = (0..len)
+                    .rev()
+                    .map(|index| get(index).expect("an item within the view"))
+                    .collect();
+                items.reverse();
+                items
+            }
+            Self::Iterated => iter.collect(),
+        }
+    }
+}
+
+/// The items of a generated view of a vector or of an array of structs, read
+/// in a `ViewOrder`. The views have `len()`, `get()` and `iter()` of their
+/// own, rather than a trait's.
+macro_rules! view_items {
+    ($view:expr, $order:expr) => {{
+        let view = $view;
+        $order.items(view.len(), |index| view.get(index), view.iter())
+    }};
+}
+pub(crate) use view_items;
+
+/// The value of a vector of strings, or the error of its first string that
+/// fails, read a string at a time in `order`, after checking that reading
+/// them whole with `to_vec()` reads the same
+///
+/// # Panics
+///
+/// Panics if `to_vec()` reads something else than each string reads.
+pub fn string_vector(view: StringVector<'_>, order: ViewOrder) -> Result<Value, DecodeError> {
+    let each = view_items!(view, order)
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>();
+    assert_eq!(view.to_vec(), each, "to_vec() reads what each string reads");
+
+    each.map(|strings| Value::strings(&strings))
 }
 
 /// A message's layout, and its version when it's versioned, as its
@@ -318,6 +451,7 @@ fn set<'a>(builder: &mut TableBuilder<'a>, value: &'a Value) -> Result<(), Build
         Value::StringVector(strings) => {
             builder.set_str_vector(strings.iter().map(String::as_str).collect::<Vec<_>>())
         }
+        Value::Absent => builder.set_absent(),
     }
 }
 
@@ -346,40 +480,6 @@ pub fn struct_bytes(scalars: &[Value]) -> Vec<u8> {
 
 fn floats<T: Copy>(values: &[Bits<T>]) -> Vec<T> {
     values.iter().map(|value| value.0).collect()
-}
-
-/// Checks the fields read from a truncated table, or the error of the
-/// reader's constructor: each field reads as the value that it was written
-/// with, since the bytes it reads haven't changed, or fails with
-/// `DecodeError::OutOfRange`
-pub fn check_truncated(
-    read: Result<Fields, DecodeError>,
-    written: &[Value],
-) -> Result<(), TestCaseError> {
-    let fields = match read {
-        Ok(fields) => fields,
-        Err(error) => return check_out_of_range(&error),
-    };
-
-    prop_assert_eq!(fields.len(), written.len());
-    for (index, (field, value)) in fields.iter().zip(written).enumerate() {
-        match field {
-            Ok(field) => prop_assert_eq!(field, value, "field {}", index),
-            Err(error) => check_out_of_range(error)?,
-        }
-    }
-
-    Ok(())
-}
-
-fn check_out_of_range(error: &DecodeError) -> Result<(), TestCaseError> {
-    prop_assert!(
-        matches!(error, DecodeError::OutOfRange { .. }),
-        "{:?}",
-        error
-    );
-
-    Ok(())
 }
 
 /// Every truncation of `bytes`, from none of them to all but the last

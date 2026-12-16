@@ -312,7 +312,8 @@ public class RoundTripTests
 
     /// <summary>
     /// Strings of characters of any width in UTF-8, and at either end of each width's range, read
-    /// back at any length, up to 4,000 bytes
+    /// back at any length, up to 4,000 bytes, which is more than the 127 vectors of 16 bytes whose
+    /// characters the reader counts at a time
     /// </summary>
     [Fact]
     public void RoundTripsStringsOfEveryWidthOfAnyLength() =>

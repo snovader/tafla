@@ -1,8 +1,10 @@
+import pickle
 import sys
 import tracemalloc
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
+from copy import copy
 from math import inf
 from struct import pack
 from typing import Any, cast, override
@@ -11,9 +13,12 @@ from hypothesis import given
 from hypothesis.strategies import integers, one_of
 
 from tafla import (
+    BuildError,
+    BuildErrorKind,
     TableBuilder,
     TableLayout,
     TableReader,
+    TableWriter,
 )
 from tests.descriptions import tables
 from tests.tables import (
@@ -24,13 +29,7 @@ from tests.tables import (
     build_table,
     build_table_in_place,
     float16_view,
-    offset_size_of,
 )
-
-MAX_LENGTHS: list[tuple[OffsetType, int]] = [
-    ("uint8", 2**8 - 1),
-    ("uint16", 2**16 - 1),
-]
 
 
 def nested_as_bytes(table: Description) -> Description:
@@ -98,24 +97,6 @@ class TestTableBuilder(unittest.TestCase):
 
             with self.subTest(setter=setter), self.assertRaises(ValueError):
                 builder.finalize()
-
-    def test_rejects_a_field_beyond_the_number_the_table_holds(self) -> None:
-        builder = TableBuilder(1)
-        builder.set_uint8(1)
-
-        with self.assertRaisesRegex(ValueError, "Can't add field 2 to a table of 1"):
-            builder.set_uint8(2)
-
-    @given(integers(0, 4))
-    def test_rejects_finalizing_before_every_field_is_set(self, count: int) -> None:
-        builder = TableBuilder(count + 1)
-        for i in range(count):
-            builder.set_float64(i)
-
-        with self.assertRaisesRegex(
-            ValueError, f"Only {count} of the table's {count + 1} fields were set"
-        ):
-            builder.finalize()
 
     def test_rejects_setting_a_field_after_finalizing(self) -> None:
         builder = TableBuilder(0)
@@ -194,6 +175,105 @@ class TestTableBuilder(unittest.TestCase):
         self.assertEqual(root_vector(reader, 0), [b"ab", b"c"])
 
 
+class Rejected(BuildError):
+    """A subclass, at the module's level, where pickle finds it by name"""
+
+
+class TestBuildError(unittest.TestCase):
+    def test_is_a_value_error(self) -> None:
+        self.assertIsInstance(BuildError.too_many_fields(fields=1), ValueError)
+
+    def test_pickles_with_its_kind_and_numbers(self) -> None:
+        error = BuildError.too_long(index=1, length=256, offset_type="uint8")
+        unpickled = pickle.loads(pickle.dumps(error))
+
+        self.assertEqual(str(unpickled), str(error))
+        self.assertEqual(unpickled.kind, BuildErrorKind.TOO_LONG)
+        self.assertEqual(
+            (unpickled.index, unpickled.length, unpickled.offset_type),
+            (1, 256, "uint8"),
+        )
+
+    def test_pickles_and_copies_a_subclass_as_itself(self) -> None:
+        error = Rejected.too_many_fields(fields=1)
+
+        for copied in [pickle.loads(pickle.dumps(error)), copy(error)]:
+            self.assertIs(type(copied), Rejected)
+            self.assertEqual(str(copied), str(error))
+            self.assertEqual(
+                (copied.kind, copied.fields), (BuildErrorKind.TOO_MANY_FIELDS, 1)
+            )
+
+    def test_names_each_kind_and_its_numbers_in_its_message(self) -> None:
+        """The suite describes each error by its kind and numbers, and these
+        its messages"""
+        uint8 = TableLayout(offset_type="uint8")
+
+        def too_many_fields() -> None:
+            builder = TableBuilder(1)
+            builder.set_uint8(1)
+            builder.set_uint8(2)
+
+        def too_long() -> None:
+            builder = TableBuilder(2, uint8)
+            builder.set_uint8_array(bytes(252))
+            builder.set_uint8(7)
+
+        def incomplete() -> None:
+            builder = TableBuilder(3)
+            builder.set_uint8(1)
+            builder.set_uint8(2)
+            builder.bytes()
+
+        def table_writer_too_long() -> None:
+            TableWriter(1, uint8).set_uint8_array(0, bytes(300))
+
+        cases: list[tuple[Callable[[], object], str]] = [
+            (
+                lambda: TableLayout(version=256, offset_type="uint8"),
+                "Version 256 doesn't fit in a uint8 slot",
+            ),
+            (
+                lambda: TableBuilder(256, uint8),
+                "A header of 256 fields doesn't fit in uint8 offsets",
+            ),
+            (too_many_fields, "Can't add field 2 to a table of 1"),
+            (too_long, "Field 2 makes the table 256 bytes, too long for uint8 offsets"),
+            (
+                table_writer_too_long,
+                "The table's fields make it 302 bytes, too long for uint8 offsets",
+            ),
+            (incomplete, "Only 2 of the table's 3 fields were set"),
+            (
+                lambda: TableBuilder(1).set_struct_array(bytes(5), 2, 1),
+                "5 bytes aren't a whole number of 2-byte structs",
+            ),
+            (
+                lambda: TableBuilder(1).set_struct_array(bytes(4), 0, 1),
+                "A struct's size must be a positive integer, not 0",
+            ),
+        ]
+
+        for build, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(BuildError) as raised:
+                    build()
+                self.assertEqual(str(raised.exception), message)
+
+    def test_a_table_writer_names_no_field_that_makes_the_table_too_long(
+        self,
+    ) -> None:
+        """It doesn't count its fields, as TableBuilder does"""
+        with self.assertRaises(BuildError) as raised:
+            TableWriter(1, TableLayout(offset_type="uint8")).set_uint8_array(
+                0, bytes(300)
+            )
+
+        self.assertEqual(raised.exception.kind, BuildErrorKind.TOO_LONG)
+        self.assertIsNone(raised.exception.index)
+        self.assertEqual(raised.exception.length, 302)
+
+
 class TestStructs(unittest.TestCase):
     def test_writes_a_struct_as_it_is_without_padding(self) -> None:
         struct = pack("<Hd", 0xFEDC, -0.0)
@@ -209,9 +289,9 @@ class TestStructs(unittest.TestCase):
     def test_rejects_struct_sizes_and_bytes_it_cant_write_and_stays_as_it_was(
         self,
     ) -> None:
+        """Sizes that the suite can't describe: a negative one, and one of
+        more digits than Python converts to a string"""
         cases = [
-            (bytes(5), 2, "5 bytes aren't a whole number of 2-byte structs"),
-            (bytes(4), 0, "A struct's size must be a positive integer, not 0"),
             (bytes(4), -1, "A struct's size must be a positive integer, not -1"),
             # A size of more digits than Python converts to a string is given
             # by its bit length
@@ -226,8 +306,12 @@ class TestStructs(unittest.TestCase):
             with self.subTest(message):
                 builder = TableBuilder(1)
 
-                with self.assertRaisesRegex(ValueError, message):
+                with self.assertRaises(BuildError) as raised:
                     builder.set_struct_array(data, size, 1)
+                self.assertEqual(
+                    raised.exception.kind, BuildErrorKind.NOT_WHOLE_STRUCTS
+                )
+                self.assertEqual(str(raised.exception), message)
 
                 builder.set_struct_array(bytes([1, 2, 3, 4]), 2, 2)
                 self.assertEqual(
@@ -404,24 +488,27 @@ class TestChangedLengths(unittest.TestCase):
 
 class TestVersions(unittest.TestCase):
     def test_rejects_a_version_that_its_slot_cannot_hold(self) -> None:
-        cases: list[tuple[OffsetType, int]] = [
-            ("uint8", 2**8),
-            ("uint16", 2**16),
-            ("uint32", 2**32),
-            ("uint32", -1),
+        """Versions that the suite can't describe, which other runtimes take
+        as 32-bit integers: one past the largest of a uint32 slot, which is
+        too large, and a negative one, which isn't a version"""
+        cases: list[tuple[OffsetType, int, type[ValueError]]] = [
+            ("uint32", 2**32, BuildError),
+            ("uint32", -1, ValueError),
         ]
 
-        for offset_type, version in cases:
+        for offset_type, version, error in cases:
             with self.subTest(offset_type=offset_type, version=version):
                 layout = TableLayout(version=0, offset_type=offset_type)
                 message = f"Version {version} doesn't fit in a {offset_type} slot"
 
-                with self.assertRaises(ValueError) as raised:
+                with self.assertRaises(ValueError) as created:
                     TableLayout(version=version, offset_type=offset_type)
-                self.assertEqual(str(raised.exception), message)
-                with self.assertRaises(ValueError) as raised:
+                with self.assertRaises(ValueError) as changed:
                     layout.with_version(version)
-                self.assertEqual(str(raised.exception), message)
+
+                for raised in [created, changed]:
+                    self.assertIs(type(raised.exception), error)
+                    self.assertEqual(str(raised.exception), message)
 
     def test_reads_a_tables_version_whatever_the_version_of_the_readers_layout(
         self,
@@ -442,44 +529,6 @@ class TestVersions(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             reader.get_version()
-
-
-class TestTableLength(unittest.TestCase):
-    def test_rejects_a_header_longer_than_the_offsets_address(self) -> None:
-        for offset_type, max_length in MAX_LENGTHS:
-            for sized in [False, True]:
-                with self.subTest(offset_type=offset_type, sized=sized):
-                    layout = TableLayout(sized=sized, offset_type=offset_type)
-                    size = offset_size_of(offset_type)
-                    count = max_length // size - (1 if sized else 0)
-                    message = (
-                        f"A header of {count + 1} fields doesn't fit in "
-                        f"{offset_type} offsets"
-                    )
-
-                    TableBuilder(count, layout)
-                    with self.assertRaises(ValueError) as raised:
-                        TableBuilder(count + 1, layout)
-                    self.assertEqual(str(raised.exception), message)
-
-    def test_rejects_a_field_that_makes_the_table_too_long_for_its_offset_type(
-        self,
-    ) -> None:
-        for offset_type, max_length in MAX_LENGTHS:
-            with self.subTest(offset_type=offset_type):
-                builder = TableBuilder(2, TableLayout(offset_type=offset_type))
-                builder.set_uint8(1)
-                # A struct as long as the longest table but its two offsets
-                # makes it one byte too long, after the uint8
-                length = max_length - 2 * offset_size_of(offset_type)
-                message = (
-                    f"Field 2 makes the table {max_length + 1} bytes, too long "
-                    f"for {offset_type} offsets"
-                )
-
-                with self.assertRaises(ValueError) as raised:
-                    builder.set_struct(bytes(length))
-                self.assertEqual(str(raised.exception), message)
 
 
 class TestNestedBuilders(unittest.TestCase):
@@ -514,9 +563,9 @@ class TestNestedBuilders(unittest.TestCase):
         nested.set_uint8(1)
 
         parent = TableBuilder(2)
-        with self.assertRaisesRegex(ValueError, "Only 1 of the table's 2 fields"):
+        with self.assertRaises(BuildError):
             parent.set_table(nested)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(BuildError):
             parent.set_vector([bytes(1), nested])
 
         # The parent is as it was

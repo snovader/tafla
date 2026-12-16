@@ -168,6 +168,13 @@ between them: the author does.
   Python. The native classes take about half the time of the pure-Python
   ones, which remain for every other platform. Adding a dependency to a
   runtime needs strong justification.
+- The native classes match the pure-Python ones within the contract that
+  `python/core/tests/test_implementations.py` states: for the calls that
+  generated code makes, the same bytes, values and exception classes. Don't
+  reproduce the pure-Python classes' messages, or their behavior for
+  arguments outside that domain, such as negative positions or integers
+  past `sys.maxsize`, in the native code. Outside it, the native code must only
+  stay within the bytes and raise rather than crash.
 
 ## Untrusted input
 
@@ -286,6 +293,7 @@ between them: the author does.
   lists them, and `.github/workflows/<language>.yml` runs the same checks in CI.
 - A change to `conformance/` runs every language's tests.
 - Yarn installs a version of a package only a day after it's published.
-  `typescript/.yarnrc.yml` exempts `@snovader/*` and `hypotes`, the owner's
-  own packages, with `npmPreapprovedPackages`, so that a new shared
-  configuration or test runner installs on the day it's published.
+  `typescript/.yarnrc.yml` exempts `@snovader/*`, `hypotes` and
+  `rolldown-plugin-inline-functions`, the owner's own packages, with
+  `npmPreapprovedPackages`, so that a new shared configuration, test runner
+  or plugin installs on the day it's published.

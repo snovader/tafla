@@ -325,6 +325,17 @@ pub const PRESENCE_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
     package: None,
 }];
 
+/// The schema of the TypeScript tests of strings that follow one another,
+/// which only the TypeScript that tafla-gen generates encodes as runs, and
+/// the directory of its generated code, which the tests of the TypeScript
+/// runtime run
+pub const STRING_RUNS_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
+    target: "typescript",
+    schema: "typescript/core/test/string-runs/string-runs.tafla",
+    directory: "typescript/core/test/string-runs/generated",
+    package: None,
+}];
+
 impl BenchmarkSchema {
     pub fn source(&self) -> String {
         read(&Path::new(REPOSITORY).join(self.schema))

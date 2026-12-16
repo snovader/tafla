@@ -9,13 +9,14 @@
 // rust/gen/tests/csharp_schemas.rs keeps it generated.
 
 /// Fields named after the members of a message's reader and fields, and of
-/// `object` and records
+/// `object` and records. Its string gives its fields a `SerializeCounted()`.
 message Members (version: 1) {
     format_version: uint8;
     version_of: uint8;
     table_layout: uint8;
     serialize: uint8;
     serialize_into: uint8;
+    serialize_counted: uint8;
     equals: uint8;
     get_hash_code: uint8;
     to_string: uint8;
@@ -25,6 +26,7 @@ message Members (version: 1) {
     members_fields: uint8;
     nested: Nested;
     frame: Frame;
+    label: string;
 }
 
 /// Fields named after the members of a table's fields

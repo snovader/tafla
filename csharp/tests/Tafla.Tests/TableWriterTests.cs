@@ -536,7 +536,7 @@ public class TableWriterTests
             () => writer.ReserveTableBytes(-1),
             () => writer.ReserveStructArray(0, -1, 4, 4),
             () => writer.ReserveStructArray(0, 1, 0, 4),
-            () => writer.SetStructArray(0, new byte[4], 0, 4),
+            () => writer.SetStructArray(0, new byte[4], -1, 4),
             () => writer.SetStructArray(0, new byte[4], 4, 3),
             () => writer.SetTable(0, 0),
         };
@@ -548,6 +548,8 @@ public class TableWriterTests
 
         var notWhole = Assert.Throws<BuildException>(() => writer.SetStructArray(0, new byte[6], 4, 4));
         Assert.Equal((BuildErrorKind.NotWholeStructs, 6L, 4), (notWhole.Kind, notWhole.Length, notWhole.StructSize));
+        var empty = Assert.Throws<BuildException>(() => writer.SetStructArray(0, new byte[4], 0, 4));
+        Assert.Equal((BuildErrorKind.NotWholeStructs, 4L, 0), (empty.Kind, empty.Length, empty.StructSize));
 
         writer.SetStructArray(0, [1, 2, 3, 4], 4, 4);
         var builder = new TableBuilder(1);

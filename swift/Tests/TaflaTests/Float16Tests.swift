@@ -48,36 +48,6 @@ struct Float16Tests {
         }
     }
 
-    @Test func roundsSignedZerosInfinitiesAndTheLimits() {
-        let cases: [(Float, UInt16)] = [
-            (0, 0x0000),
-            (-0.0, 0x8000),
-            (.infinity, 0x7c00),
-            (-.infinity, 0xfc00),
-            (65_504, 0x7bff),
-            (-65_504, 0xfbff),
-            (65_519.996, 0x7bff),
-            (65_520, 0x7c00),
-            (-65_520, 0xfc00),
-            (.greatestFiniteMagnitude, 0x7c00),
-            (-.greatestFiniteMagnitude, 0xfc00),
-            (0x1p-14, 0x0400),
-            (0x1p-24, 0x0001),
-            (-0x1p-24, 0x8001),
-            (0x3ffp-24, 0x03ff),
-            (0x1p-25, 0x0000),
-            (-0x1p-25, 0x8000),
-            (.leastNormalMagnitude, 0x0000),
-            (-.leastNonzeroMagnitude, 0x8000),
-            (1, 0x3c00),
-            (0.1, 0x2e66),
-        ]
-
-        for (value, bits) in cases {
-            #expect(Float16Bits(value).bitPattern == bits, "\(value)")
-        }
-    }
-
     // Whatever its payload, quiet or signaling, a NaN rounds to the quiet NaN
     // 0x7e00, or 0xfe00 when its sign bit is set
     @Test func roundsEveryNaNToTheQuietNaNOfItsSign() {

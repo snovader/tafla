@@ -54,6 +54,13 @@ internal static class TableReaderTarget
     /// </summary>
     private const long ExceptionAllowance = 4 << 10;
 
+    /// <summary>
+    /// The longest string, in bytes, whose read allocates only its exception when it isn't valid
+    /// UTF-8. The reader counts the chars of a longer one that isn't ASCII, without validating it,
+    /// and decodes it into a string of that length, which it has allocated when the decode fails.
+    /// </summary>
+    private const int MaxUncountedStringLength = 1024;
+
     private static readonly OffsetType[] OffsetTypes = [OffsetType.UInt8, OffsetType.UInt16, OffsetType.UInt32];
 
     /// <summary>Positions past any bytes, where a position plus a length overflows, or before them</summary>
@@ -416,7 +423,7 @@ internal static class TableReaderTarget
         }
         catch (DecodeException error)
         {
-            CheckAllocation(Allocated() - start, ExceptionAllowance);
+            CheckAllocation(Allocated() - start, InvalidStringAllowance(utf8.Length));
             Check.That(!valid && error.Kind == DecodeErrorKind.InvalidUtf8 && error.Position == position);
             Check.That(error.Message.Length > 0 && error.InnerException is DecoderFallbackException);
             return;
@@ -646,8 +653,12 @@ internal static class TableReaderTarget
         CheckStrings(bytes, position, offsetType, vector);
     }
 
-    /// <summary>A string of a vector of strings, or the error of reading it</summary>
-    private readonly record struct Text(string? Value, DecodeException? Error);
+    /// <summary>
+    /// A string of a vector of strings, or the error of reading it, and the bytes that a read by
+    /// index allocated before it threw, which <see cref="CheckVectorString"/> checks, as it knows why
+    /// the read fails
+    /// </summary>
+    private readonly record struct Text(string? Value, DecodeException? Error, long FailureAllocated = 0);
 
     /// <summary>
     /// Reads the strings by index and in order, each of which must be what its bytes hold, the first
@@ -725,8 +736,7 @@ internal static class TableReaderTarget
         }
         catch (DecodeException error)
         {
-            CheckAllocation(Allocated() - start, ExceptionAllowance);
-            return new Text(null, error);
+            return new Text(null, error, Allocated() - start);
         }
     }
 
@@ -761,12 +771,14 @@ internal static class TableReaderTarget
         if (start > end)
         {
             var error = text.Error ?? throw new CheckFailedException("A string that ends before it starts was read");
+            CheckAllocation(text.FailureAllocated, ExceptionAllowance);
             Check.That(error.Kind == DecodeErrorKind.ItemEndsBeforeStart && error.Message.Length > 0);
             Check.That(error.Position == position + start && error.End == position + end);
         }
         else if (position + end > bytes.Length)
         {
             var failure = text.Error ?? throw new CheckFailedException("A string past the bytes was read");
+            CheckAllocation(text.FailureAllocated, ExceptionAllowance);
             CheckOutOfRange(bytes, failure, new Expected<long>(null, position + start, end - start));
         }
         else
@@ -779,6 +791,7 @@ internal static class TableReaderTarget
             else
             {
                 var error = text.Error ?? throw new CheckFailedException("A string that isn't valid UTF-8 was read");
+                CheckAllocation(text.FailureAllocated, InvalidStringAllowance(utf8.Length));
                 Check.That(error.Kind == DecodeErrorKind.InvalidUtf8 && error.Position == position + start);
                 Check.That(error.Message.Length > 0 && error.InnerException is DecoderFallbackException);
             }
@@ -888,6 +901,17 @@ internal static class TableReaderTarget
 
     private static void CheckAllocation(long allocated, long allowed) =>
         Check.That(!ChecksAllocations || allocated <= allowed);
+
+    /// <summary>
+    /// What the read of a string of <paramref name="byteLength"/> bytes that isn't valid UTF-8 may
+    /// allocate: its exception, and for a string of more than <see cref="MaxUncountedStringLength"/>
+    /// bytes, the string that its chars were counted for, of at most one char for each byte. Every
+    /// other read that throws may allocate its exception alone.
+    /// </summary>
+    private static long InvalidStringAllowance(int byteLength) =>
+        byteLength > MaxUncountedStringLength
+            ? ExceptionAllowance + 2L * byteLength + ObjectOverhead
+            : ExceptionAllowance;
 
     /// <summary>Whether <paramref name="view"/> is the <paramref name="length"/> bytes at <paramref name="start"/></summary>
     private static bool IsAt(ReadOnlySpan<byte> view, ReadOnlySpan<byte> bytes, int start, int length) =>

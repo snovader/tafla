@@ -31,6 +31,28 @@ repository's first commits, for code built from its source before the release.
   `DecodeException`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- `DecodeException.kind()`, which says what a read found wrong with the bytes,
+  as the conformance suite names the decode errors: `OUT_OF_RANGE`,
+  `INVALID_UTF8` or `ITEM_ENDS_BEFORE_START`, and `position()`,
+  `byteLength()`, `available()` and `end()`, its numbers. An exception created
+  from a message alone has no kind. `DecodeException.outOfRange()` creates one
+  of a read past the bytes.
+- The decode error kinds `UNSUPPORTED_VERSION`, with the header's `version()`
+  and the reader's `supported()` one, and `VERSION_OUTSIDE_RANGE`, with the
+  header's `version()` and the reader's `first()` and `last()`, which
+  `DecodeException.unsupportedVersion()` and `versionOutsideRange()` create,
+  with the messages of the other runtimes, for the code that tafla-gen
+  generates to throw for a table of a version that its reader doesn't read.
+- `BuildException`, an `IllegalArgumentException` that builders, sizers and
+  layouts throw for a table that they can't write, with a `kind()` and its
+  numbers: `VERSION_TOO_LARGE`, `HEADER_TOO_LONG`, `TOO_MANY_FIELDS`,
+  `TOO_LONG`, `INCOMPLETE` and `NOT_WHOLE_STRUCTS`. Its messages are those of
+  the exceptions that it replaces.
+- The runtime's `DecodeException` of each invalid table of the conformance
+  suite has the kind and numbers that the suite describes, and so do those of
+  its reads at the limits of each getter's bytes. Its `BuildException` of each
+  of the suite's rejections does too, and the table next to each builds,
+  except where a Java array can't hold it.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -89,6 +111,24 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableBuilder` throws a `BuildException`, an `IllegalArgumentException`, for
+  a field past the table's count and for writing a table with fields left to
+  set, rather than an `IllegalStateException`, since the table is one that it
+  can't write rather than a use of the builder out of order. Writing twice or
+  setting a field after writing still throws an `IllegalStateException`.
+- An offset that points past the largest `int` throws a `DecodeException` of
+  the kind `OUT_OF_RANGE`, at the position of the table whose offset it is,
+  and with the offset as its byte length.
+- `TableReader` reads an empty string as the constant `""`, rather than
+  allocating one with the `String` constructor. In the benchmarks' strings
+  suite, a table of 16 empty strings took 0.040 µs to read rather than 0.088
+  on JDK 25, and 0.037 rather than 0.079 on JDK 27, and allocated 104 bytes
+  rather than 488.
+- `TableBuilder.setString()` records an empty string as its count alone,
+  without counting its bytes or a lambda that captures it. In the benchmarks'
+  strings suite, a table of 16 empty strings took 0.050 µs to write rather
+  than 0.080 on JDK 25, and 0.044 rather than 0.083 on JDK 27, and allocated
+  224 bytes rather than 480. The bytes written are the same.
 - `TableBuilder` and `TableSizer` encode a string of 32 `char`s or more with
   `String.getBytes` and copy it, rather than from 64, and write a shorter one
   a `char` at a time, in place. In the benchmarks' strings suite on JDK 25, a
@@ -151,5 +191,12 @@ repository's first commits, for code built from its source before the release.
   `IllegalArgumentException`, as they reject a builder with fields left to
   set. They accepted it once that table's fields were set, and the parent's
   `bytes()` failed later.
+- `TableBuilder` writes the tables nested more than 32 deep, from builders or
+  recorded in place, in a loop, rather than by recursion, a few calls for each
+  table. A chain of 50,000 nested builders threw `StackOverflowError` on a
+  256-KiB thread stack, and now writes on it. Shallower tables are written by
+  recursion as before, which is faster: in the builder benchmarks, a chain of
+  200 nested builders took 9.2 µs rather than 7.6, and one of 200 tables
+  recorded in place 11.1 µs rather than 10.2.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/java

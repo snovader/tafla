@@ -94,10 +94,11 @@ type, offset size, vector, builder and decode error.
   `TableBuilder::Item` that `fill` sets the fields on, rather than from a
   builder of its own. They write the bytes that nested builders write, and
   leave the builder as it was if `fill` throws or leaves fields unset. The
-  benchmarks' vector of 100 nested tables took about 4.0 µs so, against
-  7.5 µs from a builder per item and 3.0 µs through FlatBuffers. A table nested
-  from a builder or bytes, with `set_table(table)` and `set_vector(items)`,
-  is still what a table built elsewhere, or reused, needs.
+  benchmarks' vector of 100 nested tables takes about 2.3 µs so, against
+  3.0 µs through FlatBuffers, and took 6.9 µs from a builder per item on
+  2026-11-13. A table nested from a builder or bytes, with
+  `set_table(table)` and `set_vector(items)`, is still what a table built
+  elsewhere, or reused, needs.
 - **Absent fields.** `TableBuilder::set_absent()`, and `Item`'s, set the
   next field as absent, and `TableWriter::set_absent(index)` writes field
   `index` so: the offset 0 and no value, which a `TableSizer` adds nothing
@@ -128,9 +129,11 @@ type, offset size, vector, builder and decode error.
   23.5 ns into new bytes, 28 ns for the document of 100 rows against 45 ns,
   and 61 ns for the array of 100 structs against 79 ns. It saves less where
   the bytes cost little beside the rest: 5% for the vector of 100 nested
-  tables, whose codec allocates the items' fields, and 2% for the document of
-  1.2 MB, which copying its columns takes most of. A `serialize()` compiles
-  to the same code as before.
+  tables, whose codec allocated the items' fields, and nothing for the
+  document of 1.2 MB, which copying its columns takes most of: the
+  comparison's write of it into reused bytes takes about 19 µs, against 16
+  to 19 µs into new bytes. A `serialize()` compiles to the same code as
+  before.
 - **Arrays of bools are bytes, read into `Bools`.** An array of bools is a
   `uint8` array of 1 for true and 0 for false, which a reader reads as true
   wherever a byte isn't 0. A byte other than 0 or 1 isn't a `bool`, so no
@@ -396,11 +399,14 @@ and a failure prints the `RC_PARAMS` that reproduces it.
 - `conformance_test`: the conformance suite in `conformance/`: valid tables
   read back their values and rebuild byte for byte, also through
   `TableSizer` and `TableWriter`, equivalent tables read their valid case's
-  values, and invalid tables fail with a `DecodeError` at their field. So do
-  its cases of presence in `conformance/presence/`, whose absent fields have
-  the offset 0, and whose tables lack the fields that a reader of a later
-  revision knows. Every float16 setter writes each of the suite's
-  conversions as its bytes.
+  values, and invalid tables fail with a `DecodeError` at their field, of
+  the kind and numbers that the suite describes. So do its cases of
+  presence in `conformance/presence/`, whose absent fields have the offset
+  0, and whose tables lack the fields that a reader of a later revision
+  knows. Every float16 setter writes each of the suite's conversions as its
+  bytes, each of its reads at the limits of a getter's bytes returns its
+  value or error, and builders reject each of its rejections with its
+  `BuildError` and build the neighbour beside it.
 - `presence_test`: tables generated as the others' are, with fields left out
   at every depth: they read back at any address, the sizer and writer write
   what the builder writes, into new bytes and into given ones, a reader of
@@ -411,8 +417,9 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   conformance suite's descriptions, by `tests/common/strategy.cpp`, as Rust's
   tests generate them: they read back their values at any address, follow
   the format's rules, read as values or decode errors cut short, overwritten
-  or arbitrary, and fail with a `BuildError` where they can't be written, with
-  examples of every error.
+  or arbitrary, and fail with a `BuildError` where they can't be written.
+  Examples document the messages of the errors and the limits of `size_t`
+  that the suite can't describe.
 - `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from

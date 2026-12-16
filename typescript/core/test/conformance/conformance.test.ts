@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'hypotes';
 import {
     writeFloat16,
+    BuildError,
     DecodeError,
     StructWriter,
     TableBuilder,
@@ -11,6 +12,8 @@ import {
 import { SUITE } from './cases.ts';
 import { fromJsonNumber, type Suite, type ValidCase } from './description.ts';
 import { writeSuite, SUITE_DIRECTORY } from './files.ts';
+import { performRead } from './reads.ts';
+import { buildTo } from './rejections.ts';
 import { buildTable, readTable, DescriptionReader } from './tables.ts';
 
 const directory = SUITE_DIRECTORY;
@@ -87,8 +90,8 @@ describe('equivalent cases', () => {
 
 describe('invalid cases', () => {
     it.each(suite.invalid)(
-        'should read $name up to field $field and then throw DecodeError',
-        ({ file, case: name, field }) => {
+        'should read $name up to field $field and then throw its DecodeError',
+        ({ file, case: name, field, error }) => {
             const { table } = validCaseNamed(name);
             const reader = new DescriptionReader(bytesOf(file), table.layout);
 
@@ -97,10 +100,52 @@ describe('invalid cases', () => {
                 expect(read).toStrictEqual(table.fields[index]);
             }
 
-            expect(() => reader.readRootField(field, table.fields[field])).toThrow(DecodeError);
+            const thrown = thrownBy(() => reader.readRootField(field, table.fields[field]));
+            expect(thrown).toBeInstanceOf(DecodeError);
+            if (error != null) {
+                expect((thrown as DecodeError).detail).toStrictEqual(error);
+            }
         }
     );
 });
+
+describe('reads', () => {
+    it.each(suite.reads)('should read $name as its value or its DecodeError', read => {
+        if (read.error == null) {
+            expect(performRead(read)).toStrictEqual(read.value);
+            return;
+        }
+
+        const thrown = thrownBy(() => performRead(read));
+        expect(thrown).toBeInstanceOf(DecodeError);
+        expect((thrown as DecodeError).detail).toStrictEqual(read.error);
+    });
+});
+
+describe('rejections', () => {
+    it.each(suite.rejections)(
+        'should reject $name with its BuildError and build its neighbour',
+        ({ table, fails, error, neighbour }) => {
+            const thrown = thrownBy(() => buildTo(table, fails, false));
+            expect(thrown).toBeInstanceOf(BuildError);
+            expect((thrown as BuildError).detail).toStrictEqual(error);
+
+            const built = buildTo(neighbour.table, fails, neighbour.length != null);
+            expect(built?.length).toBe(neighbour.length);
+        }
+    );
+});
+
+/** The error that `call` throws, or undefined when it returns */
+function thrownBy(call: () => unknown): unknown {
+    try {
+        call();
+    } catch (error) {
+        return error;
+    }
+
+    return undefined;
+}
 
 describe('conversions to float16', () => {
     it.each(suite.conversions)('should write $name as its bytes', ({ value, bytes }) => {

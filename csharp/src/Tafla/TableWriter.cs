@@ -166,6 +166,9 @@ public struct TableWriter
     /// <summary>The offset size, the width of offsets, counts, item ends and header slots</summary>
     private readonly int Width => _offsetType.Size;
 
+    /// <summary>The offset type of the table's offsets, counts, item ends and header slots, which a <see cref="StringCursor"/> reads its vectors' by</summary>
+    internal readonly OffsetType OffsetType => _offsetType;
+
     /// <summary>
     /// Starts the fields of a nested table or vector item of <paramref name="fields"/> fields, after
     /// its parent's <see cref="SetTable"/> or <see cref="SetVector"/>.
@@ -361,6 +364,50 @@ public struct TableWriter
     }
 
     /// <summary>
+    /// Writes fields <paramref name="index"/> to <paramref name="index"/> + <paramref name="count"/>
+    /// - 1, strings that follow one another, from <paramref name="strings"/>, which a
+    /// <see cref="StringScratch"/> encoded as they lie in the table, each string's count and then its
+    /// UTF-8: one copy of them all, and then each field's offset, which the count of the string
+    /// before it leads to. The sizer added them with <see cref="TableSizer.AddEncodedStrings"/>.
+    /// </summary>
+    /// <remarks>
+    /// It's for the code that tafla-gen generates, which encodes a message's strings once, and it
+    /// doesn't check the strings: bytes that aren't <paramref name="count"/> strings of the table's
+    /// offset type, such as those of fewer strings, write offsets that lead elsewhere in the table,
+    /// so the table's bytes are undefined, though never outside the writer's bytes.
+    /// </remarks>
+    /// <exception cref="BuildException">The strings end past the table.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An offset or a string's count lies outside the bytes.</exception>
+    public void SetEncodedStrings(int index, int count, ReadOnlySpan<byte> strings)
+    {
+        var position = _position;
+        strings.CopyTo(Reserve(0, strings.Length));
+
+        var width = Width;
+        var slot = _slots + index * width;
+        if (_offsetType == OffsetType.UInt32)
+        {
+            // The offset type of most tables, whose slots are written and read without a switch
+            var bytes = _bytes.AsSpan();
+            for (var field = 0; field < count; field++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes[slot..], (uint)(position - _table));
+                slot += sizeof(uint);
+                position += sizeof(uint) + (int)BinaryPrimitives.ReadUInt32LittleEndian(bytes[position..]);
+            }
+
+            return;
+        }
+
+        for (var field = 0; field < count; field++)
+        {
+            WriteSlot(slot, (uint)(position - _table));
+            slot += width;
+            position += width + ReadSlot(position);
+        }
+    }
+
+    /// <summary>
     /// Writes field <paramref name="index"/>, a vector of strings: its count, the end of each string,
     /// counted from the vector's position, and then each string's UTF-8, encoded straight into the
     /// table, one after another, with each lone surrogate as U+FFFD, as
@@ -424,6 +471,13 @@ public struct TableWriter
     public void SetStruct(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
 
     /// <summary>
+    /// Writes field <paramref name="index"/>, a string or a vector of strings that a
+    /// <see cref="StringCursor"/> encoded, from its bytes as they lie in the table, without padding.
+    /// </summary>
+    /// <exception cref="BuildException">The field ends past the table.</exception>
+    internal void SetEncoded(int index, ReadOnlySpan<byte> bytes) => bytes.CopyTo(StartField(index, 0, bytes.Length));
+
+    /// <summary>
     /// Returns the <paramref name="size"/> bytes of field <paramref name="index"/>, a struct, for the
     /// caller to write every one of them: its scalars, little-endian, one after another.
     /// </summary>
@@ -443,20 +497,36 @@ public struct TableWriter
     /// <see cref="TableBuilder.SetStructArray"/> writes them.
     /// </summary>
     /// <exception cref="BuildException">
-    /// The bytes aren't a whole number of structs, or the field ends past the table.
+    /// <paramref name="size"/> is 0, the bytes aren't a whole number of structs, or the field ends
+    /// past the table.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="size"/> is less than 1, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// <paramref name="size"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
     /// </exception>
-    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment)
+    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment) =>
+        bytes.CopyTo(ReserveStructArray(index, StructCount(bytes.Length, size), size, alignment));
+
+    /// <summary>
+    /// Returns the number of structs of <paramref name="size"/> bytes in <paramref name="length"/>
+    /// bytes. A size of 0 is a <see cref="BuildException"/>, as bytes that aren't a whole number of
+    /// structs are, since no number of empty structs makes up the bytes; a negative size is a
+    /// mistake of the caller.
+    /// </summary>
+    internal static int StructCount(int length, int size)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
-        if (bytes.Length % size != 0)
+        if (size < 1 || length % size != 0)
         {
-            throw BuildException.NotWholeStructs(bytes.Length, size);
+            ThrowStructsError(length, size);
         }
 
-        bytes.CopyTo(ReserveStructArray(index, bytes.Length / size, size, alignment));
+        return length / size;
+    }
+
+    [DoesNotReturn]
+    private static void ThrowStructsError(int length, int size)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+        throw BuildException.NotWholeStructs(length, size);
     }
 
     /// <summary>
@@ -621,6 +691,12 @@ public struct TableWriter
                 break;
         }
     }
+
+    /// <summary>Reads the count of a <c>uint8</c> or <c>uint16</c> table's string at <paramref name="position"/>, which the writer wrote</summary>
+    private readonly int ReadSlot(int position) =>
+        _offsetType == OffsetType.UInt8
+            ? _bytes.AsSpan(position, sizeof(byte))[0]
+            : BinaryPrimitives.ReadUInt16LittleEndian(_bytes.AsSpan(position, sizeof(ushort)));
 
     private readonly void CheckFilled()
     {

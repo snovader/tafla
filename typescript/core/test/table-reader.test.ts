@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { DecodeError, TableBuilder, TableLayout, TableReader } from 'tafla';
+import { BuildError, DecodeError, TableBuilder, TableLayout, TableReader } from 'tafla';
 import { sliceOf, MAX_VALUES, SLICES, type Slice } from './conformance/arbitraries.ts';
 import type { OffsetType } from './conformance/description.ts';
 
@@ -23,15 +23,6 @@ it('should share the storage of aligned arrays, except swapped copies on a big-e
     expect(float64s.buffer === bytes.buffer).toBe(IS_LITTLE_ENDIAN);
 });
 
-it('should reject impossible vector counts before anything allocates for them', () => {
-    const reader = new TableReader(new Uint8Array([255, 255, 255, 255]));
-
-    // Allocating the offsets first would fail with a different error
-    expect(() => reader.getVectorLength(0)).toThrow('Read exceeds the supplied buffer');
-    expect(() => reader.getVectorOffsets(0)).toThrow('Read exceeds the supplied buffer');
-    expect(() => reader.getVector(0)).toThrow('Read exceeds the supplied buffer');
-});
-
 it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError', index => {
     const builder = new TableBuilder(1);
     builder.setVector([new Uint8Array([1]), new Uint8Array([2, 3])]);
@@ -41,16 +32,6 @@ it.each([-1, 2, 0.5])('should reject item %s of a vector of 2 with a RangeError'
     expect(() => reader.getVectorOffset(reader.rootOffset(0), index)).toThrow(error);
     expect(() => reader.getVectorItemOffset(reader.rootOffset(0), 2, index)).toThrow(error);
 });
-
-it.each([0, 3])(
-    "should throw DecodeError for item %s of a vector whose count the bytes can't hold",
-    index => {
-        // A count of 3, whose ends need 12 bytes after it, where 4 are left
-        const reader = new TableReader(new Uint8Array([3, 0, 0, 0, 8, 0, 0, 0]));
-
-        expect(() => reader.getVectorOffset(0, index)).toThrow(DecodeError);
-    }
-);
 
 it('should find each vector item from its ends, as reading every item finds it', () => {
     const builder = new TableBuilder(1);
@@ -101,21 +82,21 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
 });
 
 describe('versioned tables', () => {
+    // The conformance suite gives the error of a version too large for a
+    // uint8 or uint16 slot, and these are what only JavaScript's numbers can
+    // be: a version past a uint32, or none that a slot holds
     it.each([
-        ['uint8', MAX_VALUES.uint8 + 1],
-        ['uint16', MAX_VALUES.uint16 + 1],
-        ['uint32', MAX_VALUES.uint32 + 1],
-        ['uint32', -1],
-        ['uint32', 1.5]
+        [MAX_VALUES.uint32 + 1, BuildError],
+        [-1, RangeError],
+        [1.5, RangeError]
     ] as const)(
-        'should reject a version that a %s slot cannot hold (%s)',
-        (offsetType, version) => {
-            const error = new RangeError(`Version ${version} doesn't fit in a ${offsetType} slot`);
+        'should reject a version of %s that a uint32 slot cannot hold with %o',
+        (version, ErrorClass) => {
+            const message = `Version ${version} doesn't fit in a uint32 slot`;
 
-            expect(() => TableLayout.create({ version, offsetType })).toThrow(error);
-            expect(() =>
-                TableLayout.create({ version: 0, offsetType }).withVersion(version)
-            ).toThrow(error);
+            expect(() => TableLayout.create({ version })).toThrow(ErrorClass);
+            expect(() => TableLayout.create({ version })).toThrow(message);
+            expect(() => TableLayout.create({ version: 0 }).withVersion(version)).toThrow(message);
         }
     );
 
@@ -283,7 +264,7 @@ describe('strings', () => {
                 bytes[index] = 0x80;
 
                 expect(readString(bytes)).toThrow(
-                    new DecodeError("The string at 4 isn't valid UTF-8")
+                    new DecodeError({ kind: 'invalid-utf8', position: 4 })
                 );
             }
         }

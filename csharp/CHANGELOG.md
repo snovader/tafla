@@ -75,6 +75,11 @@ commits, for code built from its source before the release.
   structs that tafla-gen generates, fails as the runtime's reads do.
 - The runtime reads and rebuilds the golden tables of tafla's conformance
   suite byte for byte, as every implementation of the format does.
+- The runtime's `DecodeException` of each invalid table of the conformance
+  suite has the kind and numbers that the suite describes, and so do those
+  of its reads at the limits of each getter's bytes. Its `BuildException` of
+  each of the suite's rejections does too, and the largest table next to
+  each builds.
 - `TableBuilder.SetAbsent()`, `TableBuilder.Item.SetAbsent()` and
   `TableWriter.SetAbsent()`, which leave a field out of a table with the
   offset 0 and no value, for a format that lets it be absent, as
@@ -89,9 +94,45 @@ commits, for code built from its source before the release.
   whose `ToArray()` and enumerator read every string, in order. Each string
   is decoded as `GetString()` decodes a string, and checked as UTF-8 on its
   own, so an end that splits a character fails both strings around it.
+- `StringScratch`, `TableSizer.AddEncodedStrings()` and
+  `TableWriter.SetEncodedStrings()`, with which code that knows a table's
+  fields, such as tafla-gen's, encodes the table's strings once, rather than
+  counting their UTF-8 with `AddString()` and then encoding it with
+  `SetString()`. `StringScratch.Rent()` takes the scratch bytes that each
+  thread keeps, of up to 64 KiB, `StringScratch.MaxRoom`, `Encode()` writes
+  each string there as it lies in the table, its count and its UTF-8, which
+  gives the sizer its length, and the writer copies the strings of adjacent
+  fields into the table at once. `Return()` gives the scratch back, so a
+  table written while another is, on the same thread, rents one of its own.
+  The bytes are those that `SetString()` writes. tafla-gen's code wrote
+  tables of 16 strings of up to 1,025 characters in 0.50 to 0.83 of the
+  time that it took to count them first, on an Apple M2 Pro with .NET 10.
+- `StringCursor`, with which tafla-gen's code encodes a message's vectors of
+  strings once too, its own and those of its nested tables and vectors'
+  items, into a `StringScratch`, after the message's own strings. It's
+  passed by `ref` beside the sizer and the writer: its `AddStringVector()`
+  encodes a vector with its count and ends as the sizer adds it, if the
+  most that it may take, 3 bytes for each code unit, fits in what's left of
+  the scratch's 64 KiB, and after `Rewind()`, its `SetStringVector()` copies
+  it into the table. The first vector that may not fit, and every vector
+  after it, is counted and encoded into the table as before.
+  `StringCursor.Lazy()` rents the thread's scratch only once a vector is
+  encoded, since renting it first made lists of 10,000 strings, of 2.6 MB,
+  take 1.06–1.12 times as long to write, and its default value counts every
+  vector. The bytes and the errors are those of `SetStringVector()`.
+  tafla-gen's code wrote the lists suite's vectors of 10 and 100 strings
+  that fit in 0.68–0.87 of the time, on an Apple M2 Pro with .NET 10, and
+  those of 10,000 strings, which don't, in 0.98–1.03.
 
 ### Changed
 
+- `TableBuilder.SetStructArray()` and `TableWriter.SetStructArray()` throw a
+  `BuildException` of the kind `NotWholeStructs` for structs of 0 bytes, as
+  for bytes that aren't a whole number of structs, and as every
+  implementation does, rather than an `ArgumentOutOfRangeException`. A
+  negative size still throws an `ArgumentOutOfRangeException`, as does a
+  size of 0 given to `TableSizer.AddStructArray()` or
+  `TableWriter.ReserveStructArray()`, which take a count.
 - `TableReader.GetString()` decodes a string of up to 1,024 bytes without
   counting its characters first: up to 128 bytes in one pass into characters
   on the stack, and a longer one, if it's ASCII, widened into the string by
@@ -104,12 +145,26 @@ commits, for code built from its source before the release.
 - `TableReader.GetString()` widens ASCII of any length over 128 bytes into
   the string, as it did up to 1,024 bytes, checking it 1,024 bytes at a
   time, and decodes a string of more than 1,024 bytes that isn't ASCII in
-  two passes after the whole 1,024-byte chunks of ASCII that it starts
-  with, rather than over the whole string. Tables of 16 ASCII strings of
-  1,025 bytes were read in 0.78 of the time, and ASCII strings of 1,025
-  bytes to 16 KiB decoded in 0.79 to 0.86 of it, as were strings of 2 and
-  16 KiB whose last character isn't ASCII. Strings of up to 1,024 bytes decode as before. Its values and
-  errors are unchanged, and a read of invalid UTF-8 still allocates nothing
-  but its error.
+  one pass rather than two: it counts the characters after the whole
+  1,024-byte chunks of ASCII that it starts with, and decodes them into a
+  string of that length. Tables of 16 ASCII strings of 1,025 bytes were
+  read in 0.78 of the time, and ASCII strings of 1,025 bytes to 16 KiB
+  decoded in 0.79 to 0.86 of it, and those of other UTF-8 of 1 KiB to 1 MiB
+  in 0.62 to 0.76. Strings of up to 1,024 bytes decode as before. Its
+  values and errors are unchanged, but a read of a string of more than
+  1,024 bytes that isn't valid UTF-8 may allocate the string, up to 2 bytes
+  for each of its bytes, before it throws. Every other read that throws
+  still allocates nothing but its error.
+- `TableBuilder.SetString()` and `SetStringVector()` encode each string's
+  UTF-8 once, without counting it first. `SetString()` encodes it into room
+  for 3 bytes a UTF-16 code unit, or into the room that the bytes have where
+  it may fit. Otherwise it grows them for 3 bytes a code unit of a string of
+  up to 255 code units, and for 1 byte a code unit of a longer one, and again
+  only for the rest of one that isn't ASCII, by 3 bytes a code unit of that
+  rest, so that a long string of ASCII takes no more room than its length.
+  A vector reserves 1 byte a code unit beforehand. Tables of 16 strings were
+  written in 0.57 to 0.88 of the time, allocating as before but for 1% more
+  at 64 chars and 11% less at 128 to 129, and vectors of strings in 0.70 to
+  0.92. The bytes written and the errors are unchanged.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/csharp
