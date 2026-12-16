@@ -1069,7 +1069,8 @@ export class Labeled {
      * transfer its `buffer`, which holds the scratch's other bytes too.
      * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads each field once.
+     * `serialize()` writes it. It reads each field once, and its string
+     * again when `serialize()` writes it into new bytes.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1254,7 +1255,8 @@ export class NarrowLabeled {
      * transfer its `buffer`, which holds the scratch's other bytes too.
      * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads each field once.
+     * `serialize()` writes it. It reads each field once, and its string
+     * again when `serialize()` writes it into new bytes.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1488,9 +1490,11 @@ export class Page {
         } else {
             writer.setString(2, fields.note);
         }
-        const vector3 = writer.setVector(3, fields.sections.length);
-        for (let i = 0; i < fields.sections.length; i++) {
-            Section.write(writer, fields.sections[i]);
+        const value3 = fields.sections;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Section.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
         if (fields.aliases == null) {
@@ -1663,9 +1667,11 @@ export class Nested {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Page.ALIGNMENT);
         Page.write(writer, fields.page);
-        const vector3 = writer.setVector(3, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value3 = fields.pages;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Page.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
         writer.setUint32(4, fields.id);
@@ -1697,9 +1703,11 @@ export class Nested {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Page.ALIGNMENT);
         Page.write(writer, fields.page);
-        const vector3 = writer.setVector(3, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value3 = fields.pages;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Page.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
         writer.setUint32(4, fields.id);
@@ -1734,9 +1742,11 @@ export class Nested {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Page.ALIGNMENT);
         Page.write(writer, fields.page);
-        const vector3 = writer.setVector(3, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value3 = fields.pages;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Page.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
         writer.setUint32(4, fields.id);
@@ -1780,9 +1790,11 @@ export class Nested {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Page.ALIGNMENT);
         Page.write(writer, fields.page);
-        const vector3 = writer.setVector(3, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value3 = fields.pages;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Page.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
         writer.setUint32(4, fields.id);
@@ -1854,9 +1866,11 @@ export class Shelf {
         }
 
         const writer = sizer.stringScratchWriter();
-        const vector0 = writer.setVector(0, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value0 = fields.pages;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Page.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 
@@ -1881,9 +1895,11 @@ export class Shelf {
         }
 
         const writer = sizer.writer(bytes);
-        const vector0 = writer.setVector(0, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value0 = fields.pages;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Page.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 
@@ -1917,9 +1933,11 @@ export class Shelf {
         }
 
         const writer = TableWriter.forward(bytes, 1, Shelf.#LAYOUT);
-        const vector0 = writer.setVector(0, fields.pages.length);
-        for (let i = 0; i < fields.pages.length; i++) {
-            Page.write(writer, fields.pages[i]);
+        const value0 = fields.pages;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Page.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 

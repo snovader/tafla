@@ -78,3 +78,35 @@ fn a_message_lent_beside_one_longer_than_the_scratch_imports_its_functions() {
         );
     }
 }
+
+/// A table of optional scalars alone, whose room the fields don't change
+const OPTIONAL_SCALARS: &str = "\
+table Child {
+    a: uint32?;
+    b: float64?;
+}
+
+message Parent {
+    child: Child;
+    label: string;
+}
+";
+
+#[test]
+fn a_table_whose_room_is_constant_names_its_parameter_unused() {
+    for target in ["typescript", "javascript"] {
+        let code = generate(target, OPTIONAL_SCALARS);
+
+        // noUnusedParameters rejects a parameter named without `_` that
+        // isn't read
+        assert!(
+            code.contains("static room(_fields: ChildFields): number {")
+                || code.contains("static room(_fields) {"),
+            "{target}:\n{code}"
+        );
+        assert!(
+            code.contains("Child.room(fields.child)"),
+            "{target}:\n{code}"
+        );
+    }
+}

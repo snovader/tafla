@@ -809,11 +809,19 @@ export class TableWriter {
      * table's length, which is where its last field ended, and returns the
      * view of the bytes that holds the table.
      *
-     * @throws {BuildError} As `TableSizer.writer()` throws: if the table is
-     * too long for the layout's offset type.
+     * @throws {BuildError} Of kind `'not-as-sized'` if the fields ended past
+     * the bytes, as when they changed after their room was added up: a
+     * nested table's offsets and padding are written without a check, so
+     * that their writes past the end are dropped, and the table's view
+     * would be cut short at the end of the bytes. And as
+     * `TableSizer.writer()` throws: if the table is too long for the
+     * layout's offset type.
      */
     finish(layout: TableLayout): Uint8Array {
         const length = this._position;
+        if (!(length <= this._bytes.length)) {
+            throw notAsSized(length, this._bytes.length);
+        }
         assertAddressable(length, layout);
 
         const table = this._bytes.subarray(0, length);
@@ -984,6 +992,10 @@ export class TableWriter {
         this.#setArray(index, values, setFloat64Elements, SIZEOF_64);
     }
 
+    // An array's count is checked, as the sizer's addArray() checked it,
+    // since a writer from forward() has no sizer: the length of an
+    // ArrayLike that isn't a non-negative integer would move the writer
+    // back, or to a position between bytes, where later writes are dropped.
     /* @inline */
     #setArray<T extends number | bigint>(
         index: number,
@@ -997,6 +1009,7 @@ export class TableWriter {
         elementSize: ElementSize
     ): void {
         const count = values.length;
+        assertCount(count);
         const elements = this.#arrayElements(count, elementSize, elementSize);
 
         write(this._bytes, elements, values, count);
@@ -1011,6 +1024,7 @@ export class TableWriter {
      */
     setBoolArray(index: number, values: ArrayLike<boolean>): void {
         const count = values.length;
+        assertCount(count);
         const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
 
         const bytes = this._bytes;

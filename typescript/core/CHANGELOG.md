@@ -38,15 +38,16 @@ repository's first commits, for code built from its source before the release.
   `lendTableScratch()`, `stringVectorRoom()` and `MAX_TABLE_SCRATCH_BYTES`, with
   `TableWriter.forward()`, which writes a table forward into bytes with room for
   the most that it can take, without a sizer, and the writer's `finish()`, which
-  checks its length and writes its header. A scratch starts at 4 KiB and keeps
-  up to 64 KiB; a message that may take more is written into new bytes. A take
-  of a scratch whose bytes aren't given back yet allocates bytes of its own, as
-  does a take after a throw before they were given back. `lendTableScratch()`
-  gives it back and then throws a `BuildError` of kind `'not-as-sized'` for a
-  table longer than its room. The string scratch and `serialize()` leave the
-  bytes lent as they were. Generated code lends the document of 100 rows in
-  0.56–0.66 of the time that `serialize()` takes, tables of 16 strings in
-  0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node 24, 26 and 27.
+  checks its length, and that it ended within the bytes, and writes its header.
+  A scratch starts at 4 KiB and keeps up to 64 KiB; a message that may take more
+  is written into new bytes. A take of a scratch whose bytes aren't given back
+  yet allocates bytes of its own, as does a take after a throw before they were
+  given back. `lendTableScratch()` gives it back and then throws a `BuildError`
+  of kind `'not-as-sized'` for a table longer than its room. The string scratch
+  and `serialize()` leave the bytes lent as they were. Generated code lends the
+  document of 100 rows in 0.56–0.66 of the time that `serialize()` takes, tables
+  of 16 strings in 0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node
+  24, 26 and 27.
 - `TableSizer.withStringScratch(fields, layout, take, position)` and
   `stringScratchWriter()`, with which the code that tafla-gen generates encodes
   a message's vectors of strings once too, its own and those of its nested
@@ -154,6 +155,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableWriter`'s array setters, `setInt8Array()` to `setFloat64Array()` and
+  `setBoolArray()`, throw a `RangeError` for an `ArrayLike` whose length isn't a
+  non-negative integer, as `TableSizer`'s `add…Array()` methods do, since a
+  writer from `TableWriter.forward()` or the constructor has no sizer. Such a
+  length moved the writer back, or between bytes, where later writes were
+  dropped.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit reads and stores also share

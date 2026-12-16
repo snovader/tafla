@@ -193,7 +193,8 @@ export class Point {
      * transfer its `buffer`, which holds the scratch's other bytes too.
      * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads each field once.
+     * `serialize()` writes it. It reads each field once, and its string
+     * again when `serialize()` writes it into new bytes.
      *
      * @param {TableScratch} scratch
      * @param {PointFields} fields
@@ -1055,12 +1056,9 @@ export class ItemList {
         sizer.addTableBytes(fields.items.length, Item.SIZE);
 
         const writer = sizer.writer();
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.items.length,
-            Item.SIZE
-        );
-        Item.writeItemsAt(writer.target(), items0, fields.items);
+        const value0 = fields.items;
+        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0);
 
         return writer.bytes();
     }
@@ -1084,12 +1082,9 @@ export class ItemList {
         sizer.addTableBytes(fields.items.length, Item.SIZE);
 
         const writer = sizer.writer(bytes);
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.items.length,
-            Item.SIZE
-        );
-        Item.writeItemsAt(writer.target(), items0, fields.items);
+        const value0 = fields.items;
+        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0);
 
         return writer.bytes();
     }
@@ -1119,12 +1114,9 @@ export class ItemList {
         }
 
         const writer = TableWriter.forward(bytes, 1, ItemList.#LAYOUT);
-        const items0 = writer.reserveTableVector(
-            0,
-            fields.items.length,
-            Item.SIZE
-        );
-        Item.writeItemsAt(writer.target(), items0, fields.items);
+        const value0 = fields.items;
+        const items0 = writer.reserveTableVector(0, value0.length, Item.SIZE);
+        Item.writeItemsAt(writer.target(), items0, value0);
 
         return lendTableScratch(
             scratch,

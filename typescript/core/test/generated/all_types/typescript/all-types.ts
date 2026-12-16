@@ -931,9 +931,11 @@ export class Tree {
     static write(writer: TableWriter, fields: TreeFields): void {
         const parent = writer.startTable(2);
         writer.setInt32(0, fields.value);
-        const vector1 = writer.setVector(1, fields.children.length);
-        for (let i = 0; i < fields.children.length; i++) {
-            Tree.write(writer, fields.children[i]);
+        const value1 = fields.children;
+        const count1 = value1.length;
+        const vector1 = writer.setVector(1, count1);
+        for (let i = 0; i < count1; i++) {
+            Tree.write(writer, value1[i]);
             writer.setItemEnd(vector1, i);
         }
         writer.endTable(parent);
@@ -1014,9 +1016,11 @@ export class Nested {
         writer.reserveStringRun(end0);
         writer.setTable(1, Outer.ALIGNMENT);
         Outer.write(writer, fields.outer);
-        const vector2 = writer.setVector(2, fields.trees.length);
-        for (let i = 0; i < fields.trees.length; i++) {
-            Tree.write(writer, fields.trees[i]);
+        const value2 = fields.trees;
+        const count2 = value2.length;
+        const vector2 = writer.setVector(2, count2);
+        for (let i = 0; i < count2; i++) {
+            Tree.write(writer, value2[i]);
             writer.setItemEnd(vector2, i);
         }
 
@@ -1044,9 +1048,11 @@ export class Nested {
         writer.setString(0, fields.label);
         writer.setTable(1, Outer.ALIGNMENT);
         Outer.write(writer, fields.outer);
-        const vector2 = writer.setVector(2, fields.trees.length);
-        for (let i = 0; i < fields.trees.length; i++) {
-            Tree.write(writer, fields.trees[i]);
+        const value2 = fields.trees;
+        const count2 = value2.length;
+        const vector2 = writer.setVector(2, count2);
+        for (let i = 0; i < count2; i++) {
+            Tree.write(writer, value2[i]);
             writer.setItemEnd(vector2, i);
         }
 
@@ -1077,9 +1083,11 @@ export class Nested {
         writer.setString(0, fields.label);
         writer.setTable(1, Outer.ALIGNMENT);
         Outer.write(writer, fields.outer);
-        const vector2 = writer.setVector(2, fields.trees.length);
-        for (let i = 0; i < fields.trees.length; i++) {
-            Tree.write(writer, fields.trees[i]);
+        const value2 = fields.trees;
+        const count2 = value2.length;
+        const vector2 = writer.setVector(2, count2);
+        for (let i = 0; i < count2; i++) {
+            Tree.write(writer, value2[i]);
             writer.setItemEnd(vector2, i);
         }
 
@@ -1123,9 +1131,11 @@ export class Nested {
         writer.setString(0, fields.label);
         writer.setTable(1, Outer.ALIGNMENT);
         Outer.write(writer, fields.outer);
-        const vector2 = writer.setVector(2, fields.trees.length);
-        for (let i = 0; i < fields.trees.length; i++) {
-            Tree.write(writer, fields.trees[i]);
+        const value2 = fields.trees;
+        const count2 = value2.length;
+        const vector2 = writer.setVector(2, count2);
+        for (let i = 0; i < count2; i++) {
+            Tree.write(writer, value2[i]);
             writer.setItemEnd(vector2, i);
         }
 
@@ -1631,9 +1641,11 @@ export class StringVectors {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Labels.ALIGNMENT);
         Labels.write(writer, fields.labels);
-        const vector3 = writer.setVector(3, fields.entries.length);
-        for (let i = 0; i < fields.entries.length; i++) {
-            Entry.write(writer, fields.entries[i]);
+        const value3 = fields.entries;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Entry.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
 
@@ -1669,9 +1681,11 @@ export class StringVectors {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Labels.ALIGNMENT);
         Labels.write(writer, fields.labels);
-        const vector3 = writer.setVector(3, fields.entries.length);
-        for (let i = 0; i < fields.entries.length; i++) {
-            Entry.write(writer, fields.entries[i]);
+        const value3 = fields.entries;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Entry.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
 
@@ -1713,9 +1727,11 @@ export class StringVectors {
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Labels.ALIGNMENT);
         Labels.write(writer, fields.labels);
-        const vector3 = writer.setVector(3, fields.entries.length);
-        for (let i = 0; i < fields.entries.length; i++) {
-            Entry.write(writer, fields.entries[i]);
+        const value3 = fields.entries;
+        const count3 = value3.length;
+        const vector3 = writer.setVector(3, count3);
+        for (let i = 0; i < count3; i++) {
+            Entry.write(writer, value3[i]);
             writer.setItemEnd(vector3, i);
         }
 
@@ -2776,13 +2792,14 @@ export class Path {
     static write(writer: TableWriter, fields: PathFields): void {
         const parent = writer.startTable(2);
         writer.setStruct(0, Point.serialize(fields.start));
+        const value1 = fields.points;
         const items1 = writer.reserveStructArray(
             1,
-            fields.points.length,
+            value1.length,
             Point.SIZE,
             Point.ALIGNMENT
         );
-        Point.writeItemsAt(writer.target(), items1, fields.points);
+        Point.writeItemsAt(writer.target(), items1, value1);
         writer.endTable(parent);
     }
 
@@ -2856,21 +2873,23 @@ export class Structs {
 
         const writer = sizer.writer();
         writer.setStruct(0, Packed.serialize(fields.packed));
+        const value1 = fields.documented;
         const items1 = writer.reserveStructArray(
             1,
-            fields.documented.length,
+            value1.length,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, fields.documented);
+        Documented.writeItemsAt(writer.target(), items1, value1);
         writer.setStruct(2, Segment.serialize(fields.segment));
+        const value3 = fields.segments;
         const items3 = writer.reserveStructArray(
             3,
-            fields.segments.length,
+            value3.length,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, fields.segments);
+        Segment.writeItemsAt(writer.target(), items3, value3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -2906,21 +2925,23 @@ export class Structs {
 
         const writer = sizer.writer(bytes);
         writer.setStruct(0, Packed.serialize(fields.packed));
+        const value1 = fields.documented;
         const items1 = writer.reserveStructArray(
             1,
-            fields.documented.length,
+            value1.length,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, fields.documented);
+        Documented.writeItemsAt(writer.target(), items1, value1);
         writer.setStruct(2, Segment.serialize(fields.segment));
+        const value3 = fields.segments;
         const items3 = writer.reserveStructArray(
             3,
-            fields.segments.length,
+            value3.length,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, fields.segments);
+        Segment.writeItemsAt(writer.target(), items3, value3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -2956,21 +2977,23 @@ export class Structs {
 
         const writer = TableWriter.forward(bytes, 5, Structs.#LAYOUT);
         writer.setStruct(0, Packed.serialize(fields.packed));
+        const value1 = fields.documented;
         const items1 = writer.reserveStructArray(
             1,
-            fields.documented.length,
+            value1.length,
             Documented.SIZE,
             Documented.ALIGNMENT
         );
-        Documented.writeItemsAt(writer.target(), items1, fields.documented);
+        Documented.writeItemsAt(writer.target(), items1, value1);
         writer.setStruct(2, Segment.serialize(fields.segment));
+        const value3 = fields.segments;
         const items3 = writer.reserveStructArray(
             3,
-            fields.segments.length,
+            value3.length,
             Segment.SIZE,
             Segment.ALIGNMENT
         );
-        Segment.writeItemsAt(writer.target(), items3, fields.segments);
+        Segment.writeItemsAt(writer.target(), items3, value3);
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
@@ -3602,16 +3625,19 @@ export class Enums {
         writer.setInt64Array(15, fields.extents);
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
+        const value18 = fields.marks;
         const items18 = writer.reserveStructArray(
             18,
-            fields.marks.length,
+            value18.length,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, fields.marks);
-        const vector19 = writer.setVector(19, fields.steps.length);
-        for (let i = 0; i < fields.steps.length; i++) {
-            Step.write(writer, fields.steps[i]);
+        Mark.writeItemsAt(writer.target(), items18, value18);
+        const value19 = fields.steps;
+        const count19 = value19.length;
+        const vector19 = writer.setVector(19, count19);
+        for (let i = 0; i < count19; i++) {
+            Step.write(writer, value19[i]);
             writer.setItemEnd(vector19, i);
         }
 
@@ -3673,16 +3699,19 @@ export class Enums {
         writer.setInt64Array(15, fields.extents);
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
+        const value18 = fields.marks;
         const items18 = writer.reserveStructArray(
             18,
-            fields.marks.length,
+            value18.length,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, fields.marks);
-        const vector19 = writer.setVector(19, fields.steps.length);
-        for (let i = 0; i < fields.steps.length; i++) {
-            Step.write(writer, fields.steps[i]);
+        Mark.writeItemsAt(writer.target(), items18, value18);
+        const value19 = fields.steps;
+        const count19 = value19.length;
+        const vector19 = writer.setVector(19, count19);
+        for (let i = 0; i < count19; i++) {
+            Step.write(writer, value19[i]);
             writer.setItemEnd(vector19, i);
         }
 
@@ -3748,16 +3777,19 @@ export class Enums {
         writer.setInt64Array(15, fields.extents);
         writer.setUint8(16, fields.word);
         writer.setStruct(17, Mark.serialize(fields.mark));
+        const value18 = fields.marks;
         const items18 = writer.reserveStructArray(
             18,
-            fields.marks.length,
+            value18.length,
             Mark.SIZE,
             Mark.ALIGNMENT
         );
-        Mark.writeItemsAt(writer.target(), items18, fields.marks);
-        const vector19 = writer.setVector(19, fields.steps.length);
-        for (let i = 0; i < fields.steps.length; i++) {
-            Step.write(writer, fields.steps[i]);
+        Mark.writeItemsAt(writer.target(), items18, value18);
+        const value19 = fields.steps;
+        const count19 = value19.length;
+        const vector19 = writer.setVector(19, count19);
+        for (let i = 0; i < count19; i++) {
+            Step.write(writer, value19[i]);
             writer.setItemEnd(vector19, i);
         }
 

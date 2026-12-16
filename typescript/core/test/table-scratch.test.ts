@@ -151,6 +151,50 @@ describe('tables written forward', () => {
         expect(forward).toMatch(/^RangeError: /);
     });
 
+    it.prop([fc.oneof(fc.integer({ max: -1 }), fc.constant(1.5), fc.constant(Number.NaN))])(
+        'should reject the count of an array as a sizer rejects it, writing nothing',
+        count => {
+            const bytes = new Uint8Array(64).fill(0xa5);
+            const values = { length: count, 0: 1, 1: 2 };
+            const sizer = new TableSizer(1);
+
+            const forward = errorOf(() =>
+                TableWriter.forward(bytes, 1, TableLayout.DEFAULT).setFloat64Array(0, values)
+            );
+            const sized = errorOf(() => sizer.addFloat64Array(count));
+
+            expect(forward).toStrictEqual(sized);
+            expect(forward).toMatch(/^RangeError: /);
+            expect(
+                errorOf(() =>
+                    TableWriter.forward(bytes, 1, TableLayout.DEFAULT).setBoolArray(0, {
+                        length: count,
+                        0: true
+                    })
+                )
+            ).toStrictEqual(errorOf(() => sizer.addBoolArray(count)));
+            // The header and the offset, and none of the elements
+            expect(bytes.subarray(8)).toStrictEqual(new Uint8Array(56).fill(0xa5));
+        }
+    );
+
+    it('should throw a BuildError for fields that end past the bytes, rather than cut the table short', () => {
+        // A nested table's offsets are written without a check, so that
+        // those past the end are dropped
+        const writer = TableWriter.forward(new Uint8Array(16), 1, TableLayout.DEFAULT);
+        writer.setTable(0, 4);
+        const parent = writer.startTable(4);
+        writer.setAbsent(3);
+        writer.endTable(parent);
+
+        // The root's offset, and the nested table's 4
+        expect(errorOf(() => writer.finish(TableLayout.DEFAULT))).toBe(
+            errorOf(() => {
+                throw new BuildError({ kind: 'not-as-sized', written: 20, length: 16 });
+            })
+        );
+    });
+
     it('should reject a header longer than uint8 offsets address as a sizer rejects it', () => {
         const layout = TableLayout.create({ offsetType: 'uint8', sized: true });
         const forward = errorOf(() => TableWriter.forward(new Uint8Array(8), 255, layout));

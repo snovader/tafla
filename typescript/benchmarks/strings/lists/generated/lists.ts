@@ -252,9 +252,11 @@ export class NameList {
         }
 
         const writer = sizer.writer();
-        const vector0 = writer.setVector(0, fields.items.length);
-        for (let i = 0; i < fields.items.length; i++) {
-            Name.write(writer, fields.items[i]);
+        const value0 = fields.items;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Name.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 
@@ -282,9 +284,11 @@ export class NameList {
         }
 
         const writer = sizer.writer(bytes);
-        const vector0 = writer.setVector(0, fields.items.length);
-        for (let i = 0; i < fields.items.length; i++) {
-            Name.write(writer, fields.items[i]);
+        const value0 = fields.items;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Name.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 
@@ -318,9 +322,11 @@ export class NameList {
         }
 
         const writer = TableWriter.forward(bytes, 1, NameList.#LAYOUT);
-        const vector0 = writer.setVector(0, fields.items.length);
-        for (let i = 0; i < fields.items.length; i++) {
-            Name.write(writer, fields.items[i]);
+        const value0 = fields.items;
+        const count0 = value0.length;
+        const vector0 = writer.setVector(0, count0);
+        for (let i = 0; i < count0; i++) {
+            Name.write(writer, value0[i]);
             writer.setItemEnd(vector0, i);
         }
 

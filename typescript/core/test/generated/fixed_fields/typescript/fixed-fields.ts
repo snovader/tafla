@@ -944,7 +944,8 @@ export class Tagged {
      * transfer its `buffer`, which holds the scratch's other bytes too.
      * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads each field once.
+     * `serialize()` writes it. It reads each field once, and its string
+     * again when `serialize()` writes it into new bytes.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1844,7 +1845,8 @@ export class Label {
      * transfer its `buffer`, which holds the scratch's other bytes too.
      * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads each field once.
+     * `serialize()` writes it. It reads each field once, and its string
+     * again when `serialize()` writes it into new bytes.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1942,12 +1944,9 @@ export class Span {
         Range.write(writer, fields.range);
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
+        const value3 = fields.ranges;
+        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3);
 
         return writer.bytes();
     }
@@ -1975,12 +1974,9 @@ export class Span {
         Range.write(writer, fields.range);
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
+        const value3 = fields.ranges;
+        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3);
 
         return writer.bytes();
     }
@@ -2011,12 +2007,9 @@ export class Span {
         Range.write(writer, fields.range);
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
+        const value3 = fields.ranges;
+        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3);
 
         return writer.bytes();
     }
@@ -2050,12 +2043,9 @@ export class Span {
         Range.write(writer, fields.range);
         writer.setTable(2, Frame.ALIGNMENT);
         Frame.write(writer, fields.frame);
-        const items3 = writer.reserveTableVector(
-            3,
-            fields.ranges.length,
-            Range.SIZE
-        );
-        Range.writeItemsAt(writer.target(), items3, fields.ranges);
+        const value3 = fields.ranges;
+        const items3 = writer.reserveTableVector(3, value3.length, Range.SIZE);
+        Range.writeItemsAt(writer.target(), items3, value3);
 
         return lendTableScratch(
             scratch,

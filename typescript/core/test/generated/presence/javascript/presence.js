@@ -608,9 +608,11 @@ export class Record {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                Entry.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                Entry.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -695,9 +697,11 @@ export class Record {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                Entry.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                Entry.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -785,9 +789,11 @@ export class Record {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                Entry.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                Entry.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -870,9 +876,11 @@ export class Record {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                Entry.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                Entry.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -1404,9 +1412,11 @@ export class RecordV1 {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                EntryV1.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                EntryV1.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -1481,9 +1491,11 @@ export class RecordV1 {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                EntryV1.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                EntryV1.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -1561,9 +1573,11 @@ export class RecordV1 {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                EntryV1.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                EntryV1.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }
@@ -1638,9 +1652,11 @@ export class RecordV1 {
         if (fields.entries == null) {
             writer.setAbsent(5);
         } else {
-            const vector5 = writer.setVector(5, fields.entries.length);
-            for (let i = 0; i < fields.entries.length; i++) {
-                EntryV1.write(writer, fields.entries[i]);
+            const value5 = fields.entries;
+            const count5 = value5.length;
+            const vector5 = writer.setVector(5, count5);
+            for (let i = 0; i < count5; i++) {
+                EntryV1.write(writer, value5[i]);
                 writer.setItemEnd(vector5, i);
             }
         }

@@ -1297,12 +1297,17 @@ impl Generator<'_> {
                  bytes, as `serialize()` writes it."
             );
         }
-        doc.push_str(if whole.is_some() {
-            " It reads each field once."
-        } else {
-            " It reads the fields whose lengths vary for their lengths before \
-             it or `serialize()` writes them, so their getters run more than \
-             once."
+        doc.push_str(match whole {
+            Some(whole) if whole.has_string() => {
+                " It reads each field once, and its string again when \
+                 `serialize()` writes it into new bytes."
+            }
+            Some(_) => " It reads each field once.",
+            None => {
+                " It reads the fields whose lengths vary for their lengths \
+                 before it or `serialize()` writes them, so their getters run \
+                 more than once."
+            }
         });
 
         doc
@@ -1550,6 +1555,17 @@ impl Generator<'_> {
     /// a message's `serializeBorrowed()` adds to its own
     fn room(&self, writer: &mut CodeWriter, definition: &Definition) {
         let name = &definition.name;
+        let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
+        let (fixed, mut terms) = self.rooms(definition, offsets, NESTED_OFFSET_SIZE);
+        let loops = self.has_room_loops(definition);
+        // A room that the fields' lengths don't change, as of a table of
+        // optional scalars, doesn't read them, and noUnusedParameters
+        // would reject a parameter that isn't read
+        let parameter = if terms.is_empty() && !loops {
+            "_fields"
+        } else {
+            "fields"
+        };
         self.doc(
             writer,
             &[
@@ -1560,21 +1576,19 @@ impl Generator<'_> {
                 "after the field or vector that holds it".to_owned(),
             ],
             &[
-                format!("@param {{{name}Fields}} fields"),
+                format!("@param {{{name}Fields}} {parameter}"),
                 "@returns {number}".to_owned(),
             ],
         );
         self.signature(
             writer,
             "static room",
-            &[("fields", format!("{name}Fields"))],
+            &[(parameter, format!("{name}Fields"))],
             "number",
         );
 
-        let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let (fixed, mut terms) = self.rooms(definition, offsets, NESTED_OFFSET_SIZE);
         terms.insert(0, fixed.to_string());
-        if self.has_room_loops(definition) {
+        if loops {
             sum_statement(writer, "let room = ", &terms);
             self.room_loops(writer, definition);
             writer.blank();
@@ -3157,6 +3171,7 @@ impl Generator<'_> {
                     // Written into the table's bytes where the writer
                     // reserves them, rather than into bytes of their own
                     let structure = &self.schema.definition(struct_index).name;
+                    let value = read_once(writer, index, &value);
                     let reserve = call(
                         "writer.reserveStructArray",
                         vec![
@@ -3182,6 +3197,7 @@ impl Generator<'_> {
                 }
                 FieldType::Vector(table_index) if self.fixed.table(table_index).is_some() => {
                     let table = &self.schema.definition(table_index).name;
+                    let value = read_once(writer, index, &value);
                     let reserve = call(
                         "writer.reserveTableVector",
                         vec![
@@ -3197,17 +3213,20 @@ impl Generator<'_> {
                     // The vector's local is named after the field's index,
                     // since its name may be a reserved word
                     let table = &self.schema.definition(table_index).name;
+                    let value = read_once(writer, index, &value);
                     let vector = format!("vector{index}");
+                    let count = format!("count{index}");
+                    writer.line(format!("const {count} = {value}.length;"));
                     writer.statement(
                         &STYLE,
                         &format!("const {vector} = "),
-                        &call(
-                            "writer.setVector",
-                            vec![position, text(format!("{value}.length"))],
-                        ),
+                        &call("writer.setVector", vec![position, text(&count)]),
                         ";",
                     );
-                    writer.open(format!("for (let i = 0; i < {value}.length; i++) {{"));
+                    // To the count that the vector holds, so that an item
+                    // that's missing, as when a getter of an item shortens
+                    // the array, throws rather than leaving its end unwritten
+                    writer.open(format!("for (let i = 0; i < {count}; i++) {{"));
                     writer.line(format!("{table}.write(writer, {value}[i]);"));
                     writer.line(format!("writer.setItemEnd({vector}, i);"));
                     writer.close("}");
@@ -3989,6 +4008,17 @@ fn number_literal(value: f64) -> String {
 fn writer_fits(_writer: &CodeWriter, line: &str) -> bool {
     // Getters are indented once, in a class
     STYLE.indent.len() + line.len() <= STYLE.width
+}
+
+/// Reads the value of field `index` once, into a local named after the
+/// field's index, since its name may be a reserved word, which a field that
+/// reserves its items and then writes them uses for both: a getter that
+/// returns another array the second time would leave items reserved but
+/// unwritten, which hold what the bytes held before
+fn read_once(writer: &mut CodeWriter, index: usize, value: &str) -> String {
+    let local = format!("value{index}");
+    writer.line(format!("const {local} = {value};"));
+    local
 }
 
 /// The writes of field `index`, an array of structs or a vector of tables of

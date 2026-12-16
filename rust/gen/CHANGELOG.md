@@ -236,11 +236,10 @@ first commits, for code built from its source before the release.
   caller's `TableScratch` keeps, and lends them, valid until the next
   `serializeBorrowed()` given the same scratch, rather than allocating bytes of
   the message's length. A declaration can't be named `TableScratch`, which the
-  code imports. It
-  adds up the most bytes that the message can take from its fields' lengths,
-  3 bytes for each UTF-16 code unit of a string, with each nested table's
-  static `room()`, and writes the message forward, each string encoded once,
-  straight into the table, without a `TableSizer`. A message that may take
+  code imports. It adds up the most bytes that the message can take from its
+  fields' lengths, 3 bytes for each UTF-16 code unit of a string, with each
+  nested table's static `room()`, and writes the message forward, each string
+  encoded once, straight into the table, without a `TableSizer`. A message that may take
   more than 64 KiB is written into new bytes, by `serialize()`. For fields
   that read the same each time, the bytes and the errors are those of
   `serialize()`. On an Apple M2 Pro, in Node 24, 26
@@ -661,6 +660,15 @@ first commits, for code built from its source before the release.
   modules imports them by their new names.
 
 ### Fixed
+
+- The code generated for TypeScript and JavaScript reads an array of structs,
+  or a vector of tables, once to reserve its items and write them, and writes
+  a vector of tables' items to the count that it reserved. A getter that
+  returned another array the second time left items reserved but unwritten,
+  holding what the bytes held before, as in the caller's bytes of
+  `serializeInto()`, and an item whose getter shortened the array left the ends
+  of the items after it unwritten; it now throws a `TypeError`, as reading the
+  missing item does.
 
 - Generated TypeScript structs are written into bytes of their own.
 - The `fields()` of generated JavaScript's vectors of tables and arrays of
