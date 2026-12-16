@@ -158,11 +158,21 @@ final class GeneratedDescriptions {
 
     /** A table nested from its builder at its default alignment, as generated code nests it */
     static TableField table(FieldDescription... fields) {
+        return table(List.of(fields));
+    }
+
+    /** A table nested from its builder at its default alignment, as generated code nests it */
+    static TableField table(List<FieldDescription> fields) {
         return new TableField(Source.BUILDER, tableOf(fields), OptionalInt.empty());
     }
 
     /** A table in a vector, from its builder, as generated code writes it */
     static NestedTable vectorItem(FieldDescription... fields) {
+        return vectorItem(List.of(fields));
+    }
+
+    /** A table in a vector, from its builder, as generated code writes it */
+    static NestedTable vectorItem(List<FieldDescription> fields) {
         return new NestedTable(Source.BUILDER, tableOf(fields));
     }
 
@@ -174,8 +184,8 @@ final class GeneratedDescriptions {
         return new StringVectorField(values);
     }
 
-    private static TableDescription tableOf(FieldDescription... fields) {
-        return new TableDescription(DEFAULT_LAYOUT, OptionalLong.empty(), List.of(fields));
+    private static TableDescription tableOf(List<FieldDescription> fields) {
+        return new TableDescription(DEFAULT_LAYOUT, OptionalLong.empty(), fields);
     }
 
     /** A message's table of a layout without a version */
