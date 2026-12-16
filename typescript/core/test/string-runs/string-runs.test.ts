@@ -23,7 +23,6 @@ import {
     type LabeledFields,
     type NamesFields,
     type NestedFields,
-    type Page,
     type PageFields,
     type RunsFields,
     type SectionFields
@@ -728,66 +727,55 @@ describe('strings in tables and vectors', () => {
         return changed;
     }
 
-    /** Reads every field of a `Nested`, so that bytes that can't be read throw */
-    function readNested(bytes: Uint8Array): unknown {
-        const strings = (vector: { length(): number; get(index: number): string }): string[] =>
-            Array.from({ length: vector.length() }, (_, i) => vector.get(i));
-        const readPage = (page: Page): unknown => ({
-            heading: page.heading(),
-            words: strings(page.words()),
-            note: page.note(),
-            sections: Array.from({ length: page.sections().length() }, (_, i) =>
-                page.sections().get(i).text()
-            ),
-            aliases: page.aliases() == null ? undefined : strings(page.aliases()!)
-        });
-        const nested = new Nested(bytes);
-        const pages = nested.pages();
-
-        return {
-            title: nested.title(),
-            tags: strings(nested.tags()),
-            page: readPage(nested.page()),
-            pages: Array.from({ length: pages.length() }, (_, i) => readPage(pages.get(i))),
-            id: nested.id()
-        };
+    /**
+     * Expects `serialize()` to write what `serializeInto()` writes, or throw
+     * as it does, given the fields that `make()` returns for each, whose
+     * getters may return other values for the writer than for the sizer
+     */
+    function expectAsSerializeInto(make: () => NestedFields): void {
+        expect(outcomeOf(() => Nested.serialize(make()))).toStrictEqual(
+            outcomeOf(() => Nested.serializeInto(make(), room()))
+        );
     }
 
-    it('should write the vector that the sizer added, when its getter returns one of more strings for the writer', () => {
-        const fields: NestedFields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
-
-        expect(Nested.serialize(changing(fields, 'tags', [], ['aa']))).toStrictEqual(
-            Nested.serializeInto(fields, room())
+    it('should write the vector that its getter returns for the writer, of more strings, or throw, as serializeInto() does', () => {
+        expectAsSerializeInto(() =>
+            changing<NestedFields, 'tags'>(
+                { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 },
+                'tags',
+                [],
+                ['aa']
+            )
         );
     });
 
-    it("should throw RangeError, rather than write bytes that can't be read, when getters return a vector of fewer strings and a longer string for the writer", () => {
-        const fields: NestedFields = {
-            title: 't',
-            tags: [],
-            page: changing(pageOf(''), 'heading', '', 'x'.repeat(15)),
-            pages: [],
-            id: 1
-        };
-        const changed = changing(fields, 'tags', ['a', 'b', 'c'], []);
-
-        expect(() => Nested.serialize(changed)).toThrow(
-            new RangeError("The fields need 87 bytes, more than the table's 84")
+    it('should write the vectors that getters return for the writer, of fewer strings and a longer string, or throw, as serializeInto() does', () => {
+        expectAsSerializeInto(() =>
+            changing<NestedFields, 'tags'>(
+                {
+                    title: 't',
+                    tags: [],
+                    page: changing(pageOf(''), 'heading', '', 'x'.repeat(15)),
+                    pages: [],
+                    id: 1
+                },
+                'tags',
+                ['a', 'b', 'c'],
+                []
+            )
         );
     });
 
     it.prop([NESTED, fc.array(STRINGS, { maxLength: 4 }), fc.array(STRINGS, { maxLength: 4 })])(
-        'should write the vectors that the sizer added, when getters return others for the writer',
+        'should write the vectors that getters return for the writer, or throw, as serializeInto() does',
         (fields, tags, words) => {
-            const changed = changing(
-                { ...fields, page: changing(fields.page, 'words', words, ['other']) },
-                'tags',
-                tags,
-                ['a', 'b']
-            );
-
-            expect(Nested.serialize(changed)).toStrictEqual(
-                Nested.serializeInto({ ...fields, tags, page: { ...fields.page, words } }, room())
+            expectAsSerializeInto(() =>
+                changing(
+                    { ...fields, page: changing(fields.page, 'words', words, ['other']) },
+                    'tags',
+                    tags,
+                    ['a', 'b']
+                )
             );
         }
     );
@@ -795,22 +783,37 @@ describe('strings in tables and vectors', () => {
     const OPTIONAL_VECTORS = fc.option(fc.array(STRINGS, { maxLength: 3 }), { nil: undefined });
 
     it.prop([NESTED, OPTIONAL_VECTORS, OPTIONAL_VECTORS])(
-        'should write bytes that can be read, or throw RangeError, when the getter of a vector that may be left out returns it for one pass and not the other',
+        'should write what serializeInto() writes, or throw as it does, when the getter of a vector that may be left out returns it for one pass and not the other',
         (fields, sized, written) => {
-            const changed: NestedFields = {
+            expectAsSerializeInto(() => ({
                 ...fields,
                 page: changing(fields.page, 'aliases', sized, written),
                 pages: [changing(pageOf('a'), 'aliases', written, sized), ...fields.pages]
-            };
-
-            const outcome = outcomeOf(() => Nested.serialize(changed));
-            if (typeof outcome === 'string') {
-                expect(classOf(outcome)).toBe('RangeError');
-            } else {
-                expect(() => readNested(outcome)).not.toThrow();
-            }
+            }));
         }
     );
+
+    // A vector that's left out for the writer, after the sizer encoded it,
+    // mustn't move the vectors after it into the wrong fields
+    it('should keep the vectors after one that a getter leaves out for the writer in their own fields', () => {
+        const make = (): NestedFields => ({
+            title: 't',
+            tags: [],
+            page: pageOf(''),
+            pages: [
+                changing(pageOfWords(['W1']), 'aliases', undefined, ['XXXXX']),
+                changing(pageOfWords(['WORDS']), 'aliases', ['ALIAS'], undefined)
+            ],
+            id: 1
+        });
+
+        const pages = new Nested(Nested.serialize(make())).pages();
+        expect(pages.get(0).words().get(0)).toBe('W1');
+        expect(pages.get(0).aliases()?.get(0)).toBe('XXXXX');
+        expect(pages.get(1).words().get(0)).toBe('WORDS');
+        expect(pages.get(1).aliases()).toBeUndefined();
+        expectAsSerializeInto(make);
+    });
 
     const VECTOR_GETTERS = ['tags', 'page', 'pages'] as const;
 

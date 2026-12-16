@@ -115,10 +115,12 @@ with it:
   is known only as they're added, so the sizer encodes a vector only if the most
   that it may take fits in what's left of the scratch's 64 KiB, lengthening the
   scratch for it, and counts the first that may not fit and every vector after
-  it. Each `setStringVector()` copies the next vector that the sizer encoded,
-  whatever strings it's given, so the writer sets every vector, in the order in
-  which they were added. The take is the caller's, for this sizer alone: a
-  second sizer would encode its vectors over the first's. A take of 0, or a
+  it. Each `setStringVector()` copies the next vector that the sizer encoded if
+  it's given the same array, and otherwise encodes it and every vector after it,
+  so a getter that returns another vector for the writer, or leaves one out for
+  one pass, writes what `serializeInto()` writes. The take is the caller's, for
+  this sizer alone, and a sizer whose take was taken since counts its vectors
+  from then on, rather than encode them over the new holder's. A take of 0, or a
   position that isn't a non-negative integer, leaves the sizer counting every
   vector.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated

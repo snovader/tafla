@@ -459,9 +459,10 @@ own with `takeStringScratch(0, 0)` if it has none. The sizer encodes each
 vector, with its count and ends, as `size()` adds it, and the
 `setStringVector()` of the writer that its `stringScratchWriter()` returns
 copies the next vector that the sizer encoded as `write()` writes it, so the
-nested tables' code is the same as `serializeInto()`'s, and a getter that
-returns another vector for the writer than for the sizer gets the vector that
-the sizer encoded. Their number is known only as they're added, so the sizer
+nested tables' code is the same as `serializeInto()`'s. It copies a vector only
+when it's given the array that the sizer encoded, so a getter that returns
+another vector for the writer than for the sizer, or leaves one out for one
+pass, gets what `serializeInto()` writes. Their number is known only as they're added, so the sizer
 encodes a vector only if the most that it may take, 3 bytes for each code unit,
 fits in what's left of the scratch's 64 KiB, lengthening the scratch for it,
 and counts the first vector that may not fit and every vector after it, and

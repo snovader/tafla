@@ -1402,9 +1402,9 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         }
     });
 
-    it('should write the vectors that the sizer was given, whatever the writer is given', () => {
-        const sized = [['a', 'b'], [], ['c']];
-        const written = [['x'], ['y', 'z'], []];
+    it('should encode the vectors that the writer is given, from the first that is another array than the sizer was given', () => {
+        const sized = [['a', 'b'], ['c'], ['d', 'e']];
+        const written = [sized[0], ['x'], sized[2]];
         const sizer = TableSizer.withStringScratch(
             sized.length,
             TableLayout.DEFAULT,
@@ -1414,12 +1414,59 @@ describe('vectors of strings that a sizer encodes into the string scratch', () =
         for (const vector of sized) {
             sizer.addStringVector(vector);
         }
+        sized[2][0] = 'f';
         const writer = sizer.stringScratchWriter();
         for (const [index, vector] of written.entries()) {
             writer.setStringVector(index, vector);
         }
 
-        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable(sized)));
+        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable(written)));
+    });
+
+    it('should write a vector as the sizer encoded it when the writer is given the same array, changed since', () => {
+        const vector = ['a', 'b'];
+        const sizer = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(vector);
+        vector[1] = 'c';
+        const writer = sizer.stringScratchWriter();
+        writer.setStringVector(0, vector);
+
+        expect(writer.bytes()).toStrictEqual(writeTable(vectorsTable([['a', 'b']])));
+    });
+
+    it('should count the vectors added once the scratch was taken since, rather than write over the vectors of whoever took it', () => {
+        const outer = TableSizer.withStringScratch(
+            2,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        outer.addStringVector(['a']);
+
+        const innerVector = ['inner'];
+        const inner = TableSizer.withStringScratch(
+            1,
+            TableLayout.DEFAULT,
+            takeStringScratch(0, 0),
+            0
+        );
+        inner.addStringVector(innerVector);
+        const innerWriter = inner.stringScratchWriter();
+
+        const outerVector = ['outer'];
+        outer.addStringVector(outerVector);
+        innerWriter.setStringVector(0, innerVector);
+        const outerWriter = outer.stringScratchWriter();
+        outerWriter.setStringVector(0, ['a']);
+        outerWriter.setStringVector(1, outerVector);
+
+        expect(innerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['inner']])));
+        expect(outerWriter.bytes()).toStrictEqual(writeTable(vectorsTable([['a'], ['outer']])));
     });
 
     it.each([-1, -4, 0.5, 3.5, Number.NaN, Infinity, -Infinity, 2 ** 32 + 1])(

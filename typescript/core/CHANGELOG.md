@@ -38,12 +38,13 @@ repository's first commits, for code built from its source before the release.
   the writer that its `stringScratchWriter()` returns copies the vectors into
   the table from `setStringVector()`, in the same order, while the scratch holds
   them. `writer()` hands nothing over, and takes the bytecode that it did. Each
-  `setStringVector()` copies the next vector that the sizer encoded, whatever
-  strings it's given, so the writer sets every vector, in the order in which
-  they were added, and the take is the caller's, for one sizer. The first vector
-  that may not fit, and every vector after it, is counted and encoded as before,
-  as is every vector once the scratch was taken since. Strings are counted as
-  before, and a take of 0, or a position that isn't a non-negative integer,
+  `setStringVector()` copies the next vector that the sizer encoded if it's
+  given the same array, and otherwise encodes it and every vector after it, so
+  the table holds the vectors that the writer is given, and the take is the
+  caller's, for one sizer. The first vector that may not fit, and every vector
+  after it, is counted and encoded as before, as is every vector once the
+  scratch was taken since, by the sizer and by the writer. Strings are counted
+  as before, and a take of 0, or a position that isn't a non-negative integer,
   leaves the sizer counting every vector. Generated code writes the lists
   suite's vectors of 10 and 100 strings that fit in 0.53–0.97 times the time, in
   Node 24, 26 and 27, and vectors too long for the scratch in 0.99–1.02, against

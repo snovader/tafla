@@ -274,8 +274,9 @@ first commits, for code built from its source before the release.
   and takes its writer from `stringScratchWriter()`. The sizer encodes each
   vector as it's added, if the most that it may take fits in what's left of
   the scratch's 64 KiB, after which the vectors are counted and encoded as
-  before. The writer copies them, and encodes them
-  again if a getter took the scratch since. The strings of nested tables are
+  before. The writer copies each that it's given as the sizer was, and encodes
+  it and the vectors after it if a getter returns another array for it, or
+  took the scratch since. The strings of nested tables are
   counted as before, the nested tables' `size()` and `write()` are unchanged,
   and the bytes and the errors are the same. The lists suite writes vectors
   of 10 and 100 strings that fit in 0.53–0.97 times the time, in Node 24, 26

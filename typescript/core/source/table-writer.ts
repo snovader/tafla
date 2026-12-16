@@ -35,7 +35,9 @@ import {
     copyScratchStrings,
     encodeScratchStringVector,
     holdsScratchStrings,
-    scratchStringVectorEnd
+    isScratchStringVector,
+    scratchStringVectorEnd,
+    startScratchStringVectors
 } from './string-scratch.ts';
 import {
     arrayBytes,
@@ -187,15 +189,17 @@ export class TableSizer {
      * The writers that its `stringScratchWriter()` returns copy the vectors
      * that it encoded, rather than encoding them again, unless the scratch
      * was taken since, and those of `writer()` encode them. Each
-     * `setStringVector()` writes the next vector that the sizer encoded,
-     * whatever strings it's given, so a writer must set the vectors in the
-     * order in which they were added, and set every vector that was added.
+     * `setStringVector()` copies the next vector that the sizer encoded when
+     * it's given the same array, which the sizer added, and otherwise
+     * encodes it and every vector after it, so the table holds the vectors
+     * that the writer is given. An array changed between the passes is
+     * written as the sizer encoded it.
      *
      * `take` must be the caller's, from `takeStringScratch()`, and given to
-     * no other sizer, whose vectors would overwrite this one's in the
-     * scratch. A take of 0, or a `position` that isn't a non-negative
+     * no other sizer. A take of 0, or a `position` that isn't a non-negative
      * integer, leaves the sizer counting every vector, as the constructor's
-     * does.
+     * does, and so does a take that's no longer the scratch's, from the
+     * vector at which it was taken since.
      *
      * It's for the code that tafla-gen generates, which encodes a message's
      * strings once, and may change with it.
@@ -452,15 +456,23 @@ export class TableSizer {
         this._stringsTake = take;
         this._stringsStart = position;
         this._strings = position;
+        if (holdsScratchStrings(take)) {
+            startScratchStringVectors();
+        }
     }
 
     /**
      * Encodes `strings` into the string scratch, as `addStringVector()` does
-     * after `withStringScratch()`, and returns their bytes
+     * after `withStringScratch()`, and returns their bytes. Once the scratch
+     * was taken since, as by a getter that serialized another message, the
+     * sizer counts them, and the vectors after them, rather than write over
+     * the strings of whoever took it.
      */
     #encodeStringVector(strings: readonly string[]): number {
         const start = this._strings;
-        const end = encodeScratchStringVector(start, strings, this._size);
+        const end = holdsScratchStrings(this._stringsTake)
+            ? encodeScratchStringVector(start, strings, this._size)
+            : -1;
         if (end < 0) {
             // The vectors added from now on are counted
             this._strings = ~start;
@@ -1012,13 +1024,17 @@ export class TableWriter {
      * doesn't fit throws before its offset and count are written, and has
      * then written the strings that fit, and their ends, after the position.
      *
-     * A writer of a sizer that `TableSizer.withStringScratch()` made copies
-     * the next vector that the sizer encoded into the string scratch, while
-     * the scratch holds it, rather than `strings`.
+     * The writer that `stringScratchWriter()` returns, of a sizer that
+     * `TableSizer.withStringScratch()` made, copies the next vector that the
+     * sizer encoded into the string scratch, while the scratch holds it, if
+     * `strings` is the array that the sizer was given.
      */
     setStringVector(index: number, strings: readonly string[]): void {
         const size = this._size;
-        if (this._strings < this._stringsEnd && this.#copyStringVector(index)) {
+        if (
+            this._strings < this._stringsEnd &&
+            this.#copyStringVector(index, strings)
+        ) {
             return;
         }
 
@@ -1256,14 +1272,20 @@ export class TableWriter {
     /**
      * Writes field `index`, the vector of strings that the sizer encoded
      * next into the string scratch, by copying it, if the scratch still
-     * holds the vectors that the sizer encoded. Once it doesn't, the writer
-     * encodes every vector.
+     * holds the vectors that the sizer encoded, and `strings` is the array
+     * that the sizer encoded. Once either isn't so, the writer encodes every
+     * vector, since the vectors after it may no longer be those that the
+     * sizer encoded next, as when a getter returned a vector that may be
+     * left out for one pass and not the other.
      *
      * @returns Whether it copied the vector.
      * @throws {RangeError} If it doesn't fit, before it's written.
      */
-    #copyStringVector(index: number): boolean {
-        if (!holdsScratchStrings(this._stringsTake)) {
+    #copyStringVector(index: number, strings: readonly string[]): boolean {
+        if (
+            !holdsScratchStrings(this._stringsTake) ||
+            !isScratchStringVector(strings)
+        ) {
             this._stringsEnd = 0;
             return false;
         }
