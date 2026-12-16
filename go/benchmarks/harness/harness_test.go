@@ -2,17 +2,22 @@ package harness_test
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/snovader/tafla/go/benchmarks/harness"
 )
 
-// variants returns count variants whose loops do nothing
+// variants returns count variants whose loops take longer as calibration increases n
 func variants(count int) []harness.Variant {
 	variants := make([]harness.Variant, count)
 	for index := range variants {
-		variants[index] = harness.Variant{Name: fmt.Sprint("v", index), Loop: func(int) {}}
+		variants[index] = harness.Variant{Name: fmt.Sprint("v", index), Loop: func(n int) {
+			for range n {
+				runtime.KeepAlive(index)
+			}
+		}}
 	}
 
 	return variants

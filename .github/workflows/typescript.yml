@@ -185,6 +185,20 @@ jobs:
       # writes the values it should, that every codec in the comparison and
       # the strings comparison reads back what it wrote, and that every shape
       # of nested builders, the long one too, writes the same bytes in place
+      - name: Test the benchmark reporter
+        run: yarn test:report
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: go/benchmarks/go.sum
+
+      - name: Report two short runs of the Go comparison
+        run: |
+          go -C ../go/benchmarks build -o "$RUNNER_TEMP/comparison" ./cmd/comparison
+          yarn bench:report --processes 2 -- "$RUNNER_TEMP/comparison" -quick -run '^record: serialize$'
+
       - name: Run benchmarks
         run: yarn bench --rounds 3 --sample-ms 0.2
 

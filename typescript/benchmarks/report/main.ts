@@ -2,7 +2,7 @@
  * Reports a benchmark suite of any language as Markdown tables, from its
  * runs' JSON, as the README's Reporting section describes:
  *
- *   yarn bench:report [--processes n] [--out dir] -- <command> [arguments...]
+ *   yarn bench:report [--lead median|fastest] [--processes n] [--out dir] -- <command> [arguments...]
  *   yarn bench:report <run.json>...
  *
  * The first form runs the command n times, 5 by default, one process after
@@ -11,6 +11,8 @@
  * stdout. The second form reports runs that were written before.
  */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -26,10 +28,16 @@ const { values, positionals } = parseArgs({
     args: separator === -1 ? args : args.slice(0, separator),
     allowPositionals: true,
     options: {
+        lead: { type: 'string', default: 'median' },
         processes: { type: 'string' },
         out: { type: 'string' }
     }
 });
+
+const { lead } = values;
+if (lead !== 'median' && lead !== 'fastest') {
+    throw new Error('Expected --lead median or fastest');
+}
 
 const paths =
     separator === -1
@@ -45,7 +53,7 @@ const runs: Run[] = [];
 for (const path of paths) {
     runs.push(await readRun(path));
 }
-console.log(reportLines(runs).join('\n'));
+console.log(reportLines(runs, lead).join('\n'));
 
 /**
  * Runs the command in processes, one after another, and returns the paths of
@@ -74,6 +82,11 @@ async function runProcesses(
             : resolve(options.out);
     await mkdir(out, { recursive: true });
 
+    const env = {
+        ...process.env,
+        TAFLA_REVISION: process.env.TAFLA_REVISION ?? checkout(),
+        TAFLA_BUILD: process.env.TAFLA_BUILD ?? (await fingerprint(executable))
+    };
     const paths: string[] = [];
     for (let i = 1; i <= count; i++) {
         const path = join(out, `process-${i}.json`);
@@ -82,7 +95,7 @@ async function runProcesses(
         const { status, error } = spawnSync(
             executable,
             [...commandArgs, '--json', path],
-            { stdio: ['ignore', process.stderr, process.stderr] }
+            { env, stdio: ['ignore', process.stderr, process.stderr] }
         );
         if (error != null || status !== 0) {
             throw new Error(
@@ -93,4 +106,22 @@ async function runProcesses(
     }
 
     return paths;
+}
+
+/** The checkout at launch. A binary built elsewhere can supply its own revision. */
+function checkout(): string {
+    const git = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+    return git.status === 0 ? git.stdout.trim() : '';
+}
+
+/** Identify the executable when given its path. A wrapper can supply TAFLA_BUILD. */
+async function fingerprint(executable: string): Promise<string> {
+    if (!executable.includes('/') && !executable.includes('\\')) {
+        return '';
+    }
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(executable)) {
+        hash.update(chunk as Buffer);
+    }
+    return hash.digest('hex');
 }

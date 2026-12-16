@@ -4,10 +4,14 @@
  * what the run was of
  */
 import { readFile } from 'node:fs/promises';
-import type { RecordedGroup, RecordedVariant } from '@snovader/benk';
+import {
+    rotation,
+    type RecordedGroup,
+    type RecordedVariant
+} from '@snovader/benk';
 
 /** The schema of a run, which a harness writes and the reporter checks */
-export const RUN_SCHEMA = 1;
+export const RUN_SCHEMA = 2;
 
 /** A variant's rounds, with the allocations that a call makes, where counted */
 export interface RunVariant extends RecordedVariant {
@@ -22,6 +26,9 @@ export interface RunGroup extends RecordedGroup {
 /** A process's run of a suite, as a harness writes it */
 export interface Run {
     schema: typeof RUN_SCHEMA;
+    /** Empty where the harness ran without build information. */
+    revision: string;
+    build: string;
     /** The suite's name, such as `comparison` */
     suite: string;
     runtime: {
@@ -38,6 +45,8 @@ export interface Run {
         warmupRounds: number;
         /** The time of one variant's round, in milliseconds */
         sampleTime: number;
+        tieringPasses?: number;
+        serverGC?: boolean;
     };
     /** The machine's load before the first group and after the last */
     load: [start: string, end: string];
@@ -68,12 +77,85 @@ function isRun(value: unknown): value is Run {
     }
 
     const run = value as Partial<Run>;
+    const { runtime, options, load, groups } = run;
+
     return (
         run.schema === RUN_SCHEMA &&
         typeof run.suite === 'string' &&
-        typeof run.runtime === 'object' &&
-        typeof run.options === 'object' &&
-        Array.isArray(run.load) &&
-        Array.isArray(run.groups)
+        typeof run.revision === 'string' &&
+        typeof run.build === 'string' &&
+        runtime != null &&
+        typeof runtime.name === 'string' &&
+        typeof runtime.version === 'string' &&
+        typeof runtime.platform === 'string' &&
+        typeof runtime.arch === 'string' &&
+        Number.isSafeInteger(runtime.cpus) &&
+        runtime.cpus > 0 &&
+        options != null &&
+        Number.isSafeInteger(options.rounds) &&
+        options.rounds > 0 &&
+        Number.isSafeInteger(options.warmupRounds) &&
+        options.warmupRounds >= 0 &&
+        Number.isFinite(options.sampleTime) &&
+        options.sampleTime > 0 &&
+        (options.tieringPasses === undefined ||
+            (Number.isSafeInteger(options.tieringPasses) &&
+                options.tieringPasses >= 0)) &&
+        (options.serverGC === undefined ||
+            typeof options.serverGC === 'boolean') &&
+        Array.isArray(load) &&
+        load.length === 2 &&
+        load.every(line => typeof line === 'string') &&
+        Array.isArray(groups) &&
+        groups.length > 0 &&
+        groups.every(group => validGroup(group, options.rounds))
+    );
+}
+
+function validGroup(group: RunGroup, minimum: number): boolean {
+    return (
+        group != null &&
+        typeof group.name === 'string' &&
+        Array.isArray(group.variants) &&
+        group.variants.some(variant => variant?.aa) &&
+        group.variants.every(
+            variant =>
+                variant != null &&
+                typeof variant.name === 'string' &&
+                typeof variant.aa === 'boolean' &&
+                Array.isArray(variant.samples) &&
+                Array.isArray(variant.positions) &&
+                (variant.heapBytes == null ||
+                    Number.isFinite(variant.heapBytes)) &&
+                (variant.allocations == null ||
+                    Number.isFinite(variant.allocations))
+        ) &&
+        hasWholeRotations(group, minimum)
+    );
+}
+
+/** Check the order before treating samples with the same index as a round. */
+function hasWholeRotations({ variants }: RunGroup, minimum: number): boolean {
+    const rounds = variants[0].samples.length;
+    if (
+        rounds < minimum ||
+        rounds < variants.length ||
+        variants.some(
+            variant =>
+                variant.positions.length !== rounds ||
+                variant.samples.length !== rounds
+        )
+    ) {
+        return false;
+    }
+    const orders = rotation(variants.length);
+    return (
+        rounds % orders.length === 0 &&
+        variants.every((variant, i) =>
+            variant.positions.every(
+                (position, round) =>
+                    orders[round % orders.length][position] === i
+            )
+        )
     );
 }

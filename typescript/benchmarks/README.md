@@ -1150,16 +1150,15 @@ parentheses. A third process of each, without `--no-heap`, counted the bytes:
 `yarn bench:report` prints the Markdown tables of a suite of another language,
 whose harness times its variants as benk does: interleaved, in an order that
 rotates, with an A/A copy of each group's first variant. The harness writes
-every round as JSON, and the reporter compares them with benk's
-`groupResultOf()`, as benk compares its own rounds, so that each language's
-tables follow the TypeScript suite's rules. Go's suites write their rounds so,
-as `go/benchmarks/README.md` describes.
+every round as JSON. The reporter uses benk to compare the recorded rounds. Run
+`yarn install --immutable` from `typescript/` first. Until benk publishes the
+recorded-round API, the benchmarks pin its Git commit.
 
 ```sh
 uptime
 yarn bench:report -- <command> [arguments...]
 yarn bench:report [--processes n] [--out dir] -- <command> [arguments...]
-yarn bench:report <run.json>...
+yarn bench:report [--lead median|fastest] <run.json>...
 ```
 
 The first two run the command in 5 processes, or `--processes`, one after
@@ -1177,32 +1176,43 @@ in C#, by more than 5% for 29 of 99 ratios in Go and 14 of 121 in C#, and by up
 to 19% and 73%. So the reporter runs several processes, and gives each ratio's
 range over them, as benk's `--processes` does.
 
-For each first variant of a suite's groups, it prints three tables:
+Every group uses the same statistic, so adding a slower codec cannot change how
+the others compare. For each reference variant, the report gives
 
-1. Each variant's time per call, by the round that its group leads with, the
-   median over the processes, and its ratio to the first variant's, the median
-   of the processes' ratios. A group leads with its fastest round where every
-   call takes under 1 µs and allocates under 1 KiB, and with its median round
-   otherwise, as the comparison's [Method](#method) describes. With 2 processes,
-   which have no median, the ratio is the first process's.
-2. The range of each ratio over the processes, or with one process, a 95%
-   interval of it from the process's rounds.
-3. The bytes that a call allocates in the first process, and the allocations
-   that ask for them, where the harness counts them.
+1. The median time per call in each process and the median of the paired
+   per-round ratios to the reference. `--lead fastest` uses each variant's
+   fastest round and the ratio of fastest times instead. Either option also
+   works before `--` when launching processes. Times and ratios are summarized
+   separately across processes. With two processes both ratios appear in process
+   order. With three or more, benk reports their median (the higher middle value
+   for an even count).
+2. The observed range of those ratios across processes. For one process the 95%
+   interval always estimates the median paired ratio, even with
+   `--lead fastest`. It describes variation within that process alone.
+3. Median bytes and allocations per call across processes, where measured.
 
-After the tables, notes name each variant whose rounds fell into two modes, or
-took longer at one position of the round, in a process, and each process whose
-group led with the other round.
+Notes flag two modes and position effects. An A/A copy measures noise within one
+process. Separate processes still share the same build.
+
+The reporter checks that suite, runtime, timing options, revision, build and
+group membership agree before combining runs. By default it passes the
+checkout's HEAD and the SHA-256 of the executable given by path to each command.
+Set `TAFLA_REVISION` and `TAFLA_BUILD` to identify a different or modified
+checkout, a wrapper or a build with separate libraries. The executable hash
+alone cannot identify changes to those libraries. A harness launched directly
+records the same environment variables or empty strings when unknown. Only
+combine runs you know came from the same build.
 
 A run is a JSON object of these fields, which `benchmarks/report/runs.ts` types:
 
-| Field                                          | What it has                                                                                                           |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `schema`                                       | 1, which changes when a field does.                                                                                   |
-| `suite`                                        | The suite's name, such as `comparison`.                                                                               |
-| `runtime`                                      | The language's runtime, its `name`, `version`, `platform`, `arch` and `cpus`.                                         |
-| `options`                                      | The `rounds` that the run asked for, at least, its `warmupRounds`, and its `sampleTime`, of a round, in milliseconds. |
-| `load`                                         | The machine's load, as `uptime` prints it, before the first group and after the last.                                 |
-| `groups`                                       | Each group's rounds, as benk's `RecordedGroup`: its `name` and its `variants`, the first variant first.               |
-| `groups[].variants[]`                          | A variant's `name`, `aa` for the first variant's A/A copy, `repetitions`, `samples` in nanoseconds and `positions`.   |
-| `groups[].variants[].heapBytes`, `allocations` | The bytes and the allocations of a call, where the harness counts them.                                               |
+| Field                                          | What it has                                                                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`                                       | 2, which changes when a field does.                                                                                                                                          |
+| `revision`, `build`                            | Source revision and build identifier, as above.                                                                                                                              |
+| `suite`                                        | The suite's name, such as `comparison`.                                                                                                                                      |
+| `runtime`                                      | The language's runtime, its `name`, `version`, `platform`, `arch` and `cpus`.                                                                                                |
+| `options`                                      | The `rounds` that the run asked for, at least, its `warmupRounds`, and its `sampleTime`, of a round, in milliseconds. Optional `tieringPasses` and `serverGC` describe .NET. |
+| `load`                                         | The machine's load, as `uptime` prints it, before the first group and after the last.                                                                                        |
+| `groups`                                       | Each group's rounds, as benk's `RecordedGroup`: its `name` and its `variants`, the first variant first.                                                                      |
+| `groups[].variants[]`                          | A variant's `name`, `aa` for the first variant's A/A copy, `repetitions`, `samples` in nanoseconds and `positions`.                                                          |
+| `groups[].variants[].heapBytes`, `allocations` | The bytes and the allocations of a call, where the harness counts them.                                                                                                      |

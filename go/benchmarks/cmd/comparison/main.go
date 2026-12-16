@@ -64,7 +64,7 @@ func main() {
 	}
 
 	fmt.Printf("End: %s\n", harness.Uptime())
-	fmt.Printf("Took %s, %d rounds of %s after %d warm-up rounds\n\n",
+	fmt.Printf("Took %s, at least %d rounds of %s after %d warm-up rounds\n\n",
 		time.Since(started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
 	if err := run.Finish(command.JSON); err != nil {
 		fmt.Fprintln(os.Stderr, err)

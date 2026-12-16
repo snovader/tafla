@@ -212,10 +212,9 @@ could slow one library's benchmark and not another's.
 The commands print each variant's fastest round as they go, and with
 `-json <path>` write every round to a file. The reporter that every
 language's suites share, in `typescript/benchmarks/report/`, compares the
-rounds with benk, as the TypeScript suite's, and prints the tables: each
-group's time by its fastest round where every call takes under 1 µs and
-allocates under 1 KiB, and by its median round otherwise, each ratio to the
-group's first variant, and each ratio's range over several processes. A
+rounds with benk. It reports median times and paired per-round ratios by
+default and the ratio of fastest rounds with `--lead fastest`. It gives the
+range of each ratio across processes. A
 process has one placement of the code and the heap, which all of its rounds
 share, so the rounds of one process, and its A/A copy, can't show how a
 ratio varies between processes: on 2026-12-13, in four processes, a ratio of
@@ -223,8 +222,8 @@ the comparison moved by a median of 2.8% between them, and by up to 19%.
 [Reporting](../../typescript/benchmarks/README.md#reporting) describes the
 reporter.
 
-Until 2026-12-14, the harness ran the variants in alternating order, and
-reported the fastest round of one process. The results below are from it.
+The published results below used the previous alternating harness and
+selected fastest rounds across runs.
 In four processes, the rotating order agreed with the alternating order:
 their ratio was 1.000 at the median, and no benchmark took longer in one
 order in every process.

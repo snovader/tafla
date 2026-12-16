@@ -23,17 +23,19 @@ type Result struct {
 // fields. Its groups are benk's RecordedGroups, with the mallocs of a call
 // beside its bytes.
 type Run struct {
-	Schema  int        `json:"schema"`
-	Suite   string     `json:"suite"`
-	Runtime runRuntime `json:"runtime"`
-	Options runOptions `json:"options"`
+	Schema   int        `json:"schema"`
+	Revision string     `json:"revision"`
+	Build    string     `json:"build"`
+	Suite    string     `json:"suite"`
+	Runtime  runRuntime `json:"runtime"`
+	Options  runOptions `json:"options"`
 	// Load is uptime's line before the first benchmark and after the last.
 	Load   [2]string  `json:"load"`
 	Groups []runGroup `json:"groups"`
 }
 
 // The schema of Run, which the reporter checks
-const runSchema = 1
+const runSchema = 2
 
 type runRuntime struct {
 	Name     string `json:"name"`
@@ -68,8 +70,10 @@ type runVariant struct {
 // NewRun starts a run of a suite, with the machine's load now.
 func NewRun(suite string, options Options) *Run {
 	return &Run{
-		Schema: runSchema,
-		Suite:  suite,
+		Schema:   runSchema,
+		Revision: os.Getenv("TAFLA_REVISION"),
+		Build:    os.Getenv("TAFLA_BUILD"),
+		Suite:    suite,
 		Runtime: runRuntime{
 			Name:     "Go",
 			Version:  runtime.Version(),

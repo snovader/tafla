@@ -5,6 +5,7 @@
  * benk compares the rounds of each process, as it compares its own, and
  * gives each ratio's median and range over the processes.
  */
+import { isDeepStrictEqual } from 'node:util';
 import {
     formatBytes,
     formatRatio,
@@ -27,8 +28,8 @@ interface Compared {
     /** The group's result in each process, in the processes' order */
     processes: GroupResult[];
     across: GroupAcrossProcesses;
-    /** Each variant's allocations per call in the first process, or null */
     allocations: Array<number | null>;
+    bytes: Array<number | null>;
 }
 
 /**
@@ -39,8 +40,8 @@ interface Compared {
  * @throws {Error} If the runs aren't of the same suite and groups, or a
  * group's rounds aren't a group's, as `groupResultOf()` checks them.
  */
-export function reportLines(runs: Run[]): string[] {
-    const compared = compare(runs);
+export function reportLines(runs: Run[], lead: Lead = 'median'): string[] {
+    const compared = compare(runs, lead);
 
     const lines = describe(runs);
     for (const table of tablesOf(compared, runs.length)) {
@@ -51,36 +52,55 @@ export function reportLines(runs: Run[]): string[] {
     return lines;
 }
 
-function compare(runs: Run[]): Compared[] {
+function compare(runs: Run[], lead: Lead): Compared[] {
     const [first] = runs;
-    for (const run of runs) {
-        if (run.suite !== first.suite) {
-            throw new Error(
-                `Expected runs of one suite, got ${first.suite} and ${run.suite}`
-            );
+    for (const [i, run] of runs.entries()) {
+        for (const key of [
+            'suite',
+            'revision',
+            'build',
+            'runtime',
+            'options'
+        ] as const) {
+            if (!isDeepStrictEqual(run[key], first[key])) {
+                throw new Error(
+                    `Process ${i + 1} has different ${key} metadata`
+                );
+            }
         }
     }
 
-    const processes = runs.map(run => run.groups.map(groupResultOf));
+    const processes = runs.map(run =>
+        run.groups.map(group => groupResultOf({ ...group, lead }))
+    );
     const across = groupsAcrossProcesses(processes);
 
     return across.map((group, i) => ({
         processes: processes.map(groups => groups[i]),
         across: group,
-        allocations: first.groups[i].variants.map(
-            variant => variant.allocations ?? null
+        allocations: group.variants.map((_, j) =>
+            medianCount(runs.map(run => run.groups[i].variants[j].allocations))
+        ),
+        bytes: group.variants.map((_, j) =>
+            medianCount(runs.map(run => run.groups[i].variants[j].heapBytes))
         )
     }));
 }
 
+function medianCount(values: Array<number | null | undefined>): number | null {
+    return values.every(value => value != null) ? median(values) : null;
+}
+
 /** The run's runtime, method and load, as the lines before the tables */
 function describe(runs: Run[]): string[] {
-    const [{ suite, runtime, options }] = runs;
+    const [{ suite, runtime, options, revision, build }] = runs;
     const count =
         runs.length === 1 ? 'one process' : `${runs.length} processes`;
 
     return [
         `The ${suite} suite in ${runtime.name} ${runtime.version}, ${runtime.platform}/${runtime.arch}, ${runtime.cpus} CPUs, in ${count}.`,
+        ...(revision ? [`Revision ${revision}.`] : []),
+        ...(build ? [`Build ${build}.`] : []),
         `Each group ran at least ${options.rounds} rounds of ${options.sampleTime} ms per variant, after ${options.warmupRounds} warm-up rounds, in an order that rotates each variant through each position.`,
         '',
         ...runs.map(
@@ -118,11 +138,21 @@ function tablesOf(compared: Compared[], processes: number): string[][] {
         sections.set(reference, section);
     }
 
-    return Array.from(sections.values()).flatMap(section => [
-        timesTable(section, processes),
-        spreadTable(section, processes),
-        bytesTable(section)
-    ]);
+    const tables: string[][] = [];
+    for (const section of sections.values()) {
+        tables.push(
+            timesTable(section, processes),
+            spreadTable(section, processes)
+        );
+        if (
+            section.groups.some(group =>
+                group.bytes.some(value => value != null)
+            )
+        ) {
+            tables.push(bytesTable(section));
+        }
+    }
+    return tables;
 }
 
 /** A group's cells in a table's columns, from the cells of its variants */
@@ -146,14 +176,14 @@ function columnOf({ name, role }: { name: string; role: string }): string {
 /**
  * Each variant's time by its group's lead, the median of the processes',
  * and its ratio to the first variant's: the median of the processes'
- * ratios, or the first process's with fewer than 3
+ * ratios, or both ratios in process order with two
  */
 function timesTable({ columns, groups }: Section, processes: number): string[] {
     const ratio =
         processes >= 3
             ? `the median of the ${processes} processes' ratios`
             : processes === 2
-              ? "the first process's, as 2 processes have no median"
+              ? 'both ratios in process order'
               : "the process's";
 
     return [
@@ -168,7 +198,7 @@ function timesTable({ columns, groups }: Section, processes: number): string[] {
                     columns,
                     group,
                     group.across.variants.map((variant, i) =>
-                        timeCell(group, i, variant.median ?? variant.ratios[0])
+                        timeCell(group, i, variant)
                     )
                 )
             ])
@@ -179,14 +209,21 @@ function timesTable({ columns, groups }: Section, processes: number): string[] {
 function timeCell(
     group: Compared,
     index: number,
-    ratio: number | null
+    variant: VariantAcrossProcesses
 ): string {
     const times = group.processes.map(process =>
         leadTime(process.variants[index], group.across.lead)
     );
     const time = formatTime(median(times));
 
-    return index === 0 ? time : `${time} (${ratioText(ratio)})`;
+    if (index === 0) {
+        return time;
+    }
+    const ratios =
+        variant.ratios.length <= 2
+            ? variant.ratios.map(ratioText).join(', ')
+            : ratioText(variant.median);
+    return `${time} (${ratios})`;
 }
 
 function leadTime({ summary }: VariantResult, lead: Lead): number {
@@ -194,8 +231,7 @@ function leadTime({ summary }: VariantResult, lead: Lead): number {
 }
 
 /**
- * Each ratio's range over the processes, or with one process, its 95%
- * interval from the rounds
+ * Each ratio's range over the processes, or the interval for the median paired ratio
  */
 function spreadTable(
     { columns, groups }: Section,
@@ -203,7 +239,7 @@ function spreadTable(
 ): string[] {
     const heading =
         processes === 1
-            ? "A 95% interval of each ratio, from the process's rounds:"
+            ? '95% intervals for the median of paired per-round ratios, even when comparing fastest rounds:'
             : `The range of each ratio over the ${processes} processes:`;
 
     return [
@@ -240,20 +276,20 @@ function spreadCell(
         : `${formatRatio(spread[0])}–${formatRatio(spread[1])}`;
 }
 
-/** What a call allocates, in the first process, and its allocations */
+/** What a call allocates, median across processes */
 function bytesTable({ columns, groups }: Section): string[] {
     const rows = groups.map(group => [
         group.across.name,
         ...cellsIn(
             columns,
             group,
-            group.processes[0].variants.map((variant, i) => {
-                if (variant.heapBytes == null) {
+            group.bytes.map((count, i) => {
+                if (count == null) {
                     return '–';
                 }
 
                 const allocations = group.allocations[i];
-                const bytes = formatBytes(variant.heapBytes);
+                const bytes = formatBytes(count);
                 return allocations == null
                     ? bytes
                     : `${bytes} (${trimmed(allocations)})`;
@@ -266,8 +302,8 @@ function bytesTable({ columns, groups }: Section): string[] {
 
     return [
         withAllocations
-            ? 'Bytes allocated per call, and the allocations that ask for them:'
-            : 'Bytes allocated per call:',
+            ? 'Median bytes allocated per call, and the allocations that ask for them:'
+            : 'Median bytes allocated per call:',
         '',
         ...markdown(['Benchmark', ...columns], rows)
     ];
@@ -275,24 +311,16 @@ function bytesTable({ columns, groups }: Section): string[] {
 
 /**
  * The notes on what a ratio leaves out: a variant whose rounds fell into two
- * modes, or depended on their position, in a process, and a process whose
- * group led with the other round
+ * modes or depended on its position within a process
  */
 function notesOf(compared: Compared[]): string[] {
-    const notes = compared.flatMap(({ processes, across }) => [
-        ...processes.flatMap((process, p) =>
+    const notes = compared.flatMap(({ processes }) =>
+        processes.flatMap((process, p) =>
             process.variants.flatMap(variant =>
                 variantNotes(process, variant, p)
             )
-        ),
-        ...across.leads.flatMap((lead, p) =>
-            lead === across.lead
-                ? []
-                : [
-                      `${across.name}: process ${p + 1} led with the ${lead} round, and its ratios here are by the ${across.lead} round`
-                  ]
         )
-    ]);
+    );
 
     return notes.length === 0
         ? []
