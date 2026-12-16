@@ -159,7 +159,8 @@ export class TableSizer {
      *
      * It's for the code that tafla-gen generates, and may change with it.
      *
-     * @throws {RangeError} As `writer()` does.
+     * @throws {BuildError} As `writer()` does: if the table is too long for
+     * its offset type.
      */
     stringScratchWriter(): TableWriter {
         const writer = this.writer();
@@ -199,7 +200,10 @@ export class TableSizer {
      * It's for the code that tafla-gen generates, which encodes a message's
      * strings once, and may change with it.
      *
-     * @throws {RangeError} As the constructor does.
+     * @throws {RangeError} As the constructor does: if `fields` isn't a
+     * non-negative integer.
+     * @throws {BuildError} As the constructor does: if the header alone is
+     * longer than the layout addresses.
      */
     static withStringScratch(
         fields: number,

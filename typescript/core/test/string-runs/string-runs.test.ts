@@ -627,14 +627,14 @@ describe('strings in tables and vectors', () => {
         [[10_920, 10_920], false],
         [[10_921, 10_920], true]
     ])(
-        'should write a vector of strings of %j units at the limit of uint16 offsets, or throw RangeError past it, as serializeInto() does',
+        'should write a vector of strings of %j units at the limit of uint16 offsets, or throw BuildError past it, as serializeInto() does',
         (units, tooLong) => {
             const fields = { tags: units.map(count => '€'.repeat(count)), id: 1 };
 
             const written = outcomeOf(() => ShortTags.serialize(fields));
             if (tooLong) {
                 expect(written).toMatch(
-                    /^RangeError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
+                    /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
                 );
             }
             expect(written).toStrictEqual(outcomeOf(() => ShortTags.serializeInto(fields, room())));
