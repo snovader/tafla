@@ -1297,6 +1297,13 @@ impl<'a> Generator<'a> {
     /// straddle the stores of the return. With a fast path, `ReadFields()`
     /// reads into the pointer on its own, and otherwise through `Fields()`.
     /// It leaves the struct zero where it fails, as `Fields()` returns it.
+    ///
+    /// What it stores through the pointer, which Go's escape analysis
+    /// doesn't follow, the strings and arrays that share the bytes send them
+    /// to the heap, where `Fields()` of a table without such another route
+    /// leaks them only to its result. So `Fields()` keeps a fast path of its
+    /// own, rather than reading through `ReadFields()`, which allocated each
+    /// read of a record from bytes on the stack.
     fn read_fields(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
@@ -1306,8 +1313,10 @@ impl<'a> Generator<'a> {
         writer.lines(&prose(&[format!(
             "ReadFields reads every field of {} into fields, as [{name}.Fields] \
              reads them, rather than returning them, which Go copies through the \
-             stack when they don't fit in registers. It fails as Fields does, and \
-             then leaves fields zero.",
+             stack when they don't fit in registers. It stores the strings and \
+             arrays that share the bytes through fields, so that Go's compiler \
+             moves bytes on the stack that it reads to the heap. It fails as \
+             Fields does, and then leaves fields zero.",
             article(name)
         )]));
         writer.open(format!(

@@ -96,8 +96,10 @@ func (t StringList) checkedFields() (StringListFields, error) {
 
 // ReadFields reads every field of a [StringList] into fields, as
 // [StringList.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t StringList) ReadFields(fields *StringListFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -280,8 +282,10 @@ func (t NameList) checkedFields() (NameListFields, error) {
 
 // ReadFields reads every field of a [NameList] into fields, as
 // [NameList.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t NameList) ReadFields(fields *NameListFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -441,7 +445,9 @@ func (t Name) checkedFields() (NameFields, error) {
 
 // ReadFields reads every field of a [Name] into fields, as [Name.Fields] reads
 // them, rather than returning them, which Go copies through the stack when they
-// don't fit in registers. It fails as Fields does, and then leaves fields zero.
+// don't fit in registers. It stores the strings and arrays that share the bytes
+// through fields, so that Go's compiler moves bytes on the stack that it reads
+// to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Name) ReadFields(fields *NameFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 

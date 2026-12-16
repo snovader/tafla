@@ -885,8 +885,9 @@ func (t PointV1) readFields(fields *PointV1Fields) error {
 
 // ReadFields reads every field of a [PointV1] into fields, as [PointV1.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t PointV1) ReadFields(fields *PointV1Fields) error {
 	if t.position < 0 || t.position > len(t.bytes)-8 {
 		return t.checkedReadFields(fields)
@@ -1407,8 +1408,10 @@ func (t SampleV1) checkedFields() (SampleV1Fields, error) {
 
 // ReadFields reads every field of a [SampleV1] into fields, as
 // [SampleV1.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t SampleV1) ReadFields(fields *SampleV1Fields) error {
 	table := t.bytes
 	if len(table) < 4 {
@@ -2425,8 +2428,10 @@ func (t DetailV1) readFields(fields *DetailV1Fields) error {
 
 // ReadFields reads every field of a [DetailV1] into fields, as
 // [DetailV1.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t DetailV1) ReadFields(fields *DetailV1Fields) error {
 	if t.position < 0 || t.position > len(t.bytes)-4 {
 		return t.checkedReadFields(fields)
@@ -2689,8 +2694,9 @@ func (t WideV1) checkedFields() (WideV1Fields, error) {
 
 // ReadFields reads every field of a [WideV1] into fields, as [WideV1.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t WideV1) ReadFields(fields *WideV1Fields) error {
 	table := t.bytes
 	if len(table) < 8 {
@@ -2864,8 +2870,10 @@ func (t Interval) checkedFields() (IntervalFields, error) {
 
 // ReadFields reads every field of an [Interval] into fields, as
 // [Interval.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t Interval) ReadFields(fields *IntervalFields) error {
 	table := t.bytes
 	if len(table) < 12 {
@@ -3044,8 +3052,10 @@ func (t IntervalV1) checkedFields() (IntervalV1Fields, error) {
 
 // ReadFields reads every field of an [IntervalV1] into fields, as
 // [IntervalV1.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t IntervalV1) ReadFields(fields *IntervalV1Fields) error {
 	table := t.bytes
 	if len(table) < 12 {

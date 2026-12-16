@@ -466,8 +466,9 @@ func (t Scalars) checkedFields() (ScalarsFields, error) {
 
 // ReadFields reads every field of a [Scalars] into fields, as [Scalars.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Scalars) ReadFields(fields *ScalarsFields) error {
 	table := t.bytes
 	if len(table) < 48 {
@@ -1045,8 +1046,9 @@ func (t Arrays) checkedFields() (ArraysFields, error) {
 
 // ReadFields reads every field of an [Arrays] into fields, as [Arrays.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Arrays) ReadFields(fields *ArraysFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -1470,8 +1472,9 @@ func (t Outer) readFields(fields *OuterFields) error {
 
 // ReadFields reads every field of an [Outer] into fields, as [Outer.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Outer) ReadFields(fields *OuterFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -1658,8 +1661,9 @@ func (t Inner) readFields(fields *InnerFields) error {
 
 // ReadFields reads every field of an [Inner] into fields, as [Inner.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Inner) ReadFields(fields *InnerFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -2014,8 +2018,10 @@ func (t Keywords) readFields(fields *KeywordsFields) error {
 
 // ReadFields reads every field of a [Keywords] into fields, as
 // [Keywords.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t Keywords) ReadFields(fields *KeywordsFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -2244,8 +2250,10 @@ func (t Reserved) readFields(fields *ReservedFields) error {
 
 // ReadFields reads every field of a [Reserved] into fields, as
 // [Reserved.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t Reserved) ReadFields(fields *ReservedFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -2549,8 +2557,9 @@ func (t Labels) readFields(fields *LabelsFields) error {
 
 // ReadFields reads every field of a [Labels] into fields, as [Labels.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Labels) ReadFields(fields *LabelsFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -2710,8 +2719,9 @@ func (t Entry) checkedFields() (EntryFields, error) {
 
 // ReadFields reads every field of an [Entry] into fields, as [Entry.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Entry) ReadFields(fields *EntryFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -2884,8 +2894,10 @@ func (t NarrowStringVectors) Fields() (NarrowStringVectorsFields, error) {
 
 // ReadFields reads every field of a [NarrowStringVectors] into fields, as
 // [NarrowStringVectors.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t NarrowStringVectors) ReadFields(fields *NarrowStringVectorsFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -3166,8 +3178,9 @@ func (t Structs) readFields(fields *StructsFields) error {
 
 // ReadFields reads every field of a [Structs] into fields, as [Structs.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Structs) ReadFields(fields *StructsFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -3410,7 +3423,9 @@ func (t Path) readFields(fields *PathFields) error {
 
 // ReadFields reads every field of a [Path] into fields, as [Path.Fields] reads
 // them, rather than returning them, which Go copies through the stack when they
-// don't fit in registers. It fails as Fields does, and then leaves fields zero.
+// don't fit in registers. It stores the strings and arrays that share the bytes
+// through fields, so that Go's compiler moves bytes on the stack that it reads
+// to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Path) ReadFields(fields *PathFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 
@@ -4645,8 +4660,9 @@ func (t Enums) checkedFields() (EnumsFields, error) {
 
 // ReadFields reads every field of an [Enums] into fields, as [Enums.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Enums) ReadFields(fields *EnumsFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -5090,7 +5106,9 @@ func (t Step) checkedFields() (StepFields, error) {
 
 // ReadFields reads every field of a [Step] into fields, as [Step.Fields] reads
 // them, rather than returning them, which Go copies through the stack when they
-// don't fit in registers. It fails as Fields does, and then leaves fields zero.
+// don't fit in registers. It stores the strings and arrays that share the bytes
+// through fields, so that Go's compiler moves bytes on the stack that it reads
+// to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Step) ReadFields(fields *StepFields) error {
 	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 

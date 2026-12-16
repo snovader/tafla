@@ -361,8 +361,9 @@ The tests in `tests/` are:
   `presence_test.go` reads, in a package of each schema, and the tests beside
   them, which read back what it writes, write what `TableBuilder` writes,
   reject other versions and read corrupted bytes as values or decode errors,
-  through every getter and view, and the cases of `conformance/generated`.
-  They're the generator's golden files, which `rust/gen/README.md` describes:
+  through every getter and view, and the cases of `conformance/generated`,
+  and check that `Fields()` reads bytes on the caller's stack without moving
+  them to the heap. They're the generator's golden files, which `rust/gen/README.md` describes:
   rewrite them with the generator rather than by hand.
 
 The property tests run 256 cases each, as proptest does in Rust's, which

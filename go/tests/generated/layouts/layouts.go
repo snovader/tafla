@@ -93,8 +93,10 @@ func (t Uint8Offsets) Fields() (Uint8OffsetsFields, error) {
 
 // ReadFields reads every field of a [Uint8Offsets] into fields, as
 // [Uint8Offsets.Fields] reads them, rather than returning them, which Go copies
-// through the stack when they don't fit in registers. It fails as Fields does,
-// and then leaves fields zero.
+// through the stack when they don't fit in registers. It stores the strings and
+// arrays that share the bytes through fields, so that Go's compiler moves bytes
+// on the stack that it reads to the heap. It fails as Fields does, and then
+// leaves fields zero.
 func (t Uint8Offsets) ReadFields(fields *Uint8OffsetsFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -223,8 +225,10 @@ func (t Uint8OffsetsSized) Fields() (Uint8OffsetsSizedFields, error) {
 
 // ReadFields reads every field of a [Uint8OffsetsSized] into fields, as
 // [Uint8OffsetsSized.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint8OffsetsSized) ReadFields(fields *Uint8OffsetsSizedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -375,8 +379,10 @@ func (t Uint8OffsetsVersioned) Fields() (Uint8OffsetsVersionedFields, error) {
 
 // ReadFields reads every field of a [Uint8OffsetsVersioned] into fields, as
 // [Uint8OffsetsVersioned.Fields] reads them, rather than returning them, which
-// Go copies through the stack when they don't fit in registers. It fails as
-// Fields does, and then leaves fields zero.
+// Go copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint8OffsetsVersioned) ReadFields(fields *Uint8OffsetsVersionedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -530,7 +536,9 @@ func (t Uint8OffsetsSizedVersioned) Fields() (Uint8OffsetsSizedVersionedFields, 
 // ReadFields reads every field of a [Uint8OffsetsSizedVersioned] into fields,
 // as [Uint8OffsetsSizedVersioned.Fields] reads them, rather than returning
 // them, which Go copies through the stack when they don't fit in registers. It
-// fails as Fields does, and then leaves fields zero.
+// stores the strings and arrays that share the bytes through fields, so that
+// Go's compiler moves bytes on the stack that it reads to the heap. It fails as
+// Fields does, and then leaves fields zero.
 func (t Uint8OffsetsSizedVersioned) ReadFields(fields *Uint8OffsetsSizedVersionedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -661,8 +669,10 @@ func (t Uint16Offsets) Fields() (Uint16OffsetsFields, error) {
 
 // ReadFields reads every field of a [Uint16Offsets] into fields, as
 // [Uint16Offsets.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint16Offsets) ReadFields(fields *Uint16OffsetsFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -792,8 +802,10 @@ func (t Uint16OffsetsSized) Fields() (Uint16OffsetsSizedFields, error) {
 
 // ReadFields reads every field of a [Uint16OffsetsSized] into fields, as
 // [Uint16OffsetsSized.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint16OffsetsSized) ReadFields(fields *Uint16OffsetsSizedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -944,8 +956,10 @@ func (t Uint16OffsetsVersioned) Fields() (Uint16OffsetsVersionedFields, error) {
 
 // ReadFields reads every field of a [Uint16OffsetsVersioned] into fields, as
 // [Uint16OffsetsVersioned.Fields] reads them, rather than returning them, which
-// Go copies through the stack when they don't fit in registers. It fails as
-// Fields does, and then leaves fields zero.
+// Go copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint16OffsetsVersioned) ReadFields(fields *Uint16OffsetsVersionedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -1099,7 +1113,9 @@ func (t Uint16OffsetsSizedVersioned) Fields() (Uint16OffsetsSizedVersionedFields
 // ReadFields reads every field of a [Uint16OffsetsSizedVersioned] into fields,
 // as [Uint16OffsetsSizedVersioned.Fields] reads them, rather than returning
 // them, which Go copies through the stack when they don't fit in registers. It
-// fails as Fields does, and then leaves fields zero.
+// stores the strings and arrays that share the bytes through fields, so that
+// Go's compiler moves bytes on the stack that it reads to the heap. It fails as
+// Fields does, and then leaves fields zero.
 func (t Uint16OffsetsSizedVersioned) ReadFields(fields *Uint16OffsetsSizedVersionedFields) error {
 	var err error
 	*fields, err = t.Fields()
@@ -1277,8 +1293,10 @@ func (t Uint32Offsets) checkedFields() (Uint32OffsetsFields, error) {
 
 // ReadFields reads every field of a [Uint32Offsets] into fields, as
 // [Uint32Offsets.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint32Offsets) ReadFields(fields *Uint32OffsetsFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -1496,8 +1514,10 @@ func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
 
 // ReadFields reads every field of a [Uint32OffsetsSized] into fields, as
 // [Uint32OffsetsSized.Fields] reads them, rather than returning them, which Go
-// copies through the stack when they don't fit in registers. It fails as Fields
-// does, and then leaves fields zero.
+// copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint32OffsetsSized) ReadFields(fields *Uint32OffsetsSizedFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -1736,8 +1756,10 @@ func (t Uint32OffsetsVersioned) checkedFields() (Uint32OffsetsVersionedFields, e
 
 // ReadFields reads every field of a [Uint32OffsetsVersioned] into fields, as
 // [Uint32OffsetsVersioned.Fields] reads them, rather than returning them, which
-// Go copies through the stack when they don't fit in registers. It fails as
-// Fields does, and then leaves fields zero.
+// Go copies through the stack when they don't fit in registers. It stores the
+// strings and arrays that share the bytes through fields, so that Go's compiler
+// moves bytes on the stack that it reads to the heap. It fails as Fields does,
+// and then leaves fields zero.
 func (t Uint32OffsetsVersioned) ReadFields(fields *Uint32OffsetsVersionedFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
@@ -1979,7 +2001,9 @@ func (t Uint32OffsetsSizedVersioned) checkedFields() (Uint32OffsetsSizedVersione
 // ReadFields reads every field of a [Uint32OffsetsSizedVersioned] into fields,
 // as [Uint32OffsetsSizedVersioned.Fields] reads them, rather than returning
 // them, which Go copies through the stack when they don't fit in registers. It
-// fails as Fields does, and then leaves fields zero.
+// stores the strings and arrays that share the bytes through fields, so that
+// Go's compiler moves bytes on the stack that it reads to the heap. It fails as
+// Fields does, and then leaves fields zero.
 func (t Uint32OffsetsSizedVersioned) ReadFields(fields *Uint32OffsetsSizedVersionedFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 

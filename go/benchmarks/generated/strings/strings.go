@@ -489,8 +489,9 @@ func (t Strings) checkedFields() (StringsFields, error) {
 
 // ReadFields reads every field of a [Strings] into fields, as [Strings.Fields]
 // reads them, rather than returning them, which Go copies through the stack
-// when they don't fit in registers. It fails as Fields does, and then leaves
-// fields zero.
+// when they don't fit in registers. It stores the strings and arrays that share
+// the bytes through fields, so that Go's compiler moves bytes on the stack that
+// it reads to the heap. It fails as Fields does, and then leaves fields zero.
 func (t Strings) ReadFields(fields *StringsFields) error {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
 
