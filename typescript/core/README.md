@@ -156,6 +156,10 @@ byte; its README describes them. This package writes them, and
 
 ## Performance
 
+The figures below come from the repository's comparison suite, in
+`typescript/benchmarks/`, run on 2026-12-16, and from scripts written for the
+measurement and run on 2026-12-11, both on an Apple M2 Pro.
+
 - **Typed arrays of the field's element type are copied as bytes.** Any other
   array-like, such as a `number[]` or a typed array of another type, is
   converted as the typed array's constructor would convert it. Writing 27,028
@@ -196,12 +200,13 @@ byte; its README describes them. This package writes them, and
   });
   ```
 
-  In Node 26, the comparison suite's vector of 100 nested tables took 8.5 µs so,
-  against 10.8 µs from a builder per item in the same process, and allocated 31
-  KB on V8's heap rather than 54 KB. In the suite's own process, the same code
-  took 9.8 µs. V8 optimizes the builder's code for every way that a program uses
-  it, so in a program that records tables in place, tables built from builders
-  took 2–8% longer than in one that doesn't, when recording in place was added.
+  In Node 26.13.0, on 2026-12-11, the comparison suite's vector of 100 nested
+  tables took 8.5 µs so, against 10.8 µs from a builder per item in the same
+  process, and allocated 31 KB on V8's heap rather than 54 KB. In the suite's
+  own process, the same code took 9.8 µs. V8 optimizes the builder's code for
+  every way that a program uses it, so in a program that records tables in
+  place, tables built from builders took 2–8% longer than in one that doesn't,
+  when recording in place was added.
 
 - **Write records of fixed size as arrays of structs.** An array of 100 structs
   of three float32s took about 1 µs to write and 1,208 bytes, against 11 µs and
@@ -211,16 +216,16 @@ byte; its README describes them. This package writes them, and
   write each field once, where `TableBuilder` records it and every nested
   builder first, and then writes them through a `TableWriter`. In Node 27, the
   generated code wrote a vector of 100 nested tables of scalars in 2 µs rather
-  than 10 µs, since it creates no builders, and a table of two float64s, an
-  int64 and a string in 0.08 µs rather than 0.14 µs. `TableWriter` writes
-  scalars as bytes, since V8 keeps a `Uint8Array` of up to 64 bytes on its heap
-  until a `DataView` or `subarray()` asks for its `ArrayBuffer`, which took 80
-  to 130 ns.
+  than 9 µs, since it creates no builders, and a table of two float64s, an int64
+  and a string in 0.07 µs rather than 0.16 µs. `TableWriter` writes scalars as
+  bytes, since V8 keeps a `Uint8Array` of up to 64 bytes on its heap until a
+  `DataView` or `subarray()` asks for its `ArrayBuffer`, which took 80 to 130
+  ns.
 - **Reuse bytes for tables that you write again and again.** New bytes of more
   than 64 are allocated outside V8's heap and zeroed, and the pages of large
   ones are new to the process, which faults on the first write of each. In Node
   27, the generated code wrote a table nesting 100,000 rows of three columns,
-  1.2 MB, in 31–32 µs into new bytes and in 19 µs into reused ones, with
+  1.2 MB, in 33–34 µs into new bytes and in 19 µs into reused ones, with
   `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.43 µs and 0.27 µs. A
   vector of 100 nested tables, 3.2 KB, written from fields that were created
   beforehand, took the same 0.2 µs less, 0.6 µs rather than 0.8 µs, and a table
@@ -229,10 +234,10 @@ byte; its README describes them. This package writes them, and
   float64s, a string and an int64 took 0.14 µs from `bytes()` in Node 27, and
   0.28–0.31 µs from `finalize()`, whose `TableReader` asks for the bytes'
   `ArrayBuffer` for its `DataView`. Call `bytes()` for a table that you send or
-  store rather than read. A nested builder allocates neither, so the vector of
-  100 nested tables took 10 µs, or 7–9 µs recorded in place, against 9–12 µs in
-  flatbuffers, protobufjs and msgpackr, and tafla read it 4–7 times as fast as
-  they did.
+  store rather than read. A nested builder allocates neither, so in Node 27 the
+  comparison's vector of 100 nested tables, recorded in place, took 9.4 µs,
+  against 7.0–12.4 µs in protobufjs, msgpackr and flatbuffers, and tafla read it
+  4–7 times as fast as they did.
 
 ## Conversions
 
