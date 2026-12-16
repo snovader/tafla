@@ -81,13 +81,13 @@ it, since it reuses its `Packr`'s buffer in every call, the serialize row's too.
 The other libraries write each message into a buffer of its own.
 
 **record: borrowed** and **document of 100 rows: borrowed** time tafla-gen's
-`serializeBorrowed()`, which writes the message forward into the runtime's table
-scratch, with no sizer, and lends the bytes until the next
-`serializeBorrowed()`, beside its `serialize()` into new bytes, which the ratio
-compares with, and benk's A/A copy of it. The suite checks before timing that
-the bytes lent are those of `serialize()`. The document of 100,000 rows may take
-more than the scratch's 64 KiB, so `serializeBorrowed()` writes it into new
-bytes, with `serialize()`, and it has no group.
+`serializeBorrowed()`, which writes the message forward into the codec's
+`TableScratch`, with no sizer, and lends the bytes until the next
+`serializeBorrowed()` given it, beside its `serialize()` into new bytes, which
+the ratio compares with, and benk's A/A copy of it. The suite checks before
+timing that the bytes lent are those of `serialize()`. The document of 100,000
+rows may take more than the scratch's 64 KiB, so `serializeBorrowed()` writes it
+into new bytes, with `serialize()`, and it has no group.
 
 tafla is timed twice, and both write the same bytes:
 
@@ -515,7 +515,7 @@ the run's length to a `TableSizer`, copies the run into the bytes of its
 `TableWriter`, with each string's offset, and reads the table with its getters.
 Both write the same bytes, which the suite checks. Each shape's **borrowed**
 group times tafla-gen's `serializeBorrowed()`, which writes the table forward
-into the runtime's table scratch, each string encoded straight into the table,
+into the codec's `TableScratch`, each string encoded straight into the table,
 and lends the bytes, beside its `serialize()` and benk's A/A copy of it, as the
 comparison's borrowed groups do. The other libraries write what they'd write for
 an array of strings: FlatBuffers a vector of strings, with code written by hand

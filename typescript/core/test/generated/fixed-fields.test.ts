@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'hypotes';
+import { TableScratch } from 'tafla';
 import { buildTable } from '../conformance/tables.ts';
 import { message, scalar, struct } from './descriptions.ts';
 import { SCHEMAS, TARGETS } from './schemas.ts';
@@ -13,6 +14,9 @@ import { SCHEMAS, TARGETS } from './schemas.ts';
 const QUAD = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 };
 const BLOCK = { first: QUAD, second: QUAD, third: QUAD, fourth: QUAD };
 const ORIGIN = { x: 1.5, y: -0 };
+
+/** The scratch that messages are lent from */
+const scratch = new TableScratch();
 
 /** The layout of Overflow, from its attributes */
 const OVERFLOW = { sized: false, versioned: false, offsetType: 'uint8' } as const;
@@ -53,7 +57,11 @@ describe.each(TARGETS)('%s', target => {
         ).toBe("BuildError: The table's fields make it 256 bytes, too long for uint8 offsets");
         expect(
             outcomeOf(() =>
-                fixed.Tagged.serializeBorrowed({ id: 1, position: ORIGIN, label: 'a'.repeat(238) })
+                fixed.Tagged.serializeBorrowed(scratch, {
+                    id: 1,
+                    position: ORIGIN,
+                    label: 'a'.repeat(238)
+                })
             )
         ).toBe("BuildError: The table's fields make it 256 bytes, too long for uint8 offsets");
     });
@@ -73,9 +81,9 @@ describe.each(TARGETS)('%s', target => {
         expect(written).toBe(
             "BuildError: The table's fields make it 259 bytes, too long for uint8 offsets"
         );
-        expect(outcomeOf(() => fixed.Overflow.serializeBorrowed({ id: 1, block: BLOCK }))).toBe(
-            written
-        );
+        expect(
+            outcomeOf(() => fixed.Overflow.serializeBorrowed(scratch, { id: 1, block: BLOCK }))
+        ).toBe(written);
         expect(byHand).toBe('BuildError');
         expect(() =>
             fixed.Overflow.serializeInto({ id: 1, block: BLOCK }, new Uint8Array(512))

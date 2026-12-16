@@ -1,3 +1,4 @@
+import { TableScratch } from 'tafla';
 import {
     Document,
     ItemList,
@@ -20,9 +21,12 @@ import type { Codec } from './codec.ts';
  * from fields in the generated shape, which `serialize()` creates in each
  * call, as the protobufjs codec creates its messages. Reading them creates
  * the workloads' outputs from the generated readers. The borrowed writes are
- * a message's `serializeBorrowed()`, which writes it into the runtime's table
+ * a message's `serializeBorrowed()`, which writes it into the codec's table
  * scratch and lends those bytes.
  */
+/** The scratch that the codec's messages are lent from */
+const scratch = new TableScratch();
+
 export const taflaGen: Codec = {
     name: 'tafla-gen',
     record: {
@@ -30,7 +34,7 @@ export const taflaGen: Codec = {
             return Record.serialize(input);
         },
         serializeBorrowed(input) {
-            return Record.serializeBorrowed(input);
+            return Record.serializeBorrowed(scratch, input);
         },
         deserialize(bytes) {
             // The record's fields are the workload's
@@ -47,7 +51,7 @@ export const taflaGen: Codec = {
             });
         },
         serializeBorrowed({ x, y, name, base, keys, a, b }) {
-            return Document.serializeBorrowed({
+            return Document.serializeBorrowed(scratch, {
                 x,
                 y,
                 name,

@@ -1,3 +1,4 @@
+import type { TableScratch } from 'tafla';
 import type {
     LayoutDescription,
     OffsetType,
@@ -84,7 +85,7 @@ export interface MessageClass {
     FIRST_VERSION?: number;
     serialize(fields: object): Uint8Array;
     serializeInto(fields: object, bytes: Uint8Array): Uint8Array;
-    serializeBorrowed(fields: object): Uint8Array;
+    serializeBorrowed(scratch: TableScratch, fields: object): Uint8Array;
 }
 
 /** A versioned message's generated class */

@@ -29,6 +29,7 @@ const TYPESCRIPT: &[&str] = &[
     "StructWriter",
     "TableLayout",
     "TableReader",
+    "TableScratch",
     "TableSizer",
     "TableWriter",
     "Uint16Array",

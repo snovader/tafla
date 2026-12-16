@@ -1,5 +1,6 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
+import { TableScratch } from 'tafla';
 import { SCALAR_VALUES } from '../conformance/arbitraries.ts';
 import {
     Labeled,
@@ -14,11 +15,14 @@ import {
 } from './generated/string-runs.ts';
 
 // The `serializeBorrowed()` that tafla-gen generates writes a message into
-// the runtime's table scratch, with room for the most bytes that it can
-// take, and lends the table. It must lend the bytes that `serialize()`
+// the table scratch that it's given, with room for the most bytes that it
+// can take, and lends the table. It must lend the bytes that `serialize()`
 // writes, and throw what it throws, with room below, at and above the
 // scratch's, and leave the bytes that it lent as they were while other
-// messages are written into new bytes.
+// messages are written into new bytes, the caller's or another scratch.
+
+/** The scratch of the tests that write into one */
+const scratch = new TableScratch();
 
 /** Units of 1 to 4 bytes of UTF-8, and lone surrogates, which take 3 */
 const UNITS = ['a', 'é', '€', '😀', '\ud800', '\udc00'];
@@ -46,7 +50,7 @@ const LABELED: fc.Arbitrary<LabeledFields> = fc.record({
 
 interface Message<Fields> {
     serialize(fields: Fields): Uint8Array;
-    serializeBorrowed(fields: Fields): Uint8Array;
+    serializeBorrowed(scratch: TableScratch, fields: Fields): Uint8Array;
 }
 
 /** The messages of the fields of `Runs`, in each offset type */
@@ -91,7 +95,7 @@ describe.each(RUNS_MESSAGES)('%s', (_, message) => {
     it.prop([RUNS])(
         'should lend the bytes that serialize() writes, or throw as it does for a table too long for its offsets',
         fields => {
-            expect(outcomeOf(() => message.serializeBorrowed(fields))).toStrictEqual(
+            expect(outcomeOf(() => message.serializeBorrowed(scratch, fields))).toStrictEqual(
                 outcomeOf(() => message.serialize(fields))
             );
         }
@@ -105,7 +109,7 @@ describe.each([
     it.prop([LABELED])(
         'should lend the bytes that serialize() writes, or throw as it does for a table too long for its offsets',
         fields => {
-            expect(outcomeOf(() => message.serializeBorrowed(fields))).toStrictEqual(
+            expect(outcomeOf(() => message.serializeBorrowed(scratch, fields))).toStrictEqual(
                 outcomeOf(() => message.serialize(fields))
             );
         }
@@ -126,7 +130,7 @@ describe('messages around the room that the scratch has', () => {
         it.each(LABELS)('should lend a Labeled of %i units as serialize() writes it', units => {
             const fields: LabeledFields = { id: 7, weight: -0, label: stringOf(unit, units) };
 
-            expect(Labeled.serializeBorrowed(fields).slice()).toStrictEqual(
+            expect(Labeled.serializeBorrowed(scratch, fields).slice()).toStrictEqual(
                 Labeled.serialize(fields)
             );
         });
@@ -139,20 +143,22 @@ describe('messages around the room that the scratch has', () => {
                 title: ''
             };
 
-            expect(Names.serializeBorrowed(fields).slice()).toStrictEqual(Names.serialize(fields));
+            expect(Names.serializeBorrowed(scratch, fields).slice()).toStrictEqual(
+                Names.serialize(fields)
+            );
         });
     });
 
     it('should have room for a Labeled of 21,834 units of 3 bytes, and write one more into new bytes', () => {
         const fields: LabeledFields = { id: 7, weight: 1, label: '€'.repeat(21_834) };
         const longerFields: LabeledFields = { ...fields, label: `${fields.label}€` };
-        const lent = Labeled.serializeBorrowed(fields);
+        const lent = Labeled.serializeBorrowed(scratch, fields);
         const lentCopy = lent.slice();
-        const longer = Labeled.serializeBorrowed(longerFields);
+        const longer = Labeled.serializeBorrowed(scratch, longerFields);
         const longerCopy = longer.slice();
 
         // The next message writes over the bytes lent, and not over new ones
-        Labeled.serializeBorrowed({ id: 8, weight: 2, label: '' });
+        Labeled.serializeBorrowed(scratch, { id: 8, weight: 2, label: '' });
 
         expect(lentCopy).toStrictEqual(Labeled.serialize(fields));
         expect(lent).not.toStrictEqual(lentCopy);
@@ -172,7 +178,9 @@ describe('messages around the room that the scratch has', () => {
                 values: [1.5]
             };
 
-            expect(Runs.serializeBorrowed(fields).slice()).toStrictEqual(Runs.serialize(fields));
+            expect(Runs.serializeBorrowed(scratch, fields).slice()).toStrictEqual(
+                Runs.serialize(fields)
+            );
         }
     );
 
@@ -190,14 +198,16 @@ describe('messages around the room that the scratch has', () => {
             values: new Array<number>(325).fill(1.5)
         };
 
-        const lent = outcomeOf(() => ShortRuns.serializeBorrowed(fields));
+        const lent = outcomeOf(() => ShortRuns.serializeBorrowed(scratch, fields));
         expect(lent).toMatch(
             /^BuildError: The table's fields make it \d+ bytes, too long for uint16 offsets$/
         );
         expect(lent).toStrictEqual(outcomeOf(() => ShortRuns.serialize(fields)));
 
         const next: RunsFields = { ...fields, first: '€'.repeat(100) };
-        expect(ShortRuns.serializeBorrowed(next).slice()).toStrictEqual(ShortRuns.serialize(next));
+        expect(ShortRuns.serializeBorrowed(scratch, next).slice()).toStrictEqual(
+            ShortRuns.serialize(next)
+        );
     });
 });
 
@@ -205,7 +215,7 @@ describe('the bytes lent', () => {
     it.prop([RUNS, RUNS, LABELED])(
         'should stay as they were while other messages are written into new bytes and into the caller’s',
         (fields, other, labeled) => {
-            const lent = Runs.serializeBorrowed(fields);
+            const lent = Runs.serializeBorrowed(scratch, fields);
             const copy = lent.slice();
 
             Runs.serialize(other);
@@ -217,31 +227,78 @@ describe('the bytes lent', () => {
         }
     );
 
+    it.prop([RUNS, RUNS, LABELED])(
+        'should stay as they were while other messages are lent from another scratch',
+        (fields, other, labeled) => {
+            const otherScratch = new TableScratch();
+            const lent = Runs.serializeBorrowed(scratch, fields);
+            const copy = lent.slice();
+
+            const otherLent = Runs.serializeBorrowed(otherScratch, other);
+            Labeled.serializeBorrowed(otherScratch, labeled);
+            Labeled.serializeBorrowed(TableScratch.DEFAULT, labeled);
+
+            expect(lent).toStrictEqual(copy);
+            expect(otherLent.buffer).not.toBe(lent.buffer);
+        }
+    );
+
     it.prop([RUNS, RUNS])(
-        'should be written over by the next serializeBorrowed() of any message',
+        'should be written over by the next serializeBorrowed() of any message given the same scratch',
         (fields, other) => {
-            const lent = Runs.serializeBorrowed(fields);
-            const next = Labeled.serializeBorrowed({ id: 1, weight: 1, label: other.first });
+            const lent = Runs.serializeBorrowed(scratch, fields);
+            const next = Labeled.serializeBorrowed(scratch, {
+                id: 1,
+                weight: 1,
+                label: other.first
+            });
 
             expect(next.buffer).toBe(lent.buffer);
         }
     );
 
-    // Against the documented rule, which keeps the scratch whole
-    it.prop([RUNS, RUNS])(
-        'should be lent anew after a caller transferred the buffer of those lent',
-        (fields, next) => {
-            transferBuffer(Runs.serializeBorrowed(fields));
+    it.prop([RUNS, LABELED])(
+        'should be lent from TableScratch.DEFAULT as from a scratch of the caller’s',
+        (fields, labeled) => {
+            const lent = Runs.serializeBorrowed(TableScratch.DEFAULT, fields).slice();
+            const next = Labeled.serializeBorrowed(TableScratch.DEFAULT, labeled);
 
-            expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
+            expect(lent).toStrictEqual(Runs.serialize(fields));
+            expect(next).toStrictEqual(Labeled.serialize(labeled));
         }
     );
 
-    // The next serializeBorrowed() writes its message over the bytes lent
-    // before it reads its fields' arrays, so an array that a reader of them
-    // returns, which is a view of them, must be copied first, as the
-    // generated code's documentation says
-    it('should be written over before an array that a reader of them returns is read as a field of the next serializeBorrowed()', () => {
+    // Against the documented rule, which keeps the scratch whole
+    it.prop([RUNS, RUNS])(
+        'should be lent anew after a caller transferred the buffer of those lent, and leave other scratches as they were',
+        (fields, next) => {
+            const otherScratch = new TableScratch();
+            const otherLent = Labeled.serializeBorrowed(otherScratch, {
+                id: 1,
+                weight: 1,
+                label: ''
+            });
+            const otherCopy = otherLent.slice();
+
+            transferBuffer(Runs.serializeBorrowed(scratch, fields));
+
+            expect(scratch.retainedBytes()).toBe(0);
+            expect(Runs.serializeBorrowed(scratch, next).slice()).toStrictEqual(
+                Runs.serialize(next)
+            );
+            expect(otherLent).toStrictEqual(otherCopy);
+            expect(
+                Labeled.serializeBorrowed(otherScratch, { id: 1, weight: 1, label: '' }).buffer
+            ).toBe(otherLent.buffer);
+        }
+    );
+
+    // The next serializeBorrowed() given the same scratch writes its message
+    // over the bytes lent before it reads its fields' arrays, so an array
+    // that a reader of them returns, which is a view of them, must be
+    // copied first, or written into another scratch, as the generated code's
+    // documentation says
+    it('should be written over before an array that a reader of them returns is read as a field of the next serializeBorrowed() given the same scratch', () => {
         const fields: RunsFields = {
             first: '',
             second: undefined,
@@ -253,21 +310,30 @@ describe('the bytes lent', () => {
         const outer: RunsFields = { ...fields, first: 'x'.repeat(64) };
         const expected = Runs.serialize(outer);
 
-        const view = new Runs(Runs.serializeBorrowed(fields)).values();
-        const fromView = Runs.serializeBorrowed({ ...outer, values: view }).slice();
-        const copied = new Runs(Runs.serializeBorrowed(fields)).values().slice();
-        const fromCopy = Runs.serializeBorrowed({ ...outer, values: copied }).slice();
+        const view = new Runs(Runs.serializeBorrowed(scratch, fields)).values();
+        const fromView = Runs.serializeBorrowed(scratch, { ...outer, values: view }).slice();
+        const copied = new Runs(Runs.serializeBorrowed(scratch, fields)).values().slice();
+        const fromCopy = Runs.serializeBorrowed(scratch, { ...outer, values: copied }).slice();
+
+        const otherScratch = new TableScratch();
+        const lentView = new Runs(Runs.serializeBorrowed(scratch, fields)).values();
+        const intoOther = Runs.serializeBorrowed(otherScratch, { ...outer, values: lentView });
 
         expect(fromView).not.toStrictEqual(expected);
         expect(fromCopy).toStrictEqual(expected);
+        expect(intoOther).toStrictEqual(expected);
         expect(
-            Runs.serialize({ ...outer, values: new Runs(Runs.serializeBorrowed(fields)).values() })
+            Runs.serialize({
+                ...outer,
+                values: new Runs(Runs.serializeBorrowed(scratch, fields)).values()
+            })
         ).toStrictEqual(expected);
     });
 });
 
 // A getter of the fields that `serializeBorrowed()` is given can write
-// another message into the table scratch while it's rented
+// another message into the same table scratch while its bytes are taken, or
+// into another
 describe('fields whose getters write another message', () => {
     const RUNS_KEYS = ['first', 'second', 'third', 'keys', 'last', 'values'] as const;
 
@@ -280,18 +346,50 @@ describe('fields whose getters write another message', () => {
                 Object.defineProperty(reentrant, key, {
                     enumerable: true,
                     get() {
-                        lentByGetters.push(Runs.serializeBorrowed(other).slice());
-                        Labeled.serializeBorrowed({ id: 1, weight: 1, label: other.first });
+                        lentByGetters.push(Runs.serializeBorrowed(scratch, other).slice());
+                        Labeled.serializeBorrowed(scratch, {
+                            id: 1,
+                            weight: 1,
+                            label: other.first
+                        });
                         return fields[key];
                     }
                 });
             }
 
-            expect(outcomeOf(() => Runs.serializeBorrowed(reentrant))).toStrictEqual(
+            expect(outcomeOf(() => Runs.serializeBorrowed(scratch, reentrant))).toStrictEqual(
                 outcomeOf(() => Runs.serialize(fields))
             );
             for (const lent of lentByGetters) {
                 expect(lent).toStrictEqual(Runs.serialize(other));
+            }
+        }
+    );
+
+    it.prop([RUNS, RUNS, fc.subarray([...RUNS_KEYS], { minLength: 1 })])(
+        'should lend the bytes of plain fields, and the other message the bytes of its own scratch, which it keeps',
+        (fields, other, keys) => {
+            const otherScratch = new TableScratch();
+            const lentByGetters: Uint8Array[] = [];
+            const reentrant = { ...fields };
+            for (const key of keys) {
+                Object.defineProperty(reentrant, key, {
+                    enumerable: true,
+                    get() {
+                        lentByGetters.push(Runs.serializeBorrowed(otherScratch, other));
+                        return fields[key];
+                    }
+                });
+            }
+
+            expect(outcomeOf(() => Runs.serializeBorrowed(scratch, reentrant))).toStrictEqual(
+                outcomeOf(() => Runs.serialize(fields))
+            );
+            // Each getter's message is written over by the next, in the same bytes
+            const last = lentByGetters[lentByGetters.length - 1];
+            expect(last).toStrictEqual(Runs.serialize(other));
+            for (const lent of lentByGetters) {
+                expect(lent.buffer).toBe(last.buffer);
             }
         }
     );
@@ -302,12 +400,12 @@ describe('fields whose getters write another message', () => {
             const reentrant = {
                 ...fields,
                 get weight() {
-                    Labeled.serializeBorrowed(other);
+                    Labeled.serializeBorrowed(scratch, other);
                     return fields.weight;
                 }
             };
 
-            expect(Labeled.serializeBorrowed(reentrant).slice()).toStrictEqual(
+            expect(Labeled.serializeBorrowed(scratch, reentrant).slice()).toStrictEqual(
                 Labeled.serialize(fields)
             );
         }
@@ -323,8 +421,12 @@ describe('fields whose getters write another message', () => {
                 }
             };
 
-            expect(() => Labeled.serializeBorrowed(failing)).toThrow(new TypeError('No weight'));
-            expect(Labeled.serializeBorrowed(next).slice()).toStrictEqual(Labeled.serialize(next));
+            expect(() => Labeled.serializeBorrowed(scratch, failing)).toThrow(
+                new TypeError('No weight')
+            );
+            expect(Labeled.serializeBorrowed(scratch, next).slice()).toStrictEqual(
+                Labeled.serialize(next)
+            );
         }
     );
 
@@ -336,8 +438,8 @@ describe('fields whose getters write another message', () => {
             }
         };
 
-        expect(() => Runs.serializeBorrowed(failing)).toThrow(new TypeError('No keys'));
-        expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
+        expect(() => Runs.serializeBorrowed(scratch, failing)).toThrow(new TypeError('No keys'));
+        expect(Runs.serializeBorrowed(scratch, next).slice()).toStrictEqual(Runs.serialize(next));
     });
 
     it('should throw BuildError for a string that grows within the scratch after its room was added up, and keep the scratch', () => {
@@ -349,7 +451,7 @@ describe('fields whose getters write another message', () => {
             last: '',
             values: []
         };
-        const lent = Runs.serializeBorrowed(empty);
+        const lent = Runs.serializeBorrowed(scratch, empty);
         let reads = 0;
         const growing: RunsFields = {
             ...empty,
@@ -359,10 +461,11 @@ describe('fields whose getters write another message', () => {
             }
         };
 
-        expect(outcomeOf(() => Runs.serializeBorrowed(growing))).toMatch(
+        expect(outcomeOf(() => Runs.serializeBorrowed(scratch, growing))).toMatch(
             /^BuildError: The fields wrote \d+ bytes, more than their room of 62$/
         );
-        expect(Runs.serializeBorrowed(empty).buffer).toBe(lent.buffer);
+        expect(Runs.serializeBorrowed(scratch, empty).buffer).toBe(lent.buffer);
+        expect(scratch.retainedBytes()).toBe(lent.buffer.byteLength);
     });
 
     // The bytes and errors are those of serialize() for fields that read
@@ -387,12 +490,12 @@ describe('fields whose getters write another message', () => {
             }
         });
 
-        expect(outcomeOf(() => Runs.serializeBorrowed(growing()))).toMatch(
+        expect(outcomeOf(() => Runs.serializeBorrowed(scratch, growing()))).toMatch(
             /^RangeError: A string of 70000 UTF-16 code units doesn't fit in \d+ bytes$/
         );
         reads = 0;
         expect(Runs.serialize(growing())).toStrictEqual(Runs.serialize(withFirst('')));
-        expect(Runs.serializeBorrowed(withFirst('next')).slice()).toStrictEqual(
+        expect(Runs.serializeBorrowed(scratch, withFirst('next')).slice()).toStrictEqual(
             Runs.serialize(withFirst('next'))
         );
     });
@@ -414,7 +517,7 @@ describe('fields whose getters write another message', () => {
             }
         };
 
-        expect(Runs.serializeBorrowed(shrinking).slice()).toStrictEqual(
+        expect(Runs.serializeBorrowed(scratch, shrinking).slice()).toStrictEqual(
             Runs.serialize({ ...shrinking, values: [1.5] })
         );
         reads = 0;
@@ -435,11 +538,11 @@ describe('fields whose getters write another message', () => {
             }
         };
 
-        expect(outcomeOf(() => Runs.serializeBorrowed(growing))).toMatch(
+        expect(outcomeOf(() => Runs.serializeBorrowed(scratch, growing))).toMatch(
             /^BuildError: The fields wrote \d+ bytes, more than their room of \d+$/
         );
 
         const next: RunsFields = { ...growing, values: [1.5, 2.5] };
-        expect(Runs.serializeBorrowed(next).slice()).toStrictEqual(Runs.serialize(next));
+        expect(Runs.serializeBorrowed(scratch, next).slice()).toStrictEqual(Runs.serialize(next));
     });
 });

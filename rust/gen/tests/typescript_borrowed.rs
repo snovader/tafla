@@ -1,8 +1,8 @@
 //! A TypeScript or JavaScript message's `serializeBorrowed()` lends it from
-//! the runtime's table scratch, which has room for 64 KiB, but for a message
-//! of fixed fields alone that's longer, which it always writes into new
-//! bytes, as `serialize()` does: its code then imports none of the scratch's
-//! functions.
+//! the table scratch that its caller gives it, which has room for 64 KiB,
+//! but for a message of fixed fields alone that's longer, which it always
+//! writes into new bytes, as `serialize()` does: its code then leaves the
+//! scratch unused, and imports none of the scratch's functions.
 
 use tafla_gen::{Options, Target, compile};
 
@@ -54,7 +54,13 @@ fn a_message_of_fixed_fields_longer_than_the_scratch_imports_none_of_its_functio
             code.contains("with every field into new bytes, as `serialize()`"),
             "{target}:\n{code}"
         );
-        assert!(!code.contains("TableScratch"), "{target}:\n{code}");
+        assert!(
+            code.contains("_scratch: TableScratch")
+                || code.contains("serializeBorrowed(_scratch, fields)"),
+            "{target}:\n{code}"
+        );
+        assert!(!code.contains("takeTableScratch"), "{target}:\n{code}");
+        assert!(!code.contains("lendTableScratch"), "{target}:\n{code}");
     }
 }
 
@@ -67,7 +73,7 @@ fn a_message_lent_beside_one_longer_than_the_scratch_imports_its_functions() {
         assert!(code.contains("lendTableScratch,"), "{target}:\n{code}");
         assert!(code.contains("takeTableScratch,"), "{target}:\n{code}");
         assert!(
-            code.contains("const bytes = takeTableScratch(8);"),
+            code.contains("const bytes = takeTableScratch(scratch, 8);"),
             "{target}:\n{code}"
         );
     }

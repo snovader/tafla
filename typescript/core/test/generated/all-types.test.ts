@@ -1,6 +1,6 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { DecodeError, TableReader } from 'tafla';
+import { DecodeError, TableReader, TableScratch } from 'tafla';
 import { PACKED } from './all-types-tables.ts';
 import { fieldsOf, fromLast, readFields, structBytes, IN_ORDER, SHORT } from './kinds.ts';
 import { messageNamed } from './messages.ts';
@@ -14,6 +14,9 @@ const SCALARS = messageNamed('all_types.Scalars');
 const NESTED = messageNamed('all_types.Nested');
 
 const SCALARS_FIELDS = fieldsOf(PACKED, SHORT);
+
+/** The scratch that messages are lent from */
+const scratch = new TableScratch();
 
 /** A byte of a bool other than the 0 and 1 that writers write */
 const TRUE_BYTES = fc.integer({ min: 2, max: 0xff });
@@ -137,7 +140,7 @@ describe.each(TARGETS)('%s', target => {
                     trees: []
                 };
 
-                expect(allTypes.Nested.serializeBorrowed(fields).slice()).toStrictEqual(
+                expect(allTypes.Nested.serializeBorrowed(scratch, fields).slice()).toStrictEqual(
                     allTypes.Nested.serialize(fields)
                 );
             }

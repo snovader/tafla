@@ -3,7 +3,7 @@ import type { Packr as TypedPackr } from 'msgpackr';
 // The plain JavaScript entry point, as the comparison suite uses it
 import { Packr as UntypedPackr } from 'msgpackr/pack';
 import protobuf from 'protobufjs';
-import { TableBuilder, TableReader } from 'tafla';
+import { TableBuilder, TableReader, TableScratch } from 'tafla';
 import { Strings as FlatStrings } from './generated/flatbuffers.ts';
 import { Strings } from './generated/tafla/strings.ts';
 import { COUNT } from './shapes.ts';
@@ -47,13 +47,16 @@ export const tafla: Codec = {
     }
 };
 
+/** The scratch that tafla-gen's codec lends its tables from */
+const scratch = new TableScratch();
+
 /**
  * The same table, written by the code that tafla-gen generates from
  * `strings.tafla`, which counts it with a `TableSizer` and writes it with a
  * `TableWriter`. It creates the generated fields in each call, as the
  * protobufjs codec creates its message, and reads each with its getter. Its
  * borrowed write is `serializeBorrowed()`, which writes the table forward
- * into the runtime's table scratch and lends those bytes.
+ * into the codec's table scratch and lends those bytes.
  */
 export const taflaGen: Codec = {
     name: 'tafla-gen',
@@ -80,7 +83,7 @@ export const taflaGen: Codec = {
     // The fields as serialize() creates them, in a literal of its own, so
     // that serialize()'s code is main's
     serializeBorrowed(s) {
-        return Strings.serializeBorrowed({
+        return Strings.serializeBorrowed(scratch, {
             s0: s[0],
             s1: s[1],
             s2: s[2],

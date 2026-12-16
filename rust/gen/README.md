@@ -948,14 +948,24 @@ message into the start of bytes that the caller owns, through the runtime's
 ### TypeScript borrowed bytes
 
 A TypeScript or JavaScript message also has a static
-`serializeBorrowed(fields)`, which writes the message into bytes that the
-runtime keeps, its table scratch, and lends them to the caller, for code that
-sends or stores a message at once, such as with a socket's `write()` before
-the next message, without allocating its bytes. The view is valid until the
-next `serializeBorrowed()` of any message, which writes over it, so a caller
-that keeps the bytes, uses them after an `await`, or gives them to an API that
-keeps them, such as a stream's `write()`, copies them with `slice()`, and
-never transfers the view's `buffer`. The code adds up the most bytes that the
+`serializeBorrowed(scratch, fields)`, which writes the message into the bytes
+of a `TableScratch` that the caller holds, and lends them to the caller, for
+code that sends or stores a message at once, such as with a socket's `write()`
+before the next message, without allocating its bytes. The view is valid until
+the next `serializeBorrowed()` given the same scratch, of any message, which
+writes over it, so a caller that keeps the bytes, uses them after an `await`,
+or gives them to an API that keeps them, such as a stream's `write()`, copies
+them with `slice()`, and never transfers the view's `buffer`. Code whose
+messages must stay valid while other code writes its own, such as a library's,
+holds a scratch of its own; `TableScratch.DEFAULT` is shared by every caller
+that passes it:
+
+```ts
+const scratch = new TableScratch();
+socket.write(Names.serializeBorrowed(scratch, names));
+```
+
+ The code adds up the most bytes that the
 message can take from its fields' lengths alone, its header and offsets, its
 fields' sizes, the padding of its arrays and nested tables, 3 bytes for each
 UTF-16 code unit of a string and its count, and each nested table's and vector
@@ -965,13 +975,13 @@ forward into the scratch, field by field, with the runtime's
 with no `TableSizer`:
 
 ```ts
-static serializeBorrowed(fields: NamesFields): Uint8Array {
+static serializeBorrowed(scratch: TableScratch, fields: NamesFields): Uint8Array {
     const room =
         36 +
         3 * fields.given.length +
         3 * fields.family.length +
         (fields.title == null ? 0 : 3 * fields.title.length);
-    const bytes = takeTableScratch(room);
+    const bytes = takeTableScratch(scratch, room);
     if (bytes === undefined) {
         return Names.serialize(fields);
     }
@@ -986,14 +996,14 @@ static serializeBorrowed(fields: NamesFields): Uint8Array {
         writer.setString(3, fields.title);
     }
 
-    return lendTableScratch(bytes, room, writer.finish(Names.#LAYOUT));
+    return lendTableScratch(scratch, bytes, room, writer.finish(Names.#LAYOUT));
 }
 ```
 
 A message that's written whole, of fixed fields and a string after them, is
 laid out in the scratch as `serializeInto()` lays it out, with its string
-encoded after the fields, and one of fixed fields alone takes its length. The
-runtime keeps at most 64 KiB of scratch, `MAX_TABLE_SCRATCH_BYTES`, so a
+encoded after the fields, and one of fixed fields alone takes its length. A
+scratch keeps at most 64 KiB, `MAX_TABLE_SCRATCH_BYTES`, so a
 message that may take more, such as one whose strings hold more than about
 21,800 code units, is written into new bytes, with `serialize()`, and one of
 fixed fields alone that's longer always is. Either way, for fields that read
@@ -1006,15 +1016,16 @@ changes between the reads is written as it was read the second time, or
 throws: `lendTableScratch()` throws a `BuildError` of kind `'not-as-sized'`
 for a table longer than its room, and the writer a `RangeError` for one longer
 than the scratch, where `serialize()` may write the table or throw another
-error. A message written by a getter of another's fields, while the other is
-written, takes scratch bytes of its own, and the table scratch is separate
-from the string scratch, so `serialize()` and `serializeInto()` leave the
-bytes lent as they were. The next `serializeBorrowed()`, though, writes its
-message over the bytes lent before it reads its fields, so a caller copies
-them before they, or an array that a reader of them returns, are a field of
-the next. A call that throws before it gives the scratch back, such as for a
-getter that throws, leaves it to the collector, and the next allocates
-another. A static method doesn't clash with a field's getter, so no field
+error. A message written into the same scratch by a getter of another's
+fields, while the other is written, takes bytes of its own, and the table
+scratch is separate from the string scratch, so `serialize()`,
+`serializeInto()` and a write into another scratch leave the bytes lent as
+they were. The next `serializeBorrowed()` given the same scratch, though,
+writes its message over the bytes lent before it reads its fields, so a caller
+copies them, or writes into another scratch, before they, or an array that a
+reader of them returns, are a field of the next. A call that throws before it
+gives the scratch's bytes back, such as for a getter that throws, leaves them
+to the collector, and the scratch's next write allocates others. A static method doesn't clash with a field's getter, so no field
 name takes a `_` for it.
 
 On TypeScript's comparison and strings suites, on an Apple M2 Pro with Node

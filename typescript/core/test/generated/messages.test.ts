@@ -1,6 +1,6 @@
 import { describe, it as example, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { DecodeError } from 'tafla';
+import { DecodeError, TableScratch } from 'tafla';
 import {
     corruptionOf,
     fitsItsLayout,
@@ -72,6 +72,9 @@ function readOrDecodeError<T>(read: () => T): T | DecodeError {
         return error as DecodeError;
     }
 }
+
+/** The scratch that messages are lent from */
+const scratch = new TableScratch();
 
 /** Bytes cut by 1 to 3 corruptions */
 const CORRUPTED = fc.array(CORRUPTIONS, { minLength: 1, maxLength: 3 });
@@ -245,7 +248,7 @@ describe.each(TARGETS)('%s', target => {
             const byHand = buildTable(describeMessage(message, values)).bytes();
 
             expect(Message.serialize(values)).toStrictEqual(byHand);
-            expect(Message.serializeBorrowed(values).slice()).toStrictEqual(byHand);
+            expect(Message.serializeBorrowed(scratch, values).slice()).toStrictEqual(byHand);
         });
 
         it.prop([fieldsOf(message.shape, LONG)])(
@@ -256,7 +259,9 @@ describe.each(TARGETS)('%s', target => {
                 );
 
                 expect(outcomeOf(() => Message.serialize(values))).toStrictEqual(byHand);
-                expect(outcomeOf(() => Message.serializeBorrowed(values))).toStrictEqual(byHand);
+                expect(outcomeOf(() => Message.serializeBorrowed(scratch, values))).toStrictEqual(
+                    byHand
+                );
             }
         );
 
@@ -348,7 +353,7 @@ describe.each(TARGETS)('%s', target => {
                 const reader = new Message(bytes);
 
                 expect(bytes).toStrictEqual(buildTable(describeMessage(message, values)).bytes());
-                expect(Message.serializeBorrowed(values)).toStrictEqual(bytes);
+                expect(Message.serializeBorrowed(scratch, values)).toStrictEqual(bytes);
                 expect(readFields(message.shape, reader, IN_ORDER)).toEqual(values);
                 for (const { path, whole, getters } of wholeReadsIn(message.shape, reader)) {
                     expect(whole, path).toEqual(getters);

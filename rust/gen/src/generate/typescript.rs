@@ -6,9 +6,10 @@
 //! and a string after them, without a sizer and a writer. A message's
 //! `serialize()` encodes its strings once, into the runtime's string scratch,
 //! which gives the table's length without counting their UTF-8 first. Its
-//! `serializeBorrowed()` writes it forward, without a sizer, into the
-//! runtime's table scratch, with room for the most bytes that its fields can
-//! take, and lends those bytes until the next `serializeBorrowed()`.
+//! `serializeBorrowed()` writes it forward, without a sizer, into a table
+//! scratch that its caller holds, with room for the most bytes that its
+//! fields can take, and lends those bytes until the next
+//! `serializeBorrowed()` given that scratch.
 
 use std::fmt::Write;
 
@@ -548,6 +549,10 @@ impl Generator<'_> {
         }
         if has_table {
             classes.push(("TableReader", !has_message));
+        }
+        // Every message's serializeBorrowed() takes a scratch
+        if has_message {
+            classes.push(("TableScratch", true));
         }
         if has_sized || has_nested {
             classes.push(("TableSizer", !has_sized));
@@ -1168,11 +1173,18 @@ impl Generator<'_> {
         let name = &definition.name;
         let fields = definition.fields.len();
         let whole = self.wholes[index].as_ref();
+        // A message that's never lent leaves the scratch unused
+        let scratch = if whole.is_none_or(WholeMessage::lends) {
+            "scratch"
+        } else {
+            "_scratch"
+        };
         let lines = wrap(&self.borrowed_doc(definition, index, whole));
         self.doc(
             writer,
             &lines,
             &[
+                format!("@param {{TableScratch}} {scratch}"),
                 format!("@param {{{name}Fields}} fields"),
                 "@returns {Uint8Array}".to_owned(),
             ],
@@ -1180,7 +1192,10 @@ impl Generator<'_> {
         self.signature(
             writer,
             "static serializeBorrowed",
-            &[("fields", format!("{name}Fields"))],
+            &[
+                (scratch, "TableScratch".to_owned()),
+                ("fields", format!("{name}Fields")),
+            ],
             "Uint8Array",
         );
 
@@ -1207,7 +1222,7 @@ impl Generator<'_> {
             &terms,
         );
         self.room_loops(writer, definition);
-        writer.line("const bytes = takeTableScratch(room);");
+        writer.line("const bytes = takeTableScratch(scratch, room);");
         writer.open("if (bytes === undefined) {");
         writer.line(format!("return {name}.serialize(fields);"));
         writer.close("}");
@@ -1227,6 +1242,7 @@ impl Generator<'_> {
         let lend = call(
             "lendTableScratch",
             vec![
+                text("scratch"),
                 text("bytes"),
                 text("room"),
                 text(format!("writer.finish({name}.#LAYOUT)")),
@@ -1250,26 +1266,28 @@ impl Generator<'_> {
         if let Some(whole) = whole.filter(|whole| !whole.lends()) {
             return format!(
                 "Writes {name} with every field into new bytes, as `serialize()` \
-                 does: its {} bytes are more than the {max} that the module keeps \
-                 to lend.",
+                 does, and leaves the scratch as it was: its {} bytes are more \
+                 than the {max} that a scratch keeps to lend.",
                 whole.length
             );
         }
 
         let mut doc = format!(
-            "Writes {name} with every field into bytes that the module keeps, \
-             and lends them: the view is valid until the next \
-             `serializeBorrowed()` of any message, which writes over it. Copy \
-             it, with `slice()`, to keep it, to use it after an `await`, or to \
-             give it to an API that keeps it, such as a stream's `write()`, and \
-             never transfer its `buffer`, which holds earlier messages' bytes \
-             too."
+            "Writes {name} with every field into the bytes of `scratch`, and \
+             lends them: the view is valid until the next \
+             `serializeBorrowed()` given the same scratch, of any message, \
+             which writes over it. Copy it, with `slice()`, to keep it, to use \
+             it after an `await`, or to give it to an API that keeps it, such \
+             as a stream's `write()`, and never transfer its `buffer`, which \
+             holds the scratch's other bytes too. `TableScratch.DEFAULT` is \
+             shared by every caller that passes it."
         );
         if self.holds_arrays(index) {
             doc.push_str(
                 " Copy it too before the view, or an array that a reader of it \
-                 returns, is a field of the next `serializeBorrowed()`, which \
-                 writes over the bytes lent before it reads that field.",
+                 returns, is a field of the next `serializeBorrowed()` given the \
+                 same scratch, which writes over the bytes lent before it reads \
+                 that field.",
             );
         }
         if whole.is_none_or(WholeMessage::has_string) {
@@ -1347,7 +1365,7 @@ impl Generator<'_> {
             writer.line(format!("return {name}.serialize(fields);"));
             return;
         };
-        writer.line(format!("const bytes = takeTableScratch({room});"));
+        writer.line(format!("const bytes = takeTableScratch(scratch, {room});"));
         writer.open("if (bytes === undefined) {");
         writer.line(format!("return {name}.serialize(fields);"));
         writer.close("}");
@@ -1415,7 +1433,7 @@ impl Generator<'_> {
             "return ",
             &call(
                 "lendTableScratch",
-                vec![text("bytes"), text(room), text("table")],
+                vec![text("scratch"), text("bytes"), text(room), text("table")],
             ),
             ";",
         );

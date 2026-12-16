@@ -105,27 +105,34 @@ with it:
   as before. A take lasts until the next, so a serializer copies its strings out
   before it runs any code of its caller's, such as a getter of its fields, or
   asks `holdsScratchStrings()` after it.
-- `takeTableScratch()` and `lendTableScratch()` take and give back the table
-  scratch, other bytes that the package keeps between calls, into which a
-  generated `serializeBorrowed()` writes a whole message, and from which it
-  lends the table to its caller until the next `serializeBorrowed()`.
-  `TableWriter.forward(bytes, fields, layout)` writes a table forward into them,
-  without a sizer, after checking its fields and header as the sizer's
-  constructor checks them, and the writer's `finish(layout)` checks the table's
-  length as the sizer does, writes its header and returns the table.
-  `stringVectorRoom()` gives the most bytes that a vector of strings takes. The
+- `TableScratch` holds bytes between calls, into which a generated
+  `serializeBorrowed(scratch, fields)` writes a whole message, and from which it
+  lends the table to its caller until the next `serializeBorrowed()` given the
+  same scratch. The caller holds the scratch, so that code which writes its own
+  messages, such as a library's, writes over its own bytes only;
+  `TableScratch.DEFAULT` is one for callers that don't need their own, which
+  every caller that passes it shares. `retainedBytes()` is the length of the
+  bytes that a scratch holds, and `release()` drops them.
+  `takeTableScratch(scratch, room)` and
+  `lendTableScratch(scratch, bytes, room, table)` take and give back a scratch's
+  bytes. `TableWriter.forward(bytes, fields, layout)` writes a table forward
+  into them, without a sizer, after checking its fields and header as the
+  sizer's constructor checks them, and the writer's `finish(layout)` checks the
+  table's length as the sizer does, writes its header and returns the table.
+  `stringVectorRoom()` gives the most bytes that a vector of strings takes. A
   scratch starts at 4 KiB and keeps up to 64 KiB, `MAX_TABLE_SCRATCH_BYTES`:
   `takeTableScratch()` returns `undefined` for a room above that, and the
-  message is written into new bytes. A take that isn't given back yet, as while
-  a getter of a message's fields writes another message, makes the next take
-  allocate bytes of its own, and so does a take after a throw, such as a
-  getter's, before the scratch was given back. `lendTableScratch()` gives the
-  scratch back, and then throws a `BuildError` of kind `'not-as-sized'` for a
-  table longer than the room that was taken for it, as when its fields grew
-  while it was written. A scratch whose buffer a caller transferred is allocated
-  anew. The next `serializeBorrowed()` writes over the bytes lent before it
-  reads its fields, so a caller copies them, with `slice()`, before they, or an
-  array that a reader of them returns, are a field of the next.
+  message is written into new bytes. A take of a scratch whose bytes aren't
+  given back yet, as while a getter of a message's fields writes another message
+  into the same scratch, allocates bytes of its own, and so does a take after a
+  throw, such as a getter's, before the bytes were given back.
+  `lendTableScratch()` gives the bytes back, and then throws a `BuildError` of
+  kind `'not-as-sized'` for a table longer than the room that was taken for it,
+  as when its fields grew while it was written. A scratch whose buffer a caller
+  transferred is allocated anew. The next `serializeBorrowed()` given the same
+  scratch writes over the bytes lent before it reads its fields, so a caller
+  copies them, with `slice()`, or writes into another scratch, before they, or
+  an array that a reader of them returns, are a field of the next.
 - `TableSizer.withStringScratch(fields, layout, take, position)` makes a sizer
   that encodes the vectors of strings added to it into the scratch, from
   `position`, as the message and its nested tables and vectors add them, and the

@@ -43,6 +43,7 @@ export {
     lendTableScratch,
     stringVectorRoom,
     takeTableScratch,
+    TableScratch,
     MAX_TABLE_SCRATCH_BYTES
 } from './table-scratch.ts';
 export {

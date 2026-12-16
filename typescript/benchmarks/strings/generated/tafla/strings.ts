@@ -9,7 +9,8 @@ import {
     TableLayout,
     TableReader,
     TableSizer,
-    TableWriter
+    TableWriter,
+    type TableScratch
 } from 'tafla';
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
@@ -266,17 +267,22 @@ export class Strings {
     }
 
     /**
-     * Writes a `Strings` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. A message that may take more than
-     * 64 KiB is written into new bytes, as `serialize()` writes it. It reads
-     * the fields whose lengths vary for their lengths before it or
-     * `serialize()` writes them, so their getters run more than once.
+     * Writes a `Strings` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
-    static serializeBorrowed(fields: StringsFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: StringsFields
+    ): Uint8Array {
         const room =
             132 +
             3 * fields.s0.length +
@@ -295,7 +301,7 @@ export class Strings {
             3 * fields.s13.length +
             3 * fields.s14.length +
             3 * fields.s15.length;
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Strings.serialize(fields);
         }
@@ -318,7 +324,12 @@ export class Strings {
         writer.setString(14, fields.s14);
         writer.setString(15, fields.s15);
 
-        return lendTableScratch(bytes, room, writer.finish(Strings.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Strings.#LAYOUT)
+        );
     }
 
     s0(): string {

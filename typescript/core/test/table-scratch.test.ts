@@ -7,6 +7,7 @@ import {
     BuildError,
     MAX_TABLE_SCRATCH_BYTES,
     TableLayout,
+    TableScratch,
     TableSizer,
     TableWriter
 } from 'tafla';
@@ -15,9 +16,9 @@ import type { FieldDescription, OffsetType, TableDescription } from './conforman
 import { OFFSET_SIZES } from './conformance/format.ts';
 import { buildTable, nestedInPlace, writeTable, writeTableForward } from './conformance/tables.ts';
 
-// The table scratch, into which the code that tafla-gen generates writes a
+// A table scratch, into which the code that tafla-gen generates writes a
 // whole message forward, with `TableWriter.forward()`, and which it lends
-// to its caller. A table written so must hold the bytes that a sizer and
+// to its caller, who holds the scratch. A table written so must hold the bytes that a sizer and
 // its writer write, and be rejected as they reject it.
 
 /** Tables whose nested tables a TableWriter writes in place */
@@ -48,17 +49,22 @@ function errorOf(action: () => unknown): string | undefined {
     }
 }
 
+/** The scratch that tables are written forward into */
+const forwardScratch = new TableScratch();
+
 /**
- * Writes a table forward into the table scratch, rented with the most room
+ * Writes a table forward into a table scratch, taken with the most room
  * that it has, and returns a copy of the table that it lends
  */
 function writtenInScratch(table: TableDescription): Uint8Array {
-    const bytes = takeTableScratch(MAX_TABLE_SCRATCH_BYTES);
+    const scratch = forwardScratch;
+    const bytes = takeTableScratch(scratch, MAX_TABLE_SCRATCH_BYTES);
     if (bytes === undefined) {
         throw new TypeError('The scratch has room for 64 KiB');
     }
 
     return lendTableScratch(
+        scratch,
         bytes,
         MAX_TABLE_SCRATCH_BYTES,
         writeTableForward(table, bytes)
@@ -154,80 +160,146 @@ describe('tables written forward', () => {
     });
 });
 
-describe('the scratch', () => {
+describe('a scratch', () => {
     it.each([MAX_TABLE_SCRATCH_BYTES + 1, Number.NaN, Number.POSITIVE_INFINITY])(
         'should not be taken for a room of %d bytes, for a table to be written into new bytes',
         room => {
-            expect(takeTableScratch(room)).toBeUndefined();
+            const scratch = new TableScratch();
+            expect(takeTableScratch(scratch, room)).toBeUndefined();
         }
     );
 
     it.each([0, 1, 4096, 4097, MAX_TABLE_SCRATCH_BYTES])(
         'should have room for %i bytes, and be given back',
         room => {
-            const bytes = takeTableScratch(room);
+            const scratch = new TableScratch();
+            const bytes = takeTableScratch(scratch, room);
 
             expect(bytes?.length).toBeGreaterThanOrEqual(room);
             expect(bytes?.length).toBeLessThanOrEqual(MAX_TABLE_SCRATCH_BYTES);
             if (bytes !== undefined) {
                 const table = bytes.subarray(0, room);
-                expect(lendTableScratch(bytes, room, table)).toBe(table);
-                expect(takeTableScratch(room)).toBe(bytes);
-                lendTableScratch(bytes, room, table);
+                expect(lendTableScratch(scratch, bytes, room, table)).toBe(table);
+                expect(takeTableScratch(scratch, room)).toBe(bytes);
+                lendTableScratch(scratch, bytes, room, table);
             }
         }
     );
 
-    it('should give a scratch rented while another is bytes of its own, and keep the one given back last', () => {
-        const outer = takeTableScratch(16);
-        const inner = takeTableScratch(16);
+    it('should give a take while its bytes are taken bytes of its own, and keep those given back last', () => {
+        const scratch = new TableScratch();
+        const outer = takeTableScratch(scratch, 16);
+        const inner = takeTableScratch(scratch, 16);
         if (outer === undefined || inner === undefined) {
             throw new TypeError('The scratch has room for 16 bytes');
         }
 
         expect(inner).not.toBe(outer);
-        lendTableScratch(inner, 16, inner.subarray(0, 4));
-        lendTableScratch(outer, 16, outer.subarray(0, 4));
+        lendTableScratch(scratch, inner, 16, inner.subarray(0, 4));
+        lendTableScratch(scratch, outer, 16, outer.subarray(0, 4));
 
-        const next = takeTableScratch(16);
+        const next = takeTableScratch(scratch, 16);
         expect(next).toBe(outer);
         if (next !== undefined) {
-            lendTableScratch(next, 16, next.subarray(0, 4));
+            lendTableScratch(scratch, next, 16, next.subarray(0, 4));
         }
     });
 
     it('should throw BuildError for a table longer than its room, and keep the scratch', () => {
-        const bytes = takeTableScratch(16);
+        const scratch = new TableScratch();
+        const bytes = takeTableScratch(scratch, 16);
         if (bytes === undefined) {
             throw new TypeError('The scratch has room for 16 bytes');
         }
 
-        expect(() => lendTableScratch(bytes, 16, bytes.subarray(0, 17))).toThrow(
+        expect(() => lendTableScratch(scratch, bytes, 16, bytes.subarray(0, 17))).toThrow(
             new BuildError({ kind: 'not-as-sized', written: 17, length: 16 })
         );
 
-        const next = takeTableScratch(16);
+        const next = takeTableScratch(scratch, 16);
         expect(next).toBe(bytes);
         if (next !== undefined) {
-            lendTableScratch(next, 16, next.subarray(0, 4));
+            lendTableScratch(scratch, next, 16, next.subarray(0, 4));
         }
     });
+
+    it('should keep bytes of its own, apart from every other scratch', () => {
+        const scratch = new TableScratch();
+        const other = new TableScratch();
+        const bytes = takeTableScratch(scratch, 16);
+        const others = takeTableScratch(other, 16);
+        if (bytes === undefined || others === undefined) {
+            throw new TypeError('A scratch has room for 16 bytes');
+        }
+        lendTableScratch(scratch, bytes, 16, bytes.subarray(0, 4));
+        lendTableScratch(other, others, 16, others.subarray(0, 4));
+
+        expect(others).not.toBe(bytes);
+        expect(takeTableScratch(scratch, 16)).toBe(bytes);
+        expect(takeTableScratch(other, 16)).toBe(others);
+    });
+
+    it('should hold no bytes before its first table, and those of the longest after', () => {
+        const scratch = new TableScratch();
+        expect(scratch.retainedBytes()).toBe(0);
+
+        const bytes = takeTableScratch(scratch, 5000);
+        if (bytes === undefined) {
+            throw new TypeError('A scratch has room for 5,000 bytes');
+        }
+        expect(scratch.retainedBytes()).toBe(0);
+        lendTableScratch(scratch, bytes, 5000, bytes.subarray(0, 4));
+
+        expect(scratch.retainedBytes()).toBe(8192);
+    });
+
+    it('should drop its bytes on release(), and allocate them again, leaving the table lent as it was', () => {
+        const scratch = new TableScratch();
+        const bytes = takeTableScratch(scratch, 16);
+        if (bytes === undefined) {
+            throw new TypeError('A scratch has room for 16 bytes');
+        }
+        const lent = lendTableScratch(scratch, bytes, 16, bytes.subarray(0, 4).fill(9));
+
+        scratch.release();
+        const next = takeTableScratch(scratch, 16);
+
+        expect(scratch.retainedBytes()).toBe(0);
+        expect(next).not.toBe(bytes);
+        expect(lent).toStrictEqual(new Uint8Array(4).fill(9));
+    });
+
+    it('should keep the bytes given back after a release() while they were taken', () => {
+        const scratch = new TableScratch();
+        const bytes = takeTableScratch(scratch, 16);
+        if (bytes === undefined) {
+            throw new TypeError('A scratch has room for 16 bytes');
+        }
+
+        scratch.release();
+        lendTableScratch(scratch, bytes, 16, bytes.subarray(0, 4));
+
+        expect(scratch.retainedBytes()).toBe(bytes.length);
+        expect(takeTableScratch(scratch, 16)).toBe(bytes);
+    });
+
     // A caller may transfer the buffer of a table that was lent, against
-    // the documented rule, which detaches the scratch that the module keeps
+    // the documented rule, which detaches the bytes that the scratch keeps
     it.each([16, 4097, MAX_TABLE_SCRATCH_BYTES])(
         'should be allocated anew for %i bytes after the buffer of the one kept was transferred',
         room => {
-            const lent = takeTableScratch(16);
+            const scratch = new TableScratch();
+            const lent = takeTableScratch(scratch, 16);
             if (lent === undefined) {
                 throw new TypeError('The scratch has room for 16 bytes');
             }
-            transferBuffer(lendTableScratch(lent, 16, lent.subarray(0, 4)));
+            transferBuffer(lendTableScratch(scratch, lent, 16, lent.subarray(0, 4)));
 
-            const bytes = takeTableScratch(room);
+            const bytes = takeTableScratch(scratch, room);
 
             expect(bytes?.length).toBeGreaterThanOrEqual(room);
             if (bytes !== undefined) {
-                lendTableScratch(bytes, room, bytes.subarray(0, 4));
+                lendTableScratch(scratch, bytes, room, bytes.subarray(0, 4));
             }
         }
     );

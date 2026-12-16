@@ -9,7 +9,8 @@ import {
     TableLayout,
     TableReader,
     TableSizer,
-    TableWriter
+    TableWriter,
+    type TableScratch
 } from 'tafla';
 
 /** A list of strings, as a vector of strings */
@@ -64,20 +65,24 @@ export class StringList {
     }
 
     /**
-     * Writes a `StringList` with every field into bytes that the module
-     * keeps, and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * Writes a `StringList` with every field into the bytes of `scratch`,
+     * and lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
      * `serialize()` writes it. It reads the fields whose lengths vary for
      * their lengths before it or `serialize()` writes them, so their getters
      * run more than once.
      */
-    static serializeBorrowed(fields: StringListFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: StringListFields
+    ): Uint8Array {
         const room = 8 + stringVectorRoom(fields.items, 4);
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return StringList.serialize(fields);
         }
@@ -85,7 +90,12 @@ export class StringList {
         const writer = TableWriter.forward(bytes, 1, StringList.#LAYOUT);
         writer.setStringVector(0, fields.items);
 
-        return lendTableScratch(bytes, room, writer.finish(StringList.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(StringList.#LAYOUT)
+        );
     }
 
     items(): StringVector {
@@ -282,22 +292,27 @@ export class NameList {
     }
 
     /**
-     * Writes a `NameList` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. A message that may take more than
-     * 64 KiB is written into new bytes, as `serialize()` writes it. It reads
-     * the fields whose lengths vary for their lengths before it or
-     * `serialize()` writes them, so their getters run more than once.
+     * Writes a `NameList` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
-    static serializeBorrowed(fields: NameListFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: NameListFields
+    ): Uint8Array {
         let room = 12 + 4 * fields.items.length;
         for (const item of fields.items) {
             room += Name.room(item);
         }
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return NameList.serialize(fields);
         }
@@ -309,7 +324,12 @@ export class NameList {
             writer.setItemEnd(vector0, i);
         }
 
-        return lendTableScratch(bytes, room, writer.finish(NameList.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(NameList.#LAYOUT)
+        );
     }
 
     items(): NameVector {

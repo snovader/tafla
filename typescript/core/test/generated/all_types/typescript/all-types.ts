@@ -36,7 +36,8 @@ import {
     TableLayout,
     TableReader,
     TableSizer,
-    TableWriter
+    TableWriter,
+    type TableScratch
 } from 'tafla';
 
 /**
@@ -270,15 +271,20 @@ export class Scalars {
     }
 
     /**
-     * Writes a `Scalars` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. It reads each field once.
+     * Writes a `Scalars` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. It
+     * reads each field once.
      */
-    static serializeBorrowed(fields: ScalarsFields): Uint8Array {
-        const bytes = takeTableScratch(93);
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: ScalarsFields
+    ): Uint8Array {
+        const bytes = takeTableScratch(scratch, 93);
         if (bytes === undefined) {
             return Scalars.serialize(fields);
         }
@@ -347,7 +353,7 @@ export class Scalars {
         writeUint8(table, 90, fields.bool ? 1 : 0);
         writeFloat16(table, 91, fields.float16);
 
-        return lendTableScratch(bytes, 93, table);
+        return lendTableScratch(scratch, bytes, 93, table);
     }
 
     int8(): number {
@@ -525,20 +531,25 @@ export class Arrays {
     }
 
     /**
-     * Writes an `Arrays` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. Copy it too before the view, or an
-     * array that a reader of it returns, is a field of the next
-     * `serializeBorrowed()`, which writes over the bytes lent before it
-     * reads that field. A message that may take more than 64 KiB is written
-     * into new bytes, as `serialize()` writes it. It reads the fields whose
-     * lengths vary for their lengths before it or `serialize()` writes them,
-     * so their getters run more than once.
+     * Writes an `Arrays` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()` given the same scratch, which
+     * writes over the bytes lent before it reads that field. A message that
+     * may take more than 64 KiB is written into new bytes, as `serialize()`
+     * writes it. It reads the fields whose lengths vary for their lengths
+     * before it or `serialize()` writes them, so their getters run more than
+     * once.
      */
-    static serializeBorrowed(fields: ArraysFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: ArraysFields
+    ): Uint8Array {
         const room =
             133 +
             fields.int8.length +
@@ -553,7 +564,7 @@ export class Arrays {
             8 * fields.float64.length +
             fields.bool.length +
             2 * fields.float16.length;
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Arrays.serialize(fields);
         }
@@ -572,7 +583,12 @@ export class Arrays {
         writer.setBoolArray(10, fields.bool);
         writer.setFloat16Array(11, fields.float16);
 
-        return lendTableScratch(bytes, room, writer.finish(Arrays.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Arrays.#LAYOUT)
+        );
     }
 
     int8(): Int8Array {
@@ -1071,20 +1087,25 @@ export class Nested {
     }
 
     /**
-     * Writes a `Nested` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. Copy it too before the view, or an
-     * array that a reader of it returns, is a field of the next
-     * `serializeBorrowed()`, which writes over the bytes lent before it
-     * reads that field. A message that may take more than 64 KiB is written
-     * into new bytes, as `serialize()` writes it. It reads the fields whose
-     * lengths vary for their lengths before it or `serialize()` writes them,
-     * so their getters run more than once.
+     * Writes a `Nested` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()` given the same scratch, which
+     * writes over the bytes lent before it reads that field. A message that
+     * may take more than 64 KiB is written into new bytes, as `serialize()`
+     * writes it. It reads the fields whose lengths vary for their lengths
+     * before it or `serialize()` writes them, so their getters run more than
+     * once.
      */
-    static serializeBorrowed(fields: NestedFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: NestedFields
+    ): Uint8Array {
         let room =
             31 +
             3 * fields.label.length +
@@ -1093,7 +1114,7 @@ export class Nested {
         for (const item of fields.trees) {
             room += Tree.room(item);
         }
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Nested.serialize(fields);
         }
@@ -1108,7 +1129,12 @@ export class Nested {
             writer.setItemEnd(vector2, i);
         }
 
-        return lendTableScratch(bytes, room, writer.finish(Nested.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Nested.#LAYOUT)
+        );
     }
 
     /** A string beside the tables */
@@ -1311,19 +1337,24 @@ export class Reserved {
     }
 
     /**
-     * Writes a `Reserved` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. A message that may take more than
-     * 64 KiB is written into new bytes, as `serialize()` writes it. It reads
-     * the fields whose lengths vary for their lengths before it or
-     * `serialize()` writes them, so their getters run more than once.
+     * Writes a `Reserved` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
-    static serializeBorrowed(fields: ReservedFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: ReservedFields
+    ): Uint8Array {
         const room = 8 + Keywords.room(fields.keywords);
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Reserved.serialize(fields);
         }
@@ -1332,7 +1363,12 @@ export class Reserved {
         writer.setTable(0, Keywords.ALIGNMENT);
         Keywords.write(writer, fields.keywords);
 
-        return lendTableScratch(bytes, room, writer.finish(Reserved.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Reserved.#LAYOUT)
+        );
     }
 
     keywords(): Keywords {
@@ -1643,18 +1679,22 @@ export class StringVectors {
     }
 
     /**
-     * Writes a `StringVectors` with every field into bytes that the module
-     * keeps, and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
+     * Writes a `StringVectors` with every field into the bytes of `scratch`,
+     * and lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
      * with `slice()`, to keep it, to use it after an `await`, or to give it
      * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
      * message that may take more than 64 KiB is written into new bytes, as
      * `serialize()` writes it. It reads the fields whose lengths vary for
      * their lengths before it or `serialize()` writes them, so their getters
      * run more than once.
      */
-    static serializeBorrowed(fields: StringVectorsFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: StringVectorsFields
+    ): Uint8Array {
         let room =
             28 +
             stringVectorRoom(fields.tags, 4) +
@@ -1663,7 +1703,7 @@ export class StringVectors {
         for (const item of fields.entries) {
             room += Entry.room(item);
         }
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return StringVectors.serialize(fields);
         }
@@ -1680,6 +1720,7 @@ export class StringVectors {
         }
 
         return lendTableScratch(
+            scratch,
             bytes,
             room,
             writer.finish(StringVectors.#LAYOUT)
@@ -1775,20 +1816,24 @@ export class NarrowStringVectors {
     }
 
     /**
-     * Writes a `NarrowStringVectors` with every field into bytes that the
-     * module keeps, and lends them: the view is valid until the next
-     * `serializeBorrowed()` of any message, which writes over it. Copy it,
-     * with `slice()`, to keep it, to use it after an `await`, or to give it
-     * to an API that keeps it, such as a stream's `write()`, and never
-     * transfer its `buffer`, which holds earlier messages' bytes too. A
-     * message that may take more than 64 KiB is written into new bytes, as
-     * `serialize()` writes it. It reads the fields whose lengths vary for
-     * their lengths before it or `serialize()` writes them, so their getters
-     * run more than once.
+     * Writes a `NarrowStringVectors` with every field into the bytes of
+     * `scratch`, and lends them: the view is valid until the next
+     * `serializeBorrowed()` given the same scratch, of any message, which
+     * writes over it. Copy it, with `slice()`, to keep it, to use it after
+     * an `await`, or to give it to an API that keeps it, such as a stream's
+     * `write()`, and never transfer its `buffer`, which holds the scratch's
+     * other bytes too. `TableScratch.DEFAULT` is shared by every caller that
+     * passes it. A message that may take more than 64 KiB is written into
+     * new bytes, as `serialize()` writes it. It reads the fields whose
+     * lengths vary for their lengths before it or `serialize()` writes them,
+     * so their getters run more than once.
      */
-    static serializeBorrowed(fields: NarrowStringVectorsFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: NarrowStringVectorsFields
+    ): Uint8Array {
         const room = 9 + stringVectorRoom(fields.names, 2);
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return NarrowStringVectors.serialize(fields);
         }
@@ -1802,6 +1847,7 @@ export class NarrowStringVectors {
         writer.setUint8(1, fields.count);
 
         return lendTableScratch(
+            scratch,
             bytes,
             room,
             writer.finish(NarrowStringVectors.#LAYOUT)
@@ -2882,23 +2928,28 @@ export class Structs {
     }
 
     /**
-     * Writes a `Structs` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. A message that may take more than
-     * 64 KiB is written into new bytes, as `serialize()` writes it. It reads
-     * the fields whose lengths vary for their lengths before it or
-     * `serialize()` writes them, so their getters run more than once.
+     * Writes a `Structs` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
-    static serializeBorrowed(fields: StructsFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: StructsFields
+    ): Uint8Array {
         const room =
             102 +
             7 * fields.documented.length +
             16 * fields.segments.length +
             Path.room(fields.path);
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Structs.serialize(fields);
         }
@@ -2923,7 +2974,12 @@ export class Structs {
         writer.setTable(4, Path.ALIGNMENT);
         Path.write(writer, fields.path);
 
-        return lendTableScratch(bytes, room, writer.finish(Structs.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Structs.#LAYOUT)
+        );
     }
 
     /** A struct of every scalar type */
@@ -3634,20 +3690,25 @@ export class Enums {
     }
 
     /**
-     * Writes an `Enums` with every field into bytes that the module keeps,
-     * and lends them: the view is valid until the next `serializeBorrowed()`
-     * of any message, which writes over it. Copy it, with `slice()`, to keep
-     * it, to use it after an `await`, or to give it to an API that keeps it,
-     * such as a stream's `write()`, and never transfer its `buffer`, which
-     * holds earlier messages' bytes too. Copy it too before the view, or an
-     * array that a reader of it returns, is a field of the next
-     * `serializeBorrowed()`, which writes over the bytes lent before it
-     * reads that field. A message that may take more than 64 KiB is written
-     * into new bytes, as `serialize()` writes it. It reads the fields whose
-     * lengths vary for their lengths before it or `serialize()` writes them,
-     * so their getters run more than once.
+     * Writes an `Enums` with every field into the bytes of `scratch`, and
+     * lends them: the view is valid until the next `serializeBorrowed()`
+     * given the same scratch, of any message, which writes over it. Copy it,
+     * with `slice()`, to keep it, to use it after an `await`, or to give it
+     * to an API that keeps it, such as a stream's `write()`, and never
+     * transfer its `buffer`, which holds the scratch's other bytes too.
+     * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
+     * it too before the view, or an array that a reader of it returns, is a
+     * field of the next `serializeBorrowed()` given the same scratch, which
+     * writes over the bytes lent before it reads that field. A message that
+     * may take more than 64 KiB is written into new bytes, as `serialize()`
+     * writes it. It reads the fields whose lengths vary for their lengths
+     * before it or `serialize()` writes them, so their getters run more than
+     * once.
      */
-    static serializeBorrowed(fields: EnumsFields): Uint8Array {
+    static serializeBorrowed(
+        scratch: TableScratch,
+        fields: EnumsFields
+    ): Uint8Array {
         let room =
             208 +
             fields.levels.length +
@@ -3663,7 +3724,7 @@ export class Enums {
         for (const item of fields.steps) {
             room += Step.room(item);
         }
-        const bytes = takeTableScratch(room);
+        const bytes = takeTableScratch(scratch, room);
         if (bytes === undefined) {
             return Enums.serialize(fields);
         }
@@ -3700,7 +3761,12 @@ export class Enums {
             writer.setItemEnd(vector19, i);
         }
 
-        return lendTableScratch(bytes, room, writer.finish(Enums.#LAYOUT));
+        return lendTableScratch(
+            scratch,
+            bytes,
+            room,
+            writer.finish(Enums.#LAYOUT)
+        );
     }
 
     /** An enum of one byte */
