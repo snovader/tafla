@@ -535,9 +535,10 @@ public:
     /// item far longer than the others, such as one that nests tables, costs
     /// no more for the vector's count. It stops keeping their fields once
     /// they make the table too long, so however long such a vector is, it
-    /// allocates no more than the longest table that fits would, and the
+    /// holds no more at once than the longest table that fits would, and the
     /// item that makes it too long, whose fields and owned values it keeps
-    /// until `fill` has set it.
+    /// until `fill` has set it. Each item still allocates the values that
+    /// it moves into the builder, which are freed with its fields.
     ///
     /// Throws a `BuildError` if the vector's count makes the table too long
     /// before any item is recorded, with the length that its count and its

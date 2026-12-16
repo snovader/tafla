@@ -14,7 +14,6 @@
 #include <cstdlib>
 #include <new>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -404,6 +403,10 @@ TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
 /// too long on its own, or, when its strings are empty, fits, and the items
 /// after it make the vector too long.
 TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
+    // What `fill` throws, which no error of the builder's is, so that only it
+    // matches
+    struct CallerError {};
+
     constexpr std::size_t count = 30'000;
     constexpr std::size_t fields = 30;
     const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
@@ -413,7 +416,7 @@ TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
         const auto fill = [&value, first_empty](std::size_t throwing) {
             return [&value, first_empty, throwing](std::size_t index, TableBuilder::Item& item) {
                 if (index == throwing) {
-                    throw std::runtime_error("The caller's");
+                    throw CallerError();
                 }
                 const auto string = first_empty && index == 0 ? std::string_view() : std::string_view(value);
                 for (std::size_t field = 0; field < fields; ++field) {
@@ -442,7 +445,7 @@ TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
         EXPECT_EQ(error->index(), 0U) << "first empty: " << first_empty;
         EXPECT_EQ(error->length(), length) << "first empty: " << first_empty;
 
-        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), std::runtime_error);
+        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), CallerError);
         builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
         EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
     }
