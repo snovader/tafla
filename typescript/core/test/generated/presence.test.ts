@@ -468,6 +468,16 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                     expect(() => new presence.Record(bytes)).not.toThrow();
                 } else {
                     expect(() => new presence.Record(bytes)).toThrow(DecodeError);
+                    expect(() => new presence.Record(bytes)).toThrow(
+                        expect.objectContaining({
+                            detail: {
+                                kind: 'version-outside-range',
+                                version,
+                                first: presence.Record.FIRST_VERSION,
+                                last: presence.Record.FORMAT_VERSION
+                            }
+                        })
+                    );
                 }
                 expect(presence.Record.versionOf(bytes)).toBe(version);
             }

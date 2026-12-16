@@ -68,6 +68,27 @@ repository's first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance suite
   byte for byte, as every implementation of the format does.
+- `DecodeError.detail`, the kind of a decode error and its numbers, as the
+  conformance suite names them: `'out-of-range'` with the read's `position`,
+  `byteLength` and the bytes `available`, `'invalid-utf8'` with the string's
+  `position`, `'item-ends-before-start'` with the item's `position` and `end`,
+  `'unsupported-version'` with the header's `version` and the reader's
+  `supported` one, and `'version-outside-range'` with the header's `version` and
+  the reader's `first` and `last`, of the `DecodeErrorDetail` type.
+  `DecodeError`'s constructor takes a detail, and builds the message from it, or
+  a message, which leaves `detail` undefined. The code that tafla-gen generates
+  throws the version kinds for a table of a version that its reader doesn't
+  read.
+- `BuildError`, which extends `RangeError`, and its `detail` of the
+  `BuildErrorDetail` type, for a table that can't be written in its layout:
+  `'version-too-large'`, `'header-too-long'`, `'too-many-fields'`, `'too-long'`,
+  `'incomplete'`, `'not-whole-structs'` and `'not-as-sized'`. The errors are
+  built out of line, so the functions that throw them are no larger: their
+  bytecode shrank by 13 to 30 bytes in Node 26.
+- The runtime's `DecodeError` of each invalid table of the conformance suite has
+  the kind and numbers that the suite describes, and so do those of its reads at
+  the limits of each getter's bytes. Its `BuildError` of each of the suite's
+  rejections does too, and the largest table next to each builds.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -113,6 +134,20 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
+  array getters in `TableReader`, array element writers and standalone scalar
+  writes share helpers within each group. The 64-bit reads and stores also share
+  the code that copies each value's two 32-bit words. The build inlines these
+  helpers into their callers with `rolldown-plugin-inline-functions`, so the
+  published JavaScript and declarations are unchanged.
+- `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
+  `BuildError`, which extends `RangeError`, with the same message as before, for
+  a version too large for its slots, a header too long for its offset type, a
+  field beyond the table's count, a table too long, fields left to set, bytes
+  that aren't a whole number of structs, or fields that didn't fill the bytes
+  that the sizer counted. A struct size of 0 for an array of structs, which no
+  bytes are a whole number of, throws one too. Misuse, such as a count that
+  isn't an integer, still throws a `RangeError` or a `TypeError`.
 - In Node, strings are written and counted with `Buffer`, where it takes less
   time than a loop or `TextEncoder`, and where `Buffer.prototype.write()` writes
   into any `Uint8Array`, as it does in Node 24.14 and 26, and doesn't in Node 22
@@ -309,6 +344,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StringVector.toArray()` and `TableReader.getStringVector()` now take time
+  linear in the number of strings plus their UTF-8 bytes. Long lists of empty
+  strings and lists with an invalid string near the end could take quadratic
+  time, as the reader repeatedly scanned the same ends. Lists that alternate
+  pairs of strings of ASCII with pairs outside it took linear time, but many
+  times as long, since the reader left each run of up to 16 KiB after two
+  strings and then scanned and decoded the rest of it again.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.

@@ -524,8 +524,9 @@ them. A trap, a report of AddressSanitizer's, or a read that disagrees with
   when they lie within the input, and the decode error otherwise.
 - `FuzzConformance` mutates the conformance suite's tables and reads them as
   every valid case's description, as the conformance test reads them. Its
-  `Cases.swift`, `Description.swift` and `Read.swift` are links to the test
-  target's in `Tests/TaflaTests/Tables/`.
+  `Build.swift`, `Cases.swift`, `Description.swift`, `Read.swift` and
+  `Rejections.swift` are links to the test target's in
+  `Tests/TaflaTests/Tables/`.
 
 They build only with Linux's toolchain, since Xcode's has no libFuzzer, so
 on macOS they run in Docker, from the repository's root. Swift's backtracer

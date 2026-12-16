@@ -494,20 +494,36 @@ public struct TableWriter
     /// <see cref="TableBuilder.SetStructArray"/> writes them.
     /// </summary>
     /// <exception cref="BuildException">
-    /// The bytes aren't a whole number of structs, or the field ends past the table.
+    /// <paramref name="size"/> is 0, the bytes aren't a whole number of structs, or the field ends
+    /// past the table.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="size"/> is less than 1, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
+    /// <paramref name="size"/> is negative, or <paramref name="alignment"/> isn't 1, 2, 4 or 8.
     /// </exception>
-    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment)
+    public void SetStructArray(int index, ReadOnlySpan<byte> bytes, int size, int alignment) =>
+        bytes.CopyTo(ReserveStructArray(index, StructCount(bytes.Length, size), size, alignment));
+
+    /// <summary>
+    /// Returns the number of structs of <paramref name="size"/> bytes in <paramref name="length"/>
+    /// bytes. A size of 0 is a <see cref="BuildException"/>, as bytes that aren't a whole number of
+    /// structs are, since no number of empty structs makes up the bytes; a negative size is a
+    /// mistake of the caller.
+    /// </summary>
+    internal static int StructCount(int length, int size)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size);
-        if (bytes.Length % size != 0)
+        if (size < 1 || length % size != 0)
         {
-            throw BuildException.NotWholeStructs(bytes.Length, size);
+            ThrowStructsError(length, size);
         }
 
-        bytes.CopyTo(ReserveStructArray(index, bytes.Length / size, size, alignment));
+        return length / size;
+    }
+
+    [DoesNotReturn]
+    private static void ThrowStructsError(int length, int size)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+        throw BuildException.NotWholeStructs(length, size);
     }
 
     /// <summary>

@@ -13,6 +13,7 @@ import {
     setUint64Elements
 } from './elements.ts';
 import { encodeInto } from './encoding.ts';
+import { BuildError } from './errors.ts';
 import {
     assertAlignment,
     assertCount,
@@ -90,8 +91,9 @@ export class TableSizer {
      * @param layout - The table's header and offset type, which its readers
      * must use too, with the version that the writer writes to the header
      * when it has one.
-     * @throws {RangeError} If `fields` isn't a non-negative integer, or the
-     * header alone is longer than the layout addresses.
+     * @throws {RangeError} If `fields` isn't a non-negative integer.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(fields: number, layout: TableLayout = TableLayout.DEFAULT) {
         this._layout = layout;
@@ -103,8 +105,9 @@ export class TableSizer {
     /**
      * The byte length of the table, with every field added
      *
-     * @throws {RangeError} If the table is too long for its offset type:
-     * longer than 255 bytes, 64 KiB or 4 GiB.
+     * @throws {BuildError} If the table is too long for its offset type:
+     * longer than 255 bytes, 64 KiB or 4 GiB. It names no field, since the
+     * sizer checks the length once every field is added.
      */
     byteLength(): number {
         const length = this._position;
@@ -129,8 +132,10 @@ export class TableSizer {
      *
      * @param bytes - Bytes to write the table into, from their start, which
      * needn't be zero.
-     * @throws {RangeError} If the table is too long for its offset type, or
-     * longer than `bytes`, before anything is written.
+     * @throws {BuildError} If the table is too long for its offset type,
+     * before anything is written.
+     * @throws {RangeError} If it's longer than `bytes`, before anything is
+     * written.
      */
     writer(bytes?: Uint8Array): TableWriter {
         const length = this.byteLength();
@@ -359,9 +364,11 @@ export class TableSizer {
      *
      * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
      * positive one, or `alignment` 1, 2, 4 or 8.
+     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+     * whole number of.
      */
     addStructArray(count: number, size: number, alignment: ElementSize): void {
-        assertStructSize(size);
+        assertStructArraySize(size);
         assertAlignment(alignment);
         this.#addArray(count, size, alignment);
     }
@@ -633,9 +640,11 @@ export class TableWriter {
      * change with the generator.
      *
      * @throws {RangeError} As `TableSizer`'s constructor and its `writer()`
-     * throw: if `fields` isn't a non-negative integer, the header alone is
-     * longer than the layout addresses, `length` is longer than it addresses,
-     * or longer than `bytes`, before writing any of them.
+     * throw: if `fields` isn't a non-negative integer, or `length` is longer
+     * than `bytes`, before writing any of them.
+     * @throws {BuildError} As they throw too: if the header alone is longer
+     * than the layout addresses, or `length` is longer than it addresses,
+     * before writing any of them.
      */
     static tableBytes(
         fields: number,
@@ -654,6 +663,8 @@ export class TableWriter {
      *
      * @throws {RangeError} If `fields` isn't a non-negative integer, or
      * `bytes` are longer than the layout addresses.
+     * @throws {BuildError} If the header alone is longer than the layout
+     * addresses.
      */
     constructor(bytes: Uint8Array, fields: number, layout?: TableLayout);
     constructor(
@@ -680,14 +691,12 @@ export class TableWriter {
     /**
      * Returns the table's bytes.
      *
-     * @throws {RangeError} If the fields didn't fill the bytes, as when they
+     * @throws {BuildError} If the fields didn't fill the bytes, as when they
      * differ from those that the sizer counted.
      */
     bytes(): Uint8Array {
         if (this._position !== this._bytes.length) {
-            throw new RangeError(
-                `The fields wrote ${this._position} of the table's ${this._bytes.length} bytes`
-            );
+            throw notAsSized(this._position, this._bytes.length);
         }
 
         return this._bytes;
@@ -718,65 +727,36 @@ export class TableWriter {
         this._slots = parent === 0 ? this._headerSize : parent;
     }
 
-    // A scalar's room is checked, and its value converted and stored, before
-    // its offset is written, so that one that doesn't fit, or a number for an
-    // int64, writes nothing. One that doesn't fit throws before its value is
-    // converted.
-
     setInt8(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_8);
-        storeInt8(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_8;
+        this.#setScalar(index, value, storeInt8, SIZEOF_8);
     }
 
     setUint8(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_8);
-        storeInt8(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_8;
+        this.#setScalar(index, value, storeInt8, SIZEOF_8);
     }
 
     setInt16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeInt16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeInt16, SIZEOF_16);
     }
 
     setUint16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeInt16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeInt16, SIZEOF_16);
     }
 
     setInt32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeInt32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeInt32, SIZEOF_32);
     }
 
     setUint32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeInt32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeInt32, SIZEOF_32);
     }
 
     setInt64(index: number, value: bigint): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeInt64(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this.#setScalar(index, value, storeInt64, SIZEOF_64);
     }
 
     setUint64(index: number, value: bigint): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeInt64(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this.#setScalar(index, value, storeInt64, SIZEOF_64);
     }
 
     /**
@@ -785,100 +765,76 @@ export class TableWriter {
      * infinity, and a NaN is written as the quiet NaN 0x7e00, with its sign
      */
     setFloat16(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_16);
-        storeFloat16(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_16;
+        this.#setScalar(index, value, storeFloat16, SIZEOF_16);
     }
 
     setFloat32(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_32);
-        storeFloat32(this._bytes, this._position, value);
-        this.#setOffset(index);
-        this._position += SIZEOF_32;
+        this.#setScalar(index, value, storeFloat32, SIZEOF_32);
     }
 
     setFloat64(index: number, value: number): void {
-        assertFits(this._bytes, this._position + SIZEOF_64);
-        storeFloat64(this._bytes, this._position, value);
+        this.#setScalar(index, value, storeFloat64, SIZEOF_64);
+    }
+
+    // A scalar's room is checked, and its value converted and stored, before
+    // its offset is written, so that one that doesn't fit, or a number for an
+    // int64, writes nothing. One that doesn't fit throws before its value is
+    // converted.
+    /* @inline */
+    #setScalar<T extends number | bigint>(
+        index: number,
+        value: T,
+        store: (bytes: Uint8Array, offset: number, value: T) => void,
+        size: ElementSize
+    ): void {
+        assertFits(this._bytes, this._position + size);
+        store(this._bytes, this._position, value);
         this.#setOffset(index);
-        this._position += SIZEOF_64;
+        this._position += size;
     }
 
     setInt8Array(index: number, values: ArrayLike<number> | Int8Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
-
-        setInt8Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_8);
+        this.#setArray(index, values, setInt8Elements, SIZEOF_8);
     }
 
     setUint8Array(index: number, values: ArrayLike<number> | Uint8Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_8, SIZEOF_8);
-
-        setUint8Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_8);
+        this.#setArray(index, values, setUint8Elements, SIZEOF_8);
     }
 
     setInt16Array(index: number, values: ArrayLike<number> | Int16Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setInt16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setInt16Elements, SIZEOF_16);
     }
 
     setUint16Array(
         index: number,
         values: ArrayLike<number> | Uint16Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setUint16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setUint16Elements, SIZEOF_16);
     }
 
     setInt32Array(index: number, values: ArrayLike<number> | Int32Array): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setInt32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setInt32Elements, SIZEOF_32);
     }
 
     setUint32Array(
         index: number,
         values: ArrayLike<number> | Uint32Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setUint32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setUint32Elements, SIZEOF_32);
     }
 
     setInt64Array(
         index: number,
         values: ArrayLike<bigint> | BigInt64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
-
-        setInt64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+        this.#setArray(index, values, setInt64Elements, SIZEOF_64);
     }
 
     setUint64Array(
         index: number,
         values: ArrayLike<bigint> | BigUint64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
-
-        setUint64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+        this.#setArray(index, values, setUint64Elements, SIZEOF_64);
     }
 
     /**
@@ -889,33 +845,40 @@ export class TableWriter {
         index: number,
         values: ArrayLike<number> | Float16Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_16, SIZEOF_16);
-
-        setFloat16Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_16);
+        this.#setArray(index, values, setFloat16Elements, SIZEOF_16);
     }
 
     setFloat32Array(
         index: number,
         values: ArrayLike<number> | Float32Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_32, SIZEOF_32);
-
-        setFloat32Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_32);
+        this.#setArray(index, values, setFloat32Elements, SIZEOF_32);
     }
 
     setFloat64Array(
         index: number,
         values: ArrayLike<number> | Float64Array
     ): void {
-        const count = values.length;
-        const elements = this.#arrayElements(count, SIZEOF_64, SIZEOF_64);
+        this.#setArray(index, values, setFloat64Elements, SIZEOF_64);
+    }
 
-        setFloat64Elements(this._bytes, elements, values, count);
-        this.#endArray(index, count, elements, count * SIZEOF_64);
+    /* @inline */
+    #setArray<T extends number | bigint>(
+        index: number,
+        values: ArrayLike<T>,
+        write: (
+            bytes: Uint8Array,
+            position: number,
+            values: ArrayLike<T>,
+            count: number
+        ) => void,
+        elementSize: ElementSize
+    ): void {
+        const count = values.length;
+        const elements = this.#arrayElements(count, elementSize, elementSize);
+
+        write(this._bytes, elements, values, count);
+        this.#endArray(index, count, elements, count * elementSize);
     }
 
     /**
@@ -1159,6 +1122,8 @@ export class TableWriter {
      * @throws {RangeError} If `count` isn't a non-negative integer, `size` a
      * positive one, `alignment` 1, 2, 4 or 8, or the array doesn't fit,
      * without writing any of it.
+     * @throws {BuildError} If `size` is 0, which no bytes of structs are a
+     * whole number of.
      */
     reserveStructArray(
         index: number,
@@ -1167,7 +1132,7 @@ export class TableWriter {
         alignment: ElementSize
     ): number {
         assertCount(count);
-        assertStructSize(size);
+        assertStructArraySize(size);
         assertAlignment(alignment);
         const elements = this.#arrayElements(count, size, alignment);
 
@@ -1368,7 +1333,7 @@ function newTableBytes(
  * Checks that a table of `length` bytes is no longer than offsets of the
  * layout's type address
  *
- * @throws {RangeError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
+ * @throws {BuildError} If it's longer: past 255 bytes, 64 KiB or 4 GiB.
  */
 function assertAddressable(length: number, layout: TableLayout): void {
     if (!(length <= layout.maxLength())) {
@@ -1376,10 +1341,16 @@ function assertAddressable(length: number, layout: TableLayout): void {
     }
 }
 
-function tableLengthError(length: number, layout: TableLayout): RangeError {
-    return new RangeError(
-        `The table's fields make it ${length} bytes, too long for ${layout.offsetType()} offsets`
-    );
+/**
+ * The error of a table too long for its offsets, which is checked once
+ * every field is counted, so that it names no field
+ */
+function tableLengthError(length: number, layout: TableLayout): BuildError {
+    return new BuildError({
+        kind: 'too-long',
+        length,
+        offsetType: layout.offsetType()
+    });
 }
 
 /**
@@ -1464,12 +1435,44 @@ function tooLong(bytes: Uint8Array, end: number): RangeError {
  * aren't a whole number of structs.
  */
 export function structCount(byteLength: number, size: number): number {
-    assertStructSize(size);
-    if (byteLength % size !== 0) {
-        throw new RangeError(
-            `${byteLength} bytes aren't a whole number of ${size}-byte structs`
-        );
+    if (!(Number.isInteger(size) && size > 0 && byteLength % size === 0)) {
+        throw structsError(byteLength, size);
     }
 
     return byteLength / size;
+}
+
+/**
+ * The error that `structCount()` throws: a `RangeError` for a size that no
+ * struct has, and a `BuildError` for bytes that aren't a whole number of
+ * structs, which a size of 0 never divides
+ */
+function structsError(byteLength: number, size: number): RangeError {
+    if (size !== 0) {
+        assertStructSize(size);
+    }
+
+    return new BuildError({
+        kind: 'not-whole-structs',
+        length: byteLength,
+        size
+    });
+}
+
+/**
+ * Checks the size of each struct of an array, which no bytes are a whole
+ * number of when it's 0. Any count of such structs is 0 bytes, which is the
+ * error's length.
+ *
+ * @throws {BuildError} If it's 0.
+ * @throws {RangeError} If it isn't a non-negative integer.
+ */
+function assertStructArraySize(size: number): void {
+    if (!(Number.isInteger(size) && size > 0)) {
+        throw structsError(0, size);
+    }
+}
+
+function notAsSized(written: number, length: number): BuildError {
+    return new BuildError({ kind: 'not-as-sized', written, length });
 }

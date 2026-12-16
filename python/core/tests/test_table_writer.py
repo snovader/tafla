@@ -1,3 +1,4 @@
+import sys
 import unittest
 from collections.abc import Callable
 from struct import error as StructError
@@ -6,7 +7,17 @@ from typing import Any, cast, override
 from hypothesis import assume, given
 from hypothesis.strategies import booleans, integers, one_of, sampled_from
 
-from tafla import FixedFields, TableBuilder, TableLayout, TableReader, TableWriter
+import tafla
+from tafla import (
+    BuildError,
+    BuildErrorKind,
+    FixedFields,
+    TableBuilder,
+    TableLayout,
+    TableReader,
+    TableWriter,
+)
+from tafla.errors import describe_int
 from tests.byte_order import big_endian_host
 from tests.descriptions import tables
 from tests.tables import (
@@ -203,24 +214,27 @@ class TestTableLength(unittest.TestCase):
 
     @given(
         sampled_from(list(LONGEST)),
-        one_of(integers(1, 2**70), sampled_from([2**63 - 1, 2**64])),
+        # Counts whose length a usize holds, which the message gives exactly
+        integers(1, 2**40),
     )
     def test_rejects_a_nested_table_whose_slots_alone_are_longer_than_the_offsets_address(
         self, offset_type: OffsetType, beyond: int
     ) -> None:
         """Rather than allocating them, which raised MemoryError or
-        OverflowError, by the count and the implementation"""
+        OverflowError, by the count and the implementation. A length longer
+        than 64 bits is described by its bits, as a decode error's is."""
         size = offset_size_of(offset_type)
         writer = TableWriter(1, TableLayout(offset_type=offset_type))
         writer.set_table(0, 1)
 
         fields = LONGEST[offset_type] // size + beyond
         length = size + fields * size
-        with self.assertRaises(ValueError) as raised:
+        with self.assertRaises(BuildError) as raised:
             writer.start_table(fields)
+        self.assertEqual(raised.exception.length, length)
         self.assertEqual(
             str(raised.exception),
-            f"The table's fields make it {length} bytes, "
+            f"The table's fields make it {describe_int(length)} bytes, "
             f"too long for {offset_type} offsets",
         )
 
@@ -265,6 +279,75 @@ class TestTableLength(unittest.TestCase):
                     f"The table's fields make it {length} bytes, "
                     f"too long for {offset_type} offsets",
                 )
+
+                # A count of more digits than an int converts to decimal,
+                # which the message describes by its bits, as a decode
+                # error's does (a regression: it raised the conversion's
+                # ValueError in place of the build error). The pure-Python
+                # writer takes any int, and the native one a count up to
+                # sys.maxsize.
+                if tafla.IMPLEMENTATION != "python":
+                    continue
+                counts_past_decimal = TableWriter(1, layout)
+                count = 2**15000
+                with self.assertRaises(BuildError) as raised:
+                    counts_past_decimal.set_vector(0, count)
+                self.assertIs(raised.exception.kind, BuildErrorKind.TOO_LONG)
+                self.assertEqual(
+                    raised.exception.length,
+                    (count + 2) * offset_size_of(offset_type),
+                )
+                self.assertRegex(
+                    str(raised.exception),
+                    rf"^The table's fields make it <150\d\d-bit integer> bytes, "
+                    rf"too long for {offset_type} offsets$",
+                )
+
+
+class TestBuildErrors(unittest.TestCase):
+    def test_gives_the_kind_and_numbers_of_each_table_that_the_writer_rejects(
+        self,
+    ) -> None:
+        """The conformance suite's rejections build through ``TableBuilder``,
+        which rejects them before its writer would, so these call the writer,
+        of either implementation, itself"""
+        uint8 = TableLayout(offset_type="uint8")
+
+        def too_long() -> None:
+            writer = TableWriter(1, uint8)
+            writer.set_struct(0, bytes(255))
+            writer.bytes()
+
+        cases: list[tuple[Callable[[], object], BuildErrorKind, dict[str, object]]] = [
+            (
+                lambda: TableWriter(256, uint8),
+                BuildErrorKind.HEADER_TOO_LONG,
+                {"fields": 256, "offset_type": "uint8"},
+            ),
+            (
+                too_long,
+                BuildErrorKind.TOO_LONG,
+                {"index": None, "length": 256, "offset_type": "uint8"},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(5), 2, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 5, "size": 2},
+            ),
+            (
+                lambda: TableWriter(1).set_struct_array(0, bytes(4), 0, 1),
+                BuildErrorKind.NOT_WHOLE_STRUCTS,
+                {"length": 4, "size": 0},
+            ),
+        ]
+
+        for write, kind, numbers in cases:
+            with self.subTest(kind=kind, numbers=numbers):
+                with self.assertRaises(BuildError) as raised:
+                    write()
+                self.assertIs(raised.exception.kind, kind)
+                for name, value in numbers.items():
+                    self.assertEqual(getattr(raised.exception, name), value)
 
 
 class TestVersions(unittest.TestCase):
@@ -371,23 +454,17 @@ class TestValues(unittest.TestCase):
     def test_raises_for_a_value_whose_conversion_raises_as_the_package_docstring_states(
         self,
     ) -> None:
-        """Regression: the native setters of integers raised the error of a
-        value's ``__index__()`` as it was, even one that ``struct`` raises
-        itself, which the pure-Python ones raise as ``ValueError``"""
-        cases: list[tuple[str, type[Exception], type[Exception]]] = [
+        """A scalar setter raises the value's error or ``ValueError``, which
+        the implementations needn't agree on, and writes nothing, and an
+        array's setter raises the value's error"""
+        cases: list[tuple[str, type[Exception], tuple[type[Exception], ...]]] = [
             *(
-                (setter, error, ValueError)
-                for setter in ("set_int16", "set_uint64")
-                for error in (OverflowError, IndexError, StructError)
+                (setter, error, (error, ValueError))
+                for setter in ("set_int16", "set_uint64", "set_float64")
+                for error in (OverflowError, IndexError, StructError, KeyError)
             ),
-            # Another error of its own
-            ("set_int16", KeyError, KeyError),
-            # struct raises its own error for a float, whatever the value's
-            ("set_float64", OverflowError, ValueError),
-            ("set_float64", KeyError, ValueError),
-            # And array() the value's
-            ("set_int16_array", OverflowError, OverflowError),
-            ("set_float64_array", KeyError, KeyError),
+            ("set_int16_array", OverflowError, (OverflowError,)),
+            ("set_float64_array", KeyError, (KeyError,)),
         ]
         for setter, raised, expected in cases:
             value: object = Unconvertible(raised)
@@ -466,8 +543,7 @@ class TestIndices(unittest.TestCase):
     def test_raises_value_error_for_an_index_or_item_that_has_no_slot_in_the_bytes(
         self,
     ) -> None:
-        """Indices past the bytes, and past the C ssize_t that struct takes
-        positions as, which once raised OverflowError"""
+        """Indices past the bytes, up to the largest that the contract takes"""
         writes: list[tuple[str, Callable[[TableWriter, int], object]]] = [
             ("set_uint8", lambda writer, index: writer.set_uint8(index, 1)),
             ("set_float64", lambda writer, index: writer.set_float64(index, 0.5)),
@@ -484,7 +560,7 @@ class TestIndices(unittest.TestCase):
             ("set_item_end", lambda writer, vector: writer.set_item_end(vector, 0)),
         ]
 
-        for index in [16, 2**63, 2**100, 2**15000]:
+        for index in [16, sys.maxsize]:
             for name, write in writes:
                 with self.subTest(write=name, bits=index.bit_length()):
                     writer = TableWriter(1)
@@ -499,7 +575,8 @@ class TestIndices(unittest.TestCase):
         self, table: Description, call: int, value: int
     ) -> None:
         """The table's bytes are undefined then, but the writer's bytes bound
-        them"""
+        them. A negative index, or one past ``sys.maxsize``, lies outside the
+        contract, where the writer may raise ``OverflowError`` too."""
         table = nested_in_place(table)
         assume(fits(table))
         length = len(write_table(table))
@@ -510,7 +587,7 @@ class TestIndices(unittest.TestCase):
         replacer = IndexReplacer(call % counter.calls, value)
         try:
             data = write_table(table, wrap=replacer.wrap)
-        except ValueError:
+        except ValueError, OverflowError:
             return
 
         self.assertEqual(len(data), length)
@@ -590,8 +667,8 @@ class TestAlignments(unittest.TestCase):
     def test_rejects_an_alignment_other_than_1_2_4_or_8_and_writes_nothing(
         self,
     ) -> None:
-        for alignment in [0, 3, -4, 16, 5, 2.0, True, [2]]:
-            message = f"An alignment of {alignment!r} isn't 1, 2, 4 or 8 bytes"
+        for alignment in [0, 3, 16, 5]:
+            message = f"An alignment of {alignment} isn't 1, 2, 4 or 8 bytes"
             with self.subTest(alignment=alignment):
                 writer = TableWriter(2)
                 with self.assertRaises(ValueError) as raised:

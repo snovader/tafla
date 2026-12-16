@@ -14,41 +14,19 @@ namespace Tafla.Tests;
 public class Float16Tests
 {
     /// <summary>
-    /// Floats and the float16s that they round to: -0, the infinities, NaNs of either sign with any
-    /// payload, the quiet bit set or not, which are written as the quiet NaN of their sign, values
-    /// past the largest float16 and from 65,520, which round to infinity, the largest and smallest
-    /// normal and subnormal values, values at and past 2^-25, which round to zero or to the smallest
-    /// subnormal, and a value that isn't exact
+    /// NaNs of either sign with any payload, the quiet bit set or not, which are written as the quiet
+    /// NaN of their sign. The conformance suite's conversions round the limits of each class of float,
+    /// and its quiet NaN, which JSON can name, as every setter of float16 does.
     /// </summary>
     public static TheoryData<uint, ushort> Rounded =>
         new()
         {
-            { 0x0000_0000, 0x0000 },
-            { 0x8000_0000, 0x8000 }, // -0
-            { 0x7f80_0000, 0x7c00 }, // infinity
-            { 0xff80_0000, 0xfc00 }, // -infinity
-            { 0x7fc0_0000, 0x7e00 }, // the quiet NaN
             { 0xffc0_0000, 0xfe00 }, // .NET's float.NaN, whose sign bit is set
             { 0x7fe0_0000, 0x7e00 }, // a payload whose top bits (Half) keeps, as 0x7f00
             { 0xffe0_1234, 0xfe00 },
             { 0x7fff_ffff, 0x7e00 },
             { 0x7f80_0001, 0x7e00 }, // a signalling NaN
             { 0xff80_2000, 0xfe00 },
-            { 0x7f7f_ffff, 0x7c00 }, // float.MaxValue
-            { 0xff7f_ffff, 0xfc00 }, // float.MinValue
-            { 0x477f_e000, 0x7bff }, // 65,504, the largest float16
-            { 0x477f_efff, 0x7bff }, // just below 65,520
-            { 0x477f_f000, 0x7c00 }, // 65,520
-            { 0xc77f_f000, 0xfc00 }, // -65,520
-            { 0x3880_0000, 0x0400 }, // 2^-14, the smallest normal float16
-            { 0x387f_c000, 0x03ff }, // the largest subnormal float16
-            { 0x3380_0000, 0x0001 }, // 2^-24, the smallest subnormal float16
-            { 0x3300_0001, 0x0001 }, // just past 2^-25
-            { 0x3300_0000, 0x0000 }, // 2^-25, halfway to the smallest subnormal, which rounds to even
-            { 0xb300_0000, 0x8000 }, // -2^-25, to -0
-            { 0x0000_0001, 0x0000 }, // the smallest subnormal float32
-            { 0x8000_0001, 0x8000 },
-            { 0x3eaa_aaab, 0x3555 }, // a third, which no float16 holds
         };
 
     /// <summary>
@@ -65,7 +43,7 @@ public class Float16Tests
 
     [Theory]
     [MemberData(nameof(Rounded))]
-    public void RoundsAFloatToTheNearestFloat16(uint value, ushort expected)
+    public void RoundsANaNToTheQuietNaNOfItsSign(uint value, ushort expected)
     {
         var single = Unsafe.As<uint, float>(ref value);
         float[] values = [single];
@@ -218,17 +196,13 @@ public class Float16Tests
             Assert.Equal(expected, reader.GetUInt16(reader.RootOffset(0)));
         });
 
-    /// <summary>The scalars and arrays of float16s that are cut short, or whose counts reach past the bytes, fail to read</summary>
+    /// <summary>
+    /// An array of float16s whose count's byte length passes an int fails to read, as the count of
+    /// the suite's reads, whose length an int holds, does
+    /// </summary>
     [Fact]
-    public void FailsToReadFloat16sPastTheBytes()
-    {
-        byte[] bytes = [1, 0, 0, 0, 0];
-
-        Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat16(4));
-        Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat16(-1));
-        Assert.Throws<DecodeException>(() => new TableReader(bytes).GetFloat16Array(0));
+    public void FailsToReadAnArrayOfFloat16sWhoseByteLengthPassesAnInt() =>
         Assert.Throws<DecodeException>(() => new TableReader([0xff, 0xff, 0xff, 0x7f, 0, 0]).GetFloat16Array(0));
-    }
 
     /// <summary>The position of field <paramref name="index"/> of the root, or of the table nested in root field <paramref name="table"/></summary>
     private static int FieldOf(TableReader reader, int table, int index) =>

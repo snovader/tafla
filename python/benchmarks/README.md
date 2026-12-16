@@ -79,7 +79,7 @@ benchmark's call allocates.
   TypeScript comparison uses, are JavaScript, so the pure-Python builds of
   protobuf and msgpack are arguably their closer analogues. Their C builds are
   what their wheels import by default, so the suite times both.
-- flatbuffers' latest Python release is 25.12.19, where the TypeScript
+- flatbuffers' latest Python release is 26.12.11, where the TypeScript
   comparison uses flatbuffers 25.9.23.
 - `yarn bench`'s benchmarks of each getter and setter aren't ported.
 - The variants run in worker processes of their own rather than interleaved
@@ -91,9 +91,9 @@ benchmark's call allocates.
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `tafla` (`core/`)                          | The reference that the others are compared with.                                                                                           |
 | tafla-gen's code                           | tafla's tables, written and read by the code that tafla-gen generates.                                                                     |
-| `flatbuffers` 25.12.19, with `numpy` 2.5.4 | Zero-copy tables with offsets and vectors, like tafla.                                                                                     |
-| `protobuf` 7.36.2                          | The most used schema-based codec, with packed repeated floats. Its wheels parse and serialize in C, with upb.                              |
-| `protobuf` 7.36.2 in pure Python           | The same wheels' pure-Python implementation, which `PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` selects. It writes upb's bytes.         |
+| `flatbuffers` 26.12.11, with `numpy` 2.5.5 | Zero-copy tables with offsets and vectors, like tafla.                                                                                     |
+| `protobuf` 7.37.0                          | The most used schema-based codec, with packed repeated floats. Its wheels parse and serialize in C, with upb.                              |
+| `protobuf` 7.37.0 in pure Python           | The same wheels' pure-Python implementation, which `PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` selects. It writes upb's bytes.         |
 | `msgpack` 1.2.4                            | MessagePack's Python implementation, with a C extension: a schemaless format, whose tables are maps with their keys.                       |
 | `msgpack` 1.2.4 in pure Python             | The same wheels' pure-Python build, `msgpack.fallback`, which msgpack imports where its C extension isn't built. It packs the same bytes.  |
 | `struct` (the standard library's)          | For the fixed-size record only: fields at fixed offsets, packed and unpacked in one call, which tafla's documentation recommends for them. |
@@ -262,7 +262,7 @@ PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run --python 3.14+gil python -m
 TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec '^tafla'
 ```
 
-The full run takes about 26 minutes, and the allocation reports about half a
+The full run takes about 28 minutes, and the allocation reports about half a
 minute, of which CI runs the first two. `--append` adds to an existing file,
 so remove the last run's `results.json` and `results-pure.json` first.
 `--filter <regex>` runs only the groups whose name matches, and `--reverse`
@@ -353,25 +353,27 @@ generated code:
 
 ## Results
 
-One full run on 2026-12-11, of `main` at e7e3653, on an Apple M2 Pro with 32
-GB in macOS 27.0.1, with Homebrew's CPython 3.14.10, built with the GIL, PGO,
+One full run on 2026-12-16, of `main` at f3f5dac, on an Apple M2 Pro with 32
+GB in macOS 27.0.1, with Homebrew's CPython 3.14.11, built with the GIL, PGO,
 LTO and the tail-calling interpreter, without the JIT, which `--python
 /opt/homebrew/bin/python3.14` selected, where `3.14+gil` selects uv's own
 build if it's installed. `uv run` built the native module with maturin 1.16.0
 and Rust 1.100.0, in Cargo's release profile. The run held the machine's
 benchmark lock, and each of its six invocations started once the 1-minute load
-average was under 3. They took 26 minutes, and the reports followed them.
-Other processes kept the 1-minute load average between 1.2 and 2.6 on the 10
-cores, with a median of 1.7. pyperf's mean was within 5% of the fastest value
-for 121 of the 126 benchmarks in `results.json`, and 40 of the 44 in
+average was under 3. They took 28 minutes, and the reports followed them.
+Other processes kept the 1-minute load average between 1.5 and 4.0 on the 10
+cores, with a median of 2.2. pyperf's mean was within 5% of the fastest value
+for 118 of the 126 benchmarks in `results.json`, and 42 of the 44 in
 `results-pure.json`. The others all write or read the large document, and
-their means were 5% to 14% above their fastest values.
+their means were 5% to 27% above their fastest values.
 
 A worker writes the large document in one of two modes, which all its values
-share: with the pure-Python classes, 4 of tafla's 10 workers took 25.9 µs
-and 6 took 30.0 to 32.0 µs, and 4 of tafla-gen's took 23.1 µs and 6 took
-27.1 to 27.6 µs. With the native classes, 9 of tafla's took 23.4 to 23.6 µs
-and one 27.0 µs. The tables give the faster mode, as the fastest value, and
+share: with the native classes, 5 of tafla's 10 workers took 21.9 to
+23.5 µs, 4 took 27.4 to 31.2 µs and one 45.8 µs, and 8 of tafla-gen's took
+20.0 to 23.2 µs and 2 took 26.7 and 26.9 µs. With the pure-Python classes,
+8 of tafla's took 25.6 to 26.5 µs and 2 took 32.2 and 32.6 µs, and 6 of
+tafla-gen's took 22.4 to 23.4 µs and 4 took 29.1 to 30.2 µs. The tables
+give the faster mode, as the fastest value, and
 a comparison of two builds on that row needs many workers of each.
 
 Fastest value in µs per call, and its ratio to tafla's, with tafla's native
@@ -379,22 +381,22 @@ classes:
 
 | Benchmark                                          |  tafla |       flatbuffers |         protobuf |       protobuf (pure) |        msgpack | msgpack (pure) |        struct |
 | -------------------------------------------------- | -----: | ----------------: | ---------------: | --------------------: | -------------: | -------------: | ------------: |
-| record: serialize                                  |  1.323 |     8.442 (6.38×) |    0.506 (0.38×) |         6.444 (4.87×) |  0.288 (0.22×) |  3.773 (2.85×) |               |
-| record: deserialize                                |  0.378 |    4.778 (12.62×) |    0.443 (1.17×) |        5.707 (15.08×) |  0.399 (1.05×) | 5.424 (14.33×) |               |
-| document of 100 rows: serialize                    |  3.599 |      20.6 (5.73×) |    8.618 (2.39×) |        158.6 (44.07×) |  1.843 (0.51×) |  9.318 (2.59×) |               |
-| document of 100 rows: deserialize                  |  1.092 |     12.7 (11.62×) |    1.702 (1.56×) |       216.0 (197.73×) |  1.171 (1.07×) |   10.3 (9.44×) |               |
-| document of 100 rows: sum a column per element     |  3.205 |    142.9 (44.60×) |    4.809 (1.50×) |        218.0 (68.04×) |  3.770 (1.18×) |   13.0 (4.05×) |               |
-| document of 100,000 rows: serialize                |   23.4 |     168.7 (7.22×) | 7592.9 (324.88×) |   138929.8 (5944.40×) |   60.4 (2.59×) |   45.5 (1.95×) |               |
-| document of 100,000 rows: deserialize              |  1.094 |     12.7 (11.64×) |  617.1 (563.84×) | 200722.7 (183394.12×) |  19.7 (18.04×) |  66.1 (60.43×) |               |
-| document of 100,000 rows: sum a column per element | 3080.5 | 140981.8 (45.77×) |   5050.0 (1.64×) |     204125.8 (66.26×) | 3096.2 (1.01×) | 3147.0 (1.02×) |               |
-| vector of 100 nested tables: serialize             |  132.5 |     528.8 (3.99×) |     41.5 (0.31×) |         827.2 (6.24×) |   20.7 (0.16×) |  288.1 (2.17×) |               |
-| vector of 100 nested tables: deserialize           |   27.9 |    638.2 (22.89×) |     39.6 (1.42×) |        606.4 (21.75×) |   30.4 (1.09×) | 378.7 (13.58×) |               |
-| array of 100 structs: serialize                    |  8.653 |    111.9 (12.93×) |     28.5 (3.29×) |        576.7 (66.64×) |  9.135 (1.06×) | 155.0 (17.91×) |               |
-| array of 100 structs: deserialize                  |   14.4 |    239.0 (16.64×) |     28.1 (1.96×) |        423.9 (29.51×) |   16.6 (1.16×) | 200.4 (13.95×) |               |
-| fixed-size record: serialize                       |  0.207 |    6.514 (31.46×) |    0.454 (2.19×) |        5.204 (25.13×) |  0.231 (1.11×) | 3.040 (14.68×) | 0.074 (0.36×) |
-| fixed-size record: deserialize                     |  0.223 |    3.494 (15.68×) |    0.385 (1.73×) |        4.121 (18.49×) |  0.324 (1.45×) | 4.395 (19.72×) | 0.143 (0.64×) |
-| document of 100 rows: serialize lists              |  4.124 |      25.2 (6.12×) |    5.626 (1.36×) |        157.4 (38.16×) |  5.302 (1.29×) |   12.8 (3.11×) |               |
-| document of 100,000 rows: serialize lists          |  320.9 |   4784.2 (14.91×) |  4307.5 (13.42×) |    136789.1 (426.30×) | 3009.4 (9.38×) | 3038.8 (9.47×) |               |
+| record: serialize                                  |  1.298 |     8.462 (6.52×) |    0.524 (0.40×) |         6.557 (5.05×) |  0.294 (0.23×) |  3.701 (2.85×) |               |
+| record: deserialize                                |  0.381 |    4.798 (12.61×) |    0.497 (1.30×) |        5.756 (15.13×) |  0.404 (1.06×) | 5.443 (14.30×) |               |
+| document of 100 rows: serialize                    |  3.586 |      20.6 (5.75×) |    7.901 (2.20×) |        160.6 (44.78×) |  1.847 (0.52×) |  9.408 (2.62×) |               |
+| document of 100 rows: deserialize                  |  1.113 |     12.7 (11.38×) |    1.684 (1.51×) |       216.6 (194.64×) |  1.182 (1.06×) |   10.5 (9.46×) |               |
+| document of 100 rows: sum a column per element     |  3.229 |    143.8 (44.52×) |    4.419 (1.37×) |        219.3 (67.90×) |  3.795 (1.18×) |   13.1 (4.05×) |               |
+| document of 100,000 rows: serialize                |   21.9 |     174.4 (7.98×) | 6958.9 (318.25×) |   140076.8 (6406.12×) |   60.5 (2.77×) |   45.1 (2.06×) |               |
+| document of 100,000 rows: deserialize              |  1.121 |     12.7 (11.31×) |  622.4 (555.46×) | 201925.0 (180204.20×) |  19.6 (17.45×) |  66.8 (59.58×) |               |
+| document of 100,000 rows: sum a column per element | 3039.3 | 142201.5 (46.79×) |   4517.1 (1.49×) |     204516.5 (67.29×) | 3080.7 (1.01×) | 3129.3 (1.03×) |               |
+| vector of 100 nested tables: serialize             |  130.6 |     532.7 (4.08×) |     36.0 (0.28×) |         835.9 (6.40×) |   20.8 (0.16×) |  285.2 (2.18×) |               |
+| vector of 100 nested tables: deserialize           |   29.2 |    636.9 (21.78×) |     32.2 (1.10×) |        614.5 (21.02×) |   30.6 (1.05×) | 389.3 (13.31×) |               |
+| array of 100 structs: serialize                    |  8.671 |    112.3 (12.95×) |     24.6 (2.84×) |        583.7 (67.31×) |  9.136 (1.05×) | 153.6 (17.71×) |               |
+| array of 100 structs: deserialize                  |   14.6 |    240.6 (16.50×) |     23.7 (1.63×) |        430.3 (29.50×) |   16.7 (1.15×) | 201.2 (13.80×) |               |
+| fixed-size record: serialize                       |  0.209 |    6.600 (31.52×) |    0.472 (2.25×) |        5.291 (25.27×) |  0.232 (1.11×) | 3.008 (14.37×) | 0.073 (0.35×) |
+| fixed-size record: deserialize                     |  0.228 |    3.511 (15.37×) |    0.446 (1.95×) |        4.204 (18.41×) |  0.325 (1.42×) | 4.472 (19.58×) | 0.147 (0.64×) |
+| document of 100 rows: serialize lists              |  4.135 |      25.5 (6.17×) |    4.914 (1.19×) |        159.9 (38.66×) |  5.222 (1.26×) |   12.7 (3.07×) |               |
+| document of 100,000 rows: serialize lists          |  328.0 |   4890.2 (14.91×) |  3611.9 (11.01×) |    138924.5 (423.52×) | 3099.1 (9.45×) | 3038.0 (9.26×) |               |
 
 - tafla reads both documents in 1.1 µs with its native classes, and 2.5 µs
   with its pure-Python ones, since its columns are views, whatever their
@@ -402,48 +404,48 @@ classes:
   pure-Python accessors' calls cost that, not the columns. msgpack and
   protobuf read the small document in 1.2 µs and 1.7 µs, in C, but copy the
   large one's columns: msgpack in 20 µs, and protobuf, which parses them into
-  its containers, in 617 µs. Their pure-Python builds read the small document
-  in 10 µs and 216 µs, and the large one in 66 µs and 201 ms.
-- tafla writes the large document in 23 µs, copying its arrays as bytes.
+  its containers, in 622 µs. Their pure-Python builds read the small document
+  in 10 µs and 217 µs, and the large one in 67 µs and 202 ms.
+- tafla writes the large document in 22 µs, copying its arrays as bytes.
   msgpack copies them twice, into extensions and then into the message, in
-  60 µs, and its pure-Python build takes 46 µs. protobuf converts every
-  element, which took 7.6 ms from arrays and 4.3 ms from lists, whose
+  61 µs, and its pure-Python build takes 45 µs. protobuf converts every
+  element, which took 7.0 ms from arrays and 3.6 ms from lists, whose
   elements are Python floats already, and its pure-Python implementation
-  139 ms and 137 ms.
+  140 ms and 139 ms.
 - The native classes convert a list of floats or ints themselves, so tafla
-  writes the large document from lists in 0.32 ms, where msgpack, whose
-  codec converts them with `array()` first, takes 3.0 ms, and tafla's
+  writes the large document from lists in 0.33 ms, where msgpack, whose
+  codec converts them with `array()` first, takes 3.1 ms, and tafla's
   pure-Python classes, which convert them so too, 3.0 ms. FlatBuffers takes
-  4.8 ms and protobuf 4.3 ms.
+  4.9 ms and protobuf 3.6 ms.
 - Small tables cost tafla's builder its Python calls, a few per field, as its
   documentation says, even with the native classes: it writes the record in
-  1.32 µs, against 0.51 µs for protobuf and 0.29 µs for msgpack, in C. It
-  reads it in 0.38 µs, against msgpack's 0.40 µs and protobuf's 0.44 µs.
-  FlatBuffers, in pure Python, takes 8.4 µs and 4.8 µs, and the pure-Python
-  builds of msgpack and protobuf 3.8 µs to 6.4 µs.
+  1.30 µs, against 0.52 µs for protobuf and 0.29 µs for msgpack, in C. It
+  reads it in 0.38 µs, against msgpack's 0.40 µs and protobuf's 0.50 µs.
+  FlatBuffers, in pure Python, takes 8.5 µs and 4.8 µs, and the pure-Python
+  builds of msgpack and protobuf 3.7 µs to 6.6 µs.
 - The vector of 100 nested tables is where tafla's builder is furthest
   behind: its codec records the 200 tables in place, calling a function that
-  sets each one's fields, and writes them in 133 µs, against msgpack's 21 µs
-  and protobuf's 42 µs. tafla reads the vector in 28 µs, against msgpack's
-  30 µs and protobuf's 40 µs. The pure-Python builds of msgpack and protobuf
-  write it in 288 µs and 827 µs and read it in 379 µs and 606 µs, slower
-  than tafla's pure-Python classes, in 198 µs and 75 µs.
-- tafla writes the 100 structs in 8.7 µs, against 133 µs for the same items
+  sets each one's fields, and writes them in 131 µs, against msgpack's 21 µs
+  and protobuf's 36 µs. tafla reads the vector in 29 µs, against msgpack's
+  31 µs and protobuf's 32 µs. The pure-Python builds of msgpack and protobuf
+  write it in 285 µs and 836 µs and read it in 389 µs and 615 µs, slower
+  than tafla's pure-Python classes, in 199 µs and 75 µs.
+- tafla writes the 100 structs in 8.7 µs, against 131 µs for the same items
   as nested tables, packing them with one `Struct` call each, and reads them
-  in 14.4 µs, against 28 µs. `struct` does that work with either
-  implementation, so the pure-Python classes take about as long, 9.3 µs and
-  14.6 µs. msgpack, in C, takes 9.1 µs and 16.6 µs, and protobuf 28 µs each
-  way. FlatBuffers creates and reads each struct with pure-Python calls, in
-  112 µs and 239 µs, and the pure-Python builds of msgpack and protobuf take
-  155 µs to 577 µs.
-- Summing a column through a memoryview takes about 31 ns per element, for
+  in 14.6 µs, against 29 µs. `struct` does that work with either
+  implementation, so the pure-Python classes take about as long, 9.4 µs and
+  14.8 µs. msgpack, in C, takes 9.1 µs and 16.7 µs, and protobuf 25 µs and
+  24 µs. FlatBuffers creates and reads each struct with pure-Python calls, in
+  112 µs and 241 µs, and the pure-Python builds of msgpack and protobuf take
+  154 µs to 584 µs.
+- Summing a column through a memoryview takes about 30 ns per element, for
   tafla and both builds of msgpack alike, and through protobuf's container
-  51 ns. FlatBuffers' generated accessor takes 1.4 µs per element, and pure
+  45 ns. FlatBuffers' generated accessor takes 1.4 µs per element, and pure
   protobuf's container 2.0 µs.
-- `struct` packs the fixed-size record in 74 ns and unpacks it in 143 ns.
-  tafla's codec packs it field by field with `struct` in 207 ns, and reads
-  it with `TableReader`'s getters in 223 ns with the native classes and
-  561 ns with the pure-Python ones, against msgpack's 231 ns and 324 ns.
+- `struct` packs the fixed-size record in 73 ns and unpacks it in 147 ns.
+  tafla's codec packs it field by field with `struct` in 209 ns, and reads
+  it with `TableReader`'s getters in 228 ns with the native classes and
+  561 ns with the pure-Python ones, against msgpack's 232 ns and 325 ns.
   tafla's documentation recommends `struct` alone for records at fixed
   offsets, which the `struct` row times.
 
@@ -456,82 +458,82 @@ with the same classes, and the pure-Python tafla's to the native tafla's:
 
 | Benchmark                                          |  tafla |      tafla-gen |   tafla (pure) | tafla-gen (pure) |
 | -------------------------------------------------- | -----: | -------------: | -------------: | ---------------: |
-| record: serialize                                  |  1.323 |  0.190 (0.14×) |  2.113 (1.60×) |    0.399 (0.19×) |
-| record: deserialize                                |  0.378 |  0.270 (0.71×) |  1.071 (2.83×) |    0.709 (0.66×) |
-| document of 100 rows: serialize                    |  3.599 |  1.128 (0.31×) |  6.256 (1.74×) |    3.612 (0.58×) |
-| document of 100 rows: deserialize                  |  1.092 |  1.151 (1.05×) |  2.543 (2.33×) |    2.484 (0.98×) |
-| document of 100 rows: sum a column per element     |  3.205 |  3.366 (1.05×) |  3.606 (1.13×) |    3.781 (1.05×) |
-| document of 100,000 rows: serialize                |   23.4 |   20.7 (0.89×) |   25.9 (1.11×) |     23.1 (0.89×) |
-| document of 100,000 rows: deserialize              |  1.094 |  1.146 (1.05×) |  2.543 (2.32×) |    2.499 (0.98×) |
-| document of 100,000 rows: sum a column per element | 3080.5 | 3071.4 (1.00×) | 3068.1 (1.00×) |   3080.1 (1.00×) |
-| vector of 100 nested tables: serialize             |  132.5 |  7.656 (0.06×) |  198.1 (1.49×) |     40.4 (0.20×) |
-| vector of 100 nested tables: deserialize           |   27.9 |   14.7 (0.53×) |   74.6 (2.68×) |     36.5 (0.49×) |
-| array of 100 structs: serialize                    |  8.653 |  7.705 (0.89×) |  9.308 (1.08×) |    8.422 (0.90×) |
-| array of 100 structs: deserialize                  |   14.4 |   14.5 (1.01×) |   14.6 (1.02×) |     14.8 (1.01×) |
-| fixed-size record: serialize                       |  0.207 |  0.109 (0.53×) |  0.208 (1.01×) |    0.110 (0.53×) |
-| fixed-size record: deserialize                     |  0.223 |  0.206 (0.93×) |  0.561 (2.52×) |    0.207 (0.37×) |
-| document of 100 rows: serialize lists              |  4.124 |  1.278 (0.31×) |   10.2 (2.47×) |    7.390 (0.72×) |
-| document of 100,000 rows: serialize lists          |  320.9 |  292.6 (0.91×) | 2971.2 (9.26×) |   2945.1 (0.99×) |
+| record: serialize                                  |  1.298 |  0.189 (0.15×) |  2.133 (1.64×) |    0.398 (0.19×) |
+| record: deserialize                                |  0.381 |  0.274 (0.72×) |  1.071 (2.81×) |    0.704 (0.66×) |
+| document of 100 rows: serialize                    |  3.586 |  1.090 (0.30×) |  6.367 (1.78×) |    3.624 (0.57×) |
+| document of 100 rows: deserialize                  |  1.113 |  1.181 (1.06×) |  2.540 (2.28×) |    2.512 (0.99×) |
+| document of 100 rows: sum a column per element     |  3.229 |  3.361 (1.04×) |  3.611 (1.12×) |    3.778 (1.05×) |
+| document of 100,000 rows: serialize                |   21.9 |   20.0 (0.91×) |   25.6 (1.17×) |     22.4 (0.87×) |
+| document of 100,000 rows: deserialize              |  1.121 |  1.183 (1.06×) |  2.564 (2.29×) |    2.528 (0.99×) |
+| document of 100,000 rows: sum a column per element | 3039.3 | 3043.9 (1.00×) | 3025.0 (1.00×) |   3026.8 (1.00×) |
+| vector of 100 nested tables: serialize             |  130.6 |  7.458 (0.06×) |  198.6 (1.52×) |     40.3 (0.20×) |
+| vector of 100 nested tables: deserialize           |   29.2 |   14.9 (0.51×) |   75.1 (2.57×) |     36.8 (0.49×) |
+| array of 100 structs: serialize                    |  8.671 |  7.749 (0.89×) |  9.445 (1.09×) |    8.402 (0.89×) |
+| array of 100 structs: deserialize                  |   14.6 |   14.7 (1.01×) |   14.8 (1.01×) |     14.9 (1.01×) |
+| fixed-size record: serialize                       |  0.209 |  0.111 (0.53×) |  0.208 (0.99×) |    0.110 (0.53×) |
+| fixed-size record: deserialize                     |  0.228 |  0.208 (0.91×) |  0.561 (2.45×) |    0.207 (0.37×) |
+| document of 100 rows: serialize lists              |  4.135 |  1.244 (0.30×) |   10.4 (2.51×) |    7.399 (0.71×) |
+| document of 100,000 rows: serialize lists          |  328.0 |  297.7 (0.91×) | 3034.6 (9.25×) |   3049.6 (1.00×) |
 
-- The native classes take tafla's reads of tables to 0.35 to 0.43 times as
-  long as the pure-Python ones, and its writes to 0.58 to 0.67 times, since
+- The native classes take tafla's reads of tables to 0.36 to 0.44 times as
+  long as the pure-Python ones, and its writes to 0.56 to 0.66 times, since
   `TableBuilder` is Python with either, and only writes through the native
   `TableWriter`. Where `struct` or views do the work, as for the arrays of
-  structs, the sums and the large documents' arrays, they take 0.89 to 1.00
+  structs, the sums and the large documents' arrays, they take 0.85 to 1.00
   times as long.
 - Lists are where they differ most: the native classes write the small
   document from lists in 0.40 times the time, and the large one in 0.11
-  times, 0.32 ms against 3.0 ms.
+  times, 0.33 ms against 3.0 ms.
 - tafla-gen's code calls the native classes for more of its work, so it takes
-  0.19 to 0.48 times as long with them as with the pure-Python ones to write
+  0.18 to 0.48 times as long with them as with the pure-Python ones to write
   and read the record, the small document and the vector. It writes the
-  record in 0.19 µs, against msgpack's 0.29 µs and protobuf's 0.51 µs, and
+  record in 0.19 µs, against msgpack's 0.29 µs and protobuf's 0.52 µs, and
   the small document in 1.1 µs, against msgpack's 1.8 µs. It reads them in
   0.27 µs and 1.2 µs, against msgpack's 0.40 µs and 1.2 µs.
 - It writes the record from its values with `serialize_values()`, into bytes
-  of its own in one call, 7.0 times as fast as tafla's builder, and reads it
+  of its own in one call, 6.9 times as fast as tafla's builder, and reads it
   with `read_values()` in one call, in 0.27 µs against 0.38 µs for
   `TableReader`'s getters called in place.
 - It writes the vector of 100 nested tables from a tuple of each item's
   values with `ItemList.serialize_values()`, which writes a vector of tables
-  of fixed layout in one call: 7.7 µs against tafla's 133 µs, and msgpack's
-  21 µs, holding 6.0 KB at its peak against 19 KB. With the pure-Python
-  classes, it takes 40 µs against 198 µs.
+  of fixed layout in one call: 7.5 µs against tafla's 131 µs, and msgpack's
+  21 µs, holding 5.9 KB at its peak against 19 KB. With the pure-Python
+  classes, it takes 40 µs against 199 µs.
 - It reads the vector with its view's `field_values()`, which reads every
-  item's values at once, in 14.7 µs against tafla's 28 µs, and msgpack's
-  30 µs.
+  item's values at once, in 14.9 µs against tafla's 29 µs, and msgpack's
+  31 µs.
 - It writes the array of structs from the workload's own items in 7.7 µs,
   against 8.7 µs, and reads it with the view's `iter_field_values()`, into a
-  tuple of each struct's values, in 14.5 µs, against 14.4 µs.
+  tuple of each struct's values, in 14.7 µs, against 14.6 µs.
 - `Document.read_values()` reads the documents' values into a tuple in one
-  call, in 1.15 µs, 5% slower than `TableReader`'s getters called in place
-  with the native classes, and 2% faster than them with the pure-Python
-  ones. The generated getters sum the small document's column 5% slower
+  call, in 1.18 µs, 6% slower than `TableReader`'s getters called in place
+  with the native classes, and 1% faster than them with the pure-Python
+  ones. The generated getters sum the small document's column 4% slower
   than them.
 - `Sample.serialize_values()` and `read_values()` write and read the
-  fixed-size record with one `Struct` call each, in 109 ns and 206 ns with
-  either implementation, against 74 ns and 143 ns for `struct` alone.
+  fixed-size record with one `Struct` call each, in 111 ns and 208 ns with
+  either implementation, against 73 ns and 147 ns for `struct` alone.
 
 Peak bytes per call, as `tafla_benchmarks.allocation` traces them:
 
 | Benchmark                                          |     tafla | tafla-gen | tafla (pure) | tafla-gen (pure) | flatbuffers |  protobuf | protobuf (pure) |   msgpack | msgpack (pure) | struct |
 | -------------------------------------------------- | --------: | --------: | -----------: | ---------------: | ----------: | --------: | --------------: | --------: | -------------: | -----: |
-| record: serialize                                  |       664 |        93 |          665 |              219 |       1,490 |       192 |             857 |        86 |            248 |        |
-| record: deserialize                                |       449 |       121 |          505 |              553 |         400 |       233 |           1,192 |       121 |            686 |        |
-| document of 100 rows: serialize                    |     2,279 |     2,119 |        1,921 |            1,761 |       3,770 |     1,468 |           8,619 |     1,517 |          2,151 |        |
-| document of 100 rows: deserialize                  |     1,249 |     1,249 |        1,057 |            1,057 |       1,905 |       625 |           7,182 |     2,684 |          4,738 |        |
-| document of 100 rows: sum a column per element     |       696 |       744 |          632 |              680 |         400 |       208 |           7,182 |     2,684 |          4,738 |        |
-| document of 100,000 rows: serialize                | 1,200,728 | 1,200,568 |    1,200,721 |        1,200,561 |   3,297,674 | 3,998,040 |      11,654,776 | 1,200,323 |      1,600,557 |        |
-| document of 100,000 rows: deserialize              |     1,249 |     1,249 |        1,057 |            1,057 |       1,905 |       625 |      10,399,374 | 1,201,484 |      2,801,944 |        |
-| document of 100,000 rows: sum a column per element |       696 |       744 |          632 |              680 |         400 |       208 |      10,399,374 | 1,201,484 |      2,801,944 |        |
-| vector of 100 nested tables: serialize             |    19,397 |     5,981 |       18,287 |            4,659 |       8,186 |     2,221 |         119,850 |     9,471 |         10,102 |        |
-| vector of 100 nested tables: deserialize           |    12,528 |    12,104 |       12,464 |           12,168 |      11,784 |    11,770 |         123,504 |    15,968 |         16,216 |        |
-| array of 100 structs: serialize                    |     3,065 |     2,625 |        3,058 |            2,618 |       3,666 |     1,941 |          62,073 |     3,709 |          3,866 |        |
-| array of 100 structs: deserialize                  |    11,904 |    11,576 |       11,840 |           11,576 |      11,696 |    11,690 |          66,032 |    15,736 |         16,600 |        |
-| fixed-size record: serialize                       |        69 |        45 |           69 |               45 |       1,455 |       161 |             848 |        65 |            229 |     45 |
-| fixed-size record: deserialize                     |       232 |        88 |          480 |               88 |         432 |       200 |           1,127 |        88 |            665 |     88 |
-| document of 100 rows: serialize lists              |     4,514 |     1,810 |        3,361 |            2,241 |       3,802 |     1,468 |           8,467 |     2,957 |          3,591 |        |
-| document of 100,000 rows: serialize lists          | 2,401,763 | 1,200,568 |    2,400,961 |        1,600,641 |   3,546,058 | 1,187,728 |       8,457,856 | 2,400,563 |      2,800,797 |        |
+| record: serialize                                  |       608 |        93 |          665 |              219 |       1,490 |       208 |             857 |        86 |            248 |        |
+| record: deserialize                                |       449 |       121 |          505 |              553 |         400 |       249 |           1,192 |       121 |            686 |        |
+| document of 100 rows: serialize                    |     2,223 |     2,063 |        1,921 |            1,761 |       3,770 |     1,484 |           8,619 |     1,517 |          2,151 |        |
+| document of 100 rows: deserialize                  |     1,249 |     1,249 |        1,057 |            1,057 |       1,905 |       641 |           7,182 |     2,684 |          4,738 |        |
+| document of 100 rows: sum a column per element     |       696 |       744 |          632 |              680 |         400 |       224 |           7,182 |     2,684 |          4,738 |        |
+| document of 100,000 rows: serialize                | 1,200,672 | 1,200,512 |    1,200,721 |        1,200,561 |   3,297,674 | 3,998,056 |      11,654,776 | 1,200,323 |      1,600,557 |        |
+| document of 100,000 rows: deserialize              |     1,249 |     1,249 |        1,057 |            1,057 |       1,905 |       641 |      10,399,374 | 1,201,484 |      2,801,944 |        |
+| document of 100,000 rows: sum a column per element |       696 |       744 |          632 |              680 |         400 |       224 |      10,399,374 | 1,201,484 |      2,801,944 |        |
+| vector of 100 nested tables: serialize             |    19,341 |     5,925 |       18,287 |            4,659 |       8,186 |     2,237 |         119,850 |     9,471 |         10,102 |        |
+| vector of 100 nested tables: deserialize           |    12,528 |    12,104 |       12,464 |           12,168 |      11,784 |    11,786 |         123,504 |    15,968 |         16,216 |        |
+| array of 100 structs: serialize                    |     3,009 |     2,569 |        3,058 |            2,618 |       3,666 |     1,957 |          62,073 |     3,709 |          3,866 |        |
+| array of 100 structs: deserialize                  |    11,904 |    11,576 |       11,840 |           11,576 |      11,696 |    11,706 |          66,032 |    15,736 |         16,600 |        |
+| fixed-size record: serialize                       |        69 |        45 |           69 |               45 |       1,455 |       177 |             848 |        65 |            229 |     45 |
+| fixed-size record: deserialize                     |       232 |        88 |          480 |               88 |         432 |       216 |           1,127 |        88 |            665 |     88 |
+| document of 100 rows: serialize lists              |     4,458 |     1,754 |        3,361 |            2,241 |       3,802 |     1,484 |           8,467 |     2,957 |          3,591 |        |
+| document of 100,000 rows: serialize lists          | 2,401,707 | 1,200,512 |    2,400,961 |        1,600,641 |   3,546,058 | 1,187,744 |       8,457,856 | 2,400,563 |      2,800,797 |        |
 
 The native classes' peaks are within 1.4 KB of the pure-Python ones', but for
 tafla-gen's large document from lists, which the native writer converts
@@ -580,19 +582,19 @@ native classes:
 
 | Benchmark                                       | tafla |     tafla-gen | tafla-gen A/A |
 | ----------------------------------------------- | ----: | ------------: | ------------: |
-| vector of 100 nested tables: read the last item | 0.463 | 0.527 (1.14×) | 0.528 (1.14×) |
-| vector of 100 nested tables: sum every item     |  24.9 | 9.429 (0.38×) | 9.452 (0.38×) |
-| array of 100 structs: read the last item        | 0.480 | 0.605 (1.26×) | 0.603 (1.25×) |
-| array of 100 structs: sum every item            | 8.082 | 8.249 (1.02×) | 8.250 (1.02×) |
+| vector of 100 nested tables: read the last item | 0.451 | 0.509 (1.13×) | 0.509 (1.13×) |
+| vector of 100 nested tables: sum every item     |  25.9 | 9.702 (0.37×) | 9.707 (0.38×) |
+| array of 100 structs: read the last item        | 0.486 | 0.617 (1.27×) | 0.616 (1.27×) |
+| array of 100 structs: sum every item            | 8.234 | 8.395 (1.02×) | 8.433 (1.02×) |
 
 With the pure-Python classes:
 
 | Benchmark                                       | tafla |     tafla-gen | tafla-gen A/A |
 | ----------------------------------------------- | ----: | ------------: | ------------: |
-| vector of 100 nested tables: read the last item | 1.545 | 1.241 (0.80×) | 1.238 (0.80×) |
-| vector of 100 nested tables: sum every item     |  71.2 |  28.4 (0.40×) |  28.4 (0.40×) |
-| array of 100 structs: read the last item        | 0.706 | 0.818 (1.16×) | 0.823 (1.17×) |
-| array of 100 structs: sum every item            | 8.333 | 8.473 (1.02×) | 8.462 (1.02×) |
+| vector of 100 nested tables: read the last item | 1.541 | 1.246 (0.81×) | 1.241 (0.81×) |
+| vector of 100 nested tables: sum every item     |  71.7 |  28.8 (0.40×) |  28.8 (0.40×) |
+| array of 100 structs: read the last item        | 0.702 | 0.817 (1.16×) | 0.818 (1.17×) |
+| array of 100 structs: sum every item            | 8.444 | 8.594 (1.02×) | 8.611 (1.02×) |
 
 The most bytes that a call held at once, as tracemalloc traces them, with the
 native classes and with the pure-Python ones:
@@ -605,20 +607,20 @@ native classes and with the pure-Python ones:
 | array of 100 structs: sum every item            |     640 / 576 |   592 / 528 |     592 / 528 |
 
 - The generated getters return views, so reading the last item reads it
-  alone: 0.53 µs for the vector and 0.61 µs for the array with the native
-  classes, against 0.46 µs and 0.48 µs for `TableReader` by hand. With the
-  pure-Python classes, they take 1.24 µs and 0.82 µs, against 1.55 µs and
-  0.71 µs, since the vector's `item_field_values()` reads the item's three
+  alone: 0.51 µs for the vector and 0.62 µs for the array with the native
+  classes, against 0.45 µs and 0.49 µs for `TableReader` by hand. With the
+  pure-Python classes, they take 1.25 µs and 0.82 µs, against 1.54 µs and
+  0.70 µs, since the vector's `item_field_values()` reads the item's three
   floats in one call, where the hand-written read calls a getter for each.
 - Iterating over every item's values is faster than the hand-written read
-  for the vector, 9.4 µs against 24.9 µs, or 28 µs against 71 µs with the
+  for the vector, 9.7 µs against 25.9 µs, or 29 µs against 72 µs with the
   pure-Python classes: the runtime's `iter_vector_fields()` reads each
   item's fields in one call. For the array, `iter_field_values()` iterates
-  with `Struct("<fff")`, as the hand-written read does, in 8.2 µs against
-  8.1 µs.
+  with `Struct("<fff")`, as the hand-written read does, in 8.4 µs against
+  8.2 µs.
 - A call holds at most 1.5 KB, as the hand-written reads do, since the views
   read each item when they reach it.
-- The A/A pair is within 0.7% of the getters in every group.
+- The A/A pair is within 0.5% of the getters in every group.
 
 ## Lists of strings
 
@@ -676,97 +678,100 @@ uv run python -m tafla_benchmarks.lists --debug-single-value --quiet
 
 ### Results
 
-One full run of each implementation of tafla's classes on 2026-12-11, of
-`main` at e7e3653, on the machine and Python of the comparison's
+One full run of each implementation of tafla's classes on 2026-12-16, of
+`main` at f3f5dac, on the machine and Python of the comparison's
 [results](#results), through the machine's benchmark lock, with the
 implementations' invocations alternating. The native classes' 972 worker
 runs took 14 minutes, and the pure-Python ones' 14 minutes, while other
-processes kept the 1-minute load average between 1.1 and 3.0 on the 10
-cores, with a median of 1.7 for the native runs and 1.4 for the others.
-pyperf's mean was within 5% of the fastest value for 80 of the 81 benchmarks
-with the native classes, and at most 7% above it, and for all 81 with the
-pure-Python ones. The A/A pair agreed within 2% with the native classes, and
-within 1% with the pure-Python ones.
+processes kept the 1-minute load average between 1.8 and 3.3 on the 10
+cores, with a median of 2.2 for either. pyperf's mean was within 5% of the
+fastest value for 77 of the 81 benchmarks with the native classes, and at
+most 9% above it, and for 80 of the 81 with the pure-Python ones, at most 7%
+above it. The others are all of 10,000 strings of 256 characters but one,
+the native classes' last string of 10 of 3 bytes, at 5%. The A/A pair agreed
+within 3.5% with the native classes, and within 2.4% with the pure-Python
+ones, both on reading 10,000 strings of 256 characters, and within 1% on
+every other row.
 
 Fastest value in µs per call with the native classes, and its ratio to the
 vector of strings':
 
 | Benchmark | tafla-gen [string] | tafla-gen [Name] | tafla-gen [string] A/A |
 | --- | ---: | ---: | ---: |
-| 10 × 16 chars of ASCII: serialize | 0.639 | 0.846 (1.32×) | 0.639 (1.00×) |
-| 10 × 16 chars of ASCII: deserialize | 0.466 | 0.951 (2.04×) | 0.467 (1.00×) |
-| 10 × 16 chars of ASCII: read the last string | 0.361 | 0.486 (1.35×) | 0.360 (1.00×) |
-| 10 × 256 chars of ASCII: serialize | 0.670 | 1.127 (1.68×) | 0.682 (1.02×) |
-| 10 × 256 chars of ASCII: deserialize | 0.576 | 1.059 (1.84×) | 0.573 (0.99×) |
-| 10 × 256 chars of ASCII: read the last string | 0.374 | 0.496 (1.33×) | 0.374 (1.00×) |
-| 10 × 8 chars of 3 bytes: serialize | 0.653 | 0.866 (1.33×) | 0.653 (1.00×) |
-| 10 × 8 chars of 3 bytes: deserialize | 0.929 | 1.423 (1.53×) | 0.924 (0.99×) |
-| 10 × 8 chars of 3 bytes: read the last string | 0.411 | 0.535 (1.30×) | 0.410 (1.00×) |
-| 100 × 16 chars of ASCII: serialize | 2.436 | 4.823 (1.98×) | 2.436 (1.00×) |
-| 100 × 16 chars of ASCII: deserialize | 1.689 | 5.022 (2.97×) | 1.694 (1.00×) |
-| 100 × 16 chars of ASCII: read the last string | 0.360 | 0.486 (1.35×) | 0.359 (1.00×) |
-| 100 × 256 chars of ASCII: serialize | 2.601 | 7.296 (2.80×) | 2.598 (1.00×) |
-| 100 × 256 chars of ASCII: deserialize | 2.803 | 6.238 (2.23×) | 2.809 (1.00×) |
-| 100 × 256 chars of ASCII: read the last string | 0.374 | 0.496 (1.33×) | 0.375 (1.00×) |
-| 100 × 8 chars of 3 bytes: serialize | 2.525 | 5.090 (2.02×) | 2.517 (1.00×) |
-| 100 × 8 chars of 3 bytes: deserialize | 6.193 | 9.673 (1.56×) | 6.202 (1.00×) |
-| 100 × 8 chars of 3 bytes: read the last string | 0.411 | 0.534 (1.30×) | 0.410 (1.00×) |
-| 10,000 × 16 chars of ASCII: serialize | 170.1 | 478.7 (2.82×) | 167.8 (0.99×) |
-| 10,000 × 16 chars of ASCII: deserialize | 137.6 | 723.0 (5.26×) | 137.6 (1.00×) |
-| 10,000 × 16 chars of ASCII: read the last string | 0.360 | 0.499 (1.39×) | 0.362 (1.00×) |
-| 10,000 × 256 chars of ASCII: serialize | 213.6 | 563.5 (2.64×) | 210.3 (0.98×) |
-| 10,000 × 256 chars of ASCII: deserialize | 373.1 | 870.7 (2.33×) | 374.4 (1.00×) |
-| 10,000 × 256 chars of ASCII: read the last string | 0.375 | 0.509 (1.36×) | 0.376 (1.00×) |
-| 10,000 × 8 chars of 3 bytes: serialize | 176.9 | 496.3 (2.81×) | 176.5 (1.00×) |
-| 10,000 × 8 chars of 3 bytes: deserialize | 578.0 | 1123.9 (1.94×) | 576.3 (1.00×) |
-| 10,000 × 8 chars of 3 bytes: read the last string | 0.414 | 0.544 (1.32×) | 0.415 (1.00×) |
+| 10 × 16 chars of ASCII: serialize | 0.625 | 0.829 (1.33×) | 0.627 (1.00×) |
+| 10 × 16 chars of ASCII: deserialize | 0.463 | 0.964 (2.09×) | 0.458 (0.99×) |
+| 10 × 16 chars of ASCII: read the last string | 0.326 | 0.466 (1.43×) | 0.325 (1.00×) |
+| 10 × 256 chars of ASCII: serialize | 0.661 | 1.116 (1.69×) | 0.659 (1.00×) |
+| 10 × 256 chars of ASCII: deserialize | 0.577 | 1.063 (1.84×) | 0.577 (1.00×) |
+| 10 × 256 chars of ASCII: read the last string | 0.339 | 0.478 (1.41×) | 0.338 (1.00×) |
+| 10 × 8 chars of 3 bytes: serialize | 0.638 | 0.850 (1.33×) | 0.636 (1.00×) |
+| 10 × 8 chars of 3 bytes: deserialize | 0.928 | 1.410 (1.52×) | 0.927 (1.00×) |
+| 10 × 8 chars of 3 bytes: read the last string | 0.372 | 0.516 (1.39×) | 0.373 (1.00×) |
+| 100 × 16 chars of ASCII: serialize | 2.428 | 4.840 (1.99×) | 2.439 (1.00×) |
+| 100 × 16 chars of ASCII: deserialize | 1.686 | 5.216 (3.09×) | 1.681 (1.00×) |
+| 100 × 16 chars of ASCII: read the last string | 0.327 | 0.464 (1.42×) | 0.328 (1.00×) |
+| 100 × 256 chars of ASCII: serialize | 2.607 | 7.377 (2.83×) | 2.624 (1.01×) |
+| 100 × 256 chars of ASCII: deserialize | 2.895 | 6.432 (2.22×) | 2.886 (1.00×) |
+| 100 × 256 chars of ASCII: read the last string | 0.341 | 0.484 (1.42×) | 0.341 (1.00×) |
+| 100 × 8 chars of 3 bytes: serialize | 2.525 | 5.126 (2.03×) | 2.515 (1.00×) |
+| 100 × 8 chars of 3 bytes: deserialize | 6.221 | 9.762 (1.57×) | 6.222 (1.00×) |
+| 100 × 8 chars of 3 bytes: read the last string | 0.381 | 0.517 (1.36×) | 0.381 (1.00×) |
+| 10,000 × 16 chars of ASCII: serialize | 169.1 | 484.9 (2.87×) | 170.2 (1.01×) |
+| 10,000 × 16 chars of ASCII: deserialize | 139.1 | 726.2 (5.22×) | 140.6 (1.01×) |
+| 10,000 × 16 chars of ASCII: read the last string | 0.329 | 0.482 (1.46×) | 0.328 (1.00×) |
+| 10,000 × 256 chars of ASCII: serialize | 212.7 | 584.7 (2.75×) | 214.2 (1.01×) |
+| 10,000 × 256 chars of ASCII: deserialize | 385.4 | 899.4 (2.33×) | 398.8 (1.03×) |
+| 10,000 × 256 chars of ASCII: read the last string | 0.343 | 0.494 (1.44×) | 0.340 (0.99×) |
+| 10,000 × 8 chars of 3 bytes: serialize | 174.6 | 501.3 (2.87×) | 177.4 (1.02×) |
+| 10,000 × 8 chars of 3 bytes: deserialize | 589.3 | 1138.0 (1.93×) | 592.4 (1.01×) |
+| 10,000 × 8 chars of 3 bytes: read the last string | 0.382 | 0.544 (1.42×) | 0.381 (1.00×) |
 
-- The vector of strings is written in 0.36–0.76 times the time of the
+- The vector of strings is written in 0.35–0.75 times the time of the
   vector of tables, whose tables `serialize_values()` writes one by one.
-- Every string is read in 0.19–0.65 times the time: 0.19–0.54 for lists of
-  ASCII and 0.51–0.65 for strings of 3 bytes, decoded by CPython from the
+- Every string is read in 0.19–0.66 times the time: 0.19–0.54 for lists of
+  ASCII and 0.52–0.66 for strings of 3 bytes, decoded by CPython from the
   native reader's bytes, a string at a time.
-- The last string is found in 0.72–0.77 times the time.
+- The last string is found in 0.68–0.74 times the time.
 
 With the pure-Python classes, where the last column is the vector of
 strings' ratio to its time with the native classes:
 
 | Benchmark | tafla-gen [string] | tafla-gen [Name] | tafla-gen [string] A/A | [string], to native |
 | --- | ---: | ---: | ---: | ---: |
-| 10 × 16 chars of ASCII: serialize | 1.559 | 4.215 (2.70×) | 1.553 (1.00×) | 2.44× |
-| 10 × 16 chars of ASCII: deserialize | 1.812 | 4.973 (2.75×) | 1.822 (1.01×) | 3.89× |
-| 10 × 16 chars of ASCII: read the last string | 0.974 | 1.315 (1.35×) | 0.971 (1.00×) | 2.70× |
-| 10 × 256 chars of ASCII: serialize | 1.724 | 4.926 (2.86×) | 1.740 (1.01×) | 2.57× |
-| 10 × 256 chars of ASCII: deserialize | 2.127 | 5.346 (2.51×) | 2.133 (1.00×) | 3.69× |
-| 10 × 256 chars of ASCII: read the last string | 1.016 | 1.324 (1.30×) | 1.019 (1.00×) | 2.71× |
-| 10 × 8 chars of 3 bytes: serialize | 2.053 | 4.334 (2.11×) | 2.053 (1.00×) | 3.14× |
-| 10 × 8 chars of 3 bytes: deserialize | 2.331 | 5.321 (2.28×) | 2.338 (1.00×) | 2.51× |
-| 10 × 8 chars of 3 bytes: read the last string | 1.021 | 1.328 (1.30×) | 1.026 (1.01×) | 2.48× |
-| 100 × 16 chars of ASCII: serialize | 4.794 | 33.6 (7.02×) | 4.790 (1.00×) | 1.97× |
-| 100 × 16 chars of ASCII: deserialize | 8.241 | 39.5 (4.80×) | 8.270 (1.00×) | 4.88× |
-| 100 × 16 chars of ASCII: read the last string | 1.043 | 1.352 (1.30×) | 1.043 (1.00×) | 2.89× |
-| 100 × 256 chars of ASCII: serialize | 6.555 | 37.9 (5.78×) | 6.577 (1.00×) | 2.52× |
-| 100 × 256 chars of ASCII: deserialize | 10.0 | 40.7 (4.06×) | 10.0 (1.00×) | 3.57× |
-| 100 × 256 chars of ASCII: read the last string | 1.055 | 1.367 (1.30×) | 1.061 (1.01×) | 2.82× |
-| 100 × 8 chars of 3 bytes: serialize | 8.877 | 34.9 (3.93×) | 8.907 (1.00×) | 3.52× |
-| 100 × 8 chars of 3 bytes: deserialize | 12.6 | 41.4 (3.27×) | 12.7 (1.00×) | 2.04× |
-| 100 × 8 chars of 3 bytes: read the last string | 1.062 | 1.365 (1.29×) | 1.060 (1.00×) | 2.58× |
-| 10,000 × 16 chars of ASCII: serialize | 359.3 | 3314.3 (9.22×) | 358.4 (1.00×) | 2.11× |
-| 10,000 × 16 chars of ASCII: deserialize | 661.3 | 3885.1 (5.87×) | 659.0 (1.00×) | 4.81× |
-| 10,000 × 16 chars of ASCII: read the last string | 1.059 | 1.366 (1.29×) | 1.059 (1.00×) | 2.94× |
-| 10,000 × 256 chars of ASCII: serialize | 492.9 | 3437.4 (6.97×) | 490.5 (0.99×) | 2.31× |
-| 10,000 × 256 chars of ASCII: deserialize | 915.4 | 4028.7 (4.40×) | 913.7 (1.00×) | 2.45× |
-| 10,000 × 256 chars of ASCII: read the last string | 1.074 | 1.374 (1.28×) | 1.077 (1.00×) | 2.86× |
-| 10,000 × 8 chars of 3 bytes: serialize | 740.6 | 3438.8 (4.64×) | 741.2 (1.00×) | 4.19× |
-| 10,000 × 8 chars of 3 bytes: deserialize | 1089.6 | 4088.5 (3.75×) | 1088.7 (1.00×) | 1.89× |
-| 10,000 × 8 chars of 3 bytes: read the last string | 1.078 | 1.394 (1.29×) | 1.076 (1.00×) | 2.61× |
+| 10 × 16 chars of ASCII: serialize | 1.578 | 4.264 (2.70×) | 1.580 (1.00×) | 2.53× |
+| 10 × 16 chars of ASCII: deserialize | 1.828 | 5.009 (2.74×) | 1.836 (1.00×) | 3.95× |
+| 10 × 16 chars of ASCII: read the last string | 0.977 | 1.316 (1.35×) | 0.975 (1.00×) | 2.99× |
+| 10 × 256 chars of ASCII: serialize | 1.775 | 5.009 (2.82×) | 1.764 (0.99×) | 2.69× |
+| 10 × 256 chars of ASCII: deserialize | 2.165 | 5.405 (2.50×) | 2.171 (1.00×) | 3.75× |
+| 10 × 256 chars of ASCII: read the last string | 1.023 | 1.341 (1.31×) | 1.027 (1.00×) | 3.02× |
+| 10 × 8 chars of 3 bytes: serialize | 2.069 | 4.479 (2.16×) | 2.064 (1.00×) | 3.24× |
+| 10 × 8 chars of 3 bytes: deserialize | 2.370 | 5.341 (2.25×) | 2.375 (1.00×) | 2.55× |
+| 10 × 8 chars of 3 bytes: read the last string | 1.025 | 1.340 (1.31×) | 1.029 (1.00×) | 2.76× |
+| 100 × 16 chars of ASCII: serialize | 4.872 | 33.8 (6.93×) | 4.851 (1.00×) | 2.01× |
+| 100 × 16 chars of ASCII: deserialize | 8.415 | 39.8 (4.73×) | 8.355 (0.99×) | 4.99× |
+| 100 × 16 chars of ASCII: read the last string | 1.043 | 1.363 (1.31×) | 1.047 (1.00×) | 3.18× |
+| 100 × 256 chars of ASCII: serialize | 6.669 | 38.7 (5.80×) | 6.741 (1.01×) | 2.56× |
+| 100 × 256 chars of ASCII: deserialize | 10.1 | 41.3 (4.07×) | 10.1 (1.00×) | 3.50× |
+| 100 × 256 chars of ASCII: read the last string | 1.056 | 1.375 (1.30×) | 1.059 (1.00×) | 3.10× |
+| 100 × 8 chars of 3 bytes: serialize | 8.934 | 35.2 (3.94×) | 8.934 (1.00×) | 3.54× |
+| 100 × 8 chars of 3 bytes: deserialize | 12.8 | 41.6 (3.25×) | 12.9 (1.00×) | 2.06× |
+| 100 × 8 chars of 3 bytes: read the last string | 1.064 | 1.382 (1.30×) | 1.053 (0.99×) | 2.79× |
+| 10,000 × 16 chars of ASCII: serialize | 361.3 | 3329.1 (9.21×) | 360.8 (1.00×) | 2.14× |
+| 10,000 × 16 chars of ASCII: deserialize | 680.8 | 3964.8 (5.82×) | 675.6 (0.99×) | 4.89× |
+| 10,000 × 16 chars of ASCII: read the last string | 1.055 | 1.369 (1.30×) | 1.061 (1.01×) | 3.20× |
+| 10,000 × 256 chars of ASCII: serialize | 499.4 | 3458.6 (6.93×) | 500.1 (1.00×) | 2.35× |
+| 10,000 × 256 chars of ASCII: deserialize | 947.4 | 4106.8 (4.34×) | 969.7 (1.02×) | 2.46× |
+| 10,000 × 256 chars of ASCII: read the last string | 1.079 | 1.389 (1.29×) | 1.072 (0.99×) | 3.14× |
+| 10,000 × 8 chars of 3 bytes: serialize | 747.8 | 3459.7 (4.63×) | 745.7 (1.00×) | 4.28× |
+| 10,000 × 8 chars of 3 bytes: deserialize | 1114.0 | 4122.2 (3.70×) | 1113.9 (1.00×) | 1.89× |
+| 10,000 × 8 chars of 3 bytes: read the last string | 1.079 | 1.384 (1.28×) | 1.074 (1.00×) | 2.82× |
 
-- The pure-Python classes write the vector of strings in 0.11–0.47 times
+- The pure-Python classes write the vector of strings in 0.11–0.46 times
   the time of the vector of tables, read every string in 0.17–0.44 times,
   and find the last in 0.74–0.78 times.
-- They take 2.0–4.2 times as long as the native classes to write the vector
-  of strings, 1.9–4.9 times to read every string, and 2.5–2.9 times to find
-  the last. The vector of tables takes them 4.4–7.0, 3.6–7.9 and 2.5–2.8
+- They take 2.0–4.3 times as long as the native classes to write the vector
+  of strings, 1.9–5.0 times to read every string, and 2.8–3.2 times to find
+  the last. The vector of tables takes them 4.5–7.0, 3.6–7.6 and 2.6–2.9
   times as long.
 
 ## Nested builders
@@ -875,93 +880,92 @@ uv run python -m tafla_benchmarks.builders --debug-single-value --quiet
 
 ### Results
 
-One full run on 2026-12-11, of `main` at e7e3653, on the machine and Python
+One full run on 2026-12-16, of `main` at f3f5dac, on the machine and Python
 of the comparison's [results](#results), through the machine's benchmark
 lock. Its 1,320 worker runs took 17 minutes, while other processes kept the
-1-minute load average between 1.2 and 2.4 on the 10 cores, with a median of
-1.6. pyperf's mean was within 5% of the fastest value for 108 of the 110
-benchmarks. The others are the native classes' vector of 100,000 tables in
-place, at 6%, and the pure-Python classes' table of 100 float64 arrays in
-place, at 11%, whose two runs' fastest values differed by 10%, where the
-others' differed by 0.2% at the median.
+1-minute load average between 1.5 and 3.2 on the 10 cores, with a median of
+2.1. pyperf's mean was within 5% of the fastest value for 106 of the 110
+benchmarks. The others are the native classes' vector of 100,000 builders,
+at 5%, and the tables of 100 float64 arrays: the native classes' at 8% and
+11%, and the pure-Python classes' in place at 5%, whose two runs' fastest
+values differed by 4.1%, where the others' differed by 0.6% at the median.
 
 Fastest value in µs per call, and the pure-Python classes' ratio to the
 native ones':
 
 | Benchmark | tafla | tafla (pure) |
 | --- | ---: | ---: |
-| chain of 10 builders | 10.6 | 15.4 (1.45×) |
-| chain of 10 tables in place | 8.353 | 12.9 (1.55×) |
-| chain of 200 builders | 201.8 | 286.3 (1.42×) |
-| chain of 200 tables in place | 158.9 | 237.4 (1.49×) |
-| chain of 400 builders | 407.4 | 572.8 (1.41×) |
-| chain of 400 tables in place | 326.5 | 480.7 (1.47×) |
-| deep tree (depth 12, fanout 2) of builders | 11814.1 | 16403.2 (1.39×) |
-| deep tree (depth 12, fanout 2) in place | 8842.0 | 13252.8 (1.50×) |
-| wide tree (depth 4, fanout 10) of builders | 15809.6 | 22377.7 (1.42×) |
-| wide tree (depth 4, fanout 10) in place | 11744.3 | 18180.6 (1.55×) |
-| vector of 100,000 builders of a uint32 | 91319.9 | 118190.3 (1.29×) |
-| vector of 100,000 tables of a uint32 in place | 54359.9 | 79146.5 (1.46×) |
-| vector of 5,000 builders of a string | 5245.4 | 7767.6 (1.48×) |
-| vector of 5,000 tables of a string in place | 3734.0 | 6158.2 (1.65×) |
-| padded nesting of depth 1 from builders | 238.5 | 733.2 (3.07×) |
-| padded nesting of depth 1 in place | 237.5 | 732.9 (3.09×) |
-| padded nesting of depth 10 from builders | 248.2 | 745.3 (3.00×) |
-| padded nesting of depth 10 in place | 244.8 | 744.0 (3.04×) |
-| padded nesting of depth 100 from builders | 337.6 | 869.8 (2.58×) |
-| padded nesting of depth 100 in place | 315.3 | 843.1 (2.67×) |
-| padded nesting of depth 400 from builders | 638.9 | 1265.4 (1.98×) |
-| padded nesting of depth 400 in place | 554.1 | 1169.8 (2.11×) |
-| table of 1,000 uint8 arrays of 63 B from builders | 473.1 | 1454.9 (3.08×) |
-| table of 1,000 uint8 arrays of 63 B in place | 473.7 | 1451.5 (3.06×) |
-| table of 1,000 uint8 arrays of 255 B from builders | 476.8 | 1455.2 (3.05×) |
-| table of 1,000 uint8 arrays of 255 B in place | 475.9 | 1458.8 (3.07×) |
-| table of 100 int16 arrays of 1,000 from builders | 56.8 | 108.8 (1.91×) |
-| table of 100 int16 arrays of 1,000 in place | 56.2 | 108.4 (1.93×) |
-| table of 100 float64 arrays of 1,000 from builders | 81.6 | 129.7 (1.59×) |
-| table of 100 float64 arrays of 1,000 in place | 81.5 | 120.3 (1.48×) |
-| table of 2,000 strings of 63 B from builders | 445.7 | 871.9 (1.96×) |
-| table of 2,000 strings of 63 B in place | 446.0 | 868.4 (1.95×) |
-| table of 2,000 strings of 64 B from builders | 436.9 | 858.9 (1.97×) |
-| table of 2,000 strings of 64 B in place | 436.2 | 856.4 (1.96×) |
-| table of 2,000 strings of 255 B from builders | 452.1 | 886.5 (1.96×) |
-| table of 2,000 strings of 255 B in place | 452.2 | 885.0 (1.96×) |
-| table of 2,000 strings of 256 B from builders | 454.1 | 889.9 (1.96×) |
-| table of 2,000 strings of 256 B in place | 452.3 | 887.9 (1.96×) |
-| padded document of 1,000 rows from builders | 3.567 | 6.317 (1.77×) |
-| padded document of 1,000 rows in place | 3.303 | 5.944 (1.80×) |
-| table of 16 strings of 8 B from builders | 4.646 | 8.095 (1.74×) |
-| table of 16 strings of 8 B in place | 4.379 | 7.789 (1.78×) |
-| table of 100 strings of 8 B from builders | 22.0 | 43.0 (1.95×) |
-| table of 100 strings of 8 B in place | 21.7 | 42.8 (1.97×) |
-| table of 20,000 strings of 8 B from builders | 5027.4 | 9181.7 (1.83×) |
-| table of 20,000 strings of 8 B in place | 5001.2 | 9137.4 (1.83×) |
-| vector of 5,000 tables of 32 B from builders | 5211.9 | 7656.6 (1.47×) |
-| vector of 5,000 tables of 32 B in place | 3667.1 | 5977.1 (1.63×) |
-| vector of 5,000 tables of 32 B from bytes | 492.2 | 931.3 (1.89×) |
-| vector of 1,000 tables of 512 B from builders | 1172.5 | 1939.0 (1.65×) |
-| vector of 1,000 tables of 512 B in place | 910.6 | 1643.1 (1.80×) |
-| table of 20,000 uint32s from builders | 4951.7 | 7335.9 (1.48×) |
-| table of 20,000 uint32s in place | 4932.3 | 7284.4 (1.48×) |
-| rejected vector of 2,000 tables of 1,000 B from builders | 1437.4 | 1994.6 (1.39×) |
-| rejected vector of 2,000 tables of 1,000 B in place | 938.6 | 1471.1 (1.57×) |
+| chain of 10 builders | 10.6 | 15.7 (1.48×) |
+| chain of 10 tables in place | 8.334 | 13.2 (1.58×) |
+| chain of 200 builders | 204.5 | 291.2 (1.42×) |
+| chain of 200 tables in place | 161.5 | 243.4 (1.51×) |
+| chain of 400 builders | 408.0 | 577.2 (1.41×) |
+| chain of 400 tables in place | 334.8 | 489.6 (1.46×) |
+| deep tree (depth 12, fanout 2) of builders | 12072.1 | 16709.3 (1.38×) |
+| deep tree (depth 12, fanout 2) in place | 8922.9 | 13631.6 (1.53×) |
+| wide tree (depth 4, fanout 10) of builders | 16065.4 | 22616.2 (1.41×) |
+| wide tree (depth 4, fanout 10) in place | 11788.6 | 18516.0 (1.57×) |
+| vector of 100,000 builders of a uint32 | 93925.8 | 121605.2 (1.29×) |
+| vector of 100,000 tables of a uint32 in place | 55368.7 | 80256.1 (1.45×) |
+| vector of 5,000 builders of a string | 5309.8 | 7898.5 (1.49×) |
+| vector of 5,000 tables of a string in place | 3751.2 | 6281.1 (1.67×) |
+| padded nesting of depth 1 from builders | 238.8 | 742.0 (3.11×) |
+| padded nesting of depth 1 in place | 238.7 | 738.4 (3.09×) |
+| padded nesting of depth 10 from builders | 247.9 | 752.2 (3.03×) |
+| padded nesting of depth 10 in place | 246.1 | 752.7 (3.06×) |
+| padded nesting of depth 100 from builders | 338.9 | 875.8 (2.58×) |
+| padded nesting of depth 100 in place | 317.1 | 852.4 (2.69×) |
+| padded nesting of depth 400 from builders | 644.9 | 1282.1 (1.99×) |
+| padded nesting of depth 400 in place | 561.8 | 1197.5 (2.13×) |
+| table of 1,000 uint8 arrays of 63 B from builders | 475.2 | 1468.1 (3.09×) |
+| table of 1,000 uint8 arrays of 63 B in place | 473.6 | 1470.8 (3.11×) |
+| table of 1,000 uint8 arrays of 255 B from builders | 478.7 | 1478.4 (3.09×) |
+| table of 1,000 uint8 arrays of 255 B in place | 478.2 | 1474.5 (3.08×) |
+| table of 100 int16 arrays of 1,000 from builders | 56.1 | 109.3 (1.95×) |
+| table of 100 int16 arrays of 1,000 in place | 55.3 | 108.8 (1.97×) |
+| table of 100 float64 arrays of 1,000 from builders | 69.8 | 121.9 (1.75×) |
+| table of 100 float64 arrays of 1,000 in place | 69.3 | 122.6 (1.77×) |
+| table of 2,000 strings of 63 B from builders | 439.8 | 881.2 (2.00×) |
+| table of 2,000 strings of 63 B in place | 441.6 | 874.3 (1.98×) |
+| table of 2,000 strings of 64 B from builders | 431.7 | 861.5 (2.00×) |
+| table of 2,000 strings of 64 B in place | 433.9 | 860.7 (1.98×) |
+| table of 2,000 strings of 255 B from builders | 451.2 | 891.7 (1.98×) |
+| table of 2,000 strings of 255 B in place | 449.3 | 886.8 (1.97×) |
+| table of 2,000 strings of 256 B from builders | 452.9 | 897.4 (1.98×) |
+| table of 2,000 strings of 256 B in place | 451.5 | 890.6 (1.97×) |
+| padded document of 1,000 rows from builders | 3.551 | 6.334 (1.78×) |
+| padded document of 1,000 rows in place | 3.263 | 6.042 (1.85×) |
+| table of 16 strings of 8 B from builders | 4.526 | 8.140 (1.80×) |
+| table of 16 strings of 8 B in place | 4.280 | 7.836 (1.83×) |
+| table of 100 strings of 8 B from builders | 21.5 | 43.0 (2.01×) |
+| table of 100 strings of 8 B in place | 21.2 | 42.8 (2.02×) |
+| table of 20,000 strings of 8 B from builders | 5070.8 | 9324.3 (1.84×) |
+| table of 20,000 strings of 8 B in place | 4993.4 | 9196.7 (1.84×) |
+| vector of 5,000 tables of 32 B from builders | 5258.3 | 7701.4 (1.46×) |
+| vector of 5,000 tables of 32 B in place | 3670.1 | 6035.5 (1.64×) |
+| vector of 5,000 tables of 32 B from bytes | 495.1 | 938.9 (1.90×) |
+| vector of 1,000 tables of 512 B from builders | 1170.2 | 1959.5 (1.67×) |
+| vector of 1,000 tables of 512 B in place | 907.1 | 1656.4 (1.83×) |
+| table of 20,000 uint32s from builders | 4929.8 | 7387.0 (1.50×) |
+| table of 20,000 uint32s in place | 4877.8 | 7386.1 (1.51×) |
+| rejected vector of 2,000 tables of 1,000 B from builders | 1467.3 | 2016.7 (1.37×) |
+| rejected vector of 2,000 tables of 1,000 B in place | 956.8 | 1481.7 (1.55×) |
 
-- Tables recorded in place take 0.60–0.80 times the time of a builder for
-  each, with the native classes: 0.79–0.80 for the chains, 0.74–0.75 for
-  the trees, 0.60–0.78 for the vectors, and 0.65 for the vector that the
-  builder rejects. With the pure-Python classes, they take 0.67–0.85 times.
+- Tables recorded in place take 0.59–0.82 times the time of a builder for
+  each, with the native classes: 0.79–0.82 for the chains, 0.73–0.74 for
+  the trees, 0.59–0.78 for the vectors, and 0.65 for the vector that the
+  builder rejects. With the pure-Python classes, they take 0.66–0.85 times.
 - The shapes of one table, of arrays or strings, take the same time in
-  either way, within 1.5%, but for the pure-Python classes' float64 arrays,
-  whose row in place is the noisy one above. The padded document and the
-  table of 16 strings, whose roots hold little else, take 0.93–0.96 times.
+  either way, within 1.5%. The padded document and the table of 16
+  strings, whose roots hold little else, take 0.92–0.96 times.
 - Padded nesting costs 0.24 ms at depth 1, for its 500 arrays of 200 B, and
   0.64 ms from builders at depth 400, or 1.0 µs for each level, and 0.8 µs
   in place.
-- The vector of 5,000 tables of 32 B takes 0.49 ms from the bytes that its
-  builders wrote before, against 5.2 ms from the builders, each created in
+- The vector of 5,000 tables of 32 B takes 0.50 ms from the bytes that its
+  builders wrote before, against 5.3 ms from the builders, each created in
   the timed call, and 3.7 ms in place.
 - The pure-Python classes take 1.3–1.8 times as long as the native ones
   where `TableBuilder`'s own Python does most of the work, as for chains,
   trees and vectors of small tables, 1.5–2.0 times for tables of strings
-  and of large arrays, and 3.0–3.1 times for the tables of 1,000 small
+  and of large arrays, and 3.1 times for the tables of 1,000 small
   arrays, and the padded nesting's 500 at depth 1.

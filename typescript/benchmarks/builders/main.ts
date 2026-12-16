@@ -7,7 +7,6 @@
  */
 import { bench, parseOptions, type Group } from '@snovader/benk';
 import { TableReader } from 'tafla';
-import { printer } from '../print.ts';
 import { SHAPES, type Shape } from './shapes.ts';
 import { TABLE_SHAPES } from './table-shapes.ts';
 
@@ -85,8 +84,9 @@ const shapes = timedShapes(
         : ALL_SHAPES.filter(shape => !shape.long),
     filter
 );
-const print = printer(args);
 
 checkShapes(shapes);
-await bench(groups(shapes), { args, print });
-printSizes(shapes, print);
+await bench(groups(shapes), {
+    args,
+    after: print => printSizes(shapes, print)
+});

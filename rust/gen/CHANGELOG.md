@@ -234,6 +234,23 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The decode errors that the code generated for TypeScript, JavaScript,
+  Python and Java builds carry their kinds and numbers, from the runtimes'
+  factories, rather than a message alone. A message's reader of another
+  format version throws `'unsupported-version'`, with the header's `version`
+  and the reader's `supported` one, and a reader of a `since` range
+  `'version-outside-range'`, with its `first` and `last`. Their messages are
+  the runtimes', as in Rust, Go and C#: `Unsupported format version 3; the
+  reader reads version 2`, rather than `Expected format version 2 of
+  Document, got 3`. A Python or Java struct's read past its bytes throws
+  `out-of-range`: from `DecodeException.outOfRange()` in Java, and in
+  Python, for bytes that aren't a whole number of structs, from
+  `DecodeError.out_of_range()` at the struct that they end within. The code
+  needs the runtimes with the version kinds. The checks' functions are
+  smaller, since the runtimes build the errors: a JavaScript constructor's
+  bytecode shrank from 103 to 97 bytes in Node 26, and from 140 to 127 for a
+  `since` range, and in Java a constructor's by 8 bytes, 31 for a `since`
+  range, and a struct's `read()` by 29.
 - The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
   message with string fields of its own encodes those strings once, into the
   runtime's string scratch, which gives the table's length, and copies them
@@ -645,5 +662,18 @@ first commits, for code built from its source before the release.
   and `JSDoc` writes `@` as one, so that a line such as `@deprecated` can't
   become a tag, and a schema's path in a generated header can't end its
   comment or hold a Unicode escape that Java reads.
+- tafla-gen checks every length and position of the fields that it lays out
+  itself, which one calculation now gives every target. Its WebAssembly
+  module, whose `usize` has 32 bits, wrapped the length of nested tables
+  longer than `uint32` offsets address, of a message whose fields were each
+  short enough but too long together, and of one that only the count of a
+  string after them made too long: generated TypeScript and C# requested too
+  few bytes and wrote the fields at wrapped positions, generated C++ did for
+  the string's count, and generating C++ trapped for the nested tables. Such
+  tables and messages are now written field by field, as the native command
+  writes them, and fail at run time as too long. Go, like the other targets,
+  counts the count of a string after a message's fixed fields when it
+  decides to write the message whole, so a message that can never fit its
+  offset type is written field by field, and fails with the same error.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/rust/gen

@@ -241,94 +241,24 @@ tafla::DecodeError error_of(Read read) {
     throw std::logic_error("The read didn't fail");
 }
 
-void expect_outside(const tafla::DecodeError& error, std::size_t position, std::uint64_t byte_length,
-                    std::size_t available = 8) {
-    EXPECT_EQ(error.kind(), tafla::DecodeError::Kind::out_of_range);
-    EXPECT_EQ(error.position(), position);
-    EXPECT_EQ(error.byte_length(), byte_length);
-    EXPECT_EQ(error.available(), available);
-}
+// Positions are size_t, which the conformance suite's reads can't reach:
+// the largest fail with `out_of_range`, whose message names them
+TEST(DecodeError, ThrownAtTheLargestPositions) {
+    const std::vector<std::uint8_t> bytes(8, 0);
+    const TableReader reader{bytes, TableLayout()};
 
-TEST(DecodeError, ThrownOutsideTheBytes) {
-    const std::vector<std::uint8_t> backing(32, 0);
-    const TableReader reader{std::span(backing).first(8), TableLayout()};
-
-    expect_outside(error_of([&] { return reader.get_float64(4); }), 4, 8);
-    expect_outside(error_of([&] { return reader.get_float16(7); }), 7, 2);
     EXPECT_EQ(std::string(error_of([&] { return reader.get_int64(SIZE_MAX); }).what()),
               "Read exceeds the supplied buffer: 8 bytes at " + std::to_string(SIZE_MAX) + " of 8");
-    EXPECT_THROW(static_cast<void>(reader.get_uint32(5)), tafla::DecodeError);
-    EXPECT_THROW(static_cast<void>(reader.get_int8(8)), tafla::DecodeError);
-    EXPECT_EQ(reader.get_uint32(4), 0U);
-
     EXPECT_THROW(static_cast<void>(reader.root_offset(SIZE_MAX)), tafla::DecodeError);
     EXPECT_THROW(static_cast<void>(reader.field_offset(SIZE_MAX, SIZE_MAX)), tafla::DecodeError);
-    EXPECT_THROW(static_cast<void>(reader.field_offset(4, 1)), tafla::DecodeError);
-
-    expect_outside(error_of([&] { return reader.get_struct(4, 5); }), 4, 5);
-    EXPECT_EQ(reader.get_struct(4, 4).size(), 4U);
 }
 
-/// 8 bytes holding `uint32s` after 4 bytes, followed by bytes that a read
-/// past their end would return
-std::vector<std::uint8_t> slice_of(std::initializer_list<std::uint32_t> uint32s) {
-    std::vector<std::uint8_t> backing(32, 65);
-    std::size_t position = 4;
-    for (auto uint32 : uint32s) {
-        detail::store(backing.data() + position, uint32);
-        position += 4;
-    }
-    return backing;
-}
-
-// The slice holds a vector's count of 1 and its item's end at 13, which is
-// also read as the count of an array, string or array of structs
-TEST(DecodeError, ThrownForAnArrayStringStructOrVectorItemOutsideTheBytes) {
-    const auto backing = slice_of({1, 13});
-    const TableReader reader{std::span(backing).subspan(4, 8), TableLayout()};
-
-    expect_outside(error_of([&] { return reader.get_uint8_array(4); }), 8, 13);
-    expect_outside(error_of([&] { return reader.get_bool_array(4); }), 8, 13);
-    expect_outside(error_of([&] { return reader.get_string(4); }), 8, 13);
-    expect_outside(error_of([&] { return reader.get_float16_array(4); }), 8, 26);
-    expect_outside(error_of([&] { return reader.get_float32_array(4); }), 8, 52);
-    expect_outside(error_of([&] { return reader.get_struct_array(4, 2); }), 8, 26);
-
-    // The vector's end lies within the slice, and its item doesn't
-    const auto vector = reader.get_vector(0);
-    expect_outside(error_of([&] { return vector.get_in_place(0); }), 8, 5);
-    expect_outside(error_of([&] { return *vector.items_in_place().begin(); }), 8, 5);
-    expect_outside(error_of([&] { return vector.get(0); }), 8, 5);
-    expect_outside(error_of([&] { return *vector.items().begin(); }), 8, 5);
-}
-
-TEST(DecodeError, ThrownForAVectorWhoseEndsLieOutsideTheBytes) {
-    const auto backing = slice_of({3});
-    const TableReader reader{std::span(backing).subspan(4, 8), TableLayout()};
-
-    // The count of 3, at 0, has three ends, of 12 bytes from 4. The count is
-    // checked before any item is found, so an index past it fails with the
-    // decode error too, as in every runtime.
-    expect_outside(error_of([&] { return reader.get_vector(0); }), 4, 12);
-    expect_outside(error_of([&] { return reader.get_vector(0).get(3); }), 4, 12);
-}
-
-TEST(DecodeError, ThrownForAVectorItemThatEndsBeforeItStarts) {
+TEST(DecodeError, DescribesAVectorItemThatEndsBeforeItStarts) {
     // A count of 2 puts the first item after the ends, at 12, but it ends at
     // 11
     const std::vector<std::uint8_t> bytes{2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0};
     const auto vector = TableReader(bytes, TableLayout()).get_vector(0);
-
-    const auto expect_ends_before_start = [](const tafla::DecodeError& error) {
-        EXPECT_EQ(error.kind(), tafla::DecodeError::Kind::item_ends_before_start);
-        EXPECT_EQ(error.position(), 12U);
-        EXPECT_EQ(error.end(), 11U);
-        EXPECT_STREQ(error.what(), "The vector item at 12 ends before it starts, at 11");
-    };
-    expect_ends_before_start(error_of([&] { return vector.get_in_place(0); }));
-    expect_ends_before_start(error_of([&] { return *vector.items_in_place().begin(); }));
-    expect_ends_before_start(error_of([&] { return vector.get(0); }));
-    expect_ends_before_start(error_of([&] { return *vector.items().begin(); }));
+    EXPECT_STREQ(error_of([&] { return vector.get(0); }).what(), "The vector item at 12 ends before it starts, at 11");
 
     // The item after it starts where it ends, and is read past it
     auto items = vector.items().begin();
@@ -341,36 +271,23 @@ TEST(DecodeError, ThrownForAVectorItemThatEndsBeforeItStarts) {
     EXPECT_THROW(static_cast<void>(vector.get(2)), std::out_of_range);
 }
 
-TEST(DecodeError, ThrownForAnArrayWhoseByteLengthOverflows) {
+// Structs as large as a size_t make byte lengths past 2^64 on 64-bit hosts,
+// which saturate
+TEST(DecodeError, SaturatesTheByteLengthOfStructsAsLargeAsASizeT) {
     const std::vector<std::uint8_t> bytes{255, 255, 255, 255, 0, 0, 0, 0};
     const TableReader reader(bytes, TableLayout());
 
-    expect_outside(error_of([&] { return reader.get_float64_array(0); }), 4, 8ULL * 0xffff'ffff);
-
-    // Structs as large as a size_t make byte lengths past 2^64 on 64-bit
-    // hosts, which saturate
-    expect_outside(error_of([&] { return reader.get_struct_array(0, SIZE_MAX); }), 4,
-                   sizeof(std::size_t) == 8 ? UINT64_MAX : 0xffff'ffffULL * SIZE_MAX);
+    const auto error = error_of([&] { return reader.get_struct_array(0, SIZE_MAX); });
+    EXPECT_EQ(error.kind(), tafla::DecodeError::Kind::out_of_range);
+    EXPECT_EQ(error.position(), 4U);
+    EXPECT_EQ(error.byte_length(), sizeof(std::size_t) == 8 ? UINT64_MAX : 0xffff'ffffULL * SIZE_MAX);
+    EXPECT_EQ(error.available(), 8U);
 }
 
-TEST(DecodeError, ThrownForInvalidUtf8) {
-    const std::vector<std::pair<const char*, std::vector<std::uint8_t>>> cases{
-        {"a lone continuation byte", {0x80}},
-        {"a truncated sequence", {0xe2, 0x82}},
-        {"an overlong encoding", {0xc0, 0xaf}},
-        {"an encoded surrogate", {0xed, 0xa0, 0x80}},
-    };
-
-    for (const auto& [name, utf8] : cases) {
-        std::vector<std::uint8_t> bytes(4);
-        detail::store(bytes.data(), static_cast<std::uint32_t>(utf8.size()));
-        bytes.insert(bytes.end(), utf8.begin(), utf8.end());
-
-        const auto error = error_of([&] { return TableReader(bytes, TableLayout()).get_string(0); });
-        EXPECT_EQ(error.kind(), tafla::DecodeError::Kind::invalid_utf8) << name;
-        EXPECT_EQ(error.position(), 0U) << name;
-        EXPECT_STREQ(error.what(), "The string at 0 isn't valid UTF-8") << name;
-    }
+TEST(DecodeError, DescribesInvalidUtf8) {
+    const std::vector<std::uint8_t> bytes{1, 0, 0, 0, 0x80};
+    const auto error = error_of([&] { return TableReader(bytes, TableLayout()).get_string(0); });
+    EXPECT_STREQ(error.what(), "The string at 0 isn't valid UTF-8");
 }
 
 TEST(DecodeError, DescribesAnUnsupportedVersion) {

@@ -28,9 +28,7 @@ public final class RecordV1 {
 
         long version = reader.getVersion();
         if (version != FORMAT_VERSION) {
-            throw new DecodeException(
-                "Expected format version " + FORMAT_VERSION + " of RecordV1, got " + version
-            );
+            throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
     }
 

@@ -31,6 +31,21 @@ nlohmann::json read_json(const std::filesystem::path& path);
 /// The table that a case's `table` describes
 Table table_of(const nlohmann::json& table);
 
+/// The layout that a table's `layout` describes
+Layout layout_of(const nlohmann::json& layout);
+
+/// The offset type that JSON names: `uint8`, `uint16` or `uint32`
+OffsetType offset_type_of(const std::string& name);
+
+/// The field that a table's field describes
+Field field_of(const nlohmann::json& field);
+
+/// The source of a nested table, from its `from`
+Source source_of(const nlohmann::json& nested);
+
+/// The alignment of `bytes` bytes: 1, 2, 4 or 8
+Alignment alignment_of_bytes(std::uint64_t bytes);
+
 /// A float that JSON gives as a number or a name: `NaN`, `Infinity`,
 /// `-Infinity` or `-0`
 double float_of(const nlohmann::json& value);

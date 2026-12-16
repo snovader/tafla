@@ -49,7 +49,7 @@ export class StringVector {
      * Reads every string, from the first to the last.
      *
      * @throws {DecodeError} If a string lies outside the bytes, or isn't
-     * valid UTF-8.
+     * valid UTF-8: the error that `get()` throws for the first such string.
      */
     toArray(): string[] {
         return this._reader.getStringVector(this._position);

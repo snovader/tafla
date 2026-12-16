@@ -233,8 +233,8 @@ class Uint8OffsetsVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint8OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -321,8 +321,8 @@ class Uint8OffsetsVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint8OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
@@ -365,8 +365,8 @@ class Uint8OffsetsSizedVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint8OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -455,8 +455,8 @@ class Uint8OffsetsSizedVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint8OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
@@ -703,8 +703,8 @@ class Uint16OffsetsVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint16OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -791,8 +791,8 @@ class Uint16OffsetsVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint16OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
@@ -835,8 +835,8 @@ class Uint16OffsetsSizedVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint16OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -925,8 +925,8 @@ class Uint16OffsetsSizedVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint16OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
@@ -1173,8 +1173,8 @@ class Uint32OffsetsVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint32OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1261,8 +1261,8 @@ class Uint32OffsetsVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint32OffsetsVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:
@@ -1303,8 +1303,8 @@ class Uint32OffsetsSizedVersioned:
 
         version = self._reader.get_version()
         if version != self.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {self.FORMAT_VERSION} of Uint32OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=self.FORMAT_VERSION
             )
 
     @classmethod
@@ -1393,8 +1393,8 @@ class Uint32OffsetsSizedVersioned:
         reader = TableReader(data, cls._LAYOUT)
         version = reader.get_version()
         if version != cls.FORMAT_VERSION:
-            raise DecodeError(
-                f"Expected format version {cls.FORMAT_VERSION} of Uint32OffsetsSizedVersioned, got {version}"
+            raise DecodeError.unsupported_version(
+                version=version, supported=cls.FORMAT_VERSION
             )
         values = reader.get_fields(0, cls._FIXED_FIELDS)
         if values is None:

@@ -12,8 +12,8 @@ from tests.generated.expectations import assert_same_fields
 from tests.generated.messages import MESSAGES, REFLECTION
 from tests.generated.shapes import shapes
 from tests.generated.shapes.shapes import Priority, Sample, State, Step, Task
+from tests.suite import CONFORMANCE
 from tests.tables import Description
-from tests.test_conformance import CONFORMANCE
 
 GENERATED = CONFORMANCE / "generated"
 

@@ -474,9 +474,12 @@ export class Record {
 
         const version = this._reader.getVersion();
         if (version < Record.FIRST_VERSION || version > Record.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format versions ${Record.FIRST_VERSION} to ${Record.FORMAT_VERSION} of Record, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'version-outside-range',
+                version,
+                first: Record.FIRST_VERSION,
+                last: Record.FORMAT_VERSION
+            });
         }
         this._version = version;
     }
@@ -1179,9 +1182,11 @@ export class RecordV1 {
 
         const version = this._reader.getVersion();
         if (version !== RecordV1.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${RecordV1.FORMAT_VERSION} of RecordV1, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: RecordV1.FORMAT_VERSION
+            });
         }
     }
 
@@ -2088,9 +2093,12 @@ export class Measured {
             version < Measured.FIRST_VERSION ||
             version > Measured.FORMAT_VERSION
         ) {
-            throw new DecodeError(
-                `Expected format versions ${Measured.FIRST_VERSION} to ${Measured.FORMAT_VERSION} of Measured, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'version-outside-range',
+                version,
+                first: Measured.FIRST_VERSION,
+                last: Measured.FORMAT_VERSION
+            });
         }
         this._version = version;
     }
@@ -2497,9 +2505,11 @@ export class MeasuredV1 {
 
         const version = this._reader.getVersion();
         if (version !== MeasuredV1.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${MeasuredV1.FORMAT_VERSION} of MeasuredV1, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: MeasuredV1.FORMAT_VERSION
+            });
         }
     }
 
@@ -2760,9 +2770,12 @@ export class Wide {
 
         const version = this._reader.getVersion();
         if (version < Wide.FIRST_VERSION || version > Wide.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format versions ${Wide.FIRST_VERSION} to ${Wide.FORMAT_VERSION} of Wide, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'version-outside-range',
+                version,
+                first: Wide.FIRST_VERSION,
+                last: Wide.FORMAT_VERSION
+            });
         }
         this._version = version;
     }
@@ -2928,9 +2941,11 @@ export class WideV1 {
 
         const version = this._reader.getVersion();
         if (version !== WideV1.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${WideV1.FORMAT_VERSION} of WideV1, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: WideV1.FORMAT_VERSION
+            });
         }
     }
 
@@ -3046,9 +3061,12 @@ export class Interval {
             version < Interval.FIRST_VERSION ||
             version > Interval.FORMAT_VERSION
         ) {
-            throw new DecodeError(
-                `Expected format versions ${Interval.FIRST_VERSION} to ${Interval.FORMAT_VERSION} of Interval, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'version-outside-range',
+                version,
+                first: Interval.FIRST_VERSION,
+                last: Interval.FORMAT_VERSION
+            });
         }
     }
 
@@ -3164,9 +3182,11 @@ export class IntervalV1 {
 
         const version = this._reader.getVersion();
         if (version !== IntervalV1.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${IntervalV1.FORMAT_VERSION} of IntervalV1, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: IntervalV1.FORMAT_VERSION
+            });
         }
     }
 

@@ -804,9 +804,11 @@ export class Tagged {
 
         const version = this._reader.getVersion();
         if (version !== Tagged.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Tagged.FORMAT_VERSION} of Tagged, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Tagged.FORMAT_VERSION
+            });
         }
     }
 
@@ -1041,9 +1043,11 @@ export class Pixel {
 
         const version = this._reader.getVersion();
         if (version !== Pixel.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Pixel.FORMAT_VERSION} of Pixel, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Pixel.FORMAT_VERSION
+            });
         }
     }
 
@@ -1224,9 +1228,11 @@ export class Box {
 
         const version = this._reader.getVersion();
         if (version !== Box.FORMAT_VERSION) {
-            throw new DecodeError(
-                `Expected format version ${Box.FORMAT_VERSION} of Box, got ${version}`
-            );
+            throw new DecodeError({
+                kind: 'unsupported-version',
+                version,
+                supported: Box.FORMAT_VERSION
+            });
         }
     }
 
