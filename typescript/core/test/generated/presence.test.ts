@@ -448,6 +448,28 @@ describe.each(TARGETS)('%s', target => {
                 ]);
             }
         );
+
+        // A getter that returns a vector of strings for the writer's check of
+        // its presence, but not for the sizer or the writer's own read of it,
+        // must not have the writer copy what the scratch held before
+        example(
+            "should throw TypeError, as serializeInto() does, rather than copy another message's strings, for a vector of strings that the sizer left out and the writer is given as undefined",
+            () => {
+                presence.MeasuredV1.serialize({ id: 1, names: ['before'] });
+                const changing = (): typescript.MeasuredV1Fields => {
+                    let reads = 0;
+                    return Object.defineProperty({ id: 2 }, 'names', {
+                        enumerable: true,
+                        get: () => (reads++ === 1 ? ['x'] : undefined)
+                    });
+                };
+
+                expect(() =>
+                    presence.MeasuredV1.serializeInto(changing(), new Uint8Array(64))
+                ).toThrow(TypeError);
+                expect(() => presence.MeasuredV1.serialize(changing())).toThrow(TypeError);
+            }
+        );
     });
 
     describe('versions', () => {

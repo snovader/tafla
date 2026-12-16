@@ -190,8 +190,8 @@ and the pure-Python classes:
 - **Buffers of the field's element type are copied as bytes.** That includes
   an ``array`` of the type code and a numpy array of the type. Anything else,
   such as a list or an array of another type, is converted as ``array()``
-  converts an iterable, at about 13 ns per element: a table of 27,028 floats
-  took 3.9 µs to write from an ``array("f")`` and 0.35 ms from a list. The
+  converts an iterable, at about 14 ns per element: a table of 27,028 floats
+  took 3.9 µs to write from an ``array("f")`` and 0.38 ms from a list. The
   native classes convert an exact list or tuple of ints, floats and bools
   themselves, at about 0.5 ns per element: they wrote that table in 18 µs
   from the list, and in 3.2 µs from the ``array("f")``.
@@ -201,7 +201,7 @@ and the pure-Python classes:
   odd offset are views too. On a big-endian host, arrays of multi-byte
   elements are copies, with each element's bytes swapped to the host's order.
 - **Read arrays whole.** Each scalar getter is a call with a range check:
-  summing a 27,028-element float32 array with ``get_float32()`` took 2.3 ms,
+  summing a 27,028-element float32 array with ``get_float32()`` took 2.2 ms,
   against 0.23 ms with ``sum()`` of the array's view.
 - **Nest builders rather than bytes.** ``set_table()`` and ``set_vector()``
   write a ``TableBuilder`` straight into its parent when the parent is

@@ -10,6 +10,7 @@ import {
     storeInt32,
     storeInt64
 } from './scalars.ts';
+import type { ElementSize } from './types.ts';
 
 // Little-endian reads straight from a Uint8Array, for small records at fixed
 // offsets, such as structs and stream frames, that aren't worth a TableReader.
@@ -20,8 +21,8 @@ const float32s = new Float32Array(int32s.buffer);
 // A 64-bit value's words are set little-endian, whatever the host's byte
 // order, and the value read from them. Adding an int64's words as bigints
 // allocates each of them, and took 26 ns a read rather than 5 to 10 in
-// Node 26. Each read sets the words itself: through a function that they
-// shared, readFloat64() took 6% longer.
+// Node 26. The build inlines read64() so each read sets the words itself.
+// Sharing that work in a runtime call made readFloat64() take 6% longer.
 const words64 = new DataView(new ArrayBuffer(SIZEOF_64));
 
 export function readInt8(bytes: Uint8Array, offset: number): number {
@@ -57,17 +58,11 @@ export function readUint32(bytes: Uint8Array, offset: number): number {
 }
 
 export function readInt64(bytes: Uint8Array, offset: number): bigint {
-    assertReadable(bytes, offset, SIZEOF_64);
-    words64.setInt32(0, readInt32(bytes, offset), true);
-    words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
-    return words64.getBigInt64(0, true);
+    return read64(bytes, offset, 'getBigInt64');
 }
 
 export function readUint64(bytes: Uint8Array, offset: number): bigint {
-    assertReadable(bytes, offset, SIZEOF_64);
-    words64.setInt32(0, readInt32(bytes, offset), true);
-    words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
-    return words64.getBigUint64(0, true);
+    return read64(bytes, offset, 'getBigUint64');
 }
 
 /** Reads a float16, widened exactly to a number */
@@ -82,10 +77,19 @@ export function readFloat32(bytes: Uint8Array, offset: number): number {
 }
 
 export function readFloat64(bytes: Uint8Array, offset: number): number {
+    return read64(bytes, offset, 'getFloat64');
+}
+
+/* @inline */
+function read64<K extends 'getBigInt64' | 'getBigUint64' | 'getFloat64'>(
+    bytes: Uint8Array,
+    offset: number,
+    method: K
+): ReturnType<DataView[K]> {
     assertReadable(bytes, offset, SIZEOF_64);
     words64.setInt32(0, readInt32(bytes, offset), true);
     words64.setInt32(SIZEOF_32, readInt32(bytes, offset + SIZEOF_32), true);
-    return words64.getFloat64(0, true);
+    return words64[method](0, true) as ReturnType<DataView[K]>;
 }
 
 function assertReadable(
@@ -108,6 +112,8 @@ function assertReadable(
 // converting it. The stores in `scalars.ts` convert and write the values, as
 // they do for TableWriter's setters.
 //
+// The build inlines writeScalar() and folds its size check, leaving each
+// write with the bounds check for its width and a direct call to its store.
 // TurboFan inlines up to 920 bytes of bytecode into a function, and the
 // serializers that tafla-gen generates spend them on these writes, their
 // table's checks and their string. So each write checks its offset itself,
@@ -123,11 +129,7 @@ export function writeInt8(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_8)) {
-        throw writeOutOfRange(offset, SIZEOF_8, bytes.length);
-    }
-
-    storeInt8(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt8, SIZEOF_8);
 }
 
 export function writeUint8(
@@ -135,11 +137,7 @@ export function writeUint8(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_8)) {
-        throw writeOutOfRange(offset, SIZEOF_8, bytes.length);
-    }
-
-    storeInt8(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt8, SIZEOF_8);
 }
 
 export function writeInt16(
@@ -147,11 +145,7 @@ export function writeInt16(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_16)) {
-        throw writeOutOfRange(offset, SIZEOF_16, bytes.length);
-    }
-
-    storeInt16(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt16, SIZEOF_16);
 }
 
 export function writeUint16(
@@ -159,11 +153,7 @@ export function writeUint16(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_16)) {
-        throw writeOutOfRange(offset, SIZEOF_16, bytes.length);
-    }
-
-    storeInt16(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt16, SIZEOF_16);
 }
 
 export function writeInt32(
@@ -171,11 +161,7 @@ export function writeInt32(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_32)) {
-        throw writeOutOfRange(offset, SIZEOF_32, bytes.length);
-    }
-
-    storeInt32(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt32, SIZEOF_32);
 }
 
 export function writeUint32(
@@ -183,11 +169,7 @@ export function writeUint32(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_32)) {
-        throw writeOutOfRange(offset, SIZEOF_32, bytes.length);
-    }
-
-    storeInt32(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt32, SIZEOF_32);
 }
 
 export function writeInt64(
@@ -195,8 +177,7 @@ export function writeInt64(
     offset: number,
     value: bigint
 ): void {
-    assertWritable64(bytes, offset);
-    storeInt64(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt64, SIZEOF_64);
 }
 
 export function writeUint64(
@@ -204,8 +185,7 @@ export function writeUint64(
     offset: number,
     value: bigint
 ): void {
-    assertWritable64(bytes, offset);
-    storeInt64(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeInt64, SIZEOF_64);
 }
 
 /**
@@ -217,11 +197,7 @@ export function writeFloat16(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_16)) {
-        throw writeOutOfRange(offset, SIZEOF_16, bytes.length);
-    }
-
-    storeFloat16(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeFloat16, SIZEOF_16);
 }
 
 export function writeFloat32(
@@ -229,11 +205,7 @@ export function writeFloat32(
     offset: number,
     value: number
 ): void {
-    if (!(isOffset(offset) && offset <= bytes.length - SIZEOF_32)) {
-        throw writeOutOfRange(offset, SIZEOF_32, bytes.length);
-    }
-
-    storeFloat32(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeFloat32, SIZEOF_32);
 }
 
 export function writeFloat64(
@@ -241,8 +213,24 @@ export function writeFloat64(
     offset: number,
     value: number
 ): void {
-    assertWritable64(bytes, offset);
-    storeFloat64(bytes, offset, value);
+    writeScalar(bytes, offset, value, storeFloat64, SIZEOF_64);
+}
+
+/* @inline */
+function writeScalar<T extends number | bigint>(
+    bytes: Uint8Array,
+    offset: number,
+    value: T,
+    store: (bytes: Uint8Array, offset: number, value: T) => void,
+    size: ElementSize
+): void {
+    if (size === 8) {
+        assertWritable64(bytes, offset);
+    } else if (!(isOffset(offset) && offset <= bytes.length - size)) {
+        throw writeOutOfRange(offset, size, bytes.length);
+    }
+
+    store(bytes, offset, value);
 }
 
 /** Checks that a 64-bit write at `offset` lies within `bytes` */

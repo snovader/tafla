@@ -5,7 +5,6 @@
  * describes the suite.
  */
 import { bench, type Group } from '@snovader/benk';
-import { printer } from '../../print.ts';
 import {
     taflaGenStrings,
     taflaStrings,
@@ -104,10 +103,8 @@ function printSizes(codecs: ListCodec[], print: (line: string) => void): void {
     }
 }
 
-const args = process.argv.slice(2);
-const print = printer(args);
-
 checkRoundTrips(LIST_CODECS);
 checkSameTables();
-await bench(groups(LIST_CODECS), { args, print });
-printSizes(LIST_CODECS, print);
+await bench(groups(LIST_CODECS), {
+    after: print => printSizes(LIST_CODECS, print)
+});

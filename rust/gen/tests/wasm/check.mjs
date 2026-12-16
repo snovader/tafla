@@ -340,6 +340,157 @@ for (const name of namesWith(DIAGNOSTICS, '.tafla')) {
     }
 }
 
+/**
+ * Tables nested in pairs, as `tables_in_pairs()` in tests/compile.rs
+ * generates them: `T0` of a `uint64`, each table after it of two fields of
+ * the one before, up to `T{last}`, of `20 × 2^last - 8` bytes, and a message
+ * `Top` of fields of the types in `top`
+ *
+ * @param {number} last
+ * @param {string[]} top
+ * @returns {string}
+ */
+function tablesInPairs(last, top) {
+    let source = 'table T0 { x: uint64; }\n';
+    for (let index = 1; index <= last; index++) {
+        const child = `T${index - 1}`;
+        source += `table T${index} { a: ${child}; b: ${child}; }\n`;
+    }
+    const fields = top.map((fieldType, index) => `f${index}: ${fieldType};`);
+    return `${source}message Top { ${fields.join(' ')} }\n`;
+}
+
+/**
+ * The fields of a `Top` of `tablesInPairs()` up to `T26` whose tables end 4
+ * bytes before `uint32` offsets address no more, where the count of a string
+ * after them begins, as `tables_before_a_string_count()` in tests/compile.rs
+ * lists them: only the count makes the message too long, and only the count
+ * overflows a 32-bit `usize`
+ */
+const TABLES_BEFORE_A_STRING_COUNT = [
+    ...[26, 26, 26, 23, 22, 19, 18, 15, 14, 11, 10, 7, 6, 3, 2, 1, 0, 0].map(
+        index => `T${index}`
+    ),
+    'string'
+];
+
+/**
+ * Whether a target's code writes `Top` whole, at positions that the
+ * generator works out, what precedes the length of each nested table that
+ * it writes whole, and the longest of those, as `written_whole()` and
+ * `whole_table_lengths()` in tests/compile.rs check natively
+ *
+ * @type {Record<string, { whole: (code: string, fields: number) => boolean, size?: string, longest: number }>}
+ */
+const LAYING_OUT = {
+    typescript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static readonly SIZE = ',
+        longest: 0xffffffff
+    },
+    javascript: {
+        whole: (code, fields) =>
+            !code.includes(`new TableSizer(${fields}, Top.#LAYOUT)`),
+        size: 'static SIZE = ',
+        longest: 0xffffffff
+    },
+    rust: {
+        whole: (code, fields) =>
+            !code.includes(`TableSizer::new(${fields}, Top::LAYOUT)`),
+        size: 'pub const SIZE: usize = ',
+        longest: 8192
+    },
+    go: {
+        whole: (code, fields) =>
+            code.includes(
+                `tafla.AppendTable(bytes, ${fields}, Top{}.layout(),`
+            ),
+        longest: 0x7fffffff
+    },
+    cpp: {
+        whole: (code, fields) =>
+            !code.includes(
+                `::tafla::TableSizer sizer_(${fields}, Top::LAYOUT)`
+            ),
+        size: 'static constexpr std::size_t SIZE = ',
+        longest: 0xffffffff
+    },
+    csharp: {
+        whole: (code, fields) =>
+            code.includes(
+                `TableWriter.CreateTableBytes(${fields}, Top.TableLayout,`
+            ),
+        size: 'which hold its ',
+        longest: 0x7fffffff
+    }
+};
+
+// T28 is longer than `uint32` offsets address, and four T26 are too, though
+// each isn't, and other tables fit with a string's offset, but not with its
+// count
+for (const [last, top] of [
+    [28, Array(1).fill('T28')],
+    [26, Array(4).fill('T26')],
+    [26, TABLES_BEFORE_A_STRING_COUNT]
+]) {
+    const source = tablesInPairs(last, top);
+    const fields = top.length;
+
+    for (const target of Object.keys(GOLDEN_ROOTS)) {
+        const what = `Top of ${top.join(', ')} for ${target}`;
+        // A module of its own, since a trap leaves one unusable
+        let response;
+        try {
+            response = call(new WebAssembly.Instance(module, {}), [
+                target,
+                'pairs.tafla',
+                source,
+                '',
+                ''
+            ]);
+        } catch (error) {
+            fail(`${what}: ${error}`);
+            continue;
+        }
+        compiles++;
+        if (response.status !== 0) {
+            fail(`${what}: ${response.errors}`);
+            continue;
+        }
+        const layingOut = LAYING_OUT[target];
+        if (layingOut === undefined) {
+            continue;
+        }
+
+        const code = [...response.files.values()][0];
+        if (layingOut.whole(code, fields)) {
+            fail(`${what}: Top is written whole`);
+        }
+        if (layingOut.size !== undefined) {
+            const lengths = code
+                .split(layingOut.size)
+                .slice(1)
+                .map(rest =>
+                    Number(/^[\d_]+/.exec(rest)[0].replaceAll('_', ''))
+                );
+            const expected = [];
+            for (let index = 0; index <= last; index++) {
+                const length = 20 * 2 ** index - 8;
+                if (length > layingOut.longest) {
+                    break;
+                }
+                expected.push(length);
+            }
+            expectEqual(
+                `${what}: the nested tables' lengths`,
+                lengths,
+                expected
+            );
+        }
+    }
+}
+
 const unknown = call(instance, ['cobol', 'point.tafla', '', '', '']);
 if (
     unknown.status !== 1 ||

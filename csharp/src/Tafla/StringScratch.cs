@@ -79,7 +79,11 @@ public readonly struct StringScratch
 
     private readonly byte[]? _bytes;
 
-    private StringScratch(byte[] bytes)
+    /// <summary>The scratch's bytes, which a <see cref="StringCursor"/> continues, or null for the default value</summary>
+    internal byte[]? Bytes => _bytes;
+
+    /// <summary>A scratch of <paramref name="bytes"/>, which a <see cref="StringCursor"/> doubled to, for it to return</summary>
+    internal StringScratch(byte[] bytes)
     {
         _bytes = bytes;
     }

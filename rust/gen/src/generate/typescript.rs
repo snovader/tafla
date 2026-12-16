@@ -7,8 +7,9 @@
 //! `serialize()` encodes its strings once, into the runtime's string scratch,
 //! which gives the table's length without counting their UTF-8 first.
 
-use super::fixed::FixedSizes;
+use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::article;
+use super::strings::NestedStrings;
 use super::writer::{
     CodeWriter, Expr, Style, call, comment_text, doc_comment, escape_outside_code_spans, text,
 };
@@ -119,7 +120,9 @@ pub fn generate(
         typed,
         reads: Reads::of(schema),
         runs: Runs::of(schema, &fixed),
+        wholes: whole_messages(schema, &fixed),
         fixed,
+        strings: NestedStrings::new(schema),
     };
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
 
@@ -308,6 +311,12 @@ struct Generator<'a> {
     /// fixes, which the generated code writes whole
     fixed: FixedSizes,
     runs: Runs,
+    /// How the generated code writes each message whole, by each
+    /// definition's index, and `None` for every other definition
+    wholes: Vec<Option<WholeMessage>>,
+    /// Which tables hold vectors of strings, which a message's `serialize()`
+    /// encodes into the string scratch as its sizer adds them
+    strings: NestedStrings,
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -358,16 +367,26 @@ impl Runs {
 /// without a sizer and a writer: one of fields whose sizes the schema fixes,
 /// and a string after them, which fits in its offset type
 struct WholeMessage {
-    /// The width of its header slots, offsets and string length
-    width: usize,
-    /// The position of its first offset, after its header
-    header: usize,
-    /// The position of each field, a string's length's included
-    positions: Vec<usize>,
-    /// Whether its last field is a string, whose bytes end the table
-    string: bool,
+    /// Its fields of fixed size, which are all of them but the string
+    prefix: FixedPrefix,
     /// Its byte length, but for the string's bytes
     length: usize,
+}
+
+impl WholeMessage {
+    /// Whether a string after its fields ends it
+    fn has_string(&self) -> bool {
+        self.prefix.has_string()
+    }
+}
+
+/// How the generated code writes each message whole, by each definition's
+/// index, and `None` for every other definition
+fn whole_messages(schema: &Schema, fixed: &FixedSizes) -> Vec<Option<WholeMessage>> {
+    fixed.whole_messages(schema, |_, prefix| {
+        let length = prefix.whole(usize::MAX)?;
+        Some(WholeMessage { prefix, length })
+    })
 }
 
 /// Which tables `fields()` reads whole in one call, which allocates in
@@ -489,24 +508,24 @@ impl Generator<'_> {
         // Messages written field by field make sizers, messages written
         // whole make bytes with TableWriter's static functions, and tables
         // take sizers and writers
-        let wholes = self.whole_messages();
+        let wholes = &self.wholes;
         let has_whole = wholes.iter().any(Option::is_some);
         let has_sized = self
             .schema
             .definitions
             .iter()
-            .zip(&wholes)
+            .zip(wholes)
             .any(|(definition, whole)| {
                 matches!(definition.kind, Kind::Message(_)) && whole.is_none()
             });
-        let has_whole_string = wholes.iter().flatten().any(|whole| whole.string);
+        let has_whole_string = wholes.iter().flatten().any(WholeMessage::has_string);
         let has_runs = self.runs.items.iter().any(|&item| item);
 
         // The names are listed in the order that the TypeScript project's
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
-        let mut values = self.scratch_functions(&wholes);
-        let has_scratch = !values.is_empty();
+        let mut values = self.scratch_functions(wholes);
+        let has_scratch = !values.is_empty() || self.has_scratch_vectors();
         values.extend(self.read_functions());
         if has_scratch {
             values.push("takeStringScratch".to_owned());
@@ -517,7 +536,7 @@ impl Generator<'_> {
         if has_runs {
             values.push("viewOf".to_owned());
         }
-        values.extend(self.write_functions(&wholes));
+        values.extend(self.write_functions(wholes));
         if has_whole_string {
             values.push("writeUtf8".to_owned());
         }
@@ -617,6 +636,25 @@ impl Generator<'_> {
         }
 
         functions
+    }
+
+    /// Whether a message of the schema holds vectors of strings, which its
+    /// `serialize()` has its sizer encode into the string scratch
+    fn has_scratch_vectors(&self) -> bool {
+        self.schema
+            .definitions
+            .iter()
+            .any(|definition| self.holds_scratch_vectors(definition))
+    }
+
+    /// Whether `definition` is a message that holds vectors of strings: its
+    /// own, or in its tables
+    fn holds_scratch_vectors(&self, definition: &Definition) -> bool {
+        matches!(definition.kind, Kind::Message(_))
+            && definition
+                .fields
+                .iter()
+                .any(|field| self.strings.field(field.field_type))
     }
 
     /// Whether a table of the schema holds a vector of strings, whose
@@ -725,13 +763,13 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        self.serializer(writer, definition, layout, Output::New);
+        self.serializer(writer, index, layout, Output::New);
         writer.blank();
         if has_strings(definition) {
-            self.serializer(writer, definition, layout, Output::Sized);
+            self.serializer(writer, index, layout, Output::Sized);
             writer.blank();
         }
-        self.serializer(writer, definition, layout, Output::Into);
+        self.serializer(writer, index, layout, Output::Into);
 
         self.getters(writer, definition, true);
         if self.reads.whole[index] {
@@ -832,22 +870,17 @@ impl Generator<'_> {
     /// of its own, rather than calling one that both share, so that adding
     /// `serializeInto()` leaves `serialize()`'s code, and how V8 inlines the
     /// writers' calls into it, as it was.
-    fn serializer(
-        &self,
-        writer: &mut CodeWriter,
-        definition: &Definition,
-        layout: Layout,
-        output: Output,
-    ) {
+    fn serializer(&self, writer: &mut CodeWriter, index: usize, layout: Layout, output: Output) {
+        let definition = self.schema.definition(index);
         let name = &definition.name;
         self.serializer_signature(writer, name, output);
 
         let scratch = matches!(output, Output::New) && has_strings(definition);
-        if let Some(whole) = self.whole_message(definition, layout) {
+        if let Some(whole) = &self.wholes[index] {
             if scratch {
-                self.whole_message_scratch_writes(writer, definition, &whole);
+                self.whole_message_scratch_writes(writer, definition, whole);
             } else {
-                self.whole_message_writes(writer, definition, &whole, output);
+                self.whole_message_writes(writer, definition, whole, output);
             }
             writer.close("}");
             return;
@@ -860,22 +893,35 @@ impl Generator<'_> {
             strings
         });
 
-        let arguments = vec![
+        let mut arguments = vec![
             text(definition.fields.len().to_string()),
             text(format!("{name}.#LAYOUT")),
         ];
-        writer.statement(
-            &STYLE,
-            "const sizer = ",
-            &call("new TableSizer", arguments),
-            ";",
-        );
+        let scratch_vectors =
+            matches!(output, Output::New) && self.holds_scratch_vectors(definition);
+        let sizer = if scratch_vectors {
+            if let Some(strings) = &strings {
+                arguments.extend(strings.continues());
+            } else {
+                writer.line(
+                    "// Its vectors of strings are encoded once, into the string scratch, as",
+                );
+                writer.line("// the sizer adds them, and copied into the table");
+                arguments.extend([text("takeStringScratch(0, 0)"), text("0")]);
+            }
+            "TableSizer.withStringScratch"
+        } else {
+            "new TableSizer"
+        };
+        writer.statement(&STYLE, "const sizer = ", &call(sizer, arguments), ";");
         match &strings {
             Some(strings) => self.scratch_sizes(writer, definition, strings),
             None => self.sizes(writer, definition),
         }
         writer.blank();
         writer.line(match output {
+            // Its writer copies the vectors that the sizer encoded
+            Output::New if scratch_vectors => "const writer = sizer.stringScratchWriter();",
             Output::New | Output::Sized => "const writer = sizer.writer();",
             Output::Into => "const writer = sizer.writer(bytes);",
         });
@@ -1018,21 +1064,21 @@ impl Generator<'_> {
         writer.statement(&STYLE, "", &copy, ";");
         writer.blank();
 
-        for (index, &position) in whole.positions.iter().enumerate() {
-            let slot = whole.header + index * whole.width;
+        let prefix = &whole.prefix;
+        for (index, position) in prefix.whole_positions().enumerate() {
             let offset = Slot::Constant(position);
             slot_stores(
                 writer,
                 "table",
                 None,
-                slot,
-                whole.width,
+                prefix.slot(index),
+                prefix.width(),
                 &offset,
                 Output::New,
             );
         }
         writer.blank();
-        for (field, &position) in definition.fields.iter().zip(&whole.positions) {
+        for (field, position) in definition.fields.iter().zip(prefix.whole_positions()) {
             if field.field_type == FieldType::String {
                 let count = Slot::Local(&length);
                 slot_stores(
@@ -1040,7 +1086,7 @@ impl Generator<'_> {
                     "table",
                     None,
                     position,
-                    whole.width,
+                    prefix.width(),
                     &count,
                     Output::New,
                 );
@@ -1052,58 +1098,6 @@ impl Generator<'_> {
 
         writer.blank();
         writer.line("return table;");
-    }
-
-    /// How the generated code writes each message whole, by each
-    /// definition's index, and `None` for every other definition
-    fn whole_messages(&self) -> Vec<Option<WholeMessage>> {
-        self.schema
-            .definitions
-            .iter()
-            .map(|definition| match definition.kind {
-                Kind::Message(layout) => self.whole_message(definition, layout),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// How the generated code writes a message whole, when its fields'
-    /// sizes are all fixed, but for a string after them, and they fit in
-    /// its offset type
-    fn whole_message(&self, definition: &Definition, layout: Layout) -> Option<WholeMessage> {
-        // A field that may be left out has no position of its own
-        if definition.fields.iter().any(|field| field.optional) {
-            return None;
-        }
-
-        let width = layout.offset_type.size();
-        let header = layout.header_size();
-        let (string, fixed_fields) = match definition.fields.split_last() {
-            Some((last, fixed_fields)) if last.field_type == FieldType::String => {
-                (true, fixed_fields)
-            }
-            _ => (false, definition.fields.as_slice()),
-        };
-
-        let mut positions = Vec::with_capacity(definition.fields.len());
-        let mut position = header + definition.fields.len() * width;
-        for field in fixed_fields {
-            positions.push(position);
-            position += self.fixed.field(self.schema, field.field_type)?;
-        }
-        if string {
-            positions.push(position);
-            position += width;
-        }
-
-        let max = usize::try_from(layout.offset_type.max_value()).unwrap_or(usize::MAX);
-        (position <= max).then_some(WholeMessage {
-            width,
-            header,
-            positions,
-            string,
-            length: position,
-        })
     }
 
     /// The body of a message's serializer that writes it whole: into the
@@ -1121,7 +1115,8 @@ impl Generator<'_> {
         let name = &definition.name;
         // Named after the field's index, since its name may be a reserved
         // word
-        let string = whole.string.then(|| {
+        let prefix = &whole.prefix;
+        let string = prefix.has_string().then(|| {
             let index = definition.fields.len() - 1;
             let field = &definition.fields[index];
             let local = format!("string{index}");
@@ -1152,27 +1147,29 @@ impl Generator<'_> {
         );
         writer.blank();
 
-        for (index, &position) in whole.positions.iter().enumerate() {
-            let slot = whole.header + index * whole.width;
+        for (index, position) in prefix.whole_positions().enumerate() {
             slot_stores(
                 writer,
                 "table",
                 None,
-                slot,
-                whole.width,
+                prefix.slot(index),
+                prefix.width(),
                 &Slot::Constant(position),
                 output,
             );
         }
         writer.blank();
-        for (index, (field, &position)) in
-            definition.fields.iter().zip(&whole.positions).enumerate()
+        for (index, (field, position)) in definition
+            .fields
+            .iter()
+            .zip(prefix.whole_positions())
+            .enumerate()
         {
             match &string {
                 Some(string) if field.field_type == FieldType::String => {
                     // The string's length is what's written of it
                     let length = format!("length{index}");
-                    let bytes = text((position + whole.width).to_string());
+                    let bytes = text((position + prefix.width()).to_string());
                     writer.statement(
                         &STYLE,
                         &format!("const {length} = "),
@@ -1184,7 +1181,7 @@ impl Generator<'_> {
                         "table",
                         None,
                         position,
-                        whole.width,
+                        prefix.width(),
                         &Slot::Local(&length),
                         output,
                     );
@@ -1647,17 +1644,16 @@ impl Generator<'_> {
     /// The position of each offset of a nested table of fixed size, and the
     /// offset that it holds, from the table's start
     fn whole_table_offsets(&self, definition: &Definition) -> Vec<(usize, usize)> {
-        let mut position = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let mut offsets = Vec::with_capacity(definition.fields.len());
-        for (index, field) in definition.fields.iter().enumerate() {
-            offsets.push((index * NESTED_OFFSET_SIZE, position));
-            position += self
-                .fixed
-                .field(self.schema, field.field_type)
-                .expect("a whole table's fields have fixed sizes");
-        }
+        let prefix = self
+            .fixed
+            .prefix(self.schema, definition)
+            .expect("a whole table's positions fit in its size");
 
-        offsets
+        let positions = prefix.positions().iter().copied();
+        positions
+            .enumerate()
+            .map(|(index, position)| (prefix.slot(index), position))
+            .collect()
     }
 
     /// The `writeView()` of a struct or a nested table of fixed size, which
@@ -3253,6 +3249,19 @@ impl ScratchStrings {
                 writer.statement(&STYLE, &format!("const {} = ", string.end), &encode, ";");
             }
         }
+    }
+
+    /// Has the sizer encode the message's vectors of strings, its own and
+    /// those of its tables, into the scratch after its own strings, which
+    /// its writer then copies. Sizing such a message reads its fields, so it
+    /// keeps its take.
+    ///
+    /// Returns the take and the position that `TableSizer.withStringScratch()`
+    /// takes for them.
+    fn continues(&self) -> [Expr; 2] {
+        debug_assert!(self.checked);
+        let end = &self.strings.last().expect("a string").end;
+        [text("strings"), text(end.as_str())]
     }
 
     /// Copies each run from the scratch to its position in the table, which

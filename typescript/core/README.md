@@ -105,6 +105,24 @@ with it:
   as before. A take lasts until the next, so a serializer copies its strings out
   before it runs any code of its caller's, such as a getter of its fields, or
   asks `holdsScratchStrings()` after it.
+- `TableSizer.withStringScratch(fields, layout, take, position)` makes a sizer
+  that encodes the vectors of strings added to it into the scratch, from
+  `position`, as the message and its nested tables and vectors add them, and the
+  `setStringVector()` of the writer that its `stringScratchWriter()` returns
+  copies them, in the same order, while the scratch holds them. Its `writer()`
+  encodes them, as without the scratch, so that the generated code of messages
+  without vectors of strings inlines no more bytecode than before. Their number
+  is known only as they're added, so the sizer encodes a vector only if the most
+  that it may take fits in what's left of the scratch's 64 KiB, lengthening the
+  scratch for it, and counts the first that may not fit and every vector after
+  it. Each `setStringVector()` copies the next vector that the sizer encoded if
+  it's given the same array, and otherwise encodes it and every vector after it,
+  so a getter that returns another vector for the writer, or leaves one out for
+  one pass, writes what `serializeInto()` writes. The take is the caller's, for
+  this sizer alone, and a sizer whose take was taken since counts its vectors
+  from then on, rather than encode them over the new holder's. A take of 0, or a
+  position that isn't a non-negative integer, leaves the sizer counting every
+  vector.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar
@@ -156,6 +174,10 @@ byte; its README describes them. This package writes them, and
 
 ## Performance
 
+The figures below come from the repository's comparison suite, in
+`typescript/benchmarks/`, run on 2026-12-16, and from scripts written for the
+measurement and run on 2026-12-11, both on an Apple M2 Pro.
+
 - **Typed arrays of the field's element type are copied as bytes.** Any other
   array-like, such as a `number[]` or a typed array of another type, is
   converted as the typed array's constructor would convert it. Writing 27,028
@@ -196,12 +218,13 @@ byte; its README describes them. This package writes them, and
   });
   ```
 
-  In Node 26, the comparison suite's vector of 100 nested tables took 8.5 µs so,
-  against 10.8 µs from a builder per item in the same process, and allocated 31
-  KB on V8's heap rather than 54 KB. In the suite's own process, the same code
-  took 9.8 µs. V8 optimizes the builder's code for every way that a program uses
-  it, so in a program that records tables in place, tables built from builders
-  took 2–8% longer than in one that doesn't, when recording in place was added.
+  In Node 26.13.0, on 2026-12-11, the comparison suite's vector of 100 nested
+  tables took 8.5 µs so, against 10.8 µs from a builder per item in the same
+  process, and allocated 31 KB on V8's heap rather than 54 KB. In the suite's
+  own process, the same code took 9.8 µs. V8 optimizes the builder's code for
+  every way that a program uses it, so in a program that records tables in
+  place, tables built from builders took 2–8% longer than in one that doesn't,
+  when recording in place was added.
 
 - **Write records of fixed size as arrays of structs.** An array of 100 structs
   of three float32s took about 1 µs to write and 1,208 bytes, against 11 µs and
@@ -211,16 +234,16 @@ byte; its README describes them. This package writes them, and
   write each field once, where `TableBuilder` records it and every nested
   builder first, and then writes them through a `TableWriter`. In Node 27, the
   generated code wrote a vector of 100 nested tables of scalars in 2 µs rather
-  than 10 µs, since it creates no builders, and a table of two float64s, an
-  int64 and a string in 0.08 µs rather than 0.14 µs. `TableWriter` writes
-  scalars as bytes, since V8 keeps a `Uint8Array` of up to 64 bytes on its heap
-  until a `DataView` or `subarray()` asks for its `ArrayBuffer`, which took 80
-  to 130 ns.
+  than 9 µs, since it creates no builders, and a table of two float64s, an int64
+  and a string in 0.07 µs rather than 0.16 µs. `TableWriter` writes scalars as
+  bytes, since V8 keeps a `Uint8Array` of up to 64 bytes on its heap until a
+  `DataView` or `subarray()` asks for its `ArrayBuffer`, which took 80 to 130
+  ns.
 - **Reuse bytes for tables that you write again and again.** New bytes of more
   than 64 are allocated outside V8's heap and zeroed, and the pages of large
   ones are new to the process, which faults on the first write of each. In Node
   27, the generated code wrote a table nesting 100,000 rows of three columns,
-  1.2 MB, in 31–32 µs into new bytes and in 19 µs into reused ones, with
+  1.2 MB, in 33–34 µs into new bytes and in 19 µs into reused ones, with
   `serializeInto()`, and one of 100 rows, 1.3 KB, in 0.43 µs and 0.27 µs. A
   vector of 100 nested tables, 3.2 KB, written from fields that were created
   beforehand, took the same 0.2 µs less, 0.6 µs rather than 0.8 µs, and a table
@@ -229,10 +252,10 @@ byte; its README describes them. This package writes them, and
   float64s, a string and an int64 took 0.14 µs from `bytes()` in Node 27, and
   0.28–0.31 µs from `finalize()`, whose `TableReader` asks for the bytes'
   `ArrayBuffer` for its `DataView`. Call `bytes()` for a table that you send or
-  store rather than read. A nested builder allocates neither, so the vector of
-  100 nested tables took 10 µs, or 7–9 µs recorded in place, against 9–12 µs in
-  flatbuffers, protobufjs and msgpackr, and tafla read it 4–7 times as fast as
-  they did.
+  store rather than read. A nested builder allocates neither, so in Node 27 the
+  comparison's vector of 100 nested tables, recorded in place, took 9.4 µs,
+  against 7.0–12.4 µs in protobufjs, msgpackr and flatbuffers, and tafla read it
+  4–7 times as fast as they did.
 
 ## Conversions
 
