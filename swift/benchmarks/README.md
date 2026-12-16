@@ -162,14 +162,18 @@ A field that FlatBuffers or protobuf bytes leave out reads as a default, or
 
 ## Method
 
-`Comparison` times each benchmark's variants, one per library, interleaved,
-in `Sources/Harness`, as the Go harness does: every round runs each variant
-once, in alternating order, and the fastest round counts. Load from other
-processes then slows every variant alike, and only for some rounds. A round
-of a variant repeats its call for about 20 ms, counted from its first calls
-and then again from its fastest of 3 warm-up rounds, and the report takes
-the fastest of 30 rounds, per call. It prints the median round too, which
-load moves away from the fastest.
+`Sources/Harness` calibrates each variant to about 20 ms, then refines the
+count after 3 warm-up rounds. It times each variant and an A/A copy of the
+first loop once per round for at least 30 rounds. Whole Williams rotations
+give each variant each position and each predecessor equally often within
+rounds. The item reads retain the additional `tafla-gen A/A` control.
+
+The [shared reporter](../../typescript/benchmarks/README.md#reporting)
+launches five processes. Within each process it compares median times per
+call and the median of paired per-round ratios. It reports the medians of
+those times and ratios across processes, each ratio's range and, where
+available, median allocation counts and bytes. The published figures below
+used fastest rounds from the previous alternating harness.
 
 - Every variant has a timing loop of its own. The comparison makes each
   codec's variants with generic functions that it calls with the codec's own
@@ -221,12 +225,32 @@ swift run -c release Comparison
 swift run -c release Encoding
 ```
 
+For the comparison across processes, build once in `swift/benchmarks/`,
+then run the reporter from `typescript/`. Replace `Comparison` with `Lists`,
+`Strings` or `Builders` for the other suites. Each accepts `--json path`
+to record a single process's rounds and positions. The standalone command
+still prints one process's tables when run without that flag.
+
+```sh
+export TAFLA_SWIFT_VERSION="$(swift --version | head -n 1)"
+swift build -c release
+cd ../../typescript
+yarn install --immutable
+uptime
+yarn bench:report --out runs -- ../swift/benchmarks/.build/release/Comparison
+yarn bench:report --lead fastest runs/*.json
+```
+
+Set `TAFLA_SWIFT_VERSION` when building and keep it for the run, since the
+installed compiler can change independently of the executable. If omitted
+the report records the compiler version as unknown.
+
 SwiftPM doesn't rebuild a module when only its flags in `Package.swift`
 change. A `.build` from before the suites were built without the pass that
 merges functions keeps their merged loops, so run `swift package clean`
 once before timing with it.
 
-The full run takes about a minute and a half. `--run` takes a regular
+`--run` takes a regular
 expression of the benchmarks to run, `--rounds`, `--warmup` and `--sample`,
 in milliseconds, change the method, and `--quick` runs every benchmark
 briefly, to check that it works. A `--run` that selects no benchmark fails

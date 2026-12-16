@@ -108,24 +108,24 @@ func trimmed(_ value: Double) -> String {
     return text
 }
 
-/// The system and architecture that the comparison runs on
-func platform() -> String {
+/// The architecture that the comparison runs on
+func architecture() -> String {
     #if arch(arm64)
-        let architecture = "arm64"
+        return "arm64"
     #elseif arch(x86_64)
-        let architecture = "x86_64"
+        return "x86_64"
     #else
-        let architecture = "another architecture"
+        return "another architecture"
     #endif
+}
 
+func platform() -> String {
     // macOS's version string doesn't name the system, as Linux's does
     #if os(macOS)
-        let system = "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
+        return "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"
     #else
-        let system = ProcessInfo.processInfo.operatingSystemVersionString
+        return ProcessInfo.processInfo.operatingSystemVersionString
     #endif
-
-    return "\(system) on \(architecture)"
 }
 
 /// The load averages of the last 1, 5 and 15 minutes, which show how busy the
