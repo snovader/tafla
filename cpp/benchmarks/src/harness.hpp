@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,10 +71,21 @@ struct Options {
 
 struct Measurement {
     std::string name;
-    /// The fastest round's time per call, in nanoseconds
-    double fastest;
-    /// The median round's time per call, in nanoseconds
-    double median;
+    bool aa;
+    std::size_t repetitions;
+    /// Nanoseconds per call and position in the round, in measurement order.
+    std::vector<double> samples;
+    std::vector<std::size_t> positions;
+
+    double fastest() const {
+        return *std::min_element(samples.begin(), samples.end());
+    }
+
+    double median() const {
+        auto sorted = samples;
+        std::sort(sorted.begin(), sorted.end());
+        return sorted[sorted.size() / 2];
+    }
 };
 
 namespace detail {
@@ -109,49 +122,72 @@ inline std::size_t calibrate(const Variant& variant, std::chrono::nanoseconds sa
     }
 }
 
+/// Williams' design. Shift 0, 1, n-1, 2, n-2, ... through all n labels.
+/// For odd n the reversed orders supply the other half of the ordered pairs.
+inline std::vector<std::vector<std::size_t>> rotation(std::size_t count) {
+    const auto rounds = count % 2 == 0 ? count : 2 * count;
+    std::vector<std::vector<std::size_t>> orders(rounds, std::vector<std::size_t>(count));
+    for (std::size_t shift = 0; shift < count; ++shift) {
+        for (std::size_t position = 0; position < count; ++position) {
+            const auto offset = position % 2 == 0 ? count - position / 2 : (position + 1) / 2;
+            orders[shift][position] = (offset + shift) % count;
+        }
+        if (count % 2 != 0) {
+            std::reverse_copy(orders[shift].begin(), orders[shift].end(), orders[count + shift].begin());
+        }
+    }
+    return orders;
+}
+
 }  // namespace detail
 
-/// Times the variants interleaved: every round runs each of them once, in
-/// alternating order, and the fastest round counts. Load from other processes
-/// then slows every variant alike, and only for some rounds. Each variant runs
-/// its own loop, compiled for its call.
-///
-/// A round of a variant repeats its call for about `sample_time`. The
-/// repetitions are counted from the variant's first calls, and again from its
-/// fastest warm-up round.
-inline std::vector<Measurement> measure(const std::vector<Variant>& variants, const Options& options) {
-    std::vector<std::size_t> repetitions;
-    for (const auto& variant : variants) {
-        repetitions.push_back(detail::calibrate(variant, options.sample_time));
+/// Time each variant once per round, in whole rotations so each position
+/// and each predecessor within a round occur equally often. Some suites
+/// already supply the reference's A/A loop, with its own inputs. Keep it
+/// and any secondary controls, such as tafla-gen A/A on the item reads.
+inline std::vector<Measurement> measure(std::vector<Variant> variants, const Options& options) {
+    if (variants.empty() || options.rounds == 0 || options.sample_time.count() <= 0) {
+        throw std::invalid_argument("Expected variants, positive rounds and positive sample time");
     }
 
-    const auto run_rounds = [&](std::size_t rounds) {
-        std::vector<std::vector<double>> times(variants.size());
-        for (std::size_t round = 0; round < rounds; ++round) {
-            for (std::size_t position = 0; position < variants.size(); ++position) {
-                const auto index = round % 2 == 0 ? position : variants.size() - 1 - position;
-                times[index].push_back(detail::time_round(variants[index], repetitions[index]));
+    const auto copy = variants.front().name + " A/A";
+    if (std::ranges::find(variants, copy, &Variant::name) == variants.end()) {
+        variants.push_back({copy, variants.front().loop});
+    }
+    const auto orders = detail::rotation(variants.size());
+    if (options.rounds > std::numeric_limits<std::size_t>::max() - (orders.size() - 1)) {
+        throw std::invalid_argument("Too many rounds");
+    }
+    const auto count = ((options.rounds - 1) / orders.size() + 1) * orders.size();
+    std::vector<Measurement> results;
+    for (const auto& variant : variants) {
+        const auto repetitions = detail::calibrate(variant, options.sample_time);
+        results.push_back({variant.name, variant.name == copy, repetitions, {}, {}});
+        results.back().samples.reserve(count);
+        results.back().positions.reserve(count);
+    }
+
+    const auto rounds = [&](std::size_t number) {
+        for (std::size_t round = 0; round < number; ++round) {
+            const auto& order = orders[round % orders.size()];
+            for (std::size_t position = 0; position < order.size(); ++position) {
+                const auto index = order[position];
+                auto& result = results[index];
+                result.samples.push_back(detail::time_round(variants[index], result.repetitions));
+                result.positions.push_back(position);
             }
         }
-        return times;
     };
-
     if (options.warmup_rounds > 0) {
-        const auto warm = run_rounds(options.warmup_rounds);
-        for (std::size_t index = 0; index < variants.size(); ++index) {
-            const auto fastest = *std::min_element(warm[index].begin(), warm[index].end());
-            repetitions[index] = detail::repetitions_of(fastest, options.sample_time);
+        rounds(options.warmup_rounds);
+        for (auto& result : results) {
+            result.repetitions = detail::repetitions_of(result.fastest(), options.sample_time);
+            result.samples.clear();
+            result.positions.clear();
         }
     }
-
-    auto times = run_rounds(options.rounds);
-    std::vector<Measurement> measurements;
-    for (std::size_t index = 0; index < variants.size(); ++index) {
-        auto& rounds = times[index];
-        std::sort(rounds.begin(), rounds.end());
-        measurements.push_back({variants[index].name, rounds.front(), rounds[rounds.size() / 2]});
-    }
-    return measurements;
+    rounds(count);
+    return results;
 }
 
 }  // namespace tafla::benchmarks

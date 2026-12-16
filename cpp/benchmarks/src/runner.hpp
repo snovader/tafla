@@ -22,17 +22,21 @@
 #endif
 
 #include "harness.hpp"
+#include "report.hpp"
 
 namespace tafla::benchmarks {
 
-/// Prints the load average, when the system has one
-inline void print_load(const char* when) {
+/// Returns the load average, when the system has one
+inline std::string load_average() {
 #if defined(__unix__) || defined(__APPLE__)
     double load[3] = {};
     if (getloadavg(load, 3) == 3) {
-        std::printf("Load average %s: %.2f %.2f %.2f\n", when, load[0], load[1], load[2]);
+        char text[96];
+        std::snprintf(text, sizeof text, "load averages %.2f %.2f %.2f", load[0], load[1], load[2]);
+        return text;
     }
 #endif
+    return "load averages unknown";
 }
 
 /// Microseconds, with three significant digits or more
@@ -69,6 +73,7 @@ struct Arguments {
     std::vector<std::string> filters;
     Options options;
     bool markdown = false;
+    std::string json;
 };
 
 inline Arguments parse(int argc, char** argv) {
@@ -91,6 +96,8 @@ inline Arguments parse(int argc, char** argv) {
                 std::chrono::microseconds(static_cast<std::int64_t>(std::stod(value()) * 1000));
         } else if (argument == "--quick") {
             arguments.options = {3, 1, std::chrono::milliseconds(1)};
+        } else if (argument == "--json") {
+            arguments.json = value();
         } else if (argument == "--markdown") {
             arguments.markdown = true;
         } else {
@@ -111,35 +118,45 @@ inline bool selected(const Arguments& arguments, const std::string& name) {
 
 /// Times the selected benchmarks, printing each one's results as it ends, and
 /// then the load average and, if asked, a row of the README's table for each
-inline void run(const Arguments& arguments, const std::vector<Benchmark>& all) {
-    std::vector<std::pair<std::string, std::vector<Measurement>>> results;
-    for (const auto& benchmark : all) {
+inline void run(const std::string& suite, const Arguments& arguments, std::vector<Benchmark> all) {
+    const auto start = load_average();
+    std::cout << "Start: " << start << "\n";
+    std::vector<Result> results;
+    for (auto& benchmark : all) {
         if (!selected(arguments, benchmark.name)) {
             continue;
         }
 
-        const auto measurements = measure(benchmark.variants, arguments.options);
+        auto measurements = measure(std::move(benchmark.variants), arguments.options);
         std::cout << benchmark.name << "\n";
         for (const auto& measurement : measurements) {
-            std::cout << "  " << measurement.name << ": " << microseconds(measurement.fastest) << " µs ("
-                      << ratio(measurement.fastest, measurements.front().fastest) << "), median "
-                      << microseconds(measurement.median) << " µs (+"
-                      << std::lround((measurement.median / measurement.fastest - 1) * 100) << "%)\n";
+            const auto fastest = measurement.fastest();
+            const auto median = measurement.median();
+            std::cout << "  " << measurement.name << ": " << microseconds(fastest) << " µs ("
+                      << ratio(fastest, measurements.front().fastest()) << "), median " << microseconds(median)
+                      << " µs (+" << std::lround((median / fastest - 1) * 100) << "%)\n";
         }
         std::cout.flush();
-        results.emplace_back(benchmark.name, measurements);
+        results.push_back({benchmark.name, std::move(measurements)});
     }
 
-    print_load("after");
+    const auto end = load_average();
+    std::cout << "End: " << end << "\n";
+    if (!arguments.json.empty()) {
+        if (results.empty()) {
+            throw std::invalid_argument("No matching benchmarks");
+        }
+        write_run(arguments.json, suite, arguments.options, {start, end}, results);
+    }
 
     if (arguments.markdown) {
         std::cout << "\n";
         for (const auto& [name, measurements] : results) {
             std::cout << "| " << name;
             for (const auto& measurement : measurements) {
-                std::cout << " | " << measurement.name << " " << microseconds(measurement.fastest);
+                std::cout << " | " << measurement.name << " " << microseconds(measurement.fastest());
                 if (&measurement != &measurements.front()) {
-                    std::cout << " (" << ratio(measurement.fastest, measurements.front().fastest) << ")";
+                    std::cout << " (" << ratio(measurement.fastest(), measurements.front().fastest()) << ")";
                 }
             }
             std::cout << " |\n";
