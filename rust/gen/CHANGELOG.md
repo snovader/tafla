@@ -157,13 +157,11 @@ first commits, for code built from its source before the release.
   caller holds, as `Fields()` reads them, rather than returning them, and
   leaves it zero where it fails with `Fields()`' error. Go returns a struct
   too large for registers through the stack, and its caller copies it again,
-  in loads that straddle the stores of the return. A table's fast path is
-  generated once, in `ReadFields()`, and `Fields()` reads through it, into
-  a struct that it returns. In Go 1.27 on an Apple M2 Pro, the Go comparison
-  suite's generated reader deserializes the document of 100 rows in 0.89–0.90
-  of the time that it took with `Fields()`, and 0.93–0.94 with `Fields()`
-  now, and the record in 0.85–0.86 with either. A field named `read_fields`
-  is renamed `ReadFields_`.
+  in loads that straddle the stores of the return. In Go 1.27 on an Apple M2
+  Pro, the Go comparison suite's generated reader deserializes the document
+  of 100 rows in 0.74–0.76 of the time that it takes with `Fields()`, and
+  the record in 0.80–0.85. A field named `read_fields` is renamed
+  `ReadFields_`.
 - Generated TypeScript and JavaScript declare `fields()` on each message and
   table whose vectors hold tables of scalars, structs and such tables, which
   reads every field at once into the `<Name>Fields` that it's written from,

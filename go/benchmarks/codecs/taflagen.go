@@ -14,9 +14,9 @@ import (
 // others with a TableSizer and a TableWriter, which take the document's
 // first scalars together and each of the vector's items whole. It reads the
 // record and the document whole into a struct of fields that it holds, with
-// their ReadFields(), and each of the vector's items with its Fields(), which
-// reads through the item's ReadFields(), and which share strings and columns
-// with the bytes, as tafla's readers do.
+// their ReadFields(), and each of the vector's items, whose struct fits in
+// registers, with its Fields(), which share strings and columns with the
+// bytes, as tafla's readers do.
 //
 // It takes the workloads' types, as the other codecs do, so it collects the
 // generated fields of the vector's items into a slice in each call, as the

@@ -190,14 +190,181 @@ func (t Strings) S15() (string, error) {
 // arrays and arrays of structs as their Slice() returns them, share the bytes.
 // It fails with a [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Strings) Fields() (StringsFields, error) {
-	var fields StringsFields
-	err := t.ReadFields(&fields)
-	return fields, err
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	table := t.bytes
+	if len(table) < 64 {
+		return t.checkedFields()
+	}
+
+	position := int(binary.LittleEndian.Uint32(table))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value1 string
+	var err error
+	if value1, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[4:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[8:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value3 string
+	if value3, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[12:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value4 string
+	if value4, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[16:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value5 string
+	if value5, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[20:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value6 string
+	if value6, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[24:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value7 string
+	if value7, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[28:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value8 string
+	if value8, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[32:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value9 string
+	if value9, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[36:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value10 string
+	if value10, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[40:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value11 string
+	if value11, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[44:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value12 string
+	if value12, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[48:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value13 string
+	if value13, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[52:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value14 string
+	if value14, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[56:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value15 string
+	if value15, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	position = int(binary.LittleEndian.Uint32(table[60:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value16 string
+	if value16, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
+	}
+
+	return StringsFields{
+		S0:  value1,
+		S1:  value2,
+		S2:  value3,
+		S3:  value4,
+		S4:  value5,
+		S5:  value6,
+		S6:  value7,
+		S7:  value8,
+		S8:  value9,
+		S9:  value10,
+		S10: value11,
+		S11: value12,
+		S12: value13,
+		S13: value14,
+		S14: value15,
+		S15: value16,
+	}, nil
 }
 
 // checkedFields reads every field of a [Strings] as its getters read them, for
-// the error of the first field that fails, where ReadFields' own reads fail. It
-// isn't inlined, which keeps it out of ReadFields' code.
+// the error of the first field that fails, where Fields' own reads fail. It
+// isn't inlined, which keeps it out of Fields' code.
 //
 //go:noinline
 func (t Strings) checkedFields() (StringsFields, error) {
