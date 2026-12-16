@@ -54,6 +54,14 @@ struct Segment : StructEntry<all_types::Segment> {
 struct Packed : StructEntry<all_types::Packed> {
     static constexpr std::string_view kName = "Packed";
 
+    /// A float16 of any bits as the float that it widens to, which reads
+    /// back as it was, with a NaN as the quiet NaN of its sign that the
+    /// writers write for it, so that its scalars are both what's written and
+    /// what's read
+    static rc::Gen<float> written_float16() {
+        return rc::gen::map(strategy::float16(), [](Float16 value) { return Float16(value.to_float()).to_float(); });
+    }
+
     static rc::Gen<Struct> values() {
         return rc::gen::exec([] {
             return Struct{
@@ -68,8 +76,7 @@ struct Packed : StructEntry<all_types::Packed> {
                 .float32 = *strategy::float32(),
                 .float64 = *strategy::float64(),
                 .bool_ = *rc::gen::arbitrary<bool>(),
-                // A float16, which reads back as it was
-                .float16 = (*strategy::float16()).to_float(),
+                .float16 = *written_float16(),
             };
         });
     }
@@ -86,7 +93,7 @@ struct Packed : StructEntry<all_types::Packed> {
                                        {packed.float32},
                                        {packed.float64},
                                        {static_cast<std::uint8_t>(packed.bool_)},
-                                       {Float16(packed.float16)}});
+                                       float16_read(packed.float16)});
     }
 };
 
@@ -175,13 +182,13 @@ struct Scalars : AllTypesMessage<all_types::Scalars, all_types::ScalarsFields> {
                 {fields.float64},
                 {Bool{fields.bool_}},
                 // Rounded, as the writers round it
-                {Float16(fields.float16)}};
+                float16_field(fields.float16)};
     }
 
     static std::vector<Field> read(const Reader& scalars, Items /*way*/) {
         return {{scalars.int8()},    {scalars.uint8()},   {scalars.int16()},       {scalars.uint16()},
                 {scalars.int32()},   {scalars.uint32()},  {scalars.int64()},       {scalars.uint64()},
-                {scalars.float32()}, {scalars.float64()}, {Bool{scalars.bool_()}}, {Float16(scalars.float16())}};
+                {scalars.float32()}, {scalars.float64()}, {Bool{scalars.bool_()}}, float16_read(scalars.float16())};
     }
 };
 

@@ -35,6 +35,8 @@
 #include <gtest/gtest.h>
 #include <rapidcheck.h>
 
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -48,6 +50,7 @@
 #include <vector>
 
 #include "common/description.hpp"
+#include "common/read_bits.hpp"
 
 namespace tafla::test {
 
@@ -314,6 +317,27 @@ inline Field scalar_read(Field value, bool held, const Field& default_value) {
         throw std::logic_error("A scalar that the table doesn't hold read as other than its default");
     }
     return absent();
+}
+
+/// A float written as a float16: rounded to the nearest, and a NaN to the
+/// quiet NaN of its sign
+inline Field float16_field(float value) {
+    return {Float16(value)};
+}
+
+/// A float16 as a getter or a struct reads it, the float that it widens to,
+/// which must be one: its bits are a float16's, which a NaN keeps as its
+/// payload. Its bits are compared, rather than rounded, which would hide a
+/// float read wrong.
+inline Field float16_read(float value) {
+    const auto bits = std::bit_cast<std::uint32_t>(value);
+    const auto float16 = std::isnan(value) ? Float16::from_bits(static_cast<std::uint16_t>(
+                                                 ((bits >> 16) & 0x8000U) | 0x7c00U | ((bits >> 13) & 0x3ffU)))
+                                           : Float16(value);
+    if (widened_float16(float16.bits()) != bits) {
+        throw std::logic_error("A float16 read as a float that no float16 widens to");
+    }
+    return {float16};
 }
 
 /// The integer that stores an enum's value, as C++23's `std::to_underlying()`

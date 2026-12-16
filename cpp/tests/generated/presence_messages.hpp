@@ -13,17 +13,13 @@
 
 #include <rapidcheck.h>
 
-#include <bit>
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "common/read_bits.hpp"
 #include "common/strategy.hpp"
 #include "common/values.hpp"
 #include "messages.hpp"
@@ -77,25 +73,6 @@ inline Field bools_field(std::span<const bool> flags) {
 
 inline Field bools_read(std::span<const std::uint8_t> flags) {
     return {Bools::from_bytes(flags)};
-}
-
-/// A float written as a float16: rounded to the nearest, and a NaN to the
-/// quiet NaN of its sign
-inline Field float16_field(float value) {
-    return {Float16(value)};
-}
-
-/// A float16 as its getter reads it, the float that it widens to, which
-/// must be one: its bits are a float16's, which a NaN keeps as its payload
-inline Field float16_read(float value) {
-    const auto bits = std::bit_cast<std::uint32_t>(value);
-    const auto float16 = std::isnan(value) ? Float16::from_bits(static_cast<std::uint16_t>(
-                                                 ((bits >> 16) & 0x8000U) | 0x7c00U | ((bits >> 13) & 0x3ffU)))
-                                           : Float16(value);
-    if (widened_float16(float16.bits()) != bits) {
-        throw std::logic_error("A float16 read as a float that no float16 widens to");
-    }
-    return {float16};
 }
 
 // Messages

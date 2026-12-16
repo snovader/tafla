@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
+#include <bit>
+#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -53,8 +55,8 @@ TEST(GeneratedAllTypes, ArraysOfBoolsAreReadAsTheirBytesInPlace) {
 }
 
 /// A float16 is written rounded from its float, in a table and in a struct,
-/// and read as the float16 that it rounds to, and the getter of an array of
-/// them returns their bits in place
+/// where a NaN loses its payload, and read as the float16 that it rounds to,
+/// and the getter of an array of them returns their bits in place
 TEST(GeneratedAllTypes, Float16sAreRoundedAndTheirArraysReadInPlace) {
     const auto scalars = all_types::ScalarsFields{.float16 = 0.1F}.serialize().to_vector();
     EXPECT_EQ(all_types::Scalars(scalars).float16(), 0.0999755859375F);
@@ -62,6 +64,8 @@ TEST(GeneratedAllTypes, Float16sAreRoundedAndTheirArraysReadInPlace) {
     std::vector<std::uint8_t> packed(all_types::Packed::SIZE);
     all_types::Packed{.float16 = 65520.0F}.to_bytes(packed.data());
     EXPECT_EQ(all_types::Packed::read(packed).float16, std::numeric_limits<float>::infinity());
+    all_types::Packed{.float16 = Float16::from_bits(0xfd01).to_float()}.to_bytes(packed.data());
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(all_types::Packed::read(packed).float16), 0xffc0'0000U);
 
     const std::vector<Float16> values{Float16::from_bits(0x7d01), Float16(-0.0F)};
     const auto arrays = all_types::ArraysFields{.float16 = values}.serialize().to_vector();
