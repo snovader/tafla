@@ -451,9 +451,26 @@ still holds them. The scratch has room for 3 bytes for each UTF-16 code unit,
 and keeps up to 64 KiB: a message whose strings may need more, or whose
 strings the scratch no longer holds, is written by its private
 `#serializeSized()`, which counts each string with the sizer and then encodes
-it, as `serializeInto()` does, and as the strings of nested tables, of
-vectors of tables and of vectors of strings are written. The bytes and the
-errors are the same either way.
+it, as `serializeInto()` does. A message's vectors of strings, its own and
+those of its nested tables and vectors' items, are encoded into the scratch
+too, after its own strings, by its sizer, which `serialize()` makes with the
+scratch with `TableSizer.withStringScratch()`, taking it for no strings of its
+own with `takeStringScratch(0, 0)` if it has none. The sizer encodes each
+vector, with its count and ends, as `size()` adds it, and the
+`setStringVector()` of the writer that its `stringScratchWriter()` returns
+copies the next vector that the sizer encoded as `write()` writes it, so the
+nested tables' code is the same as `serializeInto()`'s. It copies a vector only
+when it's given the array that the sizer encoded, so a getter that returns
+another vector for the writer than for the sizer, or leaves one out for one
+pass, gets what `serializeInto()` writes. Their number is known only as they're added, so the sizer
+encodes a vector only if the most that it may take, 3 bytes for each code unit,
+fits in what's left of the scratch's 64 KiB, lengthening the scratch for it,
+and counts the first vector that may not fit and every vector after it, and
+the writer encodes every vector once the scratch was taken since. Messages
+without vectors of strings make their sizer and writer as before. The strings
+of nested tables are counted: encoding each into the scratch and copying it
+took longer than encoding it into the table. The bytes and the errors are the
+same either way.
 C# writes such a message whole too, into the bytes that the runtime's
 `TableWriter.CreateTableBytes()` returns with its header, once its string's
 length in UTF-8 is known, and a nested table of only
@@ -1065,12 +1082,38 @@ bytes and the errors are the same: a null string throws an
 `ArgumentNullException`, and a message too long for its offset type a
 `BuildException` that names its length, before the table is allocated.
 
-Only a message's own string fields are encoded this way. The strings of its
-nested tables and of its vectors' items, and its vectors of strings, are
-counted by the sizer and encoded into the table by the writer, and a message
-without a string field of its own is written as before. A message that's
-written while another is, on the same thread, such as by the
-`MemoryManager<T>` of a field's memory, rents a scratch of its own.
+A message's vectors of strings, its own and those of its nested tables and
+vectors' items, are encoded into the scratch too, after its own strings, by
+a `StringCursor` that `Serialize()` makes there, or with
+`StringCursor.Lazy()` for a message without strings of its own, which rents
+the thread's scratch only once a vector is encoded. A table that holds
+vectors of strings, in itself or in the tables nested in it, takes the
+cursor by `ref` in its `AddTo()` and `WriteTo()`, beside the sizer and the
+writer: the cursor's `AddStringVector()` encodes each vector whole, with its
+count and ends, as the sizer adds it, and after `Rewind()`, its
+`SetStringVector()` copies it into the table:
+
+```csharp
+internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.StringCursor strings)
+{
+    var parent = sizer.StartTable(2);
+    sizer.AddString(Key);
+    strings.AddStringVector(ref sizer, Aliases.Span);
+    sizer.EndTable(parent);
+}
+```
+
+Their number is known only as they're added, so the cursor encodes a vector
+only if the most that it may take, 3 bytes for each code unit, fits in
+what's left of the scratch's 64 KiB, doubling the scratch for it, and the
+first vector that may not fit, and every vector after it, is counted and
+encoded into the table, as `SetStringVector()` writes it. A nested table's
+strings are counted: encoding each into the scratch and copying it took
+longer than encoding it into the table. `SerializeInto()` and
+`SerializeCounted()` pass a cursor's default value, which counts every
+vector, so no method is generated twice. A message that's written while
+another is, on the same thread, such as by the `MemoryManager<T>` of a
+field's memory, rents a scratch of its own.
 
 ### Items of the caller's types
 
@@ -1490,17 +1533,23 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   module could get wrong, through `@tafla/gen`.
 - `tests/members.rs`: fields named after the generated code's members take a
   `_` in the targets where the names clash.
-- `tests/generated_<schema>.rs`: the golden Rust, compiled against
-  `tafla` so that clippy and rustfmt check it, reads back what it
-  writes, writes the tables that `TableBuilder` writes by hand, rejects other
-  versions, and reads corrupted bytes as values or decode errors, through
-  its views as through its getters.
+- `tests/generated/`: the golden Rust of every example schema, compiled
+  against `tafla` so that clippy and rustfmt check it. `messages.rs` lists
+  every message in one table, and `structs.rs` every struct, and each checks
+  every property once over its table: a message writes the tables that
+  `TableBuilder` writes by hand, reads back what it writes, reads its version
+  and rejects other versions, and reads corrupted and arbitrary bytes as
+  values or decode errors, through its views as through its getters. Each
+  schema's module holds its entries in the tables and the tests of what
+  holds for one message, struct or enum alone, and `main.rs` checks that the
+  tables list every message and struct that the schemas declare.
 - `tests/shapes_cases.rs`: the golden Rust of `shapes.tafla` writes and reads
   the tables of `conformance/generated`, as the code generated in every
   language does.
 - `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, matches the file that the C# build
-  compiles and its tests run.
+  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
+  the vectors of strings that a message's `StringCursor` encodes, matches the
+  files that the C# build compiles and its tests run.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with

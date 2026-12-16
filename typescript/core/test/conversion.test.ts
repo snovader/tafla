@@ -1,6 +1,6 @@
 import { describe, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableBuilder, TableWriter } from 'tafla';
+import { writeFloat16, TableBuilder, TableWriter } from 'tafla';
 import { sliceOf, SLICES } from './conformance/arbitraries.ts';
 import { setAttempts, writeAttempts, SCALAR_WRITES } from './scalars.ts';
 
@@ -168,7 +168,7 @@ describe.each(SCALAR_WRITES)('$type scalars', writes => {
     const { size, one, wrongType, write, set: setter } = writes;
 
     it.prop([writes.values, fc.nat({ max: 8 }), SLICES])(
-        "should write any value with the write function as DataView's setter writes it little-endian, or throw its error, writing nothing",
+        "should write any value with the write function as DataView's setter writes it little-endian, but a float16 NaN as the quiet NaN, or throw its error, writing nothing",
         (value, offset, slice) => {
             const bytes = sliceOf(new Uint8Array(offset + size), slice);
             const { actual, expected } = writeAttempts(writes, bytes, offset, value);
@@ -178,7 +178,7 @@ describe.each(SCALAR_WRITES)('$type scalars', writes => {
     );
 
     it.prop([writes.values, fc.nat({ max: 0xff })])(
-        "should set any value with TableWriter as DataView's setter writes it little-endian, or throw its error, writing neither the field nor its offset",
+        "should set any value with TableWriter as DataView's setter writes it little-endian, but a float16 NaN as the quiet NaN, or throw its error, writing neither the field nor its offset",
         (value, fill) => {
             const { actual, expected } = setAttempts(writes, value, fill);
 
@@ -227,6 +227,42 @@ describe.each(SCALAR_WRITES)('$type scalars', writes => {
         expect(() => setter(new TableWriter(bytes, 1), 0, within.value)).toThrow(TypeError);
         expect(within.conversions).toBe(1);
         expect(bytes).toStrictEqual(new Uint8Array(4 + size).fill(7));
+    });
+});
+
+/** The float64 of `bits` */
+function float64Of(bits: bigint): number {
+    return new Float64Array(BigUint64Array.of(bits).buffer)[0];
+}
+
+describe('float16 NaNs', () => {
+    // Values that convert to NaNs whose sign and payload an engine may keep,
+    // as DataView's setter keeps the sign of undefined's NaN in Node 26
+    const nans: Array<[string, unknown]> = [
+        ['undefined', undefined],
+        ['NaN', Number.NaN],
+        ['a quiet NaN with its sign bit set', float64Of(0xfff8_0000_0000_0000n)],
+        ['a quiet NaN with a payload', float64Of(0x7fff_ffff_ffff_ffffn)],
+        ['a signaling NaN with a payload', float64Of(0x7ff0_0000_0000_0001n)],
+        ['a signaling NaN with its sign bit set and a payload', float64Of(0xfff7_e000_0000_0000n)],
+        [
+            'an object that converts to a NaN with its sign bit set',
+            { valueOf: () => float64Of(0xfffc_0000_0000_0001n) }
+        ]
+    ];
+
+    it.each(nans)('should write %s as 0x7e00 with writeFloat16()', (_, value) => {
+        const bytes = new Uint8Array(4).fill(7);
+        writeFloat16(bytes, 1, value as number);
+
+        expect(bytes).toStrictEqual(Uint8Array.of(7, 0x00, 0x7e, 7));
+    });
+
+    it.each(nans)('should set %s as 0x7e00 with TableWriter.setFloat16()', (_, value) => {
+        const bytes = new Uint8Array(6).fill(7);
+        new TableWriter(bytes, 1).setFloat16(0, value as number);
+
+        expect(bytes).toStrictEqual(Uint8Array.of(4, 0, 0, 0, 0x00, 0x7e));
     });
 });
 

@@ -1573,7 +1573,14 @@ export class StringVectors {
 
     /** Writes a `StringVectors` with every field */
     static serialize(fields: StringVectorsFields): Uint8Array {
-        const sizer = new TableSizer(4, StringVectors.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            4,
+            StringVectors.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addUint32();
         sizer.addStringVector(fields.tags);
         sizer.addTable(Labels.ALIGNMENT);
@@ -1583,7 +1590,7 @@ export class StringVectors {
             Entry.size(sizer, item);
         }
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         writer.setStringVector(1, fields.tags);
         writer.setTable(2, Labels.ALIGNMENT);
@@ -1724,11 +1731,18 @@ export class NarrowStringVectors {
 
     /** Writes a `NarrowStringVectors` with every field */
     static serialize(fields: NarrowStringVectorsFields): Uint8Array {
-        const sizer = new TableSizer(2, NarrowStringVectors.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            2,
+            NarrowStringVectors.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addStringVector(fields.names);
         sizer.addUint8();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setStringVector(0, fields.names);
         writer.setUint8(1, fields.count);
 

@@ -1,6 +1,5 @@
 import { bench, type Group } from '@snovader/benk';
 import { MAX_TABLE_SCRATCH_BYTES } from 'tafla';
-import { printer } from '../print.ts';
 import type { Codec, Workload } from './codecs/codec.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';
 import {
@@ -19,8 +18,9 @@ import {
 /**
  * Runs every workload through every codec with benk, and reads the items of
  * tafla's vector and array of structs with each of `accesses`. Then prints
- * each codec's encoded sizes, and what it does with a truncated document.
- * `args` are benk's command-line options.
+ * each codec's encoded sizes, and what it does with a truncated document,
+ * in the process that prints the tables. `args` are benk's command-line
+ * options.
  */
 export async function runSuite(
     codecs: Codec[],
@@ -33,12 +33,15 @@ export async function runSuite(
     checkRoundTrips(codecs, documents, list);
     checkItemAccess(accesses, list);
 
-    const print = printer(args);
     const groups = suiteGroups(codecs, accesses, documents, list);
 
-    await bench(groups, { args, print });
-    printSizes(codecs, documents, list, print);
-    printTruncation(codecs, documents[documents.length - 1], print);
+    await bench(groups, {
+        args,
+        after: print => {
+            printSizes(codecs, documents, list, print);
+            printTruncation(codecs, documents[documents.length - 1], print);
+        }
+    });
 }
 
 /**

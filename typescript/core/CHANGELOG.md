@@ -45,6 +45,27 @@ repository's first commits, for code built from its source before the release.
   document of 100 rows in 0.56–0.66 of the time that `serialize()` takes, tables
   of 16 strings in 0.48–0.93, and the record of 60 bytes in 0.91–0.97, in Node
   24, 26 and 27.
+- `TableSizer.withStringScratch(fields, layout, take, position)` and
+  `stringScratchWriter()`, with which the code that tafla-gen generates encodes
+  a message's vectors of strings once too, its own and those of its nested
+  tables and vectors' items, into the string scratch after the message's own
+  strings. The sizer that it makes encodes each vector with its count and ends
+  as it's added, if the most that it may take, 3 bytes for each code unit, fits
+  in what's left of the scratch's 64 KiB, lengthening the scratch for it, and
+  the writer that its `stringScratchWriter()` returns copies the vectors into
+  the table from `setStringVector()`, in the same order, while the scratch holds
+  them. `writer()` hands nothing over, and takes the bytecode that it did. Each
+  `setStringVector()` copies the next vector that the sizer encoded if it's
+  given the same array, and otherwise encodes it and every vector after it, so
+  the table holds the vectors that the writer is given, and the take is the
+  caller's, for one sizer. The first vector that may not fit, and every vector
+  after it, is counted and encoded as before, as is every vector once the
+  scratch was taken since, by the sizer and by the writer. Strings are counted
+  as before, and a take of 0, or a position that isn't a non-negative integer,
+  leaves the sizer counting every vector. Generated code writes the lists
+  suite's vectors of 10 and 100 strings that fit in 0.53–0.97 times the time, in
+  Node 24, 26 and 27, and vectors too long for the scratch in 0.99–1.02, against
+  A/A copies of 0.96–1.01.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s
@@ -131,6 +152,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
+  array getters in `TableReader`, array element writers and standalone scalar
+  writes share helpers within each group. The 64-bit reads and stores also share
+  the code that copies each value's two 32-bit words. The build inlines these
+  helpers into their callers with `rolldown-plugin-inline-functions`, so the
+  published JavaScript and declarations are unchanged.
 - `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
   `BuildError`, which extends `RangeError`, with the same message as before, for
   a version too large for its slots, a header too long for its offset type, a
@@ -335,6 +362,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StringVector.toArray()` and `TableReader.getStringVector()` now take time
+  linear in the number of strings plus their UTF-8 bytes. Long lists of empty
+  strings and lists with an invalid string near the end could take quadratic
+  time, as the reader repeatedly scanned the same ends. Lists that alternate
+  pairs of strings of ASCII with pairs outside it took linear time, but many
+  times as long, since the reader left each run of up to 16 KiB after two
+  strings and then scanned and decoded the rest of it again.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.

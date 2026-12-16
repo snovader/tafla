@@ -293,6 +293,7 @@ between them: the author does.
   lists them, and `.github/workflows/<language>.yml` runs the same checks in CI.
 - A change to `conformance/` runs every language's tests.
 - Yarn installs a version of a package only a day after it's published.
-  `typescript/.yarnrc.yml` exempts `@snovader/*` and `hypotes`, the owner's
-  own packages, with `npmPreapprovedPackages`, so that a new shared
-  configuration or test runner installs on the day it's published.
+  `typescript/.yarnrc.yml` exempts `@snovader/*`, `hypotes` and
+  `rolldown-plugin-inline-functions`, the owner's own packages, with
+  `npmPreapprovedPackages`, so that a new shared configuration, test runner
+  or plugin installs on the day it's published.

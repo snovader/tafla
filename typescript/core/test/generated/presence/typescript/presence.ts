@@ -2141,7 +2141,14 @@ export class Measured {
 
     /** Writes a `Measured` with every field */
     static serialize(fields: MeasuredFields): Uint8Array {
-        const sizer = new TableSizer(8, Measured.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            8,
+            Measured.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addUint32();
         if (fields.ratio != null) {
             sizer.addFloat16();
@@ -2162,7 +2169,7 @@ export class Measured {
         sizer.addStringVector(fields.tags);
         sizer.addFloat16();
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         if (fields.ratio == null) {
             writer.setAbsent(1);
@@ -2551,7 +2558,14 @@ export class MeasuredV1 {
 
     /** Writes a `MeasuredV1` with every field */
     static serialize(fields: MeasuredV1Fields): Uint8Array {
-        const sizer = new TableSizer(6, MeasuredV1.#LAYOUT);
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            6,
+            MeasuredV1.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
         sizer.addUint32();
         if (fields.ratio != null) {
             sizer.addFloat16();
@@ -2570,7 +2584,7 @@ export class MeasuredV1 {
             DetailV1.size(sizer, fields.detail);
         }
 
-        const writer = sizer.writer();
+        const writer = sizer.stringScratchWriter();
         writer.setUint32(0, fields.id);
         if (fields.ratio == null) {
             writer.setAbsent(1);

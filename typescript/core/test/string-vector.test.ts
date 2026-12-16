@@ -5,9 +5,10 @@ import {
     DecodeError,
     StringVector,
     TableBuilder,
+    TableLayout,
     TableReader,
     TableSizer,
-    type TableLayout
+    type DecodeErrorDetail
 } from 'tafla';
 import { STRINGS } from './conformance/arbitraries.ts';
 
@@ -34,7 +35,7 @@ describe('a vector of strings', () => {
         'should read back every string, at once and each from its ends alone',
         strings => {
             const view = viewOf(tableOf(strings));
-            const each = Array.from({ length: view.length() }, (_, index) => view.get(index));
+            const each = readEach(view);
 
             expect(view.length()).toBe(strings.length);
             expect(view.toArray()).toStrictEqual(strings);
@@ -121,21 +122,27 @@ const LONG_VECTORS = fc
         return strings;
     });
 
-/** Every string of a view, each from its ends, or the error that reading one throws */
-function eachOrError(view: StringVector): unknown {
+/** Compare the first failing string too, including its position and the reason. */
+function readOrError(read: () => string[]): string[] | DecodeErrorDetail {
     try {
-        return Array.from({ length: view.length() }, (_, index) => view.get(index));
+        return read();
     } catch (error) {
-        return error;
+        if (error instanceof DecodeError && error.detail != null) {
+            return error.detail;
+        }
+
+        throw error;
     }
 }
 
-function allOrError(view: StringVector): unknown {
-    try {
-        return view.toArray();
-    } catch (error) {
-        return error;
-    }
+function readEach(view: StringVector): string[] {
+    return Array.from({ length: view.length() }, (_, index) => view.get(index));
+}
+
+function expectFailure(bytes: Uint8Array, detail: DecodeErrorDetail, layout?: TableLayout): void {
+    const view = viewOf(bytes, layout);
+    expect(readOrError(() => readEach(view))).toStrictEqual(detail);
+    expect(readOrError(() => view.toArray())).toStrictEqual(detail);
 }
 
 describe('reading every string at once', () => {
@@ -183,14 +190,8 @@ describe('reading every string at once', () => {
                 return;
             }
 
-            const each = eachOrError(view);
-            const all = allOrError(view);
-            if (each instanceof Error) {
-                expect(each).toBeInstanceOf(DecodeError);
-                expect(all).toBeInstanceOf(DecodeError);
-            } else {
-                expect(all).toStrictEqual(each);
-            }
+            const each = readOrError(() => readEach(view));
+            expect(readOrError(() => view.toArray())).toStrictEqual(each);
         }
     );
 
@@ -219,15 +220,109 @@ describe('reading every string at once', () => {
                 return;
             }
 
-            const each = eachOrError(view);
-            const all = allOrError(view);
-            if (each instanceof Error) {
-                expect(all).toBeInstanceOf(DecodeError);
-            } else {
-                expect(all).toStrictEqual(each);
-            }
+            const each = readOrError(() => readEach(view));
+            expect(readOrError(() => view.toArray())).toStrictEqual(each);
         }
     );
+
+    it.each([0, 31, 32, 33, 16_383, 16_384, 16_385])(
+        'should read a sparse list with %s payload bytes after two empty strings',
+        length => {
+            const strings = new Array<string>(8192).fill('');
+            strings[4096] = 'a'.repeat(length);
+            const view = viewOf(tableOf(strings));
+
+            const all = view.toArray();
+            expect(all).toStrictEqual(strings);
+            expect(all).toStrictEqual(readEach(view));
+        }
+    );
+
+    it('should read empty and ASCII strings after consecutive multibyte strings', () => {
+        const items = ['', '', 'é', '東', '🌍', '', 'abc', 'def'];
+        const strings = Array.from({ length: 8192 }, (_, i) => items[i % items.length]);
+        const view = viewOf(tableOf(strings));
+
+        const all = view.toArray();
+        expect(all).toStrictEqual(strings);
+        expect(all).toStrictEqual(readEach(view));
+    });
+
+    it.each(['uint8', 'uint16'] as const)(
+        'should read and reject a run of strings whose ends are %s',
+        offsetType => {
+            const layout = TableLayout.create({ offsetType });
+            const strings = [
+                ...new Array<string>(60).fill(''),
+                'a',
+                'y'.repeat(20),
+                'é',
+                '東',
+                '',
+                'z'.repeat(20),
+                'tail'.repeat(5)
+            ];
+            const bytes = tableOf(strings, layout);
+            const view = viewOf(bytes, layout);
+
+            const all = view.toArray();
+            expect(all).toStrictEqual(strings);
+            expect(all).toStrictEqual(readEach(view));
+
+            // The last string starts 20 bytes before the end
+            const position = bytes.length - 20;
+            bytes[bytes.length - 1] = 0xff;
+            expectFailure(bytes, { kind: 'invalid-utf8', position }, layout);
+            expectFailure(
+                bytes.subarray(0, -1),
+                {
+                    kind: 'out-of-range',
+                    position,
+                    byteLength: 20,
+                    available: bytes.length - 1
+                },
+                layout
+            );
+        }
+    );
+
+    it('should read strings of ASCII before and after the last multibyte character', () => {
+        const tail = Array.from({ length: 500 }, (_, i) => String(i).padStart(16, 'x'));
+        const strings = ['a', 'b', '東京', 'é', ...tail, '🌍', '', ...tail];
+        const view = viewOf(tableOf(strings));
+
+        expect(view.toArray()).toStrictEqual(strings);
+    });
+
+    it('should reject invalid UTF-8 before a later truncated string after many empty strings', () => {
+        const strings = new Array<string>(8192).fill('');
+        strings.push('a'.repeat(40), 'bad', 'last');
+        const bytes = tableOf(strings);
+        const position = bytes.length - 7;
+        bytes[position] = 0xff;
+
+        expectFailure(bytes, { kind: 'invalid-utf8', position });
+        expectFailure(bytes.subarray(0, -1), { kind: 'invalid-utf8', position });
+    });
+
+    it('should reject a decreasing end or truncated payload after a long valid prefix', () => {
+        const strings = new Array<string>(8192).fill('');
+        strings.push('a'.repeat(32), 'last');
+        const bytes = tableOf(strings);
+        const position = bytes.length - 4;
+
+        expectFailure(bytes.subarray(0, -1), {
+            kind: 'out-of-range',
+            position,
+            byteLength: 4,
+            available: bytes.length - 1
+        });
+
+        // Each end is relative to the vector, which follows the table's one offset.
+        const ends = new DataView(bytes.buffer, bytes.byteOffset);
+        ends.setUint32(4 + 4 * strings.length, position - 4 - 1, true);
+        expectFailure(bytes, { kind: 'item-ends-before-start', position, end: position - 1 });
+    });
 
     it('should read a string longer than a run among strings of ASCII', () => {
         const strings = [
@@ -248,17 +343,20 @@ describe('reading every string at once', () => {
         expect(viewOf(tableOf(strings)).toArray()).toStrictEqual(strings);
     });
 
-    it('should throw DecodeError for an end that splits a character within a run', () => {
-        const strings = ['first', 'a'.repeat(20), 'é東', 'b'.repeat(20), 'c'.repeat(20)];
-        const bytes = tableOf(strings);
-        // The end of 'é東', the third string, after the table's offset, the
-        // count and two ends, is a byte less, within 東
-        const view = new DataView(bytes.buffer);
-        const end = 4 + 4 + 2 * 4;
-        view.setUint32(end, view.getUint32(end, true) - 1, true);
+    it.each([0, 2])(
+        'should reject a split character after %s multibyte strings in a run',
+        count => {
+            const prefix = ['first', 'second', ...new Array<string>(count).fill('🌍')];
+            const bytes = tableOf([...prefix, 'é東', 'b'.repeat(40)]);
+            const ends = new DataView(bytes.buffer, bytes.byteOffset);
+            const end = 4 + 4 + prefix.length * 4;
+            const position = 4 + ends.getUint32(end - 4, true);
 
-        expect(() => viewOf(bytes).toArray()).toThrow(DecodeError);
-    });
+            // Move the end of 'é東' back one byte, splitting 東.
+            ends.setUint32(end, ends.getUint32(end, true) - 1, true);
+            expectFailure(bytes, { kind: 'invalid-utf8', position });
+        }
+    );
 
     it('should read a list whose first strings are ASCII and later ones aren’t', () => {
         const strings = [

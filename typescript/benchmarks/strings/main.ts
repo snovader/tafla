@@ -5,7 +5,6 @@
  * takes without any. `benchmarks/README.md` describes the suite.
  */
 import { bench, type Group } from '@snovader/benk';
-import { printer } from '../print.ts';
 import { tafla, taflaGen, CODECS, type Codec } from './codecs.ts';
 import { COUNT, SHAPES } from './shapes.ts';
 
@@ -114,10 +113,6 @@ function printSizes(codecs: Codec[], print: (line: string) => void): void {
     }
 }
 
-const args = process.argv.slice(2);
-const print = printer(args);
-
 checkRoundTrips(CODECS);
 checkSameTables();
-await bench(groups(CODECS), { args, print });
-printSizes(CODECS, print);
+await bench(groups(CODECS), { after: print => printSizes(CODECS, print) });

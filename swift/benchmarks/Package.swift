@@ -24,7 +24,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [
         .package(name: "tafla", path: ".."),
-        .package(url: "https://github.com/google/flatbuffers.git", from: "25.12.19"),
+        .package(url: "https://github.com/google/flatbuffers.git", from: "26.12.11"),
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.41.0"),
         .package(url: "https://github.com/nnabeyang/swift-msgpack.git", from: "1.2.1"),
     ],

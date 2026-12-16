@@ -1,29 +1,28 @@
 package io.github.snovader.tafla.test;
 
 import io.github.snovader.tafla.TableReader;
+import io.github.snovader.tafla.test.GeneratedCode.GeneratedEnum;
 import io.github.snovader.tafla.test.generated.all_types.*;
 import net.jqwik.api.*;
-import net.jqwik.api.constraints.*;
 
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
 
-import static io.github.snovader.tafla.test.DecodeAssertions.*;
-import static io.github.snovader.tafla.test.EnumsTables.*;
-import static io.github.snovader.tafla.test.GeneratedDescriptions.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The enums of {@code schemas/all_types.tafla}: names for some of the integers of a type, which the
- * generated code holds as constants of the primitive type that a field of the enum reads as, so a
- * field reads any integer of its type, named or not, and compares with the constants as it is.
+ * The enums of the example schemas, which {@link GeneratedCode#ENUMS} lists: names for some of the
+ * integers of a type, which the generated code holds as constants of the primitive type that a
+ * field of the enum reads as, so a field reads any integer of its type, named or not, and compares
+ * with the constants as it is. {@link GeneratedMessagesTest} writes and reads the messages of
+ * enums, such as {@code all_types.Enums}, with any integers of their types.
  */
 public class EnumsTest {
     // The constants
 
     @Property(generation = GenerationMode.EXHAUSTIVE)
     void an_enum_holds_the_values_that_the_schema_names_as_constants_of_its_fields_type(
-        @ForAll("enumValues") EnumValues expected
+        @ForAll("enumValues") GeneratedEnum expected
     ) throws IllegalAccessException {
         var constants = new HashMap<String, Long>();
         for (var field : expected.enumClass().getFields()) {
@@ -71,25 +70,7 @@ public class EnumsTest {
         };
     }
 
-    // Round trips of any integer of each enum's type, most of which the enum doesn't name
-
-    @Property
-    void enums_read_back_any_integer_of_each_enum_as_a_field_in_an_array_in_structs_and_in_a_vector(
-        @ForAll("enums") Enums.Fields fields
-    ) {
-        var bytes = Enums.serialize(fields);
-
-        assertEquals(describeEnums(fields), describeEnums(readEnums(new Enums(bytes))));
-    }
-
-    @Property
-    void a_mark_is_written_in_its_24_bytes_little_endian_at_fixed_offsets_and_read_back(@ForAll("marks") Mark mark) {
-        var bytes = mark.serialize();
-
-        assertEquals(24, Mark.SIZE);
-        assertArrayEquals(structBytes(describeMark(mark)), bytes);
-        assertEquals(describeMark(mark), describeMark(Mark.read(bytes, 0)));
-    }
+    // Any integer of an enum's type, most of which the enum doesn't name
 
     @Property
     void any_byte_of_an_enum_of_one_byte_reads_as_its_value(
@@ -108,49 +89,13 @@ public class EnumsTest {
         assertEquals(direction, enums.direction());
     }
 
-    // Tables built by hand
-
-    @Property
-    void enums_are_written_as_TableBuilder_writes_their_integer_types(@ForAll("enums") Enums.Fields fields) {
-        var byHand = Tables.build(describeEnums(fields)).bytes();
-
-        assertArrayEquals(byHand, Enums.serialize(fields), () -> describeEnums(fields).toString());
-    }
-
-    // Decode exceptions
-
-    @Property
-    void corrupted_enums_read_as_values_or_throw_DecodeException(
-        @ForAll("enums") Enums.Fields fields,
-        @ForAll("corruptions") Corruption corruption
-    ) {
-        var bytes = corruption.applyTo(Enums.serialize(fields));
-
-        assertValuesOrDecodeException(() -> readEnums(new Enums(bytes)));
-    }
-
-    @Property
-    void any_bytes_read_as_enums_or_throw_DecodeException(@ForAll @Size(max = 64) byte[] bytes) {
-        assertValuesOrDecodeException(() -> readEnums(new Enums(bytes)));
-    }
-
     @Provide
-    Arbitrary<EnumValues> enumValues() {
-        return Arbitraries.of(ENUM_VALUES);
+    Arbitrary<GeneratedEnum> enumValues() {
+        return Arbitraries.of(GeneratedCode.ENUMS);
     }
 
     @Provide
     Arbitrary<Enums.Fields> enums() {
-        return enumsFields();
-    }
-
-    @Provide
-    Arbitrary<Mark> marks() {
-        return markFields();
-    }
-
-    @Provide
-    Arbitrary<Corruption> corruptions() {
-        return Corruption.corruptions();
+        return GeneratedCode.messageNamed("all_types.Enums").fields().map(Enums.Fields.class::cast);
     }
 }

@@ -34,11 +34,15 @@ public readonly record struct StringListFields
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public byte[] Serialize()
     {
+        // The strings are encoded once, into the thread's scratch, and copied into the table
+        var strings = global::Tafla.StringCursor.Lazy();
         var sizer = new global::Tafla.TableSizer(1, StringList.TableLayout);
-        sizer.AddStringVector(Items.Span);
+        strings.AddStringVector(ref sizer, Items.Span);
 
         var writer = sizer.CreateWriter();
-        writer.SetStringVector(0, Items.Span);
+        strings.Rewind();
+        strings.SetStringVector(ref writer, 0, Items.Span);
+        strings.Return();
 
         return writer.Bytes;
     }
