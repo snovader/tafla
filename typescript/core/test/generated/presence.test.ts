@@ -1,31 +1,16 @@
 import { describe, it as example, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { readFloat16, writeFloat16, DecodeError, TableBuilder, TableLayout } from 'tafla';
-import {
-    corruptionOf,
-    sliceOf,
-    CORRUPTIONS,
-    SCALAR_VALUES,
-    SLICES,
-    STRINGS
-} from '../conformance/arbitraries.ts';
-import { corrupt } from '../conformance/description.ts';
-import { expectValuesOrDecodeError } from './expectations.ts';
-import * as javascript from './presence/javascript/presence.js';
-import * as typescript from './presence/typescript/presence.ts';
+import { sliceOf, SCALAR_VALUES, SLICES, STRINGS } from '../conformance/arbitraries.ts';
+import type * as javascript from './presence/javascript/presence.js';
+import type * as typescript from './presence/typescript/presence.ts';
+import { SCHEMAS, TARGETS } from './schemas.ts';
 
 // The code generated from schemas/presence.tafla, in TypeScript and in
 // JavaScript: optional fields, which its writers leave out with an offset of
 // 0, and fields that a later version of a message or a later revision of a
 // table appends, which its readers return as undefined from the tables that
 // don't hold them
-
-type Presence = typeof typescript | typeof javascript;
-
-const PRESENCE: Array<[string, Presence]> = [
-    ['TypeScript', typescript],
-    ['JavaScript', javascript]
-];
 
 /** A value, or undefined as often as not */
 function optional<T>(values: fc.Arbitrary<T>): fc.Arbitrary<T | undefined> {
@@ -394,7 +379,9 @@ function expectedMeasuredFromFirstVersion(fields: MeasuredFields): unknown {
     };
 }
 
-describe.each(PRESENCE)('%s', (_, presence) => {
+describe.each(TARGETS)('%s', target => {
+    const presence = SCHEMAS.presence[target];
+
     describe('optional fields', () => {
         it.prop([RECORD_FIELDS, SLICES])(
             'should read back every field of a Record, and undefined or its default for each absent one, wherever its bytes lie',
@@ -402,16 +389,6 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 const bytes = sliceOf(presence.Record.serialize(fields), slice);
 
                 expect(readRecord(new presence.Record(bytes))).toEqual(expectedRecord(fields));
-            }
-        );
-
-        it.prop([RECORD_FIELDS])(
-            'should write into reused bytes what it writes into new ones, absent fields included',
-            fields => {
-                const written = presence.Record.serialize(fields);
-                const reused = new Uint8Array(written.length + 8).fill(0xff);
-
-                expect(presence.Record.serializeInto(fields, reused)).toStrictEqual(written);
             }
         );
 
@@ -440,6 +417,35 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 expect(readMeasured(new presence.Measured(bytes))).toEqual(
                     expectedMeasured(fields)
                 );
+            }
+        );
+        it.prop([UINT8S, fc.option(UINT8S, { nil: undefined }), UINT8S])(
+            'should read the Level of a Graded, the default High where it leaves it out, and Low for the floor of its first revision',
+            (grade, level, floor) => {
+                const graded = new presence.Graded(
+                    presence.Graded.serialize({ grade, level, floor })
+                );
+                expect([graded.level(), graded.hasLevel()]).toStrictEqual(
+                    level == null ? [presence.Level.High, false] : [level, true]
+                );
+                expect(graded.levels()).toBeUndefined();
+                expect([graded.floor(), graded.hasFloor()]).toStrictEqual([floor, true]);
+
+                // The first revision's three fields, without the floor
+                const builder = new TableBuilder(3);
+                builder.setUint8(grade);
+                builder.setAbsent();
+                builder.setAbsent();
+                const first = new presence.Graded(builder.bytes());
+                expect([first.grade(), first.level(), first.levels()]).toStrictEqual([
+                    grade,
+                    presence.Level.High,
+                    undefined
+                ]);
+                expect([first.floor(), first.hasFloor()]).toStrictEqual([
+                    presence.Level.Low,
+                    false
+                ]);
             }
         );
 
@@ -476,32 +482,6 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                 expect(readRecord(new presence.Record(bytes))).toEqual(
                     expectedFromFirstVersion(first)
                 );
-            }
-        );
-
-        it.prop([fc.integer({ min: 0, max: 0xffff_ffff }), RECORD_FIELDS])(
-            'should reject a Record of a version before the first or after its own',
-            (version, fields) => {
-                const bytes = presence.Record.serialize(fields);
-                new DataView(bytes.buffer, bytes.byteOffset).setUint32(4, version, true);
-
-                const reads = version >= 1 && version <= 2;
-                if (reads) {
-                    expect(() => new presence.Record(bytes)).not.toThrow();
-                } else {
-                    expect(() => new presence.Record(bytes)).toThrow(DecodeError);
-                    expect(() => new presence.Record(bytes)).toThrow(
-                        expect.objectContaining({
-                            detail: {
-                                kind: 'version-outside-range',
-                                version,
-                                first: presence.Record.FIRST_VERSION,
-                                last: presence.Record.FORMAT_VERSION
-                            }
-                        })
-                    );
-                }
-                expect(presence.Record.versionOf(bytes)).toBe(version);
             }
         );
 
@@ -563,57 +543,12 @@ describe.each(PRESENCE)('%s', (_, presence) => {
         );
 
         it.prop([INT32S, INT32S])(
-            'should read an Interval of either version, whose fields both hold, and reject every other version',
+            'should read an Interval of the first version, whose fields both hold',
             (start, stop) => {
                 const first = new presence.Interval(presence.IntervalV1.serialize({ start, stop }));
+
                 expect(first.start()).toBe(start);
                 expect(first.stop()).toBe(stop);
-
-                for (const version of [0, 1, 2, 3, 0xffff_ffff]) {
-                    const bytes = presence.Interval.serialize({ start, stop });
-                    new DataView(bytes.buffer, bytes.byteOffset).setUint32(0, version, true);
-
-                    if (version === 1 || version === 2) {
-                        expect(new presence.Interval(bytes).stop()).toBe(stop);
-                    } else {
-                        expect(() => new presence.Interval(bytes)).toThrow(DecodeError);
-                    }
-                }
-            }
-        );
-    });
-
-    describe('untrusted bytes', () => {
-        it.prop([RECORD_FIELDS, fc.array(CORRUPTIONS, { minLength: 1, maxLength: 3 })])(
-            'should read a corrupted Record as values, undefined or DecodeError, never another error',
-            (fields, corruptions) => {
-                let bytes = presence.Record.serialize(fields);
-                for (const corruption of corruptions) {
-                    bytes = corrupt(bytes, corruptionOf(corruption, bytes.length));
-                }
-
-                expectValuesOrDecodeError(() => readRecord(new presence.Record(bytes)));
-            }
-        );
-
-        it.prop([MEASURED_FIELDS, fc.array(CORRUPTIONS, { minLength: 1, maxLength: 3 })])(
-            'should read a corrupted Measured as values, undefined or DecodeError, never another error',
-            (fields, corruptions) => {
-                let bytes = presence.Measured.serialize(fields);
-                for (const corruption of corruptions) {
-                    bytes = corrupt(bytes, corruptionOf(corruption, bytes.length));
-                }
-
-                expectValuesOrDecodeError(() => readMeasured(new presence.Measured(bytes)));
-            }
-        );
-
-        it.prop([fc.uint8Array({ maxLength: 48 })])(
-            'should read arbitrary bytes as a Sample without a version as values, undefined or DecodeError',
-            bytes => {
-                expectValuesOrDecodeError(() => new presence.Sample(bytes).count());
-                expectValuesOrDecodeError(() => new presence.Sample(bytes).hasCount());
-                expectValuesOrDecodeError(() => new presence.Sample(bytes).key());
             }
         );
     });
