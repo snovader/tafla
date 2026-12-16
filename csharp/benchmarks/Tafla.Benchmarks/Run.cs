@@ -46,8 +46,7 @@ internal sealed record Run(
         new(
             RunSchema,
             Environment.GetEnvironmentVariable("TAFLA_REVISION") ?? "",
-            // The executable can be the same app host for different assemblies.
-            $"{Environment.GetEnvironmentVariable("TAFLA_BUILD") ?? "dotnet"}/{typeof(Run).Module.ModuleVersionId}/{typeof(Tafla.TableBuilder).Module.ModuleVersionId}",
+            BuildOf(Environment.GetEnvironmentVariable("TAFLA_BUILD")),
             suite,
             new RunRuntime(
                 ".NET",
@@ -60,6 +59,15 @@ internal sealed record Run(
             [Machine.Uptime(), ""],
             []
         );
+
+    /// <summary>
+    /// Returns the build that a run records: the one that <c>TAFLA_BUILD</c> names, or <c>dotnet</c>,
+    /// also for the empty name that the reporter gives <c>dotnet</c>, which it can't fingerprint, and
+    /// the IDs of the benchmarks' and the runtime's assemblies, since the executable can be the same
+    /// app host for different assemblies.
+    /// </summary>
+    internal static string BuildOf(string? build) =>
+        $"{(string.IsNullOrEmpty(build) ? "dotnet" : build)}/{typeof(Run).Module.ModuleVersionId}/{typeof(Tafla.TableBuilder).Module.ModuleVersionId}";
 
     /// <summary>Records a group's measurements.</summary>
     public void Add(Result result) =>

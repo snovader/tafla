@@ -96,6 +96,20 @@ public class HarnessTests
         }
     }
 
+    [Theory]
+    [InlineData(null, "dotnet")]
+    [InlineData("", "dotnet")]
+    [InlineData("my-build", "my-build")]
+    public void RecordsTheBuildOrDotnetWhenItHasNoName(string? build, string name)
+    {
+        var parts = Run.BuildOf(build).Split('/');
+
+        Assert.Equal(3, parts.Length);
+        Assert.Equal(name, parts[0]);
+        Assert.Equal(typeof(Run).Module.ModuleVersionId.ToString(), parts[1]);
+        Assert.Equal(typeof(TableBuilder).Module.ModuleVersionId.ToString(), parts[2]);
+    }
+
     private static Variant[] Variants(int count) =>
         [.. Enumerable.Range(0, count).Select(index => new Variant(index.ToString(System.Globalization.CultureInfo.InvariantCulture), calls => Thread.SpinWait(checked((int)calls)), () => true))];
 }
