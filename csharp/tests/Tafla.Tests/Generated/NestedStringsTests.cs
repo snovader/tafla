@@ -46,6 +46,28 @@ public class NestedStringsTests
         }
     );
 
+    /// <summary>
+    /// A page of strings of its own, one of them optional, before its own vector of strings, an
+    /// optional one, a nested table's, those of tables in vectors' items, and a tree's, whose tables
+    /// hold vectors of strings through a table declared after them, and through themselves
+    /// </summary>
+    private static readonly Gen<Cursor.PageFields> Pages = Gen.Select(
+        Gen.Select(CodeUnits, Optional(CodeUnits), CodeUnitLists, OptionalValue(CodeUnitLists)),
+        Gen.Select(CodeUnits, CodeUnitLists, (text, lines) => new Cursor.BodyFields { Text = text, Lines = lines }),
+        ArraysOf(Shelves(), 4),
+        OptionalValue(Trees(depth: 2)),
+        (strings, body, shelves, tree) => new Cursor.PageFields
+        {
+            Title = strings.Item1,
+            Subtitle = strings.Item2,
+            Tags = strings.Item3,
+            Notes = strings.Item4,
+            Body = body,
+            Shelves = shelves,
+            Tree = tree,
+        }
+    );
+
     [Fact]
     public void VectorsOfStringsAndTablesOfStringsOfAnyCodeUnitsAreWrittenAsTableBuilderWritesThem() =>
         StringVectors.Check(fields =>
@@ -163,28 +185,107 @@ public class NestedStringsTests
     }
 
     /// <summary>
-    /// A cursor that continues the scratch after a message's own strings, as tafla-gen's code of a
-    /// message that has both continues it, writes what counting every string writes, on a thread of
-    /// its own, whose scratch it doubles and keeps the strings before each doubling, and on this one
+    /// A message of strings of its own and of vectors of strings at any depth, whose cursor continues
+    /// the scratch after its own strings
     /// </summary>
     [Fact]
-    public void ACursorContinuesTheScratchAfterAMessagesOwnStrings()
+    public void AMessageOfItsOwnStringsAndVectorsOfStringsAtAnyDepthIsWrittenAsWhenItIsCounted() =>
+        Pages.Check(fields => Assert.Equal(SerializedInto(fields.SerializeInto), fields.Serialize()));
+
+    /// <summary>
+    /// On a thread of its own, which has no scratch yet, a cursor that continues the scratch after a
+    /// message's own strings doubles it several times, and keeps the vectors that it encoded before
+    /// each doubling, while the message's own strings are copied from the scratch that it rented
+    /// </summary>
+    [Fact]
+    public void ACursorKeepsItsVectorsWhenItDoublesTheScratchAfterAMessagesOwnStrings()
     {
-        string title = new('€', 300);
-        string[] tags = [new string('b', 700), new string('é', 900)];
-        string[] more = [new string('c', 2_000), new string('€', 3_000)];
+        var fields = new Cursor.PageFields
+        {
+            Title = new string('€', 300),
+            Subtitle = new string('a', 200),
+            Tags = new[] { new string('b', 700), new string('é', 900) },
+            Notes = new[] { "note" },
+            Body = new() { Text = "text", Lines = new[] { new string('c', 2_000) } },
+            Shelves = new[] { Shelf(new string('€', 3_000)), Shelf("short") },
+            Tree = Tree(Tree(new string('d', 4_000)), Tree("leaf")),
+        };
 
-        Assert.Equal(Counted(title, tags, more), OnAThreadOfItsOwn(() => Continued(title, tags, more)));
+        Assert.Equal(SerializedInto(fields.SerializeInto), OnAThreadOfItsOwn(() => fields.Serialize()));
+        Assert.Equal(SerializedInto(fields.SerializeInto), fields.Serialize());
 
-        Gen.Select(CodeUnits, CodeUnitLists, CodeUnitLists)
+        static Cursor.ShelfFields Shelf(string line) =>
+            new() { Label = "label", Book = new() { Title = "title", Lines = new[] { line } } };
+    }
+
+    /// <summary>
+    /// Messages of uint8 offsets, whose vectors' counts and ends are of one byte, with a string of their
+    /// own and without, which are written as when they're counted, or are too long for their offset
+    /// type, and rejected as when they're counted, though their vectors fit in a scratch
+    /// </summary>
+    [Fact]
+    public void VectorsOfStringsOfUInt8OffsetsAreWrittenOrRejectedAsWhenTheyAreCounted()
+    {
+        Gen.Select(CodeUnits, ArraysOf(CodeUnits, 12), UInt8s)
             .Check(sample =>
             {
-                var (sampleTitle, sampleTags, sampleMore) = sample;
-                Assert.Equal(
-                    Counted(sampleTitle, sampleTags.Span, sampleMore.Span),
-                    Continued(sampleTitle, sampleTags.Span, sampleMore.Span)
-                );
+                var (name, tags, id) = sample;
+                var tiny = new Cursor.TinyFields { Name = name, Tags = tags };
+                var tinyTags = new Cursor.TinyTagsFields { Id = id, Tags = tags };
+
+                WrittenOrRejectedAlike(tiny.SerializeInto, tiny.Serialize);
+                WrittenOrRejectedAlike(tinyTags.SerializeInto, tinyTags.Serialize);
             });
+
+        // Two tags of up to 100 code units of 3 bytes, which pass the 255 bytes of uint8 offsets on the way
+        var rejected = new int[2];
+        for (var units = 0; units <= 100; units++)
+        {
+            string[] tags = ["€", new string('€', units)];
+            var tiny = new Cursor.TinyFields { Name = "name", Tags = tags };
+            var tinyTags = new Cursor.TinyTagsFields { Id = 1, Tags = tags };
+
+            rejected[0] += WrittenOrRejectedAlike(tiny.SerializeInto, tiny.Serialize) ? 0 : 1;
+            rejected[1] += WrittenOrRejectedAlike(tinyTags.SerializeInto, tinyTags.Serialize) ? 0 : 1;
+        }
+
+        Assert.All(rejected, count => Assert.InRange(count, 1, 100));
+    }
+
+    /// <summary>
+    /// A message that's too long for its offset type, which throws once its cursor has rented the
+    /// thread's scratch and encoded a vector there, and doesn't return it, leaves the next messages
+    /// on the thread their strings, on a thread of its own and on this one
+    /// </summary>
+    [Fact]
+    public void AMessageRejectedAfterRentingTheScratchLeavesTheNextMessagesTheirStrings()
+    {
+        string[] tags = [.. Enumerable.Range(0, 40).Select(index => new string('€', 1 + index % 3))];
+        var tooLong = new Cursor.TinyFields { Name = "name", Tags = tags };
+        var tooLongTags = new Cursor.TinyTagsFields { Id = 1, Tags = tags };
+        var tiny = new Cursor.TinyFields { Name = "name", Tags = new[] { "a", "€" } };
+        var tinyTags = new Cursor.TinyTagsFields { Id = 2, Tags = new[] { "b", "é" } };
+        var page = new Cursor.PageFields
+        {
+            Title = "title",
+            Tags = new[] { "tag" },
+            Body = new() { Text = "text", Lines = new[] { "line" } },
+            Shelves = ReadOnlyMemory<Cursor.ShelfFields>.Empty,
+        };
+        byte[][] expected = [SerializedInto(tiny.SerializeInto), SerializedInto(tinyTags.SerializeInto), SerializedInto(page.SerializeInto)];
+
+        Assert.Equal(expected, OnAThreadOfItsOwn(WriteAfterRejected));
+        Assert.Equal(expected, WriteAfterRejected());
+
+        byte[][] WriteAfterRejected()
+        {
+            Assert.Throws<BuildException>(() => tooLong.Serialize());
+            var first = tiny.Serialize();
+            Assert.Throws<BuildException>(() => tooLongTags.Serialize());
+            var second = tinyTags.Serialize();
+            Assert.Throws<BuildException>(() => tooLong.Serialize());
+            return [first, second, page.Serialize()];
+        }
     }
 
     /// <summary>
@@ -323,9 +424,9 @@ public class NestedStringsTests
     /// Returns what <paramref name="write"/> returns on a new thread, which has no scratch yet, and
     /// throws what it throws there
     /// </summary>
-    private static byte[] OnAThreadOfItsOwn(Func<byte[]> write)
+    private static T OnAThreadOfItsOwn<T>(Func<T> write)
     {
-        byte[]? written = null;
+        T? written = default;
         ExceptionDispatchInfo? error = null;
         var thread = new Thread(() =>
         {
@@ -346,57 +447,64 @@ public class NestedStringsTests
     }
 
     /// <summary>
-    /// A table of <paramref name="title"/>, encoded into the scratch, then <paramref name="tags"/> and a
-    /// nested table of <paramref name="more"/>, which a cursor encodes after it
+    /// Checks that <paramref name="serialize"/> writes what <paramref name="serializeInto"/> writes,
+    /// or throws the <see cref="BuildException"/> that it throws, and returns whether they wrote it
     /// </summary>
-    private static byte[] Continued(string title, ReadOnlySpan<string> tags, ReadOnlySpan<string> more)
+    private static bool WrittenOrRejectedAlike(Func<byte[], int> serializeInto, Func<byte[]> serialize)
     {
-        var scratch = StringScratch.Rent(StringScratch.Room(title, OffsetType.UInt32));
-        var end = scratch.Encode(0, title, OffsetType.UInt32);
-        var strings = new StringCursor(scratch, end);
+        byte[] expected;
+        try
+        {
+            expected = SerializedInto(serializeInto);
+        }
+        catch (BuildException)
+        {
+            AssertThrowsAlike<BuildException>(() => SerializedInto(serializeInto), () => serialize());
+            return false;
+        }
 
-        var sizer = new TableSizer(3);
-        sizer.AddEncodedStrings(end);
-        strings.AddStringVector(ref sizer, tags, OffsetType.UInt32);
-        sizer.AddTable(alignment: 1);
-        var parent = sizer.StartTable(1);
-        strings.AddStringVector(ref sizer, more, OffsetType.UInt32);
-        sizer.EndTable(parent);
-
-        var writer = sizer.CreateWriter();
-        strings.Rewind();
-        writer.SetEncodedStrings(0, count: 1, scratch.Encoded(0, end));
-        strings.SetStringVector(ref writer, 1, tags, OffsetType.UInt32);
-        writer.SetTable(2, alignment: 1);
-        var table = writer.StartTable(1);
-        strings.SetStringVector(ref writer, 0, more, OffsetType.UInt32);
-        writer.EndTable(table);
-        strings.Return();
-
-        return writer.Bytes;
+        Assert.Equal(expected, serialize());
+        return true;
     }
 
-    /// <summary>The table of <see cref="Continued"/>, with every string counted</summary>
-    private static byte[] Counted(string title, ReadOnlySpan<string> tags, ReadOnlySpan<string> more)
-    {
-        var sizer = new TableSizer(3);
-        sizer.AddString(title);
-        sizer.AddStringVector(tags);
-        sizer.AddTable(alignment: 1);
-        var parent = sizer.StartTable(1);
-        sizer.AddStringVector(more);
-        sizer.EndTable(parent);
+    /// <summary>Shelves of a book whose optional lines are null as often as not</summary>
+    private static Gen<Cursor.ShelfFields> Shelves() =>
+        Gen.Select(
+            CodeUnits,
+            CodeUnits,
+            OptionalValue(CodeUnitLists),
+            (label, title, lines) => new Cursor.ShelfFields { Label = label, Book = new() { Title = title, Lines = lines } }
+        );
 
-        var writer = sizer.CreateWriter();
-        writer.SetString(0, title);
-        writer.SetStringVector(1, tags);
-        writer.SetTable(2, alignment: 1);
-        var table = writer.StartTable(1);
-        writer.SetStringVector(0, more);
-        writer.EndTable(table);
+    /// <summary>Trees of up to <paramref name="depth"/> levels of children below their root</summary>
+    private static Gen<Cursor.TreeFields> Trees(int depth) =>
+        depth == 0
+            ? CodeUnitLists.Select(words => new Cursor.TreeFields
+            {
+                Children = ReadOnlyMemory<Cursor.TreeFields>.Empty,
+                Leaf = new() { Words = words },
+            })
+            : Gen.Select(
+                ArraysOf(Trees(depth - 1), 3),
+                CodeUnitLists,
+                (children, words) => new Cursor.TreeFields { Children = children, Leaf = new() { Words = words } }
+            );
 
-        return writer.Bytes;
-    }
+    /// <summary>A tree of one word in its leaf, and of <paramref name="children"/></summary>
+    private static Cursor.TreeFields Tree(string word, params Cursor.TreeFields[] children) =>
+        new() { Children = children, Leaf = new() { Words = new[] { word } } };
+
+    /// <summary>A tree of an empty leaf, and of <paramref name="children"/></summary>
+    private static Cursor.TreeFields Tree(params Cursor.TreeFields[] children) =>
+        new() { Children = children, Leaf = new() { Words = ReadOnlyMemory<string>.Empty } };
+
+    /// <summary>A string of <paramref name="values"/>, or null as often as not</summary>
+    private static Gen<string?> Optional(Gen<string> values) =>
+        Gen.Select(Gen.Bool, values, (present, value) => present ? value : null);
+
+    /// <summary>A value of <paramref name="values"/>, or null as often as not</summary>
+    private static Gen<T?> OptionalValue<T>(Gen<T> values)
+        where T : struct => Gen.Select(Gen.Bool, values, (present, value) => present ? value : (T?)null);
 
     /// <summary>The bytes of <paramref name="unit"/>'s UTF-8, of U+FFFD for a lone surrogate</summary>
     private static int Utf8Bytes(char unit) => unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;

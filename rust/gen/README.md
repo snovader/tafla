@@ -1016,7 +1016,7 @@ internal void AddTo(ref global::Tafla.TableSizer sizer, ref global::Tafla.String
 {
     var parent = sizer.StartTable(2);
     sizer.AddString(Key);
-    strings.AddStringVector(ref sizer, Aliases.Span, global::Tafla.OffsetType.UInt32);
+    strings.AddStringVector(ref sizer, Aliases.Span);
     sizer.EndTable(parent);
 }
 ```
@@ -1460,8 +1460,9 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   the tables of `conformance/generated`, as the code generated in every
   language does.
 - `tests/csharp_schemas.rs`: the C# generated from `csharp/tests/names.tafla`,
-  of names that would clash in C#, matches the file that the C# build
-  compiles and its tests run.
+  of names that would clash in C#, and from `csharp/tests/cursor.tafla`, of
+  the vectors of strings that a message's `StringCursor` encodes, matches the
+  files that the C# build compiles and its tests run.
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with

@@ -166,6 +166,9 @@ public struct TableWriter
     /// <summary>The offset size, the width of offsets, counts, item ends and header slots</summary>
     private readonly int Width => _offsetType.Size;
 
+    /// <summary>The offset type of the table's offsets, counts, item ends and header slots, which a <see cref="StringCursor"/> reads its vectors' by</summary>
+    internal readonly OffsetType OffsetType => _offsetType;
+
     /// <summary>
     /// Starts the fields of a nested table or vector item of <paramref name="fields"/> fields, after
     /// its parent's <see cref="SetTable"/> or <see cref="SetVector"/>.
