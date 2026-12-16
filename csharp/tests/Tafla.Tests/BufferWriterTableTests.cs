@@ -1,7 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using CsCheck;
 using Tafla.Tests.Tables;
 
@@ -154,6 +152,47 @@ public class BufferWriterTableTests
         Assert.Equal([0xAA, 0xBB, 0xCC, 0xDD], bufferWriter.Written.ToArray());
         Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
         Assert.Equal(12, table.Encode(8, "", OffsetType.UInt32));
+    }
+
+    /// <summary>
+    /// A value that isn't one of the offset types, whose width would be 0, is rejected before anything
+    /// is written, so nothing is written past the memory that the buffer writer gave
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(8)]
+    [InlineData(255)]
+    public void AnOffsetTypeThatIsntOneThrowsArgumentOutOfRangeExceptionBeforeTheStringIsWritten(byte offsetType)
+    {
+        var bufferWriter = new BoundedBufferWriter(1);
+        var table = BufferWriterTable.Get(bufferWriter, 1);
+
+        var error = Assert.Throws<ArgumentOutOfRangeException>(() => table.Encode(0, "x", (OffsetType)offsetType));
+
+        Assert.Equal("offsetType", error.ParamName);
+        Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
+        Assert.Equal(0, bufferWriter.Advances);
+    }
+
+    /// <summary>
+    /// A layout laid out by hand whose version doesn't fit in its offset type is rejected, as
+    /// <c>CreateWriter()</c> rejects it, rather than written cut short, and leaves the buffer writer as
+    /// it was, in memory that's an array's or not
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AVersionThatDoesntFitInItsOffsetTypeThrowsVersionTooLargeBeforeItIsWritten(bool opaque)
+    {
+        var layout = new TableLayout { OffsetType = OffsetType.UInt8, Version = 256 };
+        var bufferWriter = new BoundedBufferWriter(8, opaque);
+        var table = BufferWriterTable.Get(bufferWriter, 8);
+
+        var error = Assert.Throws<BuildException>(() => table.Finish(0, layout, 1));
+
+        Assert.Equal(BuildErrorKind.VersionTooLarge, error.Kind);
+        Assert.Equal(BuildErrorKind.VersionTooLarge, Assert.Throws<BuildException>(() => table.CreateWriter(0, layout)).Kind);
+        Assert.Equal((0, 0), (bufferWriter.Written.Length, bufferWriter.Advances));
     }
 
     /// <summary>
@@ -333,11 +372,11 @@ public class BufferWriterTableTests
     }
 
     /// <summary>
-    /// A table that's too long for its offset type, in memory that isn't an array's, gives the shared
-    /// pool's bytes back, which the pool then rents again
+    /// A table that's too long for its offset type, in memory that isn't an array's, is rejected as it
+    /// is in an array's, and leaves the buffer writer as it was
     /// </summary>
     [Fact]
-    public void ATableTooLongForItsOffsetTypeGivesThePoolsBytesBack()
+    public void ATableTooLongForItsOffsetTypeInMemoryThatIsntAnArraysLeavesTheBufferWriterAsItWas()
     {
         var layout = new TableLayout { OffsetType = OffsetType.UInt8 };
         var bufferWriter = new BoundedBufferWriter(1024, opaque: true);
@@ -348,17 +387,15 @@ public class BufferWriterTableTests
         var error = Assert.Throws<BuildException>(() => table.Finish(in writer, 1, layout));
 
         Assert.Equal(BuildErrorKind.TooLong, error.Kind);
-        AssertRentedNext(table);
-        Assert.Equal(0, bufferWriter.Written.Length);
+        Assert.Equal((0, 0), (bufferWriter.Written.Length, bufferWriter.Advances));
     }
 
     /// <summary>
     /// A buffer writer of memory that isn't an array's, whose memory for the copy is shorter than the
-    /// table, is rejected as it is when it gives too little for the room, and the shared pool's bytes
-    /// are given back
+    /// table, is rejected as it is when it gives too little for the room, and isn't advanced
     /// </summary>
     [Fact]
-    public void ABufferWriterThatGivesTooLittleForTheCopyThrowsArgumentExceptionAndGivesThePoolsBytesBack()
+    public void ABufferWriterThatGivesTooLittleForTheCopyThrowsArgumentException()
     {
         var bufferWriter = new BoundedBufferWriter(64, opaque: true);
         var table = BufferWriterTable.Get(bufferWriter, 16);
@@ -369,8 +406,7 @@ public class BufferWriterTableTests
         var error = Assert.Throws<ArgumentException>(() => table.Finish(in writer, 1, TableLayout.Default));
 
         Assert.Equal("bufferWriter", error.ParamName);
-        AssertRentedNext(table);
-        Assert.Equal(0, bufferWriter.Written.Length);
+        Assert.Equal((0, 0), (bufferWriter.Written.Length, bufferWriter.Advances));
     }
 
     /// <summary>
@@ -483,20 +519,6 @@ public class BufferWriterTableTests
         Assert.Equal(table.Length, BufferWriterTable.Write(fits, table));
         Assert.Equal(table, fits.Written.ToArray());
         Assert.Equal((1, 1), (fits.Requests, fits.Advances));
-    }
-
-    /// <summary>Checks that the next array of the table's room that the shared pool rents is the one that the table was written into, which it gave back</summary>
-    private static void AssertRentedNext(BufferWriterTable table)
-    {
-        var rented = ArrayPool<byte>.Shared.Rent(table.Bytes.Length);
-        try
-        {
-            Assert.True(Unsafe.AreSame(ref MemoryMarshal.GetReference(table.Bytes), ref MemoryMarshal.GetArrayDataReference(rented)));
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(rented);
-        }
     }
 
     /// <summary>

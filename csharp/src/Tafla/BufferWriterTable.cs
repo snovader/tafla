@@ -206,11 +206,19 @@ public readonly struct BufferWriterTable
     /// the room counted another string or none, which wrote <paramref name="position"/> bytes of the room.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// The count lies outside the table's room, as at a negative position, before anything is written.
+    /// <paramref name="offsetType"/> isn't one of the offset types, or the count lies outside the
+    /// table's room, as at a negative position, before anything is written.
     /// </exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType)
     {
+        // Another byte would have a width of 0, which the check of the count's position passes, and
+        // a slot of 4 bytes, which would lie past the room
+        if (!OffsetTypeExtensions.IsDefined(offsetType))
+        {
+            ThrowNotAnOffsetType(offsetType);
+        }
+
         var width = offsetType.Size;
 
         // A count outside the room would write over bytes that the buffer writer held before the table,
@@ -250,8 +258,9 @@ public readonly struct BufferWriterTable
     /// </summary>
     /// <returns>The table's length, by which the buffer writer advanced.</returns>
     /// <exception cref="BuildException">
-    /// The table is longer than its offset type addresses, which names its last field, as
-    /// <see cref="TableSizer"/> rejects it, and the buffer writer isn't advanced.
+    /// The layout's version doesn't fit in its offset type, as <see cref="CreateWriter"/> rejects it,
+    /// before anything is written, or the table is longer than its offset type addresses, which names
+    /// its last field, as <see cref="TableSizer"/> rejects it, and the buffer writer isn't advanced.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="length"/> lies outside the table's room, or is shorter than the header and
@@ -270,9 +279,12 @@ public readonly struct BufferWriterTable
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)length, (uint)_room, nameof(length));
         ArgumentOutOfRangeException.ThrowIfNegative(fields);
+        TableLayout.CheckVersion(layout);
 
         // The header is written within the length, so that it never lies past the memory that the
-        // buffer writer gave
+        // buffer writer gave. TableLayout.HeaderLength() would check it too, but as a call that the
+        // JIT doesn't inline here, where a static readonly layout folds the check to constants.
+        // A header too long for its offset type needs a length too long for it, which Check() rejects.
         if (((long)layout.HeaderSlots + fields) * layout.OffsetSize > length)
         {
             ThrowShorterThanHeader(length, nameof(length));
@@ -373,6 +385,11 @@ public readonly struct BufferWriterTable
     [DoesNotReturn]
     private static void ThrowOutsideRoom(int position, string parameter) =>
         throw new ArgumentOutOfRangeException(parameter, position, "The string's count lies outside the table's room");
+
+    /// <summary>Throws the error of a value that isn't one of the offset types</summary>
+    [DoesNotReturn]
+    private static void ThrowNotAnOffsetType(OffsetType offsetType) =>
+        throw new ArgumentOutOfRangeException(nameof(offsetType), offsetType, "Not an offset type");
 
     /// <summary>Throws the error of a table's <paramref name="length"/> that's shorter than its header and offsets</summary>
     [DoesNotReturn]
