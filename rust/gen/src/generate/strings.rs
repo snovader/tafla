@@ -1,9 +1,9 @@
 //! The fields that hold vectors of strings, in themselves or in the tables
-//! nested in them, which C#'s generated `Serialize()` encodes into a scratch
-//! as it sizes the message, and copies from there as it writes it, each
-//! vector at once. A nested table's string fields aren't among them:
-//! encoding a string into the scratch and copying it took longer than
-//! counting it and encoding it into the table.
+//! nested in them, which C#'s generated `Serialize()` and TypeScript's
+//! `serialize()` encode into a scratch as they size the message, and copy
+//! from there as they write it, each vector at once. A nested table's string
+//! fields aren't among them: encoding a string into the scratch and copying
+//! it took longer than counting it and encoding it into the table.
 
 use crate::model::{FieldType, Kind, Schema};
 
@@ -54,6 +54,7 @@ impl NestedStrings {
     }
 
     /// Whether the table at `index` holds vectors of strings
+    #[cfg(feature = "csharp")]
     pub fn table(&self, index: usize) -> bool {
         self.tables[index]
     }

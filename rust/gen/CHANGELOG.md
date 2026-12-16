@@ -261,12 +261,29 @@ first commits, for code built from its source before the release.
   as before, by a private `#serializeSized()`, which also writes a message
   whose field's getter serialized another message while the table was sized.
   It reads the fields again, so their getters run once more than before.
-  `serializeInto()`, `byteLength()`, the strings of nested tables and of
-  vectors, and messages without strings of their own are generated as before.
+  `serializeInto()`, `byteLength()`, and the strings of nested tables and of
+  vectors' items are generated as before.
   Tables of 16 strings of 8 to 32 characters are written in 0.50–0.80 times
   the time, of 33 to 1,024 in 0.59–0.95, and of 16 empty strings in
   0.77–0.99, in Node 24, 26 and 27. The code needs the runtime that has the
   string scratch.
+- The `serialize()` that tafla-gen generates for a TypeScript or JavaScript
+  message encodes its vectors of strings once too, its own and those of its
+  nested tables and vectors' items: it gives its sizer the string scratch
+  after its own strings, with the runtime's `TableSizer.withStringScratch()`,
+  and takes its writer from `stringScratchWriter()`. The sizer encodes each
+  vector as it's added, if the most that it may take fits in what's left of
+  the scratch's 64 KiB, after which the vectors are counted and encoded as
+  before. The writer copies each that it's given as the sizer was, and encodes
+  it and the vectors after it if a getter returns another array for it, or
+  took the scratch since. The strings of nested tables are
+  counted as before, the nested tables' `size()` and `write()` are unchanged,
+  and the bytes and the errors are the same. The lists suite writes vectors
+  of 10 and 100 strings that fit in 0.53–0.97 times the time, in Node 24, 26
+  and 27, and vectors too long for the scratch in 0.99–1.02, against A/A
+  copies of 0.96–1.01. It needs the runtime that
+  has `withStringScratch()`. Messages without vectors of strings make their
+  sizer and writer as before.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.

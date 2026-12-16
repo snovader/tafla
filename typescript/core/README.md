@@ -105,6 +105,24 @@ with it:
   as before. A take lasts until the next, so a serializer copies its strings out
   before it runs any code of its caller's, such as a getter of its fields, or
   asks `holdsScratchStrings()` after it.
+- `TableSizer.withStringScratch(fields, layout, take, position)` makes a sizer
+  that encodes the vectors of strings added to it into the scratch, from
+  `position`, as the message and its nested tables and vectors add them, and the
+  `setStringVector()` of the writer that its `stringScratchWriter()` returns
+  copies them, in the same order, while the scratch holds them. Its `writer()`
+  encodes them, as without the scratch, so that the generated code of messages
+  without vectors of strings inlines no more bytecode than before. Their number
+  is known only as they're added, so the sizer encodes a vector only if the most
+  that it may take fits in what's left of the scratch's 64 KiB, lengthening the
+  scratch for it, and counts the first that may not fit and every vector after
+  it. Each `setStringVector()` copies the next vector that the sizer encoded if
+  it's given the same array, and otherwise encodes it and every vector after it,
+  so a getter that returns another vector for the writer, or leaves one out for
+  one pass, writes what `serializeInto()` writes. The take is the caller's, for
+  this sizer alone, and a sizer whose take was taken since counts its vectors
+  from then on, rather than encode them over the new holder's. A take of 0, or a
+  position that isn't a non-negative integer, leaves the sizer counting every
+  vector.
 - `viewOf()` makes a `DataView` of a range of bytes, through which the generated
   code writes a run of 128 bytes or more of structs or nested tables, and writes
   shorter runs with the write functions, since a `DataView` writes each scalar

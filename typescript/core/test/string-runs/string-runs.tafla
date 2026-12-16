@@ -58,3 +58,46 @@ message NarrowLabeled (offset_type: uint8) {
     weight: float64;
     label: string;
 }
+
+/// Vectors of strings, the message's own, in a nested table and in a vector
+/// of tables, which `serialize()` has its sizer encode into the scratch after
+/// the message's own string, beside strings of tables, which it counts
+message Nested {
+    title: string;
+    tags: [string];
+    page: Page;
+    pages: [Page];
+    id: uint32;
+}
+
+/// A table of a string, a vector of strings, a string that may be left out,
+/// a vector of tables of strings, and a vector of strings that may be left out
+table Page {
+    heading: string;
+    words: [string];
+    note: string?;
+    sections: [Section];
+    aliases: [string]?;
+}
+
+/// A table of a string, two tables down from a message
+table Section {
+    text: string;
+}
+
+/// Vectors of strings only in tables, for which `serialize()` takes the
+/// scratch without strings of its own
+message Shelf {
+    pages: [Page];
+}
+
+/// A vector of strings in a table of `uint16` offsets
+message ShortTags (offset_type: uint16) {
+    tags: [string];
+    id: uint32;
+}
+
+/// A vector of strings in a sized table of `uint8` offsets
+message NarrowTags (sized, offset_type: uint8) {
+    tags: [string];
+}

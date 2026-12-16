@@ -9,6 +9,7 @@
 
 use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::article;
+use super::strings::NestedStrings;
 use super::writer::{
     CodeWriter, Expr, Style, call, comment_text, doc_comment, escape_outside_code_spans, text,
 };
@@ -121,6 +122,7 @@ pub fn generate(
         runs: Runs::of(schema, &fixed),
         wholes: whole_messages(schema, &fixed),
         fixed,
+        strings: NestedStrings::new(schema),
     };
     let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
 
@@ -312,6 +314,9 @@ struct Generator<'a> {
     /// How the generated code writes each message whole, by each
     /// definition's index, and `None` for every other definition
     wholes: Vec<Option<WholeMessage>>,
+    /// Which tables hold vectors of strings, which a message's `serialize()`
+    /// encodes into the string scratch as its sizer adds them
+    strings: NestedStrings,
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -520,7 +525,7 @@ impl Generator<'_> {
         // oxlint configuration checks: functions, then classes, then types,
         // each in natural order, such as `writeUint8` before `writeUint16`
         let mut values = self.scratch_functions(wholes);
-        let has_scratch = !values.is_empty();
+        let has_scratch = !values.is_empty() || self.has_scratch_vectors();
         values.extend(self.read_functions());
         if has_scratch {
             values.push("takeStringScratch".to_owned());
@@ -631,6 +636,25 @@ impl Generator<'_> {
         }
 
         functions
+    }
+
+    /// Whether a message of the schema holds vectors of strings, which its
+    /// `serialize()` has its sizer encode into the string scratch
+    fn has_scratch_vectors(&self) -> bool {
+        self.schema
+            .definitions
+            .iter()
+            .any(|definition| self.holds_scratch_vectors(definition))
+    }
+
+    /// Whether `definition` is a message that holds vectors of strings: its
+    /// own, or in its tables
+    fn holds_scratch_vectors(&self, definition: &Definition) -> bool {
+        matches!(definition.kind, Kind::Message(_))
+            && definition
+                .fields
+                .iter()
+                .any(|field| self.strings.field(field.field_type))
     }
 
     /// Whether a table of the schema holds a vector of strings, whose
@@ -869,22 +893,35 @@ impl Generator<'_> {
             strings
         });
 
-        let arguments = vec![
+        let mut arguments = vec![
             text(definition.fields.len().to_string()),
             text(format!("{name}.#LAYOUT")),
         ];
-        writer.statement(
-            &STYLE,
-            "const sizer = ",
-            &call("new TableSizer", arguments),
-            ";",
-        );
+        let scratch_vectors =
+            matches!(output, Output::New) && self.holds_scratch_vectors(definition);
+        let sizer = if scratch_vectors {
+            if let Some(strings) = &strings {
+                arguments.extend(strings.continues());
+            } else {
+                writer.line(
+                    "// Its vectors of strings are encoded once, into the string scratch, as",
+                );
+                writer.line("// the sizer adds them, and copied into the table");
+                arguments.extend([text("takeStringScratch(0, 0)"), text("0")]);
+            }
+            "TableSizer.withStringScratch"
+        } else {
+            "new TableSizer"
+        };
+        writer.statement(&STYLE, "const sizer = ", &call(sizer, arguments), ";");
         match &strings {
             Some(strings) => self.scratch_sizes(writer, definition, strings),
             None => self.sizes(writer, definition),
         }
         writer.blank();
         writer.line(match output {
+            // Its writer copies the vectors that the sizer encoded
+            Output::New if scratch_vectors => "const writer = sizer.stringScratchWriter();",
             Output::New | Output::Sized => "const writer = sizer.writer();",
             Output::Into => "const writer = sizer.writer(bytes);",
         });
@@ -3212,6 +3249,19 @@ impl ScratchStrings {
                 writer.statement(&STYLE, &format!("const {} = ", string.end), &encode, ";");
             }
         }
+    }
+
+    /// Has the sizer encode the message's vectors of strings, its own and
+    /// those of its tables, into the scratch after its own strings, which
+    /// its writer then copies. Sizing such a message reads its fields, so it
+    /// keeps its take.
+    ///
+    /// Returns the take and the position that `TableSizer.withStringScratch()`
+    /// takes for them.
+    fn continues(&self) -> [Expr; 2] {
+        debug_assert!(self.checked);
+        let end = &self.strings.last().expect("a string").end;
+        [text("strings"), text(end.as_str())]
     }
 
     /// Copies each run from the scratch to its position in the table, which

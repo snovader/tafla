@@ -1,8 +1,10 @@
-import { SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import { SIZEOF_16, SIZEOF_32, SIZEOF_64 } from './constants.ts';
+import type { OffsetSize } from './types.ts';
 
 // Little-endian stores of scalars into a Uint8Array, whatever the host's byte
 // order, for the write functions in `utils.ts` and `TableWriter`'s setters and
-// slots. They don't check `offset`: each caller checks that the scalar lies
+// slots, and reads of slots, for the vectors of strings in the string
+// scratch. They don't check `offset`: each caller checks that the scalar lies
 // within `bytes` first, and throws its own error if it doesn't.
 //
 // Each converts its value once, as `DataView`'s setters do, and throws their
@@ -132,4 +134,49 @@ function store64<K extends 'setBigInt64' | 'setFloat64'>(
         bytes[position + 2] = word >> 16;
         bytes[position + 3] = word >> 24;
     }
+}
+
+/**
+ * Writes an offset, length, count or header slot of `size` bytes at
+ * `position`, little-endian. A value too large for the width is wrapped, as
+ * DataView's setters wrap it; the sizer rejects a table long enough to need
+ * one.
+ */
+export function setSlot(
+    bytes: Uint8Array,
+    position: number,
+    size: OffsetSize,
+    value: number
+): void {
+    if (size === SIZEOF_32) {
+        storeInt32(bytes, position, value);
+    } else if (size === SIZEOF_16) {
+        storeInt16(bytes, position, value);
+    } else {
+        storeInt8(bytes, position, value);
+    }
+}
+
+/**
+ * Reads an offset, length, count or header slot of `size` bytes at
+ * `position`, little-endian, as {@link setSlot} writes it
+ */
+export function getSlot(
+    bytes: Uint8Array,
+    position: number,
+    size: OffsetSize
+): number {
+    if (size === SIZEOF_32) {
+        return (
+            (bytes[position] |
+                (bytes[position + 1] << 8) |
+                (bytes[position + 2] << 16) |
+                (bytes[position + 3] << 24)) >>>
+            0
+        );
+    }
+
+    return size === SIZEOF_16
+        ? bytes[position] | (bytes[position + 1] << 8)
+        : bytes[position];
 }

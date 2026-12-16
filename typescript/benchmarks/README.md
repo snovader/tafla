@@ -637,18 +637,22 @@ the code that tafla-gen generates from `strings/lists/lists.tafla` into
 `strings/lists/generated/`:
 
 - **`[string]`**, the vector of strings, whose items are the strings' UTF-8.
-  `TableBuilder` and tafla-gen's code write the same bytes, which the suite
-  checks. tafla reads every string with `getStringVector()`, tafla-gen with its
-  getter's `StringVector` and `toArray()`, which calls it, and **tafla [string]
-  each** reads them a string at a time with `StringVector.get(i)`.
-  `getStringVector()` decodes the strings after two of ASCII in a row in runs of
-  at most 16 KiB, and slices them from each run, so **each** shows what that
-  saves.
+  tafla-gen's `serialize()` has its sizer encode the vector into the runtime's
+  string scratch, which gives its length, and its writer copy it into the table,
+  or counts and encodes a vector that may need more than the scratch's 64 KiB,
+  as the lists of 10,000 strings do. `TableBuilder` and tafla-gen's code write
+  the same bytes, which the suite checks. tafla reads every string with
+  `getStringVector()`, tafla-gen with its getter's `StringVector` and
+  `toArray()`, which calls it, and **tafla [string] each** reads them a string
+  at a time with `StringVector.get(i)`. `getStringVector()` decodes the strings
+  after two of ASCII in a row in runs of at most 16 KiB, and slices them from
+  each run, so **each** shows what that saves.
 - **`[Name]`**, how a schema holds a list of strings without one: a vector of
   tables of one string each. tafla records each table in place with
   `setVectorInPlace()` and reads each string with `getString()`, and tafla-gen's
-  code creates the generated fields of each table in each call and reads each
-  through a reader of its own.
+  code creates the generated fields of each table in each call, counts each
+  table's string and encodes it into the table, and reads each through a reader
+  of its own.
 
 FlatBuffers writes a vector of strings, protobufjs a repeated string, and
 msgpackr an array, as in the suite of strings. Each list is serialized,
