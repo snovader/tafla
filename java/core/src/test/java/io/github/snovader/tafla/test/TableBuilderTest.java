@@ -620,6 +620,28 @@ public class TableBuilderTest {
         assertArrayEquals(expected, chainAround(fromBuilder, depth, chain, false));
     }
 
+    /**
+     * An empty string, which the builder writes as its count alone, is written in a table that
+     * the loop writes, 34 tables deep, as in one written on its own, in every kind of chain
+     */
+    @Example
+    void an_empty_string_nested_deeper_than_recursion_goes_writes_the_same_from_its_builder_as_from_its_bytes() {
+        var layout = LayoutDescription.headerless(OffsetType.UINT32);
+        var fields = List.<FieldDescription>of(new StringField(""), new StringField("a"), new StringField(""));
+        var table = new TableDescription(layout, OptionalLong.empty(), fields);
+
+        for (var chain : Chain.values()) {
+            for (var inPlace : new boolean[] {false, true}) {
+                a_table_nested_about_as_deep_as_recursion_goes_writes_the_same_from_its_builder_as_from_its_bytes(
+                    table,
+                    inPlace,
+                    34,
+                    chain
+                );
+            }
+        }
+    }
+
     private static final long SMALL_STACK = 256 * 1024;
     private static final long LARGE_STACK = 1L << 30;
 
