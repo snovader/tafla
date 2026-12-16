@@ -103,12 +103,18 @@ extension Field {
     /// starts at `start`. A table nested from a builder whose fields follow
     /// it takes them from `fields`, from `next`, and moves `next` past them.
     ///
-    /// It's always inlined into the table's writer, as the writer of each
-    /// offset type was: the slot writes and reservations that it inlines in
-    /// turn make it too long for the inliner, and a call of it for each
-    /// field made `TableBuilder` 4–12% slower on tables of many arrays or
-    /// scalars.
-    @inline(__always)
+    /// It's always inlined into the table's writer: the slot writes and
+    /// reservations that it inlines in turn make it too long for the
+    /// inliner, and a call of it for each field made `TableBuilder` 4–12%
+    /// slower on tables of many arrays or scalars. Swift 6.4 weighs
+    /// `@inline(__always)` by cost, and so called it from five of the six
+    /// writers, of each offset type for `Fields` and for an array of them;
+    /// `@inline(always)`, from Swift 6.3, inlines it into every one.
+    #if compiler(>=6.3)
+        @inline(always)
+    #else
+        @inline(__always)
+    #endif
     func write<W: FixedWidthInteger & UnsignedInteger, Records: RandomAccessCollection<Field>>(
         _: W.Type,
         at slot: Int,
