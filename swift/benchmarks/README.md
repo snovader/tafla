@@ -163,8 +163,10 @@ A field that FlatBuffers or protobuf bytes leave out reads as a default, or
 ## Method
 
 `Sources/Harness` calibrates each variant to about 20 ms, then refines the
-count after 3 warm-up rounds. It times each variant and an A/A copy of the
-first loop once per round for at least 30 rounds. Whole Williams rotations
+count after 3 warm-up rounds. It times each variant, and an A/A copy that
+reuses the first variant's loop, once per round for at least 30 rounds. The
+copy is the same machine code, so that its ratio shows the harness's noise
+and not the placement of the code. Whole Williams rotations
 give each variant each position and each predecessor equally often within
 rounds. The item reads retain the additional `tafla-gen A/A` control.
 
@@ -241,9 +243,10 @@ yarn bench:report --out runs -- ../swift/benchmarks/.build/release/Comparison
 yarn bench:report --lead fastest runs/*.json
 ```
 
-Set `TAFLA_SWIFT_VERSION` when building and keep it for the run, since the
-installed compiler can change independently of the executable. If omitted
-the report records the compiler version as unknown.
+`TAFLA_SWIFT_VERSION` is a label that you supply: the suite reads it when it
+runs, not when it's built, so give it the version of the compiler that built
+the executable, which the installed compiler can since have changed from.
+Without it, the report records the compiler's version as unknown.
 
 SwiftPM doesn't rebuild a module when only its flags in `Package.swift`
 change. A `.build` from before the suites were built without the pass that

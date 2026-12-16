@@ -262,6 +262,28 @@ jobs:
       - name: Print the encoded sizes
         run: swift run -c release Encoding
 
+      # That the harness writes runs that the shared reporter reads and
+      # compares, from two processes of one benchmark. The container has no
+      # Yarn, which the runners' images have, so a command runs the release
+      # that typescript/.yarnrc.yml names.
+      - name: Add Yarn's command
+        working-directory: typescript
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          release=$(sed -n 's/^yarnPath: //p' .yarnrc.yml)
+          printf '#!/bin/sh\nexec node "%s" "$@"\n' "$PWD/$release" > "$RUNNER_TEMP/bin/yarn"
+          chmod +x "$RUNNER_TEMP/bin/yarn"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare the reporter's dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Report two short runs of the comparison
+        working-directory: typescript
+        run: |
+          swift build -c release --package-path ../swift/benchmarks --product Comparison
+          yarn bench:report --processes 2 -- ../swift/benchmarks/.build/release/Comparison --quick --run '^record: serialize$'
+
   # The check that the main branch's ruleset requires. It passes when every job
   # passed, or was skipped because the change doesn't touch Swift.
   checks:
