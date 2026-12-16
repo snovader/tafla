@@ -19,6 +19,7 @@
     "bench:strings:no-buffer": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --import ./core/test/no-buffer.ts --conditions=tafla-bundle benchmarks/strings/main.ts",
     "bench:lists": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/strings/lists/main.ts",
     "bench:list-layouts": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/strings/lists/layouts-main.ts",
+    "bench:list-scaling": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/strings/lists/scaling.ts",
     "bench:presence": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/presence/main.ts",
     "conformance:generate": "node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source core/test/conformance/generate.ts && node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source core/test/generated/generate.ts",
     "format:check": "oxfmt --check",
@@ -32,15 +33,15 @@
     "typecheck": "tsrs -b --fast"
   },
   "devDependencies": {
-    "@snovader/node-hooks": "^0.3.0",
-    "@snovader/oxc-config": "^0.5.0",
-    "@snovader/tsconfig": "^0.1.0",
-    "@types/node": "^26.6.11",
+    "@snovader/node-hooks": "^0.4.0",
+    "@snovader/oxc-config": "^0.6.0",
+    "@snovader/tsconfig": "^0.2.0",
+    "@types/node": "^26.6.12",
     "hypotes": "^0.3.1",
-    "oxfmt": "^0.81.0",
+    "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
-    "rolldown": "^1.4.0",
-    "tsrs": "^7.1.0-rc.1",
+    "rolldown": "^1.5.0",
+    "tsrs": "^7.1.0-rc.4",
     "typescript": "^7.0.2"
   }
 }

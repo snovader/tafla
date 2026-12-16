@@ -17,7 +17,7 @@ use shapes::{
     describe_document, describe_item_list, describe_point, describe_sample, describe_task,
     read_document, read_item_list, read_point, read_task,
 };
-use tables::{Fields, expected};
+use tables::{Fields, ViewOrder, expected};
 use tafla::{BuildError, DecodeError};
 
 const GENERATED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance/generated");
@@ -144,7 +144,7 @@ fn item_list(json: &Json, bytes: &[u8]) -> Outcome {
 
     (
         fields.serialize(),
-        Ok(read_item_list(&ItemList::new(bytes))),
+        Ok(read_item_list(&ItemList::new(bytes), ViewOrder::Iterated)),
         expected(describe_item_list(&fields)),
     )
 }

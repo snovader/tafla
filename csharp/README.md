@@ -323,6 +323,19 @@ when the table is too long and the sizer throws, is left to the collector.
 The scratch is never shortened, so a thread that writes tables with strings
 keeps up to 64 KiB for them.
 
+The generated code encodes a message's vectors of strings into the scratch
+too, its own and those of its nested tables and vectors' items, after the
+message's own strings, with a `StringCursor` that it passes by `ref` beside
+the sizer and the writer. The number of such vectors is known only as
+they're added, so the cursor encodes each only if the most that it may
+take, 3 bytes for each code unit, fits in what's left of
+`StringScratch.MaxRoom`, doubling the scratch for it, and counts the first
+vector that may not fit and every vector after it, which the writer then
+encodes. `StringCursor.Lazy()` rents the thread's scratch only once a vector
+is encoded, and the default value counts every vector, as `SerializeInto()`
+does. A nested table's strings are counted: encoding each into the scratch
+and copying it took longer than encoding it into the table.
+
 The writer's calls follow from a schema, so it doesn't check them again: a
 field index outside its table, or an item outside its vector, leaves the
 table's bytes undefined, though every write stays within the writer's bytes.
@@ -490,7 +503,7 @@ band. Run the commands below from this directory:
 
 ```sh
 dotnet format --verify-no-changes
-dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
+dotnet format whitespace --folder --include-generated --verify-no-changes --include tests/Tafla.Generated/ tests/names/ tests/cursor/ benchmarks/Tafla.Benchmarks/Generated/TaflaGen/ benchmarks/Tafla.Benchmarks/Generated/Lists/
 dotnet build
 dotnet test
 dotnet test -p:TaflaPortable=true
@@ -716,7 +729,8 @@ analyzers of trimming and ahead-of-time compilation. Its
 off it; here `.editorconfig` turns the build's analyzers back on for it, and
 `dotnet format whitespace --folder --include-generated` checks its
 formatting, which plain `dotnet format` skips. `tests/names` holds the code
-of `tests/names.tafla`, which `rust/gen/tests/csharp_schemas.rs` keeps.
+of `tests/names.tafla`, and `tests/cursor` that of `tests/cursor.tafla`,
+which `rust/gen/tests/csharp_schemas.rs` keeps.
 
 A field that may be missing from a table, optional or added `since` a
 version, reads as `null` where the table lacks it when it's a string or a

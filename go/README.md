@@ -149,11 +149,11 @@ with the code that tafla-gen generates.
   function sets the fields on, rather than from a builder of its own. They
   write the bytes that nested builders write, and leave the builder as it
   was if the function returns an error or leaves fields unset. The
-  benchmarks' vector of 100 nested tables took about 5.8 µs so, in 6
-  allocations, against 10.3 µs and 204 allocations from a builder per item,
-  and 6.1 µs through FlatBuffers. A table nested from a builder or bytes,
-  with `SetTable()` and `SetVector()`, is still what a table built
-  elsewhere, or reused, needs.
+  benchmarks' vector of 100 nested tables took 4.3 µs so, in 5 allocations,
+  and 5.8 µs through FlatBuffers, on 2026-12-15, where a builder per item
+  took 9.9 µs and 204 allocations in the comparison at c43286c, on
+  2026-11-14. A table nested from a builder or bytes, with `SetTable()` and
+  `SetVector()`, is still what a table built elsewhere, or reused, needs.
 - **Arrays are read in place.** `TableReader`'s array getters return an
   `ArrayView[T]`, which reads elements from the bytes at any alignment and in
   any host byte order. `AsSlice()` returns them as a slice of the bytes when

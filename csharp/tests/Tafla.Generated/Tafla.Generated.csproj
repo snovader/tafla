@@ -12,8 +12,10 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- The code of the tests' own schema, of names that would clash in C# -->
+        <!-- The code of the tests' own schemas, of names that would clash in C#, and of vectors of
+             strings that a message's StringCursor encodes -->
         <Compile Include="../names/*.cs" Link="names/%(Filename)%(Extension)" />
+        <Compile Include="../cursor/*.cs" Link="cursor/%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>

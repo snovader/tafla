@@ -11,6 +11,7 @@ import {
     writeUint32,
     writeUtf8,
     DecodeError,
+    StringVector,
     TableLayout,
     TableReader,
     TableSizer,
@@ -1013,4 +1014,663 @@ export interface NarrowLabeledFields {
     id: number;
     weight: number;
     label: string;
+}
+
+/** A table of a string, two tables down from a message */
+export class Section {
+    /**
+     * The alignment that a parent pads a `Section` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Reads every field of the table at `position`, as `fields()` does,
+     * without creating a `Section`
+     */
+    static read(reader: TableReader, position: number): SectionFields {
+        return {
+            text: reader.getString(reader.fieldOffset(position, 0))
+        };
+    }
+
+    /**
+     * Adds a `Section` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, fields: SectionFields): void {
+        const parent = sizer.startTable(1);
+        sizer.addString(fields.text);
+        sizer.endTable(parent);
+    }
+
+    /**
+     * Writes a `Section` where its parent's writer is, after the
+     * field or vector that holds it
+     */
+    static write(writer: TableWriter, fields: SectionFields): void {
+        const parent = writer.startTable(1);
+        writer.setString(0, fields.text);
+        writer.endTable(parent);
+    }
+
+    text(): string {
+        return this._reader.getString(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    /**
+     * Reads every field into the `SectionFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): SectionFields {
+        return Section.read(this._reader, this._position);
+    }
+}
+
+/** The fields of a `Section`, to write */
+export interface SectionFields {
+    text: string;
+}
+
+/** A vector of `Section`s, which reads each item when it's asked for */
+export class SectionVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): Section {
+        return new Section(
+            this._reader,
+            this._reader.getVectorItemOffset(
+                this._position,
+                this._length,
+                index
+            )
+        );
+    }
+}
+
+/**
+ * A table of a string, a vector of strings, a string that may be left out,
+ * a vector of tables of strings, and a vector of strings that may be left out
+ */
+export class Page {
+    /**
+     * The alignment that a parent pads a `Page` to: the largest
+     * alignment of its arrays and nested tables, or 1
+     */
+    static readonly ALIGNMENT = 1;
+
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+
+    /** Reads the table at `position`, as its parent's getter finds it */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+    }
+
+    /**
+     * Adds a `Page` to its parent's sizer, after the field or
+     * vector that holds it
+     */
+    static size(sizer: TableSizer, fields: PageFields): void {
+        const parent = sizer.startTable(5);
+        sizer.addString(fields.heading);
+        sizer.addStringVector(fields.words);
+        if (fields.note != null) {
+            sizer.addString(fields.note);
+        }
+        sizer.addVector(fields.sections.length);
+        for (const item of fields.sections) {
+            Section.size(sizer, item);
+        }
+        if (fields.aliases != null) {
+            sizer.addStringVector(fields.aliases);
+        }
+        sizer.endTable(parent);
+    }
+
+    /**
+     * Writes a `Page` where its parent's writer is, after the
+     * field or vector that holds it
+     */
+    static write(writer: TableWriter, fields: PageFields): void {
+        const parent = writer.startTable(5);
+        writer.setString(0, fields.heading);
+        writer.setStringVector(1, fields.words);
+        if (fields.note == null) {
+            writer.setAbsent(2);
+        } else {
+            writer.setString(2, fields.note);
+        }
+        const vector3 = writer.setVector(3, fields.sections.length);
+        for (let i = 0; i < fields.sections.length; i++) {
+            Section.write(writer, fields.sections[i]);
+            writer.setItemEnd(vector3, i);
+        }
+        if (fields.aliases == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setStringVector(4, fields.aliases);
+        }
+        writer.endTable(parent);
+    }
+
+    heading(): string {
+        return this._reader.getString(
+            this._reader.fieldOffset(this._position, 0)
+        );
+    }
+
+    words(): StringVector {
+        return new StringVector(
+            this._reader,
+            this._reader.fieldOffset(this._position, 1)
+        );
+    }
+
+    note(): string | undefined {
+        const offset = this._reader.fieldOffset(this._position, 2);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return this._reader.getString(offset);
+    }
+
+    sections(): SectionVector {
+        return new SectionVector(
+            this._reader,
+            this._reader.fieldOffset(this._position, 3)
+        );
+    }
+
+    aliases(): StringVector | undefined {
+        const offset = this._reader.fieldOffset(this._position, 4);
+        if (offset === this._position) {
+            return undefined;
+        }
+
+        return new StringVector(this._reader, offset);
+    }
+}
+
+/** The fields of a `Page`, to write */
+export interface PageFields {
+    heading: string;
+    words: readonly string[];
+    note?: string | undefined;
+    sections: readonly SectionFields[];
+    aliases?: readonly string[] | undefined;
+}
+
+/** A vector of `Page`s, which reads each item when it's asked for */
+export class PageVector {
+    declare private readonly _reader: TableReader;
+    declare private readonly _position: number;
+    declare private readonly _length: number;
+
+    /**
+     * Views the vector at `position`, as its parent's getter finds it
+     *
+     * @throws {DecodeError} If the vector's count or the ends of its items lie
+     * outside the bytes.
+     */
+    constructor(reader: TableReader, position: number) {
+        this._reader = reader;
+        this._position = position;
+        this._length = reader.getVectorLength(position);
+    }
+
+    /** The number of items */
+    length(): number {
+        return this._length;
+    }
+
+    /**
+     * Reads item `index`, without reading the others
+     *
+     * @throws {RangeError} If the vector has no item `index`.
+     * @throws {DecodeError} If the item lies outside the bytes.
+     */
+    get(index: number): Page {
+        return new Page(
+            this._reader,
+            this._reader.getVectorItemOffset(
+                this._position,
+                this._length,
+                index
+            )
+        );
+    }
+}
+
+/**
+ * Vectors of strings, the message's own, in a nested table and in a vector
+ * of tables, which `serialize()` has its sizer encode into the scratch after
+ * the message's own string, beside strings of tables, which it counts
+ */
+export class Nested {
+    static readonly #LAYOUT = TableLayout.DEFAULT;
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Nested.#LAYOUT);
+    }
+
+    /** Writes a `Nested` with every field */
+    static serialize(fields: NestedFields): Uint8Array {
+        const string0 = fields.title;
+        const strings = takeStringScratch(string0.length, 4);
+        if (strings === 0) {
+            return Nested.#serializeSized(fields);
+        }
+        const end0 = encodeScratchString(0, string0, 4);
+
+        const sizer = TableSizer.withStringScratch(
+            5,
+            Nested.#LAYOUT,
+            strings,
+            end0
+        );
+        const run0 = sizer.addStringRun(end0);
+        sizer.addStringVector(fields.tags);
+        sizer.addTable(Page.ALIGNMENT);
+        Page.size(sizer, fields.page);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+        sizer.addUint32();
+
+        const writer = sizer.stringScratchWriter();
+        if (!holdsScratchStrings(strings)) {
+            return Nested.#serializeSized(fields);
+        }
+        const table = writer.target();
+        copyScratchStrings(0, end0, table, run0);
+        table[0] = run0;
+        table[1] = run0 >>> 8;
+        table[2] = run0 >>> 16;
+        table[3] = run0 >>> 24;
+
+        writer.reserveStringRun(end0);
+        writer.setStringVector(1, fields.tags);
+        writer.setTable(2, Page.ALIGNMENT);
+        Page.write(writer, fields.page);
+        const vector3 = writer.setVector(3, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector3, i);
+        }
+        writer.setUint32(4, fields.id);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Nested` with every field, as `serialize()` does when
+     * its strings may need more room than the string scratch keeps, or
+     * the scratch was taken while it sized the table: it counts each
+     * string's UTF-8, and then encodes it. It reads again the fields that
+     * `serialize()` read before it, so their getters run once more
+     */
+    static #serializeSized(fields: NestedFields): Uint8Array {
+        const sizer = new TableSizer(5, Nested.#LAYOUT);
+        sizer.addString(fields.title);
+        sizer.addStringVector(fields.tags);
+        sizer.addTable(Page.ALIGNMENT);
+        Page.size(sizer, fields.page);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+        sizer.addUint32();
+
+        const writer = sizer.writer();
+        writer.setString(0, fields.title);
+        writer.setStringVector(1, fields.tags);
+        writer.setTable(2, Page.ALIGNMENT);
+        Page.write(writer, fields.page);
+        const vector3 = writer.setVector(3, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector3, i);
+        }
+        writer.setUint32(4, fields.id);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Nested` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: NestedFields, bytes: Uint8Array): Uint8Array {
+        const sizer = new TableSizer(5, Nested.#LAYOUT);
+        sizer.addString(fields.title);
+        sizer.addStringVector(fields.tags);
+        sizer.addTable(Page.ALIGNMENT);
+        Page.size(sizer, fields.page);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+        sizer.addUint32();
+
+        const writer = sizer.writer(bytes);
+        writer.setString(0, fields.title);
+        writer.setStringVector(1, fields.tags);
+        writer.setTable(2, Page.ALIGNMENT);
+        Page.write(writer, fields.page);
+        const vector3 = writer.setVector(3, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector3, i);
+        }
+        writer.setUint32(4, fields.id);
+
+        return writer.bytes();
+    }
+
+    title(): string {
+        return this._reader.getString(this._reader.rootOffset(0));
+    }
+
+    tags(): StringVector {
+        return new StringVector(this._reader, this._reader.rootOffset(1));
+    }
+
+    page(): Page {
+        return new Page(this._reader, this._reader.rootOffset(2));
+    }
+
+    pages(): PageVector {
+        return new PageVector(this._reader, this._reader.rootOffset(3));
+    }
+
+    id(): number {
+        return this._reader.getUint32(this._reader.rootOffset(4));
+    }
+}
+
+/** The fields of a `Nested`, to write */
+export interface NestedFields {
+    title: string;
+    tags: readonly string[];
+    page: PageFields;
+    pages: readonly PageFields[];
+    id: number;
+}
+
+/**
+ * Vectors of strings only in tables, for which `serialize()` takes the
+ * scratch without strings of its own
+ */
+export class Shelf {
+    static readonly #LAYOUT = TableLayout.DEFAULT;
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, Shelf.#LAYOUT);
+    }
+
+    /** Writes a `Shelf` with every field */
+    static serialize(fields: ShelfFields): Uint8Array {
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            1,
+            Shelf.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+
+        const writer = sizer.stringScratchWriter();
+        const vector0 = writer.setVector(0, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector0, i);
+        }
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `Shelf` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: ShelfFields, bytes: Uint8Array): Uint8Array {
+        const sizer = new TableSizer(1, Shelf.#LAYOUT);
+        sizer.addVector(fields.pages.length);
+        for (const item of fields.pages) {
+            Page.size(sizer, item);
+        }
+
+        const writer = sizer.writer(bytes);
+        const vector0 = writer.setVector(0, fields.pages.length);
+        for (let i = 0; i < fields.pages.length; i++) {
+            Page.write(writer, fields.pages[i]);
+            writer.setItemEnd(vector0, i);
+        }
+
+        return writer.bytes();
+    }
+
+    pages(): PageVector {
+        return new PageVector(this._reader, this._reader.rootOffset(0));
+    }
+}
+
+/** The fields of a `Shelf`, to write */
+export interface ShelfFields {
+    pages: readonly PageFields[];
+}
+
+/** A vector of strings in a table of `uint16` offsets */
+export class ShortTags {
+    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, ShortTags.#LAYOUT);
+    }
+
+    /** Writes a `ShortTags` with every field */
+    static serialize(fields: ShortTagsFields): Uint8Array {
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            2,
+            ShortTags.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(fields.tags);
+        sizer.addUint32();
+
+        const writer = sizer.stringScratchWriter();
+        writer.setStringVector(0, fields.tags);
+        writer.setUint32(1, fields.id);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `ShortTags` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: ShortTagsFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(2, ShortTags.#LAYOUT);
+        sizer.addStringVector(fields.tags);
+        sizer.addUint32();
+
+        const writer = sizer.writer(bytes);
+        writer.setStringVector(0, fields.tags);
+        writer.setUint32(1, fields.id);
+
+        return writer.bytes();
+    }
+
+    tags(): StringVector {
+        return new StringVector(this._reader, this._reader.rootOffset(0));
+    }
+
+    id(): number {
+        return this._reader.getUint32(this._reader.rootOffset(1));
+    }
+
+    /**
+     * Reads every field into the `ShortTagsFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): ShortTagsFields {
+        return {
+            tags: this._reader.getStringVector(this._reader.rootOffset(0)),
+            id: this._reader.getUint32(this._reader.rootOffset(1))
+        };
+    }
+}
+
+/** The fields of a `ShortTags`, to write */
+export interface ShortTagsFields {
+    tags: readonly string[];
+    id: number;
+}
+
+/** A vector of strings in a sized table of `uint8` offsets */
+export class NarrowTags {
+    static readonly #LAYOUT = TableLayout.create({
+        sized: true,
+        offsetType: 'uint8'
+    });
+
+    declare private readonly _reader: TableReader;
+
+    constructor(bytes: Uint8Array) {
+        this._reader = new TableReader(bytes, NarrowTags.#LAYOUT);
+    }
+
+    /** Writes a `NarrowTags` with every field */
+    static serialize(fields: NarrowTagsFields): Uint8Array {
+        // Its vectors of strings are encoded once, into the string scratch, as
+        // the sizer adds them, and copied into the table
+        const sizer = TableSizer.withStringScratch(
+            1,
+            NarrowTags.#LAYOUT,
+            takeStringScratch(0, 0),
+            0
+        );
+        sizer.addStringVector(fields.tags);
+
+        const writer = sizer.stringScratchWriter();
+        writer.setStringVector(0, fields.tags);
+
+        return writer.bytes();
+    }
+
+    /**
+     * Writes a `NarrowTags` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: NarrowTagsFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const sizer = new TableSizer(1, NarrowTags.#LAYOUT);
+        sizer.addStringVector(fields.tags);
+
+        const writer = sizer.writer(bytes);
+        writer.setStringVector(0, fields.tags);
+
+        return writer.bytes();
+    }
+
+    tags(): StringVector {
+        return new StringVector(this._reader, this._reader.rootOffset(0));
+    }
+
+    /**
+     * Reads every field into the `NarrowTagsFields` that writes it, nested
+     * tables and the items of vectors and arrays of structs included
+     */
+    fields(): NarrowTagsFields {
+        return {
+            tags: this._reader.getStringVector(this._reader.rootOffset(0))
+        };
+    }
+}
+
+/** The fields of a `NarrowTags`, to write */
+export interface NarrowTagsFields {
+    tags: readonly string[];
 }

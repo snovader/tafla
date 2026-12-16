@@ -25,7 +25,7 @@ public class EncodedStringsTests
     /// Strings of any UTF-16 code units, lone surrogates among them, which are written as U+FFFD, and
     /// of characters outside the Basic Multilingual Plane, empty too
     /// </summary>
-    private static readonly Gen<string> CodeUnits = Gen.Frequency(
+    internal static readonly Gen<string> CodeUnits = Gen.Frequency(
             (4, Gen.Char['a', 'z']),
             (1, Gen.Char['\u0080', '߿']),
             (1, Gen.Char['ࠀ', '퟿']),
@@ -293,7 +293,7 @@ public class EncodedStringsTests
     }
 
     /// <summary>Returns the message that <paramref name="serializeInto"/> writes into bytes longer than any that the tests write</summary>
-    private static byte[] SerializedInto(Func<byte[], int> serializeInto)
+    internal static byte[] SerializedInto(Func<byte[], int> serializeInto)
     {
         var bytes = new byte[256 * 1024];
         return bytes[..serializeInto(bytes)];
@@ -304,7 +304,7 @@ public class EncodedStringsTests
     /// <see cref="BuildException"/>, the same kind, field, length and offset type, and returns the
     /// second's
     /// </summary>
-    private static TException AssertThrowsAlike<TException>(Action counted, Action encoded)
+    internal static TException AssertThrowsAlike<TException>(Action counted, Action encoded)
         where TException : Exception
     {
         var expected = Assert.Throws<TException>(counted);

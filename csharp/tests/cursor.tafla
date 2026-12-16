@@ -1,0 +1,64 @@
+// Messages whose Serialize() encodes vectors of strings with a
+// StringCursor, in shapes that the example schemas lack: strings of the
+// message's own before its vectors, which the cursor continues, uint8
+// offsets, and tables that hold a vector of strings only through a table
+// declared after them, or through themselves, which tafla-gen finds by
+// repeating its search until nothing changes. Its code, generated in the
+// namespace `Cursor`, lies in cursor/, which Tafla.Generated compiles and
+// Tafla.Tests runs, and rust/gen/tests/csharp_schemas.rs keeps it
+// generated.
+
+/// Strings of its own, one optional, then a vector of strings of its own,
+/// an optional one, a nested table of one, and vectors of tables that hold
+/// them deeper
+message Page {
+    title: string;
+    subtitle: string?;
+    tags: [string];
+    notes: [string]?;
+    body: Body;
+    shelves: [Shelf];
+    tree: Tree?;
+}
+
+table Body {
+    text: string;
+    lines: [string];
+}
+
+/// A table that holds a vector of strings only in its book, which is
+/// declared after it
+table Shelf {
+    label: string;
+    book: Book;
+}
+
+table Book {
+    title: string;
+    lines: [string]?;
+}
+
+/// A table that holds a vector of strings in its leaf, declared after it,
+/// and in its children, which are trees
+table Tree {
+    children: [Tree];
+    leaf: Leaf;
+}
+
+table Leaf {
+    words: [string];
+}
+
+/// A string of its own and a vector of strings, whose counts and ends are
+/// of one byte
+message Tiny (offset_type: uint8) {
+    name: string;
+    tags: [string];
+}
+
+/// A vector of strings without strings of its own, of one-byte counts and
+/// ends
+message TinyTags (offset_type: uint8) {
+    id: uint8;
+    tags: [string];
+}
