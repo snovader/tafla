@@ -19,7 +19,8 @@ import { ELEMENT_SIZES } from './conformance/tables.ts';
 
 // The scalar writes that take a value as `DataView`'s setters take it: the
 // write functions and `TableWriter`'s setters, with values of any type for
-// them, and the setters as their reference.
+// them, and the setters as their reference, which store a float16 NaN as the
+// quiet NaN that tafla writes.
 
 /** A scalar type's writes, and `DataView`'s setter of it */
 export interface ScalarWrites {
@@ -34,12 +35,34 @@ export interface ScalarWrites {
     one: unknown;
     /** 1 as the other kind, which the setter rejects with a `TypeError` */
     wrongType: unknown;
-    /** `DataView`'s setter, little-endian */
+    /**
+     * `DataView`'s setter, little-endian, but for the bits of a float16 NaN,
+     * which are the quiet NaN's
+     */
     reference: (view: DataView, offset: number, value: unknown) => void;
     /** The write function, such as `writeInt8()` */
     write: (bytes: Uint8Array, offset: number, value: unknown) => void;
     /** `TableWriter`'s setter, such as `setInt8()` */
     set: (writer: TableWriter, index: number, value: unknown) => void;
+}
+
+/**
+ * The quiet NaN, which `SPEC.md` has JavaScript write for every float16 NaN,
+ * since a program can't rely on the sign of its NaNs
+ */
+const FLOAT16_NAN = 0x7e00;
+
+/**
+ * Replaces a float16 NaN that `DataView.setFloat16()` stored at `offset` with
+ * {@link FLOAT16_NAN}. ECMAScript leaves a NaN's bits to the engine, even
+ * from one tier to another: Node 26.15.0 stores `undefined` as 0xfe00, and
+ * as 0xffbf once its code is optimized. This reads the float16 stored, so
+ * that the value isn't converted again.
+ */
+function quietFloat16NaN(view: DataView, offset: number): void {
+    if (Number.isNaN(view.getFloat16(offset, true))) {
+        view.setUint16(offset, FLOAT16_NAN, true);
+    }
 }
 
 /** An object that converts to `value` */
@@ -131,7 +154,7 @@ const BIGINTS: fc.Arbitrary<unknown> = fc.oneof(
     )
 );
 
-const WRITE_FUNCTIONS: Readonly<Record<ScalarType, ScalarWrites['write']>> = {
+const WRITE_FUNCTIONS: Record<ScalarType, ScalarWrites['write']> = {
     int8: writeInt8,
     uint8: writeUint8,
     int16: writeInt16,
@@ -167,6 +190,10 @@ function writesOf(type: ScalarType): ScalarWrites {
                     ...args: unknown[]
                 ) => void
             ).call(view, offset, value, true);
+
+            if (type === 'float16') {
+                quietFloat16NaN(view, offset);
+            }
         },
         write: WRITE_FUNCTIONS[type],
         set: (writer, index, value) => {
@@ -186,7 +213,7 @@ export interface WriteAttempt {
     buffer: Uint8Array;
 }
 
-/** What the writes left, and what `DataView`'s setter left in their place */
+/** What the writes left, and what the reference setter left in their place */
 export interface WriteAttempts {
     actual: WriteAttempt;
     expected: WriteAttempt;
@@ -194,7 +221,7 @@ export interface WriteAttempts {
 
 /**
  * What the write function leaves of `value` at `offset` in `bytes`, and what
- * `DataView`'s setter leaves in a copy of their buffer
+ * the reference setter leaves in a copy of their buffer
  */
 export function writeAttempts(
     { write, reference }: ScalarWrites,
@@ -220,7 +247,7 @@ const FIELD = 4;
 
 /**
  * What `TableWriter`'s setter leaves of `value` in a table of the one field,
- * in bytes of `fill`, and what `DataView`'s setter leaves, followed by the
+ * in bytes of `fill`, and what the reference setter leaves, followed by the
  * field's offset
  */
 export function setAttempts(

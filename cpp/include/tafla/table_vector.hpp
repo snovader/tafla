@@ -25,9 +25,10 @@ namespace tafla {
 /// vector of its own type, but only where it's used.
 ///
 /// `get()` finds any item from its end and the one before it, without reading
-/// the others, and iterating reads each item's end once. Reading an item
-/// throws a `DecodeError` if its bytes are corrupt. It views bytes that the
-/// caller owns, so it's valid for as long as they are.
+/// the others, and iterating reads each item's end when it's dereferenced,
+/// and again as the next item's start. Reading an item throws a `DecodeError`
+/// if its bytes are corrupt. It views bytes that the caller owns, so it's
+/// valid for as long as they are.
 template <class T>
 class TableVector {
 public:
@@ -66,7 +67,7 @@ public:
         return iterator(vector_.items_in_place().end());
     }
 
-    /// Reads every item, reading each item's end once.
+    /// Reads every item, as iterating reads them.
     ///
     /// It allocates a reader of each item, `size() * sizeof(T)` bytes: 16
     /// for tafla-gen's readers of tables on a 64-bit host, which view the

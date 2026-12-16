@@ -112,15 +112,18 @@ public struct TaflaCodec: SuiteCodec {
         var items: [Item] = []
         items.reserveCapacity(vector.count)
         for index in vector.indices {
-            // In place, at its start, with a reader of its parent's offset type
-            items.append(try readItem(TableReader(vector.itemInPlace(at: index))))
+            // In place, from the item's start
+            items.append(try readItem(vector.itemInPlace(at: index)))
         }
 
         return List(items: items)
     }
 
-    /// Reads an item of the vector, whose table starts at 0
-    func readItem(_ reader: TableReader) throws -> Item {
+    /// Reads an item of the vector from its bytes, in place. It makes its
+    /// reader of the default layout itself, so that the layout is a constant:
+    /// a helper that takes a reader can't know its reader's layout.
+    func readItem(_ item: RawSpan) throws -> Item {
+        let reader = TableReader(item)
         let pair = try reader.fieldOffset(1, inTableAt: 0)
 
         return Item(

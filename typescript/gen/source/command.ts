@@ -6,22 +6,22 @@ import { Request, type Response } from './wasm-module.ts';
 
 /** What the command prints, and its exit code */
 export interface CommandOutput {
-    readonly stdout: string;
-    readonly stderr: string;
-    readonly code: number;
+    stdout: string;
+    stderr: string;
+    code: number;
 }
 
 /** The schemas that the arguments ask to generate code from, and where to */
 interface Generation {
-    readonly out: string;
-    readonly schemas: string[];
+    out: string;
+    schemas: string[];
 }
 
 interface Generated {
     /** The files of each schema to write, in the order of the schemas */
-    readonly fileSets: GeneratedFile[][];
+    fileSets: GeneratedFile[][];
     /** Each error, which ends its last line */
-    readonly errors: string[];
+    errors: string[];
 }
 
 const FAILURE = 1;
@@ -32,7 +32,7 @@ const FAILURE = 1;
  * print. The generator's module decides everything else, as it does for the
  * command's native binary, so that the two agree.
  */
-export function runCommand(commandArguments: readonly string[]): CommandOutput {
+export function runCommand(commandArguments: string[]): CommandOutput {
     const generation = parse(commandArguments);
     if ('code' in generation) {
         return generation;
@@ -58,9 +58,7 @@ export function runCommand(commandArguments: readonly string[]): CommandOutput {
     };
 }
 
-function parse(
-    commandArguments: readonly string[]
-): CommandOutput | Generation {
+function parse(commandArguments: string[]): CommandOutput | Generation {
     const request = new Request();
     for (const argument of commandArguments) {
         request.string(argument);
@@ -74,8 +72,8 @@ function parse(
 }
 
 function generate(
-    commandArguments: readonly string[],
-    schemas: readonly string[]
+    commandArguments: string[],
+    schemas: string[]
 ): CommandOutput | Generated {
     const request = new Request().count(commandArguments.length);
     for (const argument of commandArguments) {
@@ -123,10 +121,7 @@ function readOutput(response: Response): CommandOutput {
  *
  * @returns The error of that file, if any
  */
-function writeAll(
-    out: string,
-    files: readonly GeneratedFile[]
-): string | undefined {
+function writeAll(out: string, files: GeneratedFile[]): string | undefined {
     for (const file of files) {
         const path = join(out, file.path);
         try {

@@ -251,6 +251,90 @@ TEST(ExceptionSafety, ASetterWhoseAllocationFailsLeavesTheBuilderAsItWas) {
     }
 }
 
+/// The two setters of an array of structs, the one that views its bytes and
+/// the one that owns them, each of which records two fields, three words
+const std::vector<Setter> struct_array_setters{
+    [](TableBuilder& builder, const Arm& arm) {
+        static const std::vector<std::uint8_t> bytes{1, 2, 3, 4, 5, 6};
+        arm();
+        builder.set_struct_array(bytes, 2, Alignment::two);
+    },
+    [](TableBuilder& builder, const Arm& arm) {
+        std::vector<std::uint8_t> bytes{1, 2, 3, 4, 5, 6};
+        arm();
+        builder.set_struct_array(std::move(bytes), 2, Alignment::two);
+    },
+};
+
+/// A builder of a table of `fields` fields, of which it sets `scalars`
+/// uint8s and then `arrays` arrays of structs, which `set` sets
+TableBuilder struct_arrays(std::size_t fields, std::size_t scalars, std::size_t arrays, Setter set) {
+    TableBuilder builder(fields, TableLayout());
+    for (std::size_t scalar = 0; scalar < scalars; ++scalar) {
+        builder.set_uint8(7);
+    }
+    for (std::size_t array = 0; array < arrays; ++array) {
+        set(builder, Arm(-1));
+    }
+    return builder;
+}
+
+/// Fails each allocation in turn of setting the array of structs at `array`
+/// of a table of `scalars` scalars and `arrays` arrays, until the setter
+/// makes no more, and checks that the builder is left as it was, and then
+/// writes `expected` once that array and the others are set
+void fail_struct_array_allocations(Setter set, std::size_t scalars, std::size_t arrays, std::size_t array,
+                                   const Bytes& expected) {
+    for (long allocations = 0;; ++allocations) {
+        auto builder = struct_arrays(scalars + arrays, scalars, array, set);
+        const auto length = builder.byte_length();
+
+        bool failed = false;
+        try {
+            set(builder, Arm(allocations));
+        } catch (const std::bad_alloc&) {
+            failed = true;
+        }
+        allocations_left = -1;
+
+        const auto at = ::testing::Message() << scalars << " scalars, " << arrays << " arrays, array " << array
+                                             << ", allocation " << allocations;
+        if (failed) {
+            EXPECT_EQ(builder.byte_length(), length) << at;
+            set(builder, Arm(-1));
+        }
+        for (std::size_t after = array + 1; after < arrays; ++after) {
+            set(builder, Arm(-1));
+        }
+        EXPECT_EQ(builder.to_bytes(), expected) << at;
+
+        if (!failed) {
+            return;
+        }
+    }
+}
+
+/// An array of structs, in a table of a few scalars and any number of them,
+/// leaves the builder as it was when an allocation that setting it makes
+/// fails, wherever in the table the builder's room for its fields runs out,
+/// whether it views its bytes or owns them. Its three words follow 1 to 3
+/// scalars of a word each, so that the room runs out at each of them.
+TEST(ExceptionSafety, AnArrayOfStructsWhoseAllocationFailsLeavesTheBuilderAsItWasAtAnyField) {
+    for (std::size_t setter = 0; setter < struct_array_setters.size(); ++setter) {
+        SCOPED_TRACE(::testing::Message() << "setter " << setter);
+        const auto set = struct_array_setters[setter];
+
+        for (std::size_t scalars = 1; scalars <= 3; ++scalars) {
+            for (std::size_t arrays = 1; arrays <= 24; ++arrays) {
+                const auto expected = struct_arrays(scalars + arrays, scalars, arrays, set).to_bytes();
+                for (std::size_t array = 0; array < arrays; ++array) {
+                    fail_struct_array_allocations(set, scalars, arrays, array, expected);
+                }
+            }
+        }
+    }
+}
+
 /// Fails the allocation that takes the bytes allocated while it lives past
 /// `bytes`, freed or not
 class AllocationBudget {

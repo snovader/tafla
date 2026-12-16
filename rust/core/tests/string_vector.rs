@@ -8,8 +8,6 @@
 
 mod common;
 
-use std::error::Error;
-
 use common::at_byte_offset;
 use proptest::{
     char,
@@ -262,97 +260,13 @@ fn test_reads_strings_long_and_short_of_ascii_and_others() {
     assert_eq!(view.get(3), Some(Ok(strings[3].as_str())));
 }
 
+/// A count that the caller passes, which the conformance suite can't give,
+/// is checked to leave its ends within the bytes, however large, before
+/// anything is allocated for it
 #[test]
-fn test_fails_for_the_strings_on_either_side_of_an_end_that_splits_a_character() {
-    let strings = ["a", "東", "京", "b"].map(str::to_owned);
-    let mut bytes = table_of(&strings, TableLayout::DEFAULT).unwrap();
-    // The end of the second string, after the table's offset, the count and
-    // the first end, a byte into the third string's character
-    bytes[12] += 1;
-    let view = view_of(&bytes);
-
-    assert_eq!(view.get(0), Some(Ok("a")));
-    assert!(matches!(
-        view.get(1),
-        Some(Err(DecodeError::InvalidUtf8 { position: 25, .. }))
-    ));
-    assert!(matches!(
-        view.get(2),
-        Some(Err(DecodeError::InvalidUtf8 { position: 29, .. }))
-    ));
-    assert_eq!(view.get(3), Some(Ok("b")));
-    assert_eq!(view.to_vec(), Err(view.get(1).unwrap().unwrap_err()));
-}
-
-#[test]
-fn test_names_the_first_byte_of_a_string_that_isnt_valid_utf8() {
-    for length in [3, 40] {
-        let strings = ["a".to_owned(), "b".repeat(length)];
-        let mut bytes = table_of(&strings, TableLayout::DEFAULT).unwrap();
-        // The second string starts after the offset, the count, two ends and
-        // the first string
-        bytes[17] = 0xff;
-        let view = view_of(&bytes);
-
-        let error = view.get(1).unwrap().unwrap_err();
-        assert!(matches!(
-            error,
-            DecodeError::InvalidUtf8 { position: 17, .. }
-        ));
-        assert_eq!(error.to_string(), "The string at 17 isn't valid UTF-8");
-        assert!(error.source().is_some());
-        assert_eq!(view.to_vec(), Err(error));
-    }
-}
-
-#[test]
-fn test_rejects_a_string_that_ends_before_the_string_before_it() {
-    // A count of 2 starts the first string after the ends, at 12, and its
-    // end is 13, but the second's is 12
-    let bytes = [2, 0, 0, 0, 13, 0, 0, 0, 12, 0, 0, 0, b'a'];
-    let reader = TableReader::new(&bytes, TableLayout::DEFAULT);
-    let view = reader.get_str_vector(0).unwrap();
-
-    let error = DecodeError::ItemEndsBeforeStart { start: 13, end: 12 };
-    assert_eq!(view.get(0), Some(Ok("a")));
-    assert_eq!(view.get(1), Some(Err(error.clone())));
-    assert_eq!(view.iter().nth(1), Some(Err(error.clone())));
-    assert_eq!(
-        reader.get_str_vector_item(0, 2, 1),
-        Some(Err(error.clone()))
-    );
-    assert_eq!(view.to_vec(), Err(error));
-}
-
-#[test]
-fn test_rejects_a_string_that_ends_past_the_bytes() {
-    let bytes = [1, 0, 0, 0, 10, 0, 0, 0, b'a'];
-    let view = TableReader::new(&bytes, TableLayout::DEFAULT)
-        .get_str_vector(0)
-        .unwrap();
-
-    let error = DecodeError::OutOfRange {
-        position: 8,
-        byte_length: 2,
-        available: 9,
-    };
-    assert_eq!(view.get(0), Some(Err(error.clone())));
-    assert_eq!(view.to_vec(), Err(error));
-}
-
-#[test]
-fn test_rejects_an_impossible_count_before_anything_allocates_for_it() {
+fn test_rejects_an_impossible_count_passed_before_anything_allocates_for_it() {
     let reader = TableReader::new(&[255, 255, 255, 255], TableLayout::DEFAULT);
 
-    let error = DecodeError::OutOfRange {
-        position: 4,
-        byte_length: 4 * 0xffff_ffff,
-        available: 4,
-    };
-    assert_eq!(reader.get_str_vector(0).unwrap_err(), error);
-
-    // A count that the caller passes is checked to leave its ends within the
-    // bytes too, however large
     for count in [1, 0xffff_ffff, usize::MAX] {
         let item = reader.get_str_vector_item(0, count, 0);
         assert!(
@@ -377,38 +291,6 @@ fn test_finds_no_string_past_the_count() {
     assert_eq!(reader.get_str_vector_item(4, 0, 0), None);
     assert_eq!(view.iter().len(), 2);
     assert_eq!(view.iter().nth(2), None);
-}
-
-#[test]
-fn test_fills_a_table_of_short_offsets_and_rejects_a_byte_more() {
-    for offset_type in [OffsetType::Uint8, OffsetType::Uint16] {
-        let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-        let width = offset_type.size();
-        let max = offset_type.max_value() as usize;
-        // Two offsets, a uint8, and the vector's count and its one end
-        let room = max - 4 * width - 1;
-        let longest = "a".repeat(room);
-        let too_long = "a".repeat(room + 1);
-
-        let mut builder = TableBuilder::new(2, layout).unwrap();
-        builder.set_u8(7).unwrap();
-        assert_eq!(
-            builder.set_str_vector(vec![too_long.as_str()]),
-            Err(BuildError::TooLong {
-                index: 1,
-                length: max as u64 + 1,
-                offset_type
-            })
-        );
-        builder.set_str_vector(vec![longest.as_str()]).unwrap();
-        let bytes = builder.to_bytes().unwrap();
-
-        let reader = TableReader::new(&bytes, layout);
-        assert_eq!(bytes.len(), max);
-        assert_eq!(reader.get_u8(reader.root_offset(0).unwrap()), Ok(7));
-        let view = reader.get_str_vector(reader.root_offset(1).unwrap());
-        assert_eq!(view.unwrap().to_vec(), Ok(vec![longest.as_str()]));
-    }
 }
 
 // Strings whose bytes sum to 2^64 share them: 2^20 of one string of 16 TiB,

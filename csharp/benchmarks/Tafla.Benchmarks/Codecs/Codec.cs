@@ -75,3 +75,15 @@ internal interface ISampleCodec : ICodec
 
     Sample DeserializeSample(byte[] bytes);
 }
+
+/// <summary>
+/// Encodes strings, and reads every one back, in order: the strings suite's
+/// <see cref="StringShapes.Count"/> strings of a shape, or a list of the lists suite's.
+/// </summary>
+internal interface IStringsCodec : ICodec
+{
+    byte[] SerializeStrings(string[] strings);
+
+    /// <summary>Reads every string, each into a new <see cref="string"/>, in order.</summary>
+    string[] DeserializeStrings(byte[] bytes);
+}

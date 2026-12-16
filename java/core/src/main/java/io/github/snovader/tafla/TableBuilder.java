@@ -22,9 +22,10 @@ import java.util.function.*;
  * {@link #setVector(int, int, ObjIntConsumer)} record a nested table, or each item of a vector,
  * among this table's own fields instead, without a builder of its own.</p>
  *
- * <p>A setter throws, and leaves the builder as it was, when the table already holds all its
- * fields, or when its field would make the table longer than the layout's offset type addresses:
- * 255 bytes, 64 KiB, or for {@code uint32} offsets, as long as a Java array can be.</p>
+ * <p>A setter throws a {@link BuildException}, and leaves the builder as it was, when the table
+ * already holds all its fields, or when its field would make the table longer than the layout's
+ * offset type addresses: 255 bytes, 64 KiB, or for {@code uint32} offsets, as long as a Java array
+ * can be.</p>
  */
 public final class TableBuilder {
     private static final FieldWrite[] NO_WRITES = {};
@@ -101,8 +102,8 @@ public final class TableBuilder {
      * @param layout the table's header and offset type, which its readers must use too, with the
      *     version to write to the header when it has one. Readers can check it with
      *     {@link TableReader#getVersion()} before reading any field.
-     * @throws IllegalArgumentException if the number of fields is negative, or the header alone is
-     *     longer than the layout addresses
+     * @throws BuildException if the header alone is longer than the layout addresses
+     * @throws IllegalArgumentException if the number of fields is negative
      */
     public TableBuilder(int fields, TableLayout layout) {
         this.offset = layout.headerLength(fields);
@@ -118,7 +119,8 @@ public final class TableBuilder {
     /**
      * Writes the table, once; later calls return the same bytes.
      *
-     * @throws IllegalStateException if fewer fields were set than the table holds
+     * @throws BuildException if fewer fields were set than the table holds
+     * @throws IllegalStateException if a fill is recording a table in it
      */
     public byte[] bytes() {
         var written = this.written;
@@ -130,9 +132,7 @@ public final class TableBuilder {
             throw new IllegalStateException("The table can't be written while a fill records a table in it");
         }
         if (fieldsSet != fields) {
-            throw new IllegalStateException(
-                String.format("Only %d of the table's %d fields were set", fieldsSet, fields)
-            );
+            throw BuildException.incomplete("Only %d of the table's %d fields were set", fieldsSet, fields);
         }
 
         return ownBytes(0);
@@ -263,9 +263,13 @@ public final class TableBuilder {
 
     /** Writes {@code string} as UTF-8, with lone surrogates replaced by U+FFFD */
     public void setString(String string) {
-        // As the sizer adds strings: a short one is counted, and the writer encodes it in place,
-        // and a long one is encoded once, faster than counting it, and the writer copies it
-        if (string.length() < Utf8.SHORT_LENGTH) {
+        // An empty string is its count of 0 alone, which needs no counting, nor a write that
+        // captures the string. As the sizer adds other strings: a short one is counted, and the
+        // writer encodes it in place, and a long one is encoded once, faster than counting it,
+        // and the writer copies it.
+        if (string.isEmpty()) {
+            addField(offsetType.size(), 0, (writer, index, depth) -> writer.setEmptyString(index));
+        } else if (string.length() < Utf8.SHORT_LENGTH) {
             var byteLength = offsetType.size() + Utf8.length(string);
             addField(byteLength, 0, (writer, index, depth) -> writer.setString(index, string));
         } else {
@@ -334,8 +338,9 @@ public final class TableBuilder {
      * {@link TableReader#getStructArray} reads them back.
      *
      * @param alignment what the structs' start is padded to a multiple of: 1, 2, 4 or 8
-     * @throws IllegalArgumentException if {@code size} is less than 1, {@code bytes} aren't a whole
-     *     number of structs, or the alignment isn't 1, 2, 4 or 8
+     * @throws BuildException if {@code size} is 0, or {@code bytes} aren't a whole number of structs
+     * @throws IllegalArgumentException if {@code size} is negative, or the alignment isn't 1, 2, 4 or
+     *     8
      */
     public void setStructArray(byte[] bytes, int size, int alignment) {
         TableWriter.structCount(bytes.length, size);
@@ -348,8 +353,8 @@ public final class TableBuilder {
      * Embeds a table from its builder, padded to the largest alignment of its arrays, arrays of
      * structs and nested tables, or not at all if it has none of them.
      *
-     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
-     *     recording a table in it
+     * @throws BuildException if the builder has fields left to set
+     * @throws IllegalArgumentException if a fill is recording a table in it
      * @see #setTable(TableBuilder, int)
      */
     public void setTable(TableBuilder table) {
@@ -368,8 +373,8 @@ public final class TableBuilder {
      * written to its own bytes, which are copied.</p>
      *
      * @param alignment what the table's start is padded to a multiple of: 1, 2, 4 or 8
-     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
-     *     recording a table in it
+     * @throws BuildException if the builder has fields left to set
+     * @throws IllegalArgumentException if a fill is recording a table in it
      */
     public void setTable(TableBuilder table, int alignment) {
         addField(lengthOf(table), TableLayout.padding(offset, alignment), new NestedBuilder(table, alignment));
@@ -413,8 +418,8 @@ public final class TableBuilder {
      * that were written already, or whose layout has a header or another offset type, which are
      * written to their own bytes and copied. Items aren't padded.
      *
-     * @throws IllegalArgumentException if a builder has fields left to set, or a fill is
-     *     recording a table in it
+     * @throws BuildException if a builder has fields left to set
+     * @throws IllegalArgumentException if a fill is recording a table in it
      */
     public void setVector(List<TableBuilder> tables) {
         // A copy, so that the items can't change before the table is written
@@ -518,7 +523,7 @@ public final class TableBuilder {
         var slots = (TableSizer.checkCount(count) + 1L) * offsetType.size();
         var fewest = offset + slots + (long) count * header;
         if (fewest > maxLength) {
-            throw new IllegalArgumentException(tooLong(field, fewest));
+            throw tooLong(field, fewest);
         }
 
         // The items' writes, one item's after another's, before those of the tables recorded in
@@ -569,8 +574,8 @@ public final class TableBuilder {
     /**
      * The byte length of a table to nest, which a builder knows once all its fields are set
      *
-     * @throws IllegalArgumentException if the builder has fields left to set, or a fill is
-     *     recording a table in it, whose fields it counts rather than its own
+     * @throws BuildException if the builder has fields left to set
+     * @throws IllegalArgumentException if a fill is recording a table in it, whose fields it counts rather than its own
      */
     private static int lengthOf(TableBuilder table) {
         // One check, and the error from a call, keep it within the 35 bytes of bytecode that C2
@@ -588,11 +593,11 @@ public final class TableBuilder {
             return new IllegalArgumentException("The table can't be nested while a fill records a table in it");
         }
 
-        return new IllegalArgumentException(incomplete(table.fieldsSet, table.fields));
+        return incomplete(table.fieldsSet, table.fields);
     }
 
-    private static String incomplete(int fieldsSet, int fields) {
-        return String.format("Only %d of the nested table's %d fields were set", fieldsSet, fields);
+    private static BuildException incomplete(int fieldsSet, int fields) {
+        return BuildException.incomplete("Only %d of the nested table's %d fields were set", fieldsSet, fields);
     }
 
     /** What the builder counts of the table whose fields it's recording */
@@ -635,10 +640,10 @@ public final class TableBuilder {
         return TableLayout.headerless(offsetType).headerLength(fields);
     }
 
-    /** @throws IllegalArgumentException if the table recorded in place has fields left to set */
+    /** @throws BuildException if the table recorded in place has fields left to set */
     private void checkComplete() {
         if (fieldsSet != fields) {
-            throw new IllegalArgumentException(incomplete(fieldsSet, fields));
+            throw incomplete(fieldsSet, fields);
         }
     }
 
@@ -678,16 +683,16 @@ public final class TableBuilder {
      * from its own setter and leaves the builder as it was. Every offset and length is shorter
      * than the table, so the table's length is the one value to check.
      *
-     * @throws IllegalStateException if the table is already written, or holds all its fields
-     * @throws IllegalArgumentException if the field would make the table longer than the layout
-     *     addresses
+     * @throws IllegalStateException if the table is already written
+     * @throws BuildException if the table holds all its fields, or the field would make it longer
+     *     than the layout addresses
      */
     private void addField(long byteLength, int padding, FieldWrite write) {
         var index = nextField();
 
         var length = offset + padding + byteLength;
         if (length > maxLength) {
-            throw new IllegalArgumentException(tooLong(index, length));
+            throw tooLong(index, length);
         }
 
         writes[tableStart + index] = write;
@@ -699,7 +704,8 @@ public final class TableBuilder {
     /**
      * {@return the index of the next field of the table being recorded}
      *
-     * @throws IllegalStateException if the table is already written, or holds all its fields
+     * @throws IllegalStateException if the table is already written
+     * @throws BuildException if the table holds all its fields
      */
     private int nextField() {
         if (written != null) {
@@ -708,29 +714,14 @@ public final class TableBuilder {
 
         var index = fieldsSet;
         if (index == fields) {
-            throw new IllegalStateException(
-                String.format("Can't add field %d to a table of %d", fields + 1, fields)
-            );
+            throw BuildException.tooManyFields(fields);
         }
 
         return index;
     }
 
-    private String tooLong(int index, long length) {
-        if (maxLength == TableLayout.MAX_ARRAY_LENGTH) {
-            return String.format(
-                "Field %d makes the table %d bytes, longer than a Java array can be",
-                index + 1,
-                length
-            );
-        }
-
-        return String.format(
-            "Field %d makes the table %d bytes, too long for %s offsets",
-            index + 1,
-            length,
-            offsetType
-        );
+    private BuildException tooLong(int index, long length) {
+        return BuildException.tooLong(index, length, offsetType, maxLength);
     }
 
     /**

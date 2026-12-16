@@ -7,10 +7,8 @@ package tafla_test
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"math"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -604,150 +602,104 @@ func nestedOf(from tables.Source, fields []tables.Field) tables.Nested {
 	return tables.Nested{From: from, Table: tables.Table{Layout: tables.Headerless(tafla.Uint32), Fields: fields}}
 }
 
-func TestRejectsAFieldBeyondTheCount(t *testing.T) {
-	builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
-	check(t, builder.SetUint8(1))
-	table := must(builder.Bytes())
-
-	err := builder.SetUint8(2)
-	expectError(t, err, &tafla.BuildError{Kind: tafla.TooManyFields, Fields: 1})
-	expectMessage(t, err, "tafla: can't add field 2 to a table of 1")
-	if !bytes.Equal(must(builder.Bytes()), table) {
-		t.Error("the rejected field changed the table")
-	}
-}
-
-func TestRejectsWritingBeforeEveryFieldIsSet(t *testing.T) {
-	for set := range 5 {
-		builder := must(tafla.NewTableBuilder(set+1, tafla.TableLayout{}))
-		for range set {
-			check(t, builder.SetUint8(1))
-		}
-
-		_, err := builder.Bytes()
-		expectError(t, err, &tafla.BuildError{Kind: tafla.Incomplete, Set: set, Fields: set + 1})
-		expectMessage(t, err, fmt.Sprintf("tafla: only %d of the table's %d fields were set", set, set+1))
-	}
-}
-
-func TestRejectsAFieldThatMakesTheTableTooLong(t *testing.T) {
-	for _, offsetType := range []tafla.OffsetType{tafla.Uint8, tafla.Uint16} {
-		layout := tafla.TableLayout{}.WithOffsetType(offsetType)
-		width := offsetType.Size()
-		maxLength := int(offsetType.MaxValue())
-
-		// Two offsets, the array's length prefix and bytes, and then one byte
-		fits := must(tafla.NewTableBuilder(2, layout))
-		check(t, fits.SetUint8Array(make([]byte, maxLength-3*width-1)))
-		check(t, fits.SetUint8(7))
-
-		table := must(fits.Bytes())
-		reader := tafla.NewTableReader(table, layout)
-		if len(table) != maxLength || must(reader.GetUint8(must(reader.RootOffset(1)))) != 7 {
-			t.Errorf("wrote %d bytes", len(table))
-		}
-
-		tooLong := must(tafla.NewTableBuilder(2, layout))
-		check(t, tooLong.SetUint8Array(make([]byte, maxLength-3*width)))
-
-		err := tooLong.SetUint8(7)
-		expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: uint64(maxLength) + 1, OffsetType: offsetType})
-		expectMessage(t, err, fmt.Sprintf("tafla: field 2 makes the table %d bytes, too long for %v offsets", maxLength+1, offsetType))
-	}
-}
-
-func TestRejectsBytesThatArentWholeStructs(t *testing.T) {
+// The suite's rejections give each error's kind and numbers, and these its
+// messages
+func TestDescribesBuildErrors(t *testing.T) {
 	cases := []struct {
-		length, size int
-		message      string
+		err     *tafla.BuildError
+		message string
 	}{
-		{5, 2, "tafla: 5 bytes aren't a whole number of 2-byte structs"},
-		{4, 0, "tafla: a struct can't be 0 bytes"},
-		{0, 0, "tafla: a struct can't be 0 bytes"},
+		{&tafla.BuildError{Kind: tafla.VersionTooLarge, Version: 256, OffsetType: tafla.Uint8}, "tafla: version 256 doesn't fit in a uint8 slot"},
+		{&tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: 256, OffsetType: tafla.Uint8}, "tafla: a header of 256 fields doesn't fit in uint8 offsets"},
+		{&tafla.BuildError{Kind: tafla.TooManyFields, Fields: 1}, "tafla: can't add field 2 to a table of 1"},
+		{&tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 256, OffsetType: tafla.Uint8}, "tafla: field 2 makes the table 256 bytes, too long for uint8 offsets"},
+		{&tafla.BuildError{Kind: tafla.Incomplete, Set: 2, Fields: 3}, "tafla: only 2 of the table's 3 fields were set"},
+		{&tafla.BuildError{Kind: tafla.NotWholeStructs, Length: 5, Size: 2}, "tafla: 5 bytes aren't a whole number of 2-byte structs"},
+		{&tafla.BuildError{Kind: tafla.NotWholeStructs, Length: 4, Size: 0}, "tafla: a struct can't be 0 bytes"},
 	}
 
 	for _, c := range cases {
-		builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
-		err := builder.SetStructArray(make([]byte, c.length), c.size, tafla.Align1)
-		expectError(t, err, &tafla.BuildError{Kind: tafla.NotWholeStructs, Length: uint64(c.length), Size: c.size})
-		expectMessage(t, err, c.message)
-
-		// The builder was left as it was
-		check(t, builder.SetStructArray([]byte{1, 2, 3, 4}, 2, tafla.Align2))
-		if table := must(builder.Bytes()); !bytes.Equal(table, []byte{4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}) {
-			t.Errorf("wrote % x", table)
-		}
+		expectMessage(t, c.err, c.message)
 	}
 }
 
-func TestRejectsAHeaderTooLong(t *testing.T) {
-	for _, offsetType := range []tafla.OffsetType{tafla.Uint8, tafla.Uint16} {
-		width := offsetType.Size()
-
-		for _, sized := range []bool{false, true} {
-			layout := tafla.TableLayout{}.WithOffsetType(offsetType)
-			fields := int(offsetType.MaxValue()) / width
-			if sized {
-				layout = layout.Sized()
-				fields--
-			}
-
-			if _, err := tafla.NewTableBuilder(fields, layout); err != nil {
-				t.Errorf("%v: %v", layout, err)
-			}
-			_, err := tafla.NewTableBuilder(fields+1, layout)
-			expectError(t, err, &tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: fields + 1, OffsetType: offsetType})
-		}
+// A field that a builder rejects leaves it as it was, whatever the error
+func TestARejectedFieldLeavesTheBuilderAsItWas(t *testing.T) {
+	full := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+	check(t, full.SetUint8(1))
+	table := must(full.Bytes())
+	expectError(t, full.SetUint8(2), &tafla.BuildError{Kind: tafla.TooManyFields, Fields: 1})
+	if !bytes.Equal(must(full.Bytes()), table) {
+		t.Error("the rejected field changed the table")
 	}
 
+	structs := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
+	expectError(t, structs.SetStructArray(make([]byte, 5), 2, tafla.Align1),
+		&tafla.BuildError{Kind: tafla.NotWholeStructs, Length: 5, Size: 2})
+	check(t, structs.SetStructArray([]byte{1, 2, 3, 4}, 2, tafla.Align2))
+	if table := must(structs.Bytes()); !bytes.Equal(table, []byte{4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4}) {
+		t.Errorf("wrote % x", table)
+	}
+
+	incomplete := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+	check(t, incomplete.SetUint8(1))
+	nested := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+	check(t, nested.SetUint8(1))
+	check(t, nested.SetUint8(2))
+
+	parent := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+	expectError(t, parent.SetTable(incomplete), &tafla.BuildError{Kind: tafla.Incomplete, Set: 1, Fields: 2})
+	expectError(t, parent.SetVector(tafla.TableBytes{0}, incomplete), &tafla.BuildError{Kind: tafla.Incomplete, Set: 1, Fields: 2})
+	check(t, parent.SetTable(nested))
+	check(t, parent.SetVector(nested))
+
+	reader := tafla.NewTableReader(must(parent.Bytes()), tafla.TableLayout{})
+	position := must(reader.RootOffset(0))
+	if position != 8 || must(reader.GetUint8(must(reader.FieldOffset(position, 1)))) != 2 {
+		t.Errorf("read the nested table at %d", position)
+	}
+	vector := must(reader.GetVector(must(reader.RootOffset(1))))
+	if item := must(vector.Get(0)); vector.Len() != 1 || !bytes.Equal(item, must(nested.Bytes())) {
+		t.Errorf("read % x", item)
+	}
+}
+
+// Counts are ints, which the suite's counts can't be
+func TestRejectsAHeaderOfTheLargestIntFieldsAndPanicsForANegativeNumber(t *testing.T) {
 	_, err := tafla.NewTableBuilder(math.MaxInt, tafla.TableLayout{})
 	expectError(t, err, &tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: math.MaxInt, OffsetType: tafla.Uint32})
 	expectPanic(t, "a negative number of fields", func() { _, _ = tafla.NewTableBuilder(-1, tafla.TableLayout{}) })
 }
 
-// A table of 4 GiB can't be allocated in a test, but a vector that nests a
-// builder of 64 MiB 64 times is that long without allocating more
-func TestRejectsATableOfUint32OffsetsPast4GiBBeforeWritingIt(t *testing.T) {
-	nested := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
-	check(t, nested.SetUint8Array(make([]byte, 1<<26)))
+// A table recorded in place has the default layout of its parent's offset
+// type, and fails for its header as a builder of it does. A vector of no
+// items records none, and fails for none.
+func TestRejectsAHeaderTooLongInPlace(t *testing.T) {
+	setNone := func(tafla.Item) error { return nil }
+	setNoItem := func(int, tafla.Item) error { return nil }
 
-	items := make([]tafla.NestedTable, 64)
-	for index := range items {
-		items[index] = nested
-	}
+	for _, offsetType := range []tafla.OffsetType{tafla.Uint8, tafla.Uint16, tafla.Uint32} {
+		layout := tafla.TableLayout{}.WithOffsetType(offsetType)
+		// Divided as a uint32, whose largest value an int of 32 bits can't hold
+		fields := int(offsetType.MaxValue() / uint32(offsetType.Size()))
+		tooLong := &tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: fields + 1, OffsetType: offsetType}
 
-	builder := must(tafla.NewTableBuilder(1, tafla.TableLayout{}))
-	var buildError *tafla.BuildError
-	if err := builder.SetVector(items...); !errors.As(err, &buildError) || buildError.Kind != tafla.TooLong ||
-		buildError.Index != 0 || buildError.Length <= 1<<32 {
-		t.Errorf("%#v", err)
-	}
-
-	// A 32-bit int doesn't hold the length of 63, which is too long there
-	err := builder.SetVector(items[:63]...)
-	if strconv.IntSize == 64 {
-		check(t, err)
-	} else if !errors.As(err, &buildError) || buildError.Kind != tafla.TooLong {
-		t.Errorf("%#v", err)
-	}
-}
-
-func TestRejectsAVersionTooLargeForItsSlot(t *testing.T) {
-	cases := []struct {
-		offsetType tafla.OffsetType
-		version    uint32
-	}{{tafla.Uint8, 0x100}, {tafla.Uint16, 0x1_0000}}
-
-	for _, c := range cases {
-		layout := tafla.TableLayout{}.WithOffsetType(c.offsetType)
-
-		_, err := tafla.NewTableBuilder(1, layout.WithVersion(c.version))
-		expectError(t, err, &tafla.BuildError{Kind: tafla.VersionTooLarge, Version: c.version, OffsetType: c.offsetType})
-		expectMessage(t, err, fmt.Sprintf("tafla: version %d doesn't fit in a %v slot", c.version, c.offsetType))
-		if _, err := tafla.NewTableBuilder(1, layout.WithVersion(c.version-1)); err != nil {
-			t.Error(err)
+		builder := must(tafla.NewTableBuilder(1, layout))
+		if offsetType != tafla.Uint32 {
+			// Fails for the fields that fill leaves unset, past the header
+			err := builder.SetTableFunc(fields, setNone)
+			expectError(t, err, &tafla.BuildError{Kind: tafla.Incomplete, Fields: fields})
 		}
+		expectError(t, builder.SetTableFunc(fields+1, setNone), tooLong)
+		expectError(t, builder.SetVectorFunc(1, fields+1, setNoItem), tooLong)
+		check(t, builder.SetVectorFunc(0, fields+1, setNoItem))
 	}
+
+	builder := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
+	expectError(t, builder.SetTableFunc(math.MaxInt, setNone),
+		&tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: math.MaxInt, OffsetType: tafla.Uint32})
+	expectPanic(t, "a table of negative fields", func() { _ = builder.SetTableFunc(-1, setNone) })
+	expectPanic(t, "a vector of no tables of negative fields", func() { _ = builder.SetVectorFunc(0, -1, setNoItem) })
 }
 
 func TestWritesTheLayoutsVersion(t *testing.T) {
@@ -768,35 +720,6 @@ func TestWritesTheLayoutsVersion(t *testing.T) {
 		if version := must(tafla.NewTableReader(bytes, layout).Version()); version != 2 {
 			t.Errorf("read version %d", version)
 		}
-	}
-}
-
-func TestRejectsAnIncompleteNestedBuilder(t *testing.T) {
-	incomplete := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
-	check(t, incomplete.SetUint8(1))
-
-	parent := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
-	expected := &tafla.BuildError{Kind: tafla.Incomplete, Set: 1, Fields: 2}
-	expectError(t, parent.SetTable(incomplete), expected)
-	expectError(t, parent.SetVector(tafla.TableBytes{0}, incomplete), expected)
-
-	// The parent was left as it was
-	nested := must(tafla.NewTableBuilder(2, tafla.TableLayout{}))
-	check(t, nested.SetUint8(1))
-	check(t, nested.SetUint8(2))
-	check(t, parent.SetTable(nested))
-	check(t, parent.SetVector(nested))
-
-	table := must(parent.Bytes())
-	reader := tafla.NewTableReader(table, tafla.TableLayout{})
-	position := must(reader.RootOffset(0))
-	if position != 8 || must(reader.GetUint8(must(reader.FieldOffset(position, 1)))) != 2 {
-		t.Errorf("read the nested table at %d", position)
-	}
-
-	vector := must(reader.GetVector(must(reader.RootOffset(1))))
-	if item := must(vector.Get(0)); vector.Len() != 1 || !bytes.Equal(item, must(nested.Bytes())) {
-		t.Errorf("read % x", item)
 	}
 }
 

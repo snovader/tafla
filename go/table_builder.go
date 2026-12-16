@@ -58,6 +58,12 @@ type TableBuilder struct {
 	// The largest alignment that a field needs from the table's start, which
 	// a parent pads this table to when it nests it
 	alignment Alignment
+	// The layout's offset size, and the longest table that its offset type
+	// addresses and an int holds, which the setters read rather than
+	// computing them from the layout for every field. Both fit in the padding
+	// after alignment, so the builder is no larger for them.
+	width     uint8
+	maxLength uint32
 }
 
 // NewTableBuilder starts a table of fields fields in layout, which its
@@ -83,6 +89,8 @@ func NewTableBuilder(fields int, layout TableLayout) (*TableBuilder, error) {
 	builder.length = header
 	builder.layout = layout
 	builder.alignment = Align1
+	builder.width = uint8(layout.offsetType.Size())
+	builder.maxLength = uint32(layout.maxLength())
 
 	return builder, nil
 }
@@ -133,7 +141,18 @@ func (b *TableBuilder) Bytes() ([]byte, error) {
 	// the table's length, so the writer writes the fields as counted
 	writer := newTableWriter(nil, int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		b.writeValues(&writer)
+		// Each field as writeNested writes it, and in a loop of its own for
+		// the same reason: through a function of the loop, which doesn't
+		// inline, the benchmarks' hand-written record serialized 2% slower
+		values, offsetType := b.values, b.layout.offsetType
+		for index := range values {
+			f := &values[index]
+			if f.kind == scalarField {
+				writer.setScalar(index, f.bits, int(f.size))
+				continue
+			}
+			f.write(&writer, index, offsetType)
+		}
 	} else {
 		b.writeRecorded(&writer)
 	}
@@ -238,9 +257,9 @@ func (b *TableBuilder) SetBoolArray(values []bool) error { return setArray(b, bo
 // fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetString(value string) error {
 	return b.addField(field{
-		data:   unsafe.Pointer(unsafe.StringData(value)),
-		length: len(value),
-		kind:   stringField,
+		data:      unsafe.Pointer(unsafe.StringData(value)),
+		length:    len(value),
+		fieldType: fieldType{kind: stringField},
 	})
 }
 
@@ -253,10 +272,10 @@ func (b *TableBuilder) SetString(value string) error {
 // between. It fails as [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetStringVector(values []string) error {
 	return b.addField(field{
-		data:   unsafe.Pointer(unsafe.SliceData(values)),
-		length: len(values),
-		bits:   stringVectorBytes(values, uint64(b.layout.offsetType.Size())),
-		kind:   stringVectorField,
+		data:      unsafe.Pointer(unsafe.SliceData(values)),
+		length:    len(values),
+		bits:      stringVectorBytes(values, uint64(b.width)),
+		fieldType: fieldType{kind: stringVectorField},
 	})
 }
 
@@ -267,7 +286,7 @@ func (b *TableBuilder) SetStringVector(values []string) error {
 // format whose readers make that check for the field can leave it out. It
 // fails with TooManyFields if the table holds all its fields already.
 func (b *TableBuilder) SetAbsent() error {
-	return b.addField(field{kind: absentField})
+	return b.addField(field{fieldType: fieldType{kind: absentField}})
 }
 
 // SetStruct sets a struct field from its bytes: its scalars, little-endian,
@@ -275,7 +294,7 @@ func (b *TableBuilder) SetAbsent() error {
 // builder keeps the bytes until the table is written. It fails as
 // [TableBuilder.SetInt8] does.
 func (b *TableBuilder) SetStruct(bytes []byte) error {
-	return b.addField(field{data: bytesData(bytes), length: len(bytes), kind: structField})
+	return b.addField(field{data: bytesData(bytes), length: len(bytes), fieldType: fieldType{kind: structField}})
 }
 
 // SetStructArray sets an array of structs of size bytes each, from their
@@ -295,8 +314,7 @@ func (b *TableBuilder) SetStructArray(bytes []byte, size int, alignment Alignmen
 		data:      bytesData(bytes),
 		length:    len(bytes),
 		bits:      uint64(size),
-		kind:      structArrayField,
-		alignment: alignment,
+		fieldType: fieldType{kind: structArrayField, alignment: alignment},
 	})
 }
 
@@ -375,7 +393,11 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 
 	// A copy, so that the caller's slice can change
 	items = append([]NestedTable(nil), items...)
-	return b.addField(field{data: unsafe.Pointer(unsafe.SliceData(items)), length: len(items), kind: vectorField})
+	return b.addField(field{
+		data:      unsafe.Pointer(unsafe.SliceData(items)),
+		length:    len(items),
+		fieldType: fieldType{kind: vectorField},
+	})
 }
 
 // SetTableFunc records a table of fields fields nested in this one, in
@@ -387,7 +409,9 @@ func (b *TableBuilder) SetVector(items ...NestedTable) error {
 // SetTable pads a builder, so the bytes are those that SetTable writes.
 //
 // fill sets the fields on the Item, not on this builder, and the Item is
-// valid only while fill runs.
+// valid only while fill runs. The builder makes room for fields fields
+// before fill runs, as [NewTableBuilder] does for a builder of them, so
+// fields costs its memory even if fill then fails.
 //
 // It fails with TooManyFields if this table holds all its fields already,
 // with HeaderTooLong if the nested table's offsets alone are too long for
@@ -401,16 +425,22 @@ func (b *TableBuilder) SetTableFunc(fields int, fill func(table Item) error) err
 	if len(b.values) == b.end {
 		return b.tooManyFields()
 	}
-	header, err := b.nestedHeader(fields)
-	if err != nil {
-		return err
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		return b.nestedHeaderError(fields)
 	}
+
+	// Room for the table's field and a value for each of its own, as a
+	// builder of the table allocates them, rather than growing the values
+	// field by field: for a table of 20,000 uint32s, that took twice as long
+	// as a builder of it did
+	b.reserve(1+uint64(fields), uint64(b.length))
 
 	parent := b.counters()
 	start := len(b.values)
-	b.values = append(b.values, field{length: fields, kind: tableInPlaceField})
+	b.values = append(b.values, field{length: fields, fieldType: fieldType{kind: tableInPlaceField}})
 	b.startInPlace(fields, header)
-	err = fill(Item{builder: b})
+	err := fill(Item{builder: b})
 	if err == nil {
 		err = b.checkComplete()
 	}
@@ -457,23 +487,25 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 	// The table's length with the count and the ends of the items, which
 	// fail before any item is recorded, as does a count past what any table
 	// holds
-	width := uint64(b.layout.offsetType.Size())
 	length := uint64(math.MaxUint64)
 	if uint64(count) < math.MaxUint32 {
-		length = uint64(b.length) + vectorBytes(uint64(count), width)
+		length = uint64(b.length) + vectorBytes(uint64(count), uint64(b.width))
 	}
 	if err := b.checkLength(b.set(), length); err != nil {
 		return err
 	}
-	// Only an item fails for its header, as its builder would
-	header, err := b.nestedHeader(fields)
-	if err != nil && count > 0 {
-		return err
+	// Only an item fails for its header, as its builder would, but negative
+	// fields panic
+	header, fits := b.nestedHeader(fields)
+	if !fits {
+		if err := b.nestedHeaderError(fields); count > 0 {
+			return err
+		}
 	}
 
 	parent := b.counters()
 	start := len(b.values)
-	b.values = append(b.values, field{length: count, bits: uint64(fields), kind: vectorInPlaceField})
+	b.values = append(b.values, field{length: count, bits: uint64(fields), fieldType: fieldType{kind: vectorInPlaceField}})
 
 	for index := range count {
 		b.startInPlace(fields, header)
@@ -487,9 +519,14 @@ func (b *TableBuilder) SetVectorFunc(count, fields int, fill func(index int, ite
 		}
 
 		length += uint64(b.length)
-		// Room for the other items, once the first shows what one records
+		// Room for the other items, once the first shows what one records,
+		// so that recording them grows the values once, unless they record
+		// more. Against room for one value per field of each item, reserved
+		// before the first, which nested tables recorded in place outgrow,
+		// the benchmarks' vector of 100 nested tables took 8% less time and
+		// 26% fewer bytes.
 		if index == 0 {
-			b.reserveItems(count-1, len(b.values)-start-1, length)
+			b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
 		}
 	}
 
@@ -510,10 +547,14 @@ func (b *TableBuilder) setTable(table NestedTable, alignment Alignment) error {
 
 	switch table := table.(type) {
 	case *TableBuilder:
-		return b.addField(field{data: unsafe.Pointer(table), kind: builderField, alignment: alignment})
+		return b.addField(field{data: unsafe.Pointer(table), fieldType: fieldType{kind: builderField, alignment: alignment}})
 	default:
 		bytes := table.(TableBytes)
-		return b.addField(field{data: bytesData(bytes), length: len(bytes), kind: bytesField, alignment: alignment})
+		return b.addField(field{
+			data:      bytesData(bytes),
+			length:    len(bytes),
+			fieldType: fieldType{kind: bytesField, alignment: alignment},
+		})
 	}
 }
 
@@ -532,17 +573,12 @@ func checkNested(table NestedTable) error {
 	}
 }
 
-func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
-	return b.addField(field{bits: bits, kind: scalarField, size: size})
-}
-
 func setArray[T Element](b *TableBuilder, values []T) error {
 	elements := elementBytes(values)
 	return b.addField(field{
-		data:   bytesData(elements),
-		length: len(elements),
-		kind:   arrayField,
-		size:   uint8(sizeOf[T]()),
+		data:      bytesData(elements),
+		length:    len(elements),
+		fieldType: fieldType{kind: arrayField, size: uint8(sizeOf[T]())},
 	})
 }
 
@@ -556,15 +592,35 @@ func (b *TableBuilder) addField(f field) error {
 		return b.tooManyFields()
 	}
 
-	width := uint64(b.layout.offsetType.Size())
-	length := uint64(b.length) + f.byteLength(uint64(b.length), width)
-	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
+	length := uint64(b.length) + f.byteLength(uint64(b.length), uint64(b.width))
+	if length > uint64(b.maxLength) {
 		return b.tooLong(b.set(), length)
 	}
 
 	b.length = uint32(length)
 	b.alignment = max(b.alignment, f.alignmentFromStart())
 	b.values = append(b.values, f)
+
+	return nil
+}
+
+// setScalar records a scalar field of size bytes, as addField records any
+// other field. A scalar needs no padding and no alignment from the table's
+// start, so its length is its size, without a call to byteLength, and it's
+// recorded from its bits and size, which its setters pass in two registers,
+// rather than from a field that addField stores to pass byteLength.
+func (b *TableBuilder) setScalar(bits uint64, size uint8) error {
+	if len(b.values) == b.end {
+		return b.tooManyFields()
+	}
+
+	length := uint64(b.length) + uint64(size)
+	if length > uint64(b.maxLength) {
+		return b.tooLong(b.set(), length)
+	}
+
+	b.length = uint32(length)
+	b.values = append(b.values, field{bits: bits, fieldType: fieldType{kind: scalarField, size: size}})
 
 	return nil
 }
@@ -577,7 +633,7 @@ func (b *TableBuilder) set() int {
 // checkLength checks that the table's length with field index fits in its
 // offset type, and in an int
 func (b *TableBuilder) checkLength(index int, length uint64) error {
-	if length > uint64(b.layout.offsetType.MaxValue()) || length > math.MaxInt {
+	if length > uint64(b.maxLength) {
 		return b.tooLong(index, length)
 	}
 
@@ -613,9 +669,25 @@ func (b *TableBuilder) restore(counters counters) {
 }
 
 // nestedHeader returns the length of the offsets of a table of fields fields
-// nested in this one in place, in the default layout of its offset type
-func (b *TableBuilder) nestedHeader(fields int) (uint32, error) {
-	return TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+// nested in this one in place, in the default layout of its offset type,
+// and whether they fit in it: no more fields than that layout's maxFields.
+// Negative fields are more, as a uint64. Its callers call nestedHeaderError
+// when they don't fit, rather than headerLength for every table, whose call
+// took a third of the instructions that recording a table of 2 float32s
+// added to SetTableFunc's.
+func (b *TableBuilder) nestedHeader(fields int) (uint32, bool) {
+	if uint64(fields) > (TableLayout{offsetType: b.layout.offsetType}).maxFields() {
+		return 0, false
+	}
+
+	return uint32(fields) * uint32(b.width), true
+}
+
+// nestedHeaderError returns the error of a nested table's offsets that don't
+// fit, as headerLength does, which panics if fields is negative
+func (b *TableBuilder) nestedHeaderError(fields int) error {
+	_, err := TableLayout{offsetType: b.layout.offsetType}.headerLength(fields)
+	return err
 }
 
 // startInPlace starts counting the fields of a table of fields fields that
@@ -652,18 +724,12 @@ func (b *TableBuilder) setAt(start int) int {
 	return start - b.end + int(b.fields)
 }
 
-// reserveItems makes room for count more items of a vector that record
-// values values each, as its first item did, so that recording them grows
-// the values once, unless they record more. Against room for one value per
-// field of each item, reserved before the first, which nested tables
-// recorded in place outgrow, the benchmarks' vector of 100 nested tables
-// took 8% less time and 26% fewer bytes. Each value takes an offset after
-// the table's length so far, so it never reserves more than a table that
-// fits in its offset type records.
-func (b *TableBuilder) reserveItems(count, values int, length uint64) {
-	width := uint64(b.layout.offsetType.Size())
-	room := (min(uint64(b.layout.offsetType.MaxValue()), math.MaxInt) - length) / width
-	b.values = slices.Grow(b.values, int(min(uint64(count)*uint64(values), room)))
+// reserve makes room for values more values, after a table of length bytes
+// so far. Each value takes an offset after that length, so it never reserves
+// more than a table that fits in its offset type records.
+func (b *TableBuilder) reserve(values, length uint64) {
+	room := (uint64(b.maxLength) - length) / uint64(b.width)
+	b.values = slices.Grow(b.values, int(min(values, room)))
 }
 
 func (b *TableBuilder) checkComplete() error {
@@ -676,20 +742,9 @@ func (b *TableBuilder) checkComplete() error {
 
 // valuePerField returns whether each field is one of the values, which they
 // are unless tables were recorded in place, or only tables of no fields were,
-// which writeValues writes too
+// which field.write writes too
 func (b *TableBuilder) valuePerField() bool {
 	return len(b.values) == int(b.fields)
-}
-
-// writeValues writes the fields into the table that writer is writing, each
-// at its index, when each is one of the values. Its callers check that
-// themselves, so that the loop inlines into them: through a function that
-// checked, which doesn't inline, the call for each nested builder made the
-// benchmarks' vector of 100 nested builders about 2% slower.
-func (b *TableBuilder) writeValues(writer *TableWriter) {
-	for index := range b.values {
-		b.values[index].write(writer, index, b.layout.offsetType)
-	}
 }
 
 // writeRecorded writes the fields of a table that recorded tables in place
@@ -707,8 +762,25 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 	for index := range fields {
 		f := &values[next]
 		next++
+		// A scalar is written here, rather than through write, whose frame
+		// and jump table cost more than the scalar's store. The fields of
+		// tables recorded in place are written here, and are often scalars.
+		if f.kind == scalarField {
+			writer.setScalar(index, f.bits, int(f.size))
+			continue
+		}
 		if f.kind < tableInPlaceField {
 			f.write(writer, index, offsetType)
+			continue
+		}
+		// A table recorded in place is written here too, rather than through
+		// writeInPlace, which costs a frame more for each nested table, and
+		// a level more of recursion for each level of nesting
+		if f.kind == tableInPlaceField {
+			writer.SetTable(index, f.alignment)
+			parent := writer.StartTable(f.length)
+			next = writeFields(writer, values, next, f.length, offsetType)
+			writer.EndTable(parent)
 			continue
 		}
 
@@ -720,7 +792,8 @@ func writeFields(writer *TableWriter, values []field, next, fields int, offsetTy
 
 // writeInPlace writes field index, a table or a vector of tables recorded in
 // place, whose fields start at values[next], and returns the index after
-// them
+// them. writeFields writes a table itself, and field.write one of no fields
+// through it.
 func (f *field) writeInPlace(writer *TableWriter, index int, values []field, next int, offsetType OffsetType) int {
 	if f.kind == tableInPlaceField {
 		writer.SetTable(index, f.alignment)
@@ -747,11 +820,29 @@ func (f *field) writeInPlace(writer *TableWriter, index int, values []field, nex
 // writes it as it is, with that offset type and without a header. Otherwise
 // it's written by a writer of its own into the bytes that it takes in its
 // parent, rather than into bytes of its own that are then copied.
+//
+// When each field is one of the values, it writes them itself, as Bytes
+// does: a scalar through the writer's setScalar, since field.write's frame
+// and jump table cost more than the scalar's store, and any other field
+// through field.write. A function of that loop, with its two calls, costs
+// more than the compiler inlines, and its call for each nested builder made
+// the benchmarks' chains of 200 and 400 builders 8-9% slower, and padded
+// nesting of depth 100 12%. The loop reads the values and the offset type
+// once, before it: read from the builder, the compiler reloads them after
+// each call, which a string field took 3 instructions more for.
 func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
 	if b.layout.offsetType == offsetType && !b.layout.sized && !b.layout.versioned {
 		parent := writer.StartTable(int(b.fields))
 		if b.valuePerField() {
-			b.writeValues(writer)
+			values := b.values
+			for index := range values {
+				f := &values[index]
+				if f.kind == scalarField {
+					writer.setScalar(index, f.bits, int(f.size))
+					continue
+				}
+				f.write(writer, index, offsetType)
+			}
 		} else {
 			b.writeRecorded(writer)
 		}
@@ -763,7 +854,15 @@ func (b *TableBuilder) writeNested(writer *TableWriter, offsetType OffsetType) {
 	end := start + int(b.length)
 	nested := newTableWriter(writer.bytes[start:start:end], int(b.length), int(b.fields), b.layout)
 	if b.valuePerField() {
-		b.writeValues(&nested)
+		values, own := b.values, b.layout.offsetType
+		for index := range values {
+			f := &values[index]
+			if f.kind == scalarField {
+				nested.setScalar(index, f.bits, int(f.size))
+				continue
+			}
+			f.write(&nested, index, own)
+		}
 	} else {
 		b.writeRecorded(&nested)
 	}
@@ -830,10 +929,21 @@ const (
 // field is a field that a setter recorded, in 32 bytes: data points at its
 // value, so that the garbage collector keeps it while the builder holds it,
 // and the kind says what it points at
+//
+// Its kind, size and alignment are a struct of their own, so that it has 4
+// members, which the compiler keeps in registers: a struct of more stays in
+// memory, so that addField and setScalar built each field on the stack and
+// copied it into the values through runtime.wbMove.
 type field struct {
-	data      unsafe.Pointer
-	length    int
-	bits      uint64
+	data   unsafe.Pointer
+	length int
+	bits   uint64
+	fieldType
+}
+
+// fieldType is what kind of field a field is, and the size and alignment
+// that its kind uses
+type fieldType struct {
 	kind      fieldKind
 	size      uint8
 	alignment Alignment
@@ -901,20 +1011,10 @@ func nestedLength(table NestedTable) uint64 {
 }
 
 // write writes the field as field index of the table that writer is
-// writing, of offsetType offsets
+// writing, of offsetType offsets, unless it's a scalar, which its callers
+// write themselves, through the writer's setScalar
 func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	switch f.kind {
-	case scalarField:
-		switch f.size {
-		case 1:
-			writer.SetUint8(index, uint8(f.bits))
-		case 2:
-			writer.SetUint16(index, uint16(f.bits))
-		case 4:
-			writer.SetUint32(index, uint32(f.bits))
-		default:
-			writer.SetUint64(index, f.bits)
-		}
 	case arrayField:
 		f.writeArray(writer, index)
 	case stringField:
@@ -942,7 +1042,7 @@ func (f *field) write(writer *TableWriter, index int, offsetType OffsetType) {
 	case absentField:
 		writer.SetAbsent(index)
 	case tableInPlaceField, vectorInPlaceField:
-		// Of no fields, when writeValues writes every field
+		// Of no fields, when each field is one of the values
 		f.writeInPlace(writer, index, nil, 0, offsetType)
 	}
 }

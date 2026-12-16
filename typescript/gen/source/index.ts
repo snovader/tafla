@@ -23,19 +23,19 @@ export interface CompileOptions {
      * The module, package or crate that the generated code imports tafla's
      * runtime from, by default the target's own, such as `tafla`
      */
-    readonly runtime?: string;
+    runtime?: string;
     /**
      * The package of the Java classes, by default `generated`, and the
      * namespace of the C++ and the C#, by default the schema's name. Other
      * targets ignore it.
      */
-    readonly package?: string;
+    package?: string;
 }
 
 export interface GeneratedFile {
     /** Relative to the directory that the files are written under, and within it */
-    readonly path: string;
-    readonly contents: string;
+    path: string;
+    contents: string;
 }
 
 /**

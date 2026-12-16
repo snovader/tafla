@@ -8,25 +8,25 @@
 import { TableBuilder, type TableItem, type TableReader } from 'tafla';
 
 export interface Shape {
-    readonly name: string;
+    name: string;
     /**
      * Whether it's the long shape, the vector of 100,000 tables of a uint32,
      * which the suite times only when asked to
      */
-    readonly long: boolean;
+    long: boolean;
     /**
      * Whether the builder rejects the table, as too long for its offsets:
      * then each way checks that it's rejected, and returns an empty array
      */
-    readonly rejected?: boolean;
+    rejected?: boolean;
     /** The length in bytes of the table that each way writes, or 0 */
-    readonly size: number;
+    size: number;
     /** Writes the table with a builder for each nested table */
-    readonly builders: () => Uint8Array;
+    builders: () => Uint8Array;
     /** Writes the same table with each nested table recorded in place */
-    readonly inPlace: () => Uint8Array;
+    inPlace: () => Uint8Array;
     /** Throws unless a reader of the table reads the shape's values */
-    readonly check: (reader: TableReader) => void;
+    check: (reader: TableReader) => void;
 }
 
 /** The string of each table of a chain, of 100 bytes of ASCII */

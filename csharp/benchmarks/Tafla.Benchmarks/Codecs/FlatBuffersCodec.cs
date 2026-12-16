@@ -6,7 +6,8 @@ using Fbs = Tafla.Benchmarks.FlatBuffers;
 namespace Tafla.Benchmarks.Codecs;
 
 /// <summary>
-/// Google's FlatBuffers, with the code that flatc generates from <c>schemas/workloads.fbs</c>. Each
+/// Google's FlatBuffers, with the code that flatc generates from <c>schemas/workloads.fbs</c>, and
+/// for the strings suite from <c>schemas/strings.fbs</c>, a vector of strings. Each
 /// message is built with a new <see cref="FlatBufferBuilder"/> of 1,024 bytes, as the C# tutorial
 /// creates one, which grows by doubling, and copied out of it with
 /// <see cref="FlatBufferBuilder.SizedByteArray"/>. Columns are written in bulk with the generated
@@ -14,7 +15,13 @@ namespace Tafla.Benchmarks.Codecs;
 /// each message with the generated verifiers before reading it, as the Rust and TypeScript
 /// comparisons do, since the bytes may be untrusted.
 /// </summary>
-internal readonly struct FlatBuffersCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct FlatBuffersCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     /// <summary>The builder's initial size, the C# tutorial's</summary>
     private const int InitialSize = 1024;
@@ -183,6 +190,38 @@ internal readonly struct FlatBuffersCodec : IRecordCodec, IDocumentCodec, IListC
         var root = Fbs.Sample.GetRootAsSample(buffer);
 
         return new Sample(root.Key, root.A, root.B);
+    }
+
+    /// <summary>A vector of the strings, each written with <see cref="FlatBufferBuilder.CreateString(string)"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings)
+    {
+        var builder = new FlatBufferBuilder(InitialSize);
+        var offsets = new StringOffset[strings.Length];
+        for (var index = 0; index < offsets.Length; index++)
+        {
+            offsets[index] = builder.CreateString(strings[index]);
+        }
+
+        var items = Fbs.Strings.CreateItemsVector(builder, offsets);
+        builder.Finish(Fbs.Strings.CreateStrings(builder, items).Value);
+
+        return builder.SizedByteArray();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes)
+    {
+        var buffer = Verified(bytes, Fbs.StringsVerify.Verify);
+        var root = Fbs.Strings.GetRootAsStrings(buffer);
+
+        var strings = new string[root.ItemsLength];
+        for (var index = 0; index < strings.Length; index++)
+        {
+            strings[index] = root.Items(index) ?? throw Missing("string");
+        }
+
+        return strings;
     }
 
     /// <summary>Returns a buffer of the bytes, after verifying the message with its root table's verifier.</summary>

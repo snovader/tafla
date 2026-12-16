@@ -1,7 +1,10 @@
+import pickle
+import sys
 import tracemalloc
 import unittest
 from array import array
 from collections.abc import Buffer, Callable
+from copy import copy
 from math import inf
 from struct import pack
 from typing import Any, cast, override
@@ -10,9 +13,12 @@ from hypothesis import given
 from hypothesis.strategies import integers, one_of
 
 from tafla import (
+    BuildError,
+    BuildErrorKind,
     TableBuilder,
     TableLayout,
     TableReader,
+    TableWriter,
 )
 from tests.descriptions import tables
 from tests.tables import (
@@ -23,13 +29,7 @@ from tests.tables import (
     build_table,
     build_table_in_place,
     float16_view,
-    offset_size_of,
 )
-
-MAX_LENGTHS: list[tuple[OffsetType, int]] = [
-    ("uint8", 2**8 - 1),
-    ("uint16", 2**16 - 1),
-]
 
 
 def nested_as_bytes(table: Description) -> Description:
@@ -97,24 +97,6 @@ class TestTableBuilder(unittest.TestCase):
 
             with self.subTest(setter=setter), self.assertRaises(ValueError):
                 builder.finalize()
-
-    def test_rejects_a_field_beyond_the_number_the_table_holds(self) -> None:
-        builder = TableBuilder(1)
-        builder.set_uint8(1)
-
-        with self.assertRaisesRegex(ValueError, "Can't add field 2 to a table of 1"):
-            builder.set_uint8(2)
-
-    @given(integers(0, 4))
-    def test_rejects_finalizing_before_every_field_is_set(self, count: int) -> None:
-        builder = TableBuilder(count + 1)
-        for i in range(count):
-            builder.set_float64(i)
-
-        with self.assertRaisesRegex(
-            ValueError, f"Only {count} of the table's {count + 1} fields were set"
-        ):
-            builder.finalize()
 
     def test_rejects_setting_a_field_after_finalizing(self) -> None:
         builder = TableBuilder(0)
@@ -193,6 +175,105 @@ class TestTableBuilder(unittest.TestCase):
         self.assertEqual(root_vector(reader, 0), [b"ab", b"c"])
 
 
+class Rejected(BuildError):
+    """A subclass, at the module's level, where pickle finds it by name"""
+
+
+class TestBuildError(unittest.TestCase):
+    def test_is_a_value_error(self) -> None:
+        self.assertIsInstance(BuildError.too_many_fields(fields=1), ValueError)
+
+    def test_pickles_with_its_kind_and_numbers(self) -> None:
+        error = BuildError.too_long(index=1, length=256, offset_type="uint8")
+        unpickled = pickle.loads(pickle.dumps(error))
+
+        self.assertEqual(str(unpickled), str(error))
+        self.assertEqual(unpickled.kind, BuildErrorKind.TOO_LONG)
+        self.assertEqual(
+            (unpickled.index, unpickled.length, unpickled.offset_type),
+            (1, 256, "uint8"),
+        )
+
+    def test_pickles_and_copies_a_subclass_as_itself(self) -> None:
+        error = Rejected.too_many_fields(fields=1)
+
+        for copied in [pickle.loads(pickle.dumps(error)), copy(error)]:
+            self.assertIs(type(copied), Rejected)
+            self.assertEqual(str(copied), str(error))
+            self.assertEqual(
+                (copied.kind, copied.fields), (BuildErrorKind.TOO_MANY_FIELDS, 1)
+            )
+
+    def test_names_each_kind_and_its_numbers_in_its_message(self) -> None:
+        """The suite describes each error by its kind and numbers, and these
+        its messages"""
+        uint8 = TableLayout(offset_type="uint8")
+
+        def too_many_fields() -> None:
+            builder = TableBuilder(1)
+            builder.set_uint8(1)
+            builder.set_uint8(2)
+
+        def too_long() -> None:
+            builder = TableBuilder(2, uint8)
+            builder.set_uint8_array(bytes(252))
+            builder.set_uint8(7)
+
+        def incomplete() -> None:
+            builder = TableBuilder(3)
+            builder.set_uint8(1)
+            builder.set_uint8(2)
+            builder.bytes()
+
+        def table_writer_too_long() -> None:
+            TableWriter(1, uint8).set_uint8_array(0, bytes(300))
+
+        cases: list[tuple[Callable[[], object], str]] = [
+            (
+                lambda: TableLayout(version=256, offset_type="uint8"),
+                "Version 256 doesn't fit in a uint8 slot",
+            ),
+            (
+                lambda: TableBuilder(256, uint8),
+                "A header of 256 fields doesn't fit in uint8 offsets",
+            ),
+            (too_many_fields, "Can't add field 2 to a table of 1"),
+            (too_long, "Field 2 makes the table 256 bytes, too long for uint8 offsets"),
+            (
+                table_writer_too_long,
+                "The table's fields make it 302 bytes, too long for uint8 offsets",
+            ),
+            (incomplete, "Only 2 of the table's 3 fields were set"),
+            (
+                lambda: TableBuilder(1).set_struct_array(bytes(5), 2, 1),
+                "5 bytes aren't a whole number of 2-byte structs",
+            ),
+            (
+                lambda: TableBuilder(1).set_struct_array(bytes(4), 0, 1),
+                "A struct's size must be a positive integer, not 0",
+            ),
+        ]
+
+        for build, message in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(BuildError) as raised:
+                    build()
+                self.assertEqual(str(raised.exception), message)
+
+    def test_a_table_writer_names_no_field_that_makes_the_table_too_long(
+        self,
+    ) -> None:
+        """It doesn't count its fields, as TableBuilder does"""
+        with self.assertRaises(BuildError) as raised:
+            TableWriter(1, TableLayout(offset_type="uint8")).set_uint8_array(
+                0, bytes(300)
+            )
+
+        self.assertEqual(raised.exception.kind, BuildErrorKind.TOO_LONG)
+        self.assertIsNone(raised.exception.index)
+        self.assertEqual(raised.exception.length, 302)
+
+
 class TestStructs(unittest.TestCase):
     def test_writes_a_struct_as_it_is_without_padding(self) -> None:
         struct = pack("<Hd", 0xFEDC, -0.0)
@@ -208,9 +289,9 @@ class TestStructs(unittest.TestCase):
     def test_rejects_struct_sizes_and_bytes_it_cant_write_and_stays_as_it_was(
         self,
     ) -> None:
+        """Sizes that the suite can't describe: a negative one, and one of
+        more digits than Python converts to a string"""
         cases = [
-            (bytes(5), 2, "5 bytes aren't a whole number of 2-byte structs"),
-            (bytes(4), 0, "A struct's size must be a positive integer, not 0"),
             (bytes(4), -1, "A struct's size must be a positive integer, not -1"),
             # A size of more digits than Python converts to a string is given
             # by its bit length
@@ -225,8 +306,12 @@ class TestStructs(unittest.TestCase):
             with self.subTest(message):
                 builder = TableBuilder(1)
 
-                with self.assertRaisesRegex(ValueError, message):
+                with self.assertRaises(BuildError) as raised:
                     builder.set_struct_array(data, size, 1)
+                self.assertEqual(
+                    raised.exception.kind, BuildErrorKind.NOT_WHOLE_STRUCTS
+                )
+                self.assertEqual(str(raised.exception), message)
 
                 builder.set_struct_array(bytes([1, 2, 3, 4]), 2, 2)
                 self.assertEqual(
@@ -403,24 +488,27 @@ class TestChangedLengths(unittest.TestCase):
 
 class TestVersions(unittest.TestCase):
     def test_rejects_a_version_that_its_slot_cannot_hold(self) -> None:
-        cases: list[tuple[OffsetType, int]] = [
-            ("uint8", 2**8),
-            ("uint16", 2**16),
-            ("uint32", 2**32),
-            ("uint32", -1),
+        """Versions that the suite can't describe, which other runtimes take
+        as 32-bit integers: one past the largest of a uint32 slot, which is
+        too large, and a negative one, which isn't a version"""
+        cases: list[tuple[OffsetType, int, type[ValueError]]] = [
+            ("uint32", 2**32, BuildError),
+            ("uint32", -1, ValueError),
         ]
 
-        for offset_type, version in cases:
+        for offset_type, version, error in cases:
             with self.subTest(offset_type=offset_type, version=version):
                 layout = TableLayout(version=0, offset_type=offset_type)
                 message = f"Version {version} doesn't fit in a {offset_type} slot"
 
-                with self.assertRaises(ValueError) as raised:
+                with self.assertRaises(ValueError) as created:
                     TableLayout(version=version, offset_type=offset_type)
-                self.assertEqual(str(raised.exception), message)
-                with self.assertRaises(ValueError) as raised:
+                with self.assertRaises(ValueError) as changed:
                     layout.with_version(version)
-                self.assertEqual(str(raised.exception), message)
+
+                for raised in [created, changed]:
+                    self.assertIs(type(raised.exception), error)
+                    self.assertEqual(str(raised.exception), message)
 
     def test_reads_a_tables_version_whatever_the_version_of_the_readers_layout(
         self,
@@ -441,44 +529,6 @@ class TestVersions(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             reader.get_version()
-
-
-class TestTableLength(unittest.TestCase):
-    def test_rejects_a_header_longer_than_the_offsets_address(self) -> None:
-        for offset_type, max_length in MAX_LENGTHS:
-            for sized in [False, True]:
-                with self.subTest(offset_type=offset_type, sized=sized):
-                    layout = TableLayout(sized=sized, offset_type=offset_type)
-                    size = offset_size_of(offset_type)
-                    count = max_length // size - (1 if sized else 0)
-                    message = (
-                        f"A header of {count + 1} fields doesn't fit in "
-                        f"{offset_type} offsets"
-                    )
-
-                    TableBuilder(count, layout)
-                    with self.assertRaises(ValueError) as raised:
-                        TableBuilder(count + 1, layout)
-                    self.assertEqual(str(raised.exception), message)
-
-    def test_rejects_a_field_that_makes_the_table_too_long_for_its_offset_type(
-        self,
-    ) -> None:
-        for offset_type, max_length in MAX_LENGTHS:
-            with self.subTest(offset_type=offset_type):
-                builder = TableBuilder(2, TableLayout(offset_type=offset_type))
-                builder.set_uint8(1)
-                # A struct as long as the longest table but its two offsets
-                # makes it one byte too long, after the uint8
-                length = max_length - 2 * offset_size_of(offset_type)
-                message = (
-                    f"Field 2 makes the table {max_length + 1} bytes, too long "
-                    f"for {offset_type} offsets"
-                )
-
-                with self.assertRaises(ValueError) as raised:
-                    builder.set_struct(bytes(length))
-                self.assertEqual(str(raised.exception), message)
 
 
 class TestNestedBuilders(unittest.TestCase):
@@ -513,9 +563,9 @@ class TestNestedBuilders(unittest.TestCase):
         nested.set_uint8(1)
 
         parent = TableBuilder(2)
-        with self.assertRaisesRegex(ValueError, "Only 1 of the table's 2 fields"):
+        with self.assertRaises(BuildError):
             parent.set_table(nested)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(BuildError):
             parent.set_vector([bytes(1), nested])
 
         # The parent is as it was
@@ -561,6 +611,44 @@ class TestNestedBuilders(unittest.TestCase):
         position = reader.field_offset(reader.root_offset(0), 0)
 
         self.assertEqual(reader.get_float32_array(position).tolist(), [3, 2])
+
+    def test_writes_vector_items_given_as_any_buffer_as_their_bytes(self) -> None:
+        """Bytes, which the builder counts by their length, and any other
+        buffer, which it counts by a view of it, and builders"""
+
+        class Bytes(bytes):
+            pass
+
+        nested = TableBuilder(2)
+        nested.set_uint32(7)
+        nested.set_string("item")
+        table = bytes(nested.bytes())
+        items: list[TableBuilder | Buffer] = [
+            table,
+            Bytes(table),
+            bytearray(table),
+            memoryview(table),
+            nested,
+            b"",
+        ]
+
+        builder = TableBuilder(1)
+        builder.set_vector(items)
+
+        self.assertEqual(root_vector(builder.finalize(), 0), [table] * 5 + [b""])
+
+    def test_rejects_vector_items_given_as_bytes_too_long_from_the_setter(
+        self,
+    ) -> None:
+        builder = TableBuilder(1, TableLayout(offset_type="uint8"))
+        message = "Field 1 makes the table 305 bytes, too long for uint8 offsets"
+
+        with self.assertRaises(ValueError) as raised:
+            builder.set_vector([bytes(100)] * 3)
+        self.assertEqual(str(raised.exception), message)
+        builder.set_vector([bytes(4)])
+
+        self.assertEqual(root_vector(builder.finalize(), 0), [bytes(4)])
 
     def test_holds_memory_in_proportion_to_a_vector_of_bytes(self) -> None:
         """A vector of items given as bytes holds memory in proportion to the
@@ -814,6 +902,260 @@ class TestTablesInPlace(unittest.TestCase):
             builder.set_vector_in_place([1], fill, fields=0)
 
         self.assertEqual(filled, [])
+
+
+# Deeper than Python's default recursion limit of 1,000 frames, which a
+# builder that wrote nested tables by recursion exceeded
+DEPTH = 3_000
+
+type Nest = Callable[[TableBuilder, TableBuilder | bytes], None]
+
+
+def chain(
+    nest: Nest, layout: TableLayout = TableLayout.DEFAULT, *, as_bytes: bool = False
+) -> TableBuilder:
+    """A chain of ``DEPTH`` + 1 tables, each of a uint16 of its depth and, but
+    for the last, the next one, which ``nest`` nests from its builder, or from
+    its bytes, which writes each table before its parent nests it"""
+    table = TableBuilder(1, layout)
+    table.set_uint16(DEPTH)
+
+    for depth in reversed(range(DEPTH)):
+        parent = TableBuilder(2, layout)
+        parent.set_uint16(depth)
+        nest(parent, bytes(table.bytes()) if as_bytes else table)
+        table = parent
+
+    return table
+
+
+def nest_table(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_table(table, 1)
+
+
+def nest_vector(parent: TableBuilder, table: TableBuilder | bytes) -> None:
+    parent.set_vector([table])
+
+
+def chain_in_place(fill: Callable[[TableBuilder, int], None]) -> TableBuilder:
+    """The chain that ``chain()`` builds, with each nested table recorded in
+    place by ``fill``, which recurses as it records them, and so runs with a
+    recursion limit that allows it"""
+    root = TableBuilder(2)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(limit + 3 * DEPTH)
+    try:
+        fill(root, 0)
+    finally:
+        sys.setrecursionlimit(limit)
+
+    return root
+
+
+def fill_table(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_table_in_place(fill_table, depth + 1, fields=fields_after(depth))
+
+
+def fill_item(builder: TableBuilder, depth: int) -> None:
+    builder.set_uint16(depth)
+    if depth < DEPTH:
+        builder.set_vector_in_place([depth + 1], fill_item, fields=fields_after(depth))
+
+
+def fields_after(depth: int) -> int:
+    """The fields of the table nested in that of ``depth``"""
+    return 2 if depth + 1 < DEPTH else 1
+
+
+def nested_in_chain(table: TableBuilder | Buffer) -> bytes:
+    """The bytes of a chain of 1,000 tables, more than recursion could nest
+    under CPython's default limit, each of the next one, around a table of
+    ``table``, nested at an alignment of 8, and a vector of it"""
+    innermost = TableBuilder(2)
+    innermost.set_table(table, 8)
+    innermost.set_vector([table])
+
+    parent = innermost
+    for _ in range(1_000):
+        parent = TableBuilder(1)
+        parent.set_table(innermost, 8)
+        innermost = parent
+
+    return bytes(parent.bytes())
+
+
+def finalized(builder: TableBuilder) -> TableBuilder:
+    builder.finalize()
+    return builder
+
+
+def small_table() -> bytes:
+    table = TableBuilder(1)
+    table.set_uint16(7)
+    return bytes(table.bytes())
+
+
+class ListBuffer(list[object]):
+    """A list that is a buffer, of a table's bytes, which the builder nests
+    as bytes, as it does any buffer that isn't a list itself"""
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        return memoryview(small_table())
+
+
+class FailingBuffer:
+    """Bytes whose reads raise ``RecursionError`` once the table that holds
+    them is written, ``failures`` times, or every time, as a caller's object
+    may"""
+
+    def __init__(self, data: bytes, failures: float = inf) -> None:
+        self.__data = data
+        self.__failures = failures
+        self.writing = False
+
+    def __buffer__(self, flags: int, /) -> memoryview:
+        if self.writing and self.__failures:
+            self.__failures -= 1
+            raise RecursionError("raised by the buffer")
+
+        return memoryview(self.__data)
+
+
+class TestDeepChains(unittest.TestCase):
+    @given(tables())
+    def test_writes_any_table_nested_deeper_than_recursion_could_as_its_bytes(
+        self, table: Description
+    ) -> None:
+        own = nested_in_chain(bytes(build_table(table).bytes()))
+
+        for build in (build_table, build_table_in_place):
+            with self.subTest(build=build.__name__):
+                self.assertEqual(nested_in_chain(build(table)), own)
+                self.assertEqual(nested_in_chain(finalized(build(table))), own)
+
+    def test_writes_a_chain_of_nested_builders_deeper_than_the_recursion_limit(
+        self,
+    ) -> None:
+        reader = chain(nest_table).finalize()
+
+        depths = [reader.get_uint16(reader.root_offset(0))]
+        table = reader.root_offset(1)
+        while len(depths) < DEPTH:
+            depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+            table = reader.field_offset(table, 1)
+        depths.append(reader.get_uint16(reader.field_offset(table, 0)))
+
+        self.assertEqual(depths, list(range(DEPTH + 1)))
+
+    def test_writes_deep_chains_as_the_bytes_of_each_table_nested_in_turn(
+        self,
+    ) -> None:
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest).bytes(), chain(nest, as_bytes=True).bytes()
+                )
+
+    def test_writes_deep_chains_of_builders_that_it_copies(self) -> None:
+        """Builders whose layout has a header are written by writers of their
+        own, and copied"""
+        sized = TableLayout(sized=True)
+
+        for nest in (nest_table, nest_vector):
+            with self.subTest(nest=nest.__name__):
+                self.assertEqual(
+                    chain(nest, sized).bytes(),
+                    chain(nest, sized, as_bytes=True).bytes(),
+                )
+
+    def test_copies_the_builders_that_recursion_wrote_before_a_deep_table(
+        self,
+    ) -> None:
+        """Recursion writes a builder whose layout has a header with a writer
+        of its own, before it reaches a table nested too deep for it, and the
+        loop that then writes the whole table copies that builder's bytes"""
+
+        def copied() -> TableBuilder:
+            table = TableBuilder(1, TableLayout(sized=True))
+            table.set_uint32(7)
+            return table
+
+        def root(first: TableBuilder | bytes, deep: TableBuilder | bytes) -> bytes:
+            table = TableBuilder(3)
+            table.set_table(first, 8)
+            table.set_vector([first])
+            table.set_table(deep, 1)
+            return bytes(table.bytes())
+
+        first = copied()
+        written = root(first, chain(nest_table))
+
+        self.assertEqual(first.bytes(), copied().bytes())
+        self.assertEqual(
+            written, root(bytes(copied().bytes()), bytes(chain(nest_table).bytes()))
+        )
+
+    def test_writes_deep_chains_of_tables_nested_in_place(self) -> None:
+        for fill, nest in ((fill_table, nest_table), (fill_item, nest_vector)):
+            with self.subTest(fill=fill.__name__):
+                self.assertEqual(
+                    chain_in_place(fill).bytes(), chain(nest, as_bytes=True).bytes()
+                )
+
+    def test_nests_a_list_that_is_a_buffer_in_a_deep_chain_as_bytes(self) -> None:
+        """Recursion and the loop both take a list's subclass as bytes, and
+        only the builder's own lists as tables recorded in place"""
+        self.assertEqual(nested_in_chain(ListBuffer()), nested_in_chain(small_table()))
+
+    def test_holds_memory_in_proportion_to_a_table_nested_too_deep_to_recurse(
+        self,
+    ) -> None:
+        """The loop writes the table again without the writer that the failed
+        recursion filled, so a table of a 32 MiB array and a chain of 3,000
+        nested builders, of 33.6 MB, peaks at about its length"""
+        builder = TableBuilder(2)
+        builder.set_uint8_array(bytes(32 * 1024 * 1024))
+        builder.set_table(chain(nest_table), 1)
+
+        tracemalloc.start()
+        try:
+            length = len(builder.bytes())
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        self.assertLess(peak, 1.5 * length)
+
+    def test_writes_a_table_again_after_a_recursion_error_that_a_buffer_raised(
+        self,
+    ) -> None:
+        """The builder can't tell a caller's RecursionError from a table
+        nested too deep, so it writes the table again in the loop, which
+        reads the buffer again"""
+        expected = TableBuilder(1)
+        expected.set_uint8_array(b"\x01\x02")
+
+        array = FailingBuffer(b"\x01\x02", failures=1)
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        self.assertEqual(builder.bytes(), expected.bytes())
+
+    def test_raises_a_recursion_error_that_a_buffer_raises_again(self) -> None:
+        """The loop's error is raised as it is, without the error of the
+        recursion that failed as its context"""
+        array = FailingBuffer(b"\x01\x02")
+        builder = TableBuilder(1)
+        builder.set_uint8_array(array)
+        array.writing = True
+
+        with self.assertRaisesRegex(RecursionError, "raised by the buffer") as raised:
+            builder.bytes()
+
+        self.assertIsNone(raised.exception.__context__)
 
 
 if __name__ == "__main__":

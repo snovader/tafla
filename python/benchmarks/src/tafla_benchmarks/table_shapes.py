@@ -7,7 +7,8 @@ table is nested in a root, and written in the suite's two ways: from a
 ``TableBuilder`` of its own, nested with ``set_table()`` or ``set_vector()``,
 and in place, with ``set_table_in_place()`` or ``set_vector_in_place()``.
 Both ways write the same bytes, which the checks read back with
-``TableReader``.
+``TableReader``. A vector is also written from its items' bytes, which their
+builders wrote before it's timed, with ``set_vector()``.
 
 Every write returns the root table's bytes, from ``TableBuilder.bytes()``,
 except the rejected vector's, which returns no bytes once the builder has
@@ -16,7 +17,7 @@ rejected it.
 
 from array import array
 from collections.abc import Buffer, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, partial
 from typing import Protocol
 
@@ -383,6 +384,44 @@ def check_vector(data: Buffer, vector: TableVector) -> None:
 
     for index, item in enumerate(items):
         vector.check(reader, item, index)
+
+
+@dataclass(frozen=True, slots=True)
+class ItemBytes:
+    """A vector of tables whose items are given as their bytes, which each
+    item's builder writes before the row is timed"""
+
+    vector: TableVector
+    items: tuple[bytes, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        items = tuple(_item_bytes(self.vector, index) for index in self.vector.items())
+        object.__setattr__(self, "items", items)
+
+    def name(self) -> str:
+        return f"{self.vector.name()} from bytes"
+
+
+def _item_bytes(vector: TableVector, index: int) -> bytes:
+    item = TableBuilder(vector.fields())
+    vector.fill(item, index)
+
+    return bytes(item.bytes())
+
+
+def vector_from_bytes(shape: ItemBytes) -> Buffer:
+    root = TableBuilder(1)
+    root.set_vector(shape.items)
+
+    return root.bytes()
+
+
+def item_bytes_from_builders(shape: ItemBytes) -> Buffer:
+    return vector_from_builders(shape.vector)
+
+
+def check_item_bytes(data: Buffer, shape: ItemBytes) -> None:
+    check_vector(data, shape.vector)
 
 
 @dataclass(frozen=True, slots=True)

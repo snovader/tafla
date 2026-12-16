@@ -38,7 +38,7 @@ const FLOAT32_MAX = 2 ** 128 - 2 ** 104;
 /** The smallest positive float32, a subnormal */
 const FLOAT32_MIN = 2 ** -149;
 
-export const SHAPES_CASES: readonly ShapesCase[] = [
+export const SHAPES_CASES: ShapesCase[] = [
     {
         name: 'point',
         description:
@@ -215,7 +215,7 @@ export interface ShapesFiles {
 }
 
 /** Writes the cases' description, and their tables with the generated TypeScript */
-export function writeShapesCases(cases: readonly ShapesCase[]): ShapesFiles {
+export function writeShapesCases(cases: ShapesCase[]): ShapesFiles {
     const tables = new Map<string, Uint8Array>();
     const descriptions = cases.map(shapesCase => {
         const { name, description, type, fields } = shapesCase;

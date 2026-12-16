@@ -42,8 +42,16 @@ func (v StringVector) Get(index int) (string, error) {
 		return "", err
 	}
 
-	if !utf8.Valid(bytes) {
-		return "", &DecodeError{Kind: InvalidUTF8, Position: v.vector.positionOf(start)}
+	if ascii := asciiPrefix(bytes); ascii < len(bytes) {
+		var valid bool
+		if longRest(bytes, ascii) {
+			valid = validBlocks(unsafe.SliceData(bytes), ascii, len(bytes))
+		} else {
+			valid = utf8.Valid(bytes[ascii:])
+		}
+		if !valid {
+			return "", &DecodeError{Kind: InvalidUTF8, Position: v.vector.positionOf(start)}
+		}
 	}
 
 	return unsafe.String(unsafe.SliceData(bytes), len(bytes)), nil
@@ -60,8 +68,8 @@ func (v StringVector) Get(index int) (string, error) {
 // it: an end that splits a character starts the next string within it, or
 // leaves the run without the rest of it. On an Apple M2 Pro with Go 1.27, it
 // read lists of 10 to 10,000 strings of 16 and 256 characters of ASCII in
-// 0.26–0.51 times the time that Get took to read each string, and strings of
-// 8 characters of 3 bytes in 0.79–0.81 times: `go test -bench
+// 0.43–0.65 times the time that Get took to read each string, and strings of
+// 8 characters of 3 bytes in 0.75–0.79 times: `go test -bench
 // StringVectorStrings`.
 func (v StringVector) Strings() ([]string, error) {
 	vector := v.vector
@@ -71,10 +79,11 @@ func (v StringVector) Strings() ([]string, error) {
 	}
 
 	bytes := vector.bytes
+	width := vector.offsetType.Size()
 	first := vector.itemsStart()
 	start := first
 	for index := range strings {
-		end := vector.end(index)
+		end := vector.endAt((index + 1) * width)
 		if end < start || end > uint64(len(bytes)) || (start < end && !utf8.RuneStart(bytes[start])) {
 			return v.eachString(strings)
 		}
@@ -84,7 +93,15 @@ func (v StringVector) Strings() ([]string, error) {
 		start = end
 	}
 
-	if !utf8.Valid(bytes[first:start]) {
+	run := bytes[first:start]
+	ascii := asciiPrefix(run)
+	var valid bool
+	if longRest(run, ascii) {
+		valid = validBlocks(unsafe.SliceData(run), ascii, len(run))
+	} else {
+		valid = utf8.Valid(run[ascii:])
+	}
+	if !valid {
 		return v.eachString(strings)
 	}
 

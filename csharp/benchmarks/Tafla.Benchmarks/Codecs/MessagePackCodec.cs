@@ -10,8 +10,15 @@ namespace Tafla.Benchmarks.Codecs;
 /// element by element. The array of structs packs each struct, and the table that holds them, as an
 /// array of its fields in order, without their names, as every language's MessagePack codec packs that
 /// fixed shape, so this codec copies the items into such types and back in each call, as Go's does.
+/// The strings suite's strings are an array of strings.
 /// </summary>
-internal readonly struct MessagePackCodec : IRecordCodec, IDocumentCodec, IListCodec, IStructsCodec, ISampleCodec
+internal readonly struct MessagePackCodec
+    : IRecordCodec,
+        IDocumentCodec,
+        IListCodec,
+        IStructsCodec,
+        ISampleCodec,
+        IStringsCodec
 {
     public string Name => "MessagePack";
 
@@ -70,6 +77,12 @@ internal readonly struct MessagePackCodec : IRecordCodec, IDocumentCodec, IListC
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Sample DeserializeSample(byte[] bytes) => MessagePackSerializer.Deserialize<Sample>(bytes);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public byte[] SerializeStrings(string[] strings) => MessagePackSerializer.Serialize(strings);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string[] DeserializeStrings(byte[] bytes) => MessagePackSerializer.Deserialize<string[]>(bytes);
 }
 
 /// <summary>An item as a struct: an array of its three float32s</summary>

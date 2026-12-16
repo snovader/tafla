@@ -36,7 +36,7 @@ public enum BuildErrorKind
 
     /// <summary>
     /// An array of structs whose <see cref="BuildException.Length"/> bytes aren't a whole number of
-    /// structs of <see cref="BuildException.StructSize"/> bytes.
+    /// structs of <see cref="BuildException.StructSize"/> bytes, or whose size is 0.
     /// </summary>
     NotWholeStructs,
 
@@ -153,7 +153,9 @@ public sealed class BuildException : Exception
     internal static BuildException NotWholeStructs(long length, int structSize) =>
         new(
             BuildErrorKind.NotWholeStructs,
-            $"{length} bytes aren't a whole number of {structSize}-byte structs"
+            structSize == 0
+                ? "A struct's size must be positive, not 0"
+                : $"{length} bytes aren't a whole number of {structSize}-byte structs"
         )
         {
             Length = length,

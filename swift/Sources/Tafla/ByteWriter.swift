@@ -5,8 +5,8 @@ enum Field: Sendable {
     case array(Elements)
     case string(String, utf8Count: Int)
     case structBytes([UInt8])
-    /// The bytes of structs of `size` bytes each, aligned to `alignment`
-    case structArray([UInt8], size: Int, alignment: Alignment)
+    /// The bytes of `count` structs, aligned to `alignment`
+    case structArray([UInt8], count: Int, alignment: Alignment)
     /// A table nested from its bytes, aligned to `alignment`
     case tableBytes([UInt8], alignment: Alignment)
     /// A table nested from a builder, aligned to `alignment`, whose fields
@@ -28,6 +28,15 @@ enum Field: Sendable {
     /// What a slot of `Fields` without a field holds, which is never
     /// written: a scalar of no size, which stops the program if it is
     static var unset: Field { .scalar(bits: 0, size: 0) }
+
+    /// Whether this is what ``unset`` returns, which holds nothing to
+    /// release
+    var isUnset: Bool {
+        if case .scalar(bits: 0, size: 0) = self {
+            return true
+        }
+        return false
+    }
 
     /// Whether the field was left out, so that its offset is 0
     var isAbsent: Bool {
@@ -106,6 +115,12 @@ enum Field: Sendable {
     /// table of `offsetType` offsets. A table nested from a builder whose
     /// fields follow it takes them from `fields`, from `next`, and moves
     /// `next` past them.
+    ///
+    /// It's always inlined into ``TableHeader/write(fields:from:to:)``: the
+    /// slot writes and reservations that it inlines in turn make it too long
+    /// for the inliner, and a call of it for each field made `TableBuilder`
+    /// 4–12% slower on tables of many arrays or scalars.
+    @inline(__always)
     func write<Records: RandomAccessCollection<Field>>(
         to writer: inout ByteWriter,
         offsetType: OffsetType,
@@ -115,16 +130,18 @@ enum Field: Sendable {
         switch self {
         case .scalar(let bits, let size):
             writer.writeScalar(bits, size: size)
+        // A count is at most the table's length, which the setter checked
+        // fits in the offset type, so it converts without a check
         case .array(let values):
-            writer.writeSlot(UInt32(values.count), offsetType: offsetType)
+            writer.writeSlot(UInt32(truncatingIfNeeded: values.count), offsetType: offsetType)
             values.write(to: &writer)
         case .string(let value, let utf8Count):
-            writer.writeSlot(UInt32(utf8Count), offsetType: offsetType)
+            writer.writeSlot(UInt32(truncatingIfNeeded: utf8Count), offsetType: offsetType)
             writer.writeUTF8(of: value, count: utf8Count)
         case .structBytes(let bytes):
             writer.writeBytes(bytes)
-        case .structArray(let bytes, let size, _):
-            writer.writeSlot(UInt32(bytes.count / size), offsetType: offsetType)
+        case .structArray(let bytes, let count, _):
+            writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
             writer.writeBytes(bytes)
         case .tableBytes(let bytes, _):
             writer.writeBytes(bytes)
@@ -150,12 +167,16 @@ enum Field: Sendable {
         let position = writer.position
         let width = offsetType.size
 
-        writer.writeSlot(UInt32(items.count), offsetType: offsetType)
-        let ends = writer.reserve(items.count * width)
+        // The count, the ends and the items are within the table, whose
+        // length the setter checked, so they neither overflow nor need a
+        // check to convert
+        writer.writeSlot(UInt32(truncatingIfNeeded: items.count), offsetType: offsetType)
+        let ends = writer.reserve(items.count &* width)
 
         for index in items.indices {
             items[index].write(to: &writer)
-            writer.writeSlot(UInt32(writer.position - position), at: ends + index * width, offsetType: offsetType)
+            let end = UInt32(truncatingIfNeeded: writer.position &- position)
+            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
     }
 
@@ -175,17 +196,19 @@ enum Field: Sendable {
         let position = writer.position
         let width = offsetType.size
 
-        writer.writeSlot(UInt32(count), offsetType: offsetType)
-        let ends = writer.reserve(count * width)
+        // As in writeVector(_:to:offsetType:), within the table
+        writer.writeSlot(UInt32(truncatingIfNeeded: count), offsetType: offsetType)
+        let ends = writer.reserve(count &* width)
 
         for index in 0..<count {
             guard case .table(let header, _) = fields[next] else {
                 preconditionFailure("A vector's item is a table")
             }
-            next += 1
+            next &+= 1
 
             header.write(fields: fields, from: &next, to: &writer)
-            writer.writeSlot(UInt32(writer.position - position), at: ends + index * width, offsetType: offsetType)
+            let end = UInt32(truncatingIfNeeded: writer.position &- position)
+            writer.writeSlot(end, at: ends &+ index &* width, offsetType: offsetType)
         }
     }
 }
@@ -205,27 +228,32 @@ extension TableHeader {
         let width = layout.offsetSize
         let offsetType = layout.offsetType
 
+        // The header, the slots and the offsets are within the table, whose
+        // length the setters checked fits in its offset type, and `next`
+        // within its records, so they neither overflow nor need a check to
+        // convert
         let header = writer.reserve(Int(headerLength))
         if layout.isSized {
             writer.writeSlot(length, at: header, offsetType: offsetType)
         }
         if let version = layout.version {
-            writer.writeSlot(version, at: header + (layout.isSized ? width : 0), offsetType: offsetType)
+            writer.writeSlot(version, at: header &+ (layout.isSized ? width : 0), offsetType: offsetType)
         }
 
-        var slot = header + layout.headerSize
+        var slot = header &+ layout.headerSize
         for _ in 0..<Int(fieldCount) {
             let field = fields[next]
-            next += 1
+            next &+= 1
 
-            let offset = UInt64(writer.position - start)
-            writer.writeZeros(Int(field.padding(at: offset, width: UInt64(width))))
+            let offset = UInt64(truncatingIfNeeded: writer.position &- start)
+            // Fewer than 8 bytes, zeroed with a store rather than a call
+            writer.writePadding(Int(truncatingIfNeeded: field.padding(at: offset, width: UInt64(width))))
             // An absent field's offset is 0, rather than where its value
             // would be
-            let position = field.isAbsent ? 0 : UInt32(writer.position - start)
+            let position = field.isAbsent ? 0 : UInt32(truncatingIfNeeded: writer.position &- start)
             writer.writeSlot(position, at: slot, offsetType: offsetType)
             field.write(to: &writer, offsetType: offsetType, following: fields, from: &next)
-            slot += width
+            slot &+= width
         }
     }
 }
@@ -364,52 +392,113 @@ enum Elements: Sendable {
 /// that its caller sets.
 @usableFromInline
 struct ByteWriter {
-    /// The memory that the table is written into
+    /// The start of the memory that the table is written into, which is
+    /// `nil` only for memory of no bytes, where no write of a byte or more
+    /// passes `reserve(_:)`
     @usableFromInline
-    let bytes: UnsafeMutableRawBufferPointer
+    let base: UnsafeMutableRawPointer?
+    /// The memory's byte length, which writes stay within. It's stored, as
+    /// `base` is, rather than read from an `UnsafeMutableRawBufferPointer`,
+    /// which computes its count from its start and end at every write.
+    @usableFromInline
+    let limit: Int
     /// Where the next value goes
     @usableFromInline
     var position = 0
 
     @inlinable
     init(bytes: UnsafeMutableRawBufferPointer) {
-        self.bytes = bytes
+        base = bytes.baseAddress
+        limit = bytes.count
+    }
+
+    /// The memory, which runs of bytes are copied into
+    @inlinable
+    var bytes: UnsafeMutableRawBufferPointer {
+        UnsafeMutableRawBufferPointer(start: base, count: limit)
+    }
+
+    /// The address of `offset`, the start of a write of a byte or more that
+    /// `reserve(_:)` or a check of a slot let through, so that the memory has
+    /// a base
+    @inlinable
+    @inline(__always)
+    func address(_ offset: Int) -> UnsafeMutableRawPointer {
+        base.unsafelyUnwrapped + offset
     }
 
     /// Moves past `count` bytes that the caller writes, and returns where
     /// they start
     @inlinable
+    @inline(__always)
     mutating func reserve(_ count: Int) -> Int {
-        precondition(count >= 0 && count <= bytes.count &- position, "A write past the table's length")
+        // The position never passes the limit, so one unsigned comparison
+        // checks that the count isn't negative too
+        precondition(
+            UInt(bitPattern: count) <= UInt(bitPattern: limit &- position),
+            "A write past the table's length"
+        )
 
         let start = position
         position &+= count
         return start
     }
 
+    /// Writes `count` bytes of 0. It's always inlined, so that a constant
+    /// count, as a padding of 0, writes no more than its stores, rather than
+    /// calling a function that calls `bzero`.
     @inlinable
+    @inline(__always)
     mutating func writeZeros(_ count: Int) {
         let start = reserve(count)
-        for index in start..<start &+ count {
-            bytes[index] = 0
+        if count > 0 {
+            address(start).initializeMemory(as: UInt8.self, repeating: 0, count: count)
+        }
+    }
+
+    /// Writes the `count` bytes of 0, fewer than 8, of the padding before an
+    /// array's elements or a nested table. Where 8 bytes remain, it stores 8,
+    /// one store rather than a call to `bzero`: the bytes past the padding
+    /// are written again by the fields that follow, or lie past those that
+    /// `TableSizer.bytes(_:)` returns, which end at the writer's position.
+    @inlinable
+    @inline(__always)
+    mutating func writePadding(_ count: Int) {
+        let start = reserve(count)
+        guard count > 0 else {
+            return
+        }
+
+        if limit &- start >= 8 {
+            address(start).storeBytes(of: 0, as: UInt64.self)
+        } else {
+            address(start).initializeMemory(as: UInt8.self, repeating: 0, count: count)
+        }
+    }
+
+    /// Writes `count` slots of the offset type of 0, through a switch on the
+    /// offset type, so that a constant count, as a table's number of fields,
+    /// zeros a constant number of bytes in each case, which the compiler
+    /// writes as a store or two rather than a call to `bzero`
+    @inlinable
+    @inline(__always)
+    mutating func writeZeroSlots(_ count: Int, offsetType: OffsetType) {
+        switch offsetType {
+        case .uint8: writeZeros(count)
+        case .uint16: writeZeros(count &* 2)
+        case .uint32: writeZeros(count &* 4)
         }
     }
 
     mutating func writeScalar(_ bits: UInt64, size: Int) {
         let start = reserve(size)
         switch size {
-        case 1: bytes.storeBytes(of: UInt8(truncatingIfNeeded: bits), toByteOffset: start, as: UInt8.self)
-        case 2: UInt16(truncatingIfNeeded: bits).store(to: bytes, at: start)
-        case 4: UInt32(truncatingIfNeeded: bits).store(to: bytes, at: start)
-        case 8: bits.store(to: bytes, at: start)
+        case 1: UInt8(truncatingIfNeeded: bits).store(to: address(start))
+        case 2: UInt16(truncatingIfNeeded: bits).store(to: address(start))
+        case 4: UInt32(truncatingIfNeeded: bits).store(to: address(start))
+        case 8: bits.store(to: address(start))
         default: preconditionFailure("A scalar of another size than an element's")
         }
-    }
-
-    /// Writes a scalar's little-endian bytes
-    @inlinable
-    mutating func write<T: ArrayElement>(_ value: T) {
-        value.store(to: bytes, at: reserve(MemoryLayout<T>.size))
     }
 
     /// Writes the elements' little-endian bytes: in one copy where the host
@@ -429,7 +518,7 @@ struct ByteWriter {
         }
 
         for (index, element) in values.enumerated() {
-            element.store(to: bytes, at: start &+ index &* size)
+            element.store(to: address(start &+ index &* size))
         }
     }
 
@@ -454,12 +543,13 @@ struct ByteWriter {
         let start = reserve(values.count &* 2)
 
         for (index, value) in values.enumerated() {
-            Float16Bits(value).store(to: bytes, at: start &+ index &* 2)
+            Float16Bits(value).store(to: address(start &+ index &* 2))
         }
     }
 
     /// Writes a slot of the offset type at the writer's position
     @inlinable
+    @inline(__always)
     mutating func writeSlot(_ value: UInt32, offsetType: OffsetType) {
         writeSlot(value, at: reserve(offsetType.size), offsetType: offsetType)
     }
@@ -467,14 +557,18 @@ struct ByteWriter {
     /// Writes a slot of the offset type at `position`, which was reserved.
     /// The table's length fits in the offset type, so its offsets, counts,
     /// lengths and ends do.
+    ///
+    /// It's always inlined: out of line, each slot took a call, and its
+    /// check and switch on the offset type, which fold where it's known.
     @inlinable
+    @inline(__always)
     func writeSlot(_ value: UInt32, at position: Int, offsetType: OffsetType) {
-        precondition(position >= 0 && position <= bytes.count &- offsetType.size, "A slot past the table")
+        precondition(position >= 0 && position <= limit &- offsetType.size, "A slot past the table")
 
         switch offsetType {
-        case .uint8: UInt8(truncatingIfNeeded: value).store(to: bytes, at: position)
-        case .uint16: UInt16(truncatingIfNeeded: value).store(to: bytes, at: position)
-        case .uint32: value.store(to: bytes, at: position)
+        case .uint8: UInt8(truncatingIfNeeded: value).store(to: address(position))
+        case .uint16: UInt16(truncatingIfNeeded: value).store(to: address(position))
+        case .uint32: value.store(to: address(position))
         }
     }
 
@@ -487,17 +581,64 @@ struct ByteWriter {
         }
     }
 
-    /// Writes the `count` bytes of the string's UTF-8
-    @inlinable
+    /// Writes the `count` bytes of the string's UTF-8.
+    ///
+    /// It's always inlined: a call of it, which its short copy made too long
+    /// to inline into ``writeStringVector(_:offsetType:)``, retained and
+    /// released each string around it.
+    @inlinable @inline(__always)
     mutating func writeUTF8(of string: String, count: Int) {
         let start = reserve(count)
-        var string = string
+        let address = address(start)
 
-        // A string's UTF-8 is contiguous, or made so
+        // A native string's UTF-8 is contiguous, and is copied without
+        // the copy of the string, and its retain and release, that
+        // `withUTF8` needs, since it's mutating. A bridged string's isn't.
+        let copied: Void? = string.utf8.withContiguousStorageIfAvailable { utf8 in
+            precondition(utf8.count == count, "The string's length changed")
+            Self.copyBytes(from: UnsafeRawPointer(utf8.baseAddress.unsafelyUnwrapped), to: address, count: count)
+        }
+        if copied == nil {
+            Self.copyUTF8(of: string, count: count, to: address)
+        }
+    }
+
+    /// Copies `count` bytes: from 16 to 64 with two or four overlapping
+    /// 16-byte loads and stores, where `memmove` copies 8 and then 1 byte at
+    /// a time below 64
+    @inlinable @inline(__always)
+    static func copyBytes(from source: UnsafeRawPointer, to destination: UnsafeMutableRawPointer, count: Int) {
+        if count >= 16 && count <= 64 {
+            copyShortBytes(from: source, to: destination, count: count)
+        } else {
+            destination.copyMemory(from: source, byteCount: count)
+        }
+    }
+
+    /// Copies from 16 to 64 bytes with two or four overlapping 16-byte loads
+    /// and stores, out of line, as `memmove` is, so that a loop that copies
+    /// strings keeps its size
+    @usableFromInline @inline(never)
+    static func copyShortBytes(from source: UnsafeRawPointer, to destination: UnsafeMutableRawPointer, count: Int) {
+        let first = source.loadUnaligned(as: SIMD16<UInt8>.self)
+        let last = source.loadUnaligned(fromByteOffset: count - 16, as: SIMD16<UInt8>.self)
+        if count > 32 {
+            let second = source.loadUnaligned(fromByteOffset: 16, as: SIMD16<UInt8>.self)
+            let third = source.loadUnaligned(fromByteOffset: count - 32, as: SIMD16<UInt8>.self)
+            destination.storeBytes(of: second, toByteOffset: 16, as: SIMD16<UInt8>.self)
+            destination.storeBytes(of: third, toByteOffset: count - 32, as: SIMD16<UInt8>.self)
+        }
+        destination.storeBytes(of: first, as: SIMD16<UInt8>.self)
+        destination.storeBytes(of: last, toByteOffset: count - 16, as: SIMD16<UInt8>.self)
+    }
+
+    /// Copies the UTF-8 of a string whose UTF-8 isn't contiguous, made so
+    @usableFromInline @inline(never)
+    static func copyUTF8(of string: String, count: Int, to address: UnsafeMutableRawPointer) {
+        var string = string
         string.withUTF8 { utf8 in
             precondition(utf8.count == count, "The string's length changed")
-            UnsafeMutableRawBufferPointer(rebasing: bytes[start..<start &+ count])
-                .copyMemory(from: UnsafeRawBufferPointer(utf8))
+            address.copyMemory(from: UnsafeRawPointer(utf8.baseAddress.unsafelyUnwrapped), byteCount: count)
         }
     }
 

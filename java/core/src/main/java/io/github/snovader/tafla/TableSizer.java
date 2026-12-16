@@ -61,8 +61,8 @@ public final class TableSizer {
      *
      * @param fields the number of fields that the table holds
      * @param layout the table's header and offset type, which its readers must use too
-     * @throws IllegalArgumentException if the number of fields is negative, or the header alone is
-     *     longer than the layout addresses
+     * @throws BuildException if the header alone is longer than the layout addresses
+     * @throws IllegalArgumentException if the number of fields is negative
      */
     public TableSizer(int fields, TableLayout layout) {
         this.position = layout.headerLength(fields);
@@ -74,24 +74,29 @@ public final class TableSizer {
     /**
      * Returns the byte length of the table, with every field added.
      *
-     * @throws IllegalArgumentException if the table is too long for its offset type, or longer than
-     *     a Java array can be
+     * @throws BuildException if the table is too long for its offset type, or longer than a Java
+     *     array can be. Its {@code index()} is the table's last field, since the sizer checks the
+     *     table's length once every field is added.
      */
     public int byteLength() {
         var maxLength = layout.maxLength();
         if (position > maxLength) {
-            throw new IllegalArgumentException(tooLong(maxLength));
+            throw tooLong(maxLength);
         }
 
         return (int) position;
+    }
+
+    private BuildException tooLong(long maxLength) {
+        return BuildException.tableTooLong(fields, position, layout.offsetType(), maxLength);
     }
 
     /**
      * Returns a writer of the table, into new bytes of its length, which takes its fields in the
      * order that they were added. Its {@link TableWriter#bytes()} returns them.
      *
-     * @throws IllegalArgumentException if the table is too long for its offset type, or longer than
-     *     a Java array can be
+     * @throws BuildException if the table is too long for its offset type, or longer than a Java
+     *     array can be
      */
     public TableWriter writer() {
         var length = byteLength();
@@ -371,13 +376,5 @@ public final class TableSizer {
         }
 
         return count;
-    }
-
-    private String tooLong(long maxLength) {
-        if (maxLength == TableLayout.MAX_ARRAY_LENGTH) {
-            return String.format("The table's fields make it %d bytes, longer than a Java array can be", position);
-        }
-
-        return String.format("The table's fields make it %d bytes, too long for %s offsets", position, layout.offsetType());
     }
 }

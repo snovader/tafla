@@ -9,18 +9,34 @@ on:
     branches:
       - main
 
+  # The release workflow calls this one to check each package that it
+  # releases, with every job but the benchmarks
+  workflow_call:
+    inputs:
+      all_paths:
+        description: "Run every job, as if the change touched every path"
+        type: boolean
+        default: false
+      skip_benchmarks:
+        description: "Skip the benchmark jobs"
+        type: boolean
+        default: false
+
 # Read-only, unless a job asks for more
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.head_ref || github.run_id }}
+  # The workflow's name rather than github.workflow, which in a call names the
+  # caller. A call, whose inputs are set, runs in a group of its own, and the
+  # caller's group decides whether it gives way to a newer run.
+  group: Go-${{ inputs.all_paths != null && github.run_id || github.ref || github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   # Every push and pull request runs this workflow, so that its required check
   # always reports, and the jobs below run only when the change touches these
-  # paths
+  # paths, or when a call sets all_paths
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -29,7 +45,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      go: ${{ steps.filter.outputs.go }}
+      go: ${{ inputs.all_paths && 'true' || steps.filter.outputs.go }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -38,6 +54,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Filter the changed paths
+        if: ${{ !inputs.all_paths }}
         id: filter
         uses: dorny/paths-filter@v4
         with:
@@ -97,6 +114,14 @@ jobs:
       - name: Run vet
         run: go vet ./...
 
+      # The assembly that checks UTF-8 on amd64 and arm64, whose arguments
+      # vet checks against its Go declarations, and the builds without it
+      - name: Run vet for each architecture's assembly
+        run: |
+          for goarch in amd64 arm64; do
+            GOARCH=$goarch go vet . && GOARCH=$goarch go vet -tags purego .
+          done
+
       - name: Run staticcheck
         run: staticcheck ./...
 
@@ -105,6 +130,16 @@ jobs:
       # nodes differently
       - name: Check inlining
         run: ./check-inlining.sh
+
+      # Checks each download's hash against go.sum, and then that the module
+      # cache, which a run may restore, holds what was downloaded. The
+      # runtime's module requires nothing, and the tests' module requires
+      # their library.
+      - name: Download and verify the tests' dependencies
+        working-directory: go/tests
+        run: |
+          go mod download
+          go mod verify
 
       # The tests are a module of their own, so that the runtime's module
       # needs none of their libraries nor the repository's files
@@ -168,6 +203,12 @@ jobs:
         working-directory: go/tests
         run: go test -tags tafla_portable ./...
 
+      # Checks UTF-8 with utf8.Valid() alone, as without SSSE3 on amd64 and
+      # on every other architecture, rather than with the assembly
+      - name: Run tests without the assembly
+        working-directory: go/tests
+        run: go test -tags purego ./...
+
   # A big-endian host, which reads and writes every array through its
   # byte-swapping path, and a 32-bit one, where an int doesn't hold every
   # uint32 offset
@@ -216,11 +257,13 @@ jobs:
             (cd "$package" && go test -c -o "$RUNNER_TEMP/tafla.test" . && ${{ matrix.emulator }} "$RUNNER_TEMP/tafla.test")
           done
 
+  # On amd64 and arm64, so that the readers' targets check strings with each
+  # architecture's assembly that checks UTF-8
   fuzz:
-    name: Fuzz (${{ matrix.target }})
+    name: Fuzz (${{ matrix.target }}, ${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     defaults:
       run:
@@ -229,6 +272,7 @@ jobs:
       fail-fast: false
       matrix:
         target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
@@ -253,13 +297,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-${{ matrix.target }}
+          name: fuzz-${{ matrix.target }}-${{ matrix.os }}
           path: go/tests/testdata/fuzz
 
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.go == 'true' && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -287,8 +331,26 @@ jobs:
       - name: Run the lists of strings briefly
         run: go run ./cmd/lists -quick
 
+      - name: Run the tables of strings briefly
+        run: go run ./cmd/strings -quick
+
       - name: Run the nested tables briefly
         run: go run ./cmd/nesting -quick
 
       - name: Print the encoded sizes
         run: go run ./cmd/encoding
+
+  # The check for the main branch's ruleset to require. It passes when every
+  # job passed, or was skipped because the change doesn't touch Go.
+  checks:
+    name: Go checks
+    needs: [changes, formatting, lint, test, architectures, fuzz, benchmark]
+    # Runs after a failure too, since GitHub counts a skipped required check as
+    # passed
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

@@ -3,6 +3,7 @@ use std::{iter::FusedIterator, str};
 use crate::{
     DecodeError, OffsetType,
     table_reader::decode_str,
+    utf8,
     vector::{Ends, Vector},
 };
 
@@ -68,7 +69,13 @@ impl<'a> StringVector<'a> {
     /// string ends before the string before it, [`DecodeError::OutOfRange`]
     /// if it ends past the bytes, or [`DecodeError::InvalidUtf8`], at the
     /// position of its first byte, if it isn't valid UTF-8 on its own.
-    #[inline]
+    // Inlined into its callers, as `Vector::get()` is: with `decode_str()`
+    // inlined into it, LLVM called it out of line from two callers, which
+    // `#[inline]` didn't change, and it read the vector's offset type from
+    // memory and branched on its size at every call. tafla-gen's view read
+    // the last of 100 strings of 16 characters in 6.7 ns rather than 3.8 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     pub fn get(&self, index: usize) -> Option<Result<&'a str, DecodeError>> {
         let bounds = self.vector.bounds(index)?;
 
@@ -93,8 +100,8 @@ impl<'a> StringVector<'a> {
     /// each would. When a check fails, each string is read on its own, to
     /// find the first that fails.
     ///
-    /// Checking the run once makes one call of `is_ascii()` or
-    /// `str::from_utf8()` rather than one for each string, checks ASCII a
+    /// Checking the run once makes one call of `is_ascii()` or of the
+    /// check of UTF-8 rather than one for each string, checks ASCII a
     /// word at a time across the strings' ends, and leaves no end of a run of
     /// ASCII to check: lists of 10 to 10,000 strings of 16 and 256 characters
     /// of ASCII were read in 0.34–0.92 times the time that reading each
@@ -111,6 +118,16 @@ impl<'a> StringVector<'a> {
             return Ok(strings);
         }
 
+        self.read_each()
+    }
+
+    /// Reads every string, each on its own, as [`StringVector::to_vec()`]
+    /// does when a check of their run fails
+    // Out of line: with `Strings::next()` inlined into it, it grew the read
+    // of a run that's valid, which took 1.03 times as long for 10 strings
+    // of 256 characters
+    #[inline(never)]
+    fn read_each(&self) -> Result<Vec<&'a str>, DecodeError> {
         let mut strings = Vec::with_capacity(self.len());
         for string in self {
             strings.push(string?);
@@ -160,39 +177,63 @@ where
     // characters of ASCII were read in 0.64–0.97 times the time that slicing
     // the run as a `str` took
     if run.is_ascii() {
-        return slice_strings(start, ends, |from, to| {
-            // SAFETY: ASCII is valid UTF-8, from and to any of its bytes
-            let string = run.get(from..to)?;
-            Some(unsafe { str::from_utf8_unchecked(string) })
-        });
+        return slice_strings(run, start, ends, |_| true);
     }
 
-    // `get()` checks that each string falls on characters' boundaries, so
-    // that it's valid UTF-8 on its own
-    let run = str::from_utf8(run).ok()?;
-    slice_strings(start, ends, |from, to| run.get(from..to))
+    // With SIMD from 16 bytes, where the target has it, and then each end
+    // must fall on a character's boundary, so that each string is valid
+    // UTF-8 on its own
+    let run = utf8::from_utf8(run).ok()?;
+    slice_strings(run.as_bytes(), start, ends, |to| run.is_char_boundary(to))
 }
 
 /// Slices each string from the end of the string before it to its end, of
-/// `ends`, which count from `start` in the run of strings, with `slice()`,
-/// which returns `None` for a string that starts after it ends or past the
-/// run, or isn't valid UTF-8
+/// `ends`, which count from `start` in `run`, which is valid UTF-8, or
+/// returns `None` if a string ends before the string before it or past the
+/// run, or an end isn't a character's boundary, which `is_boundary()` tells.
+///
+/// It checks every end first, and then slices the strings without checks,
+/// so that collecting them from `ends`, whose length is exact, writes each
+/// into the `Vec` in place: pushing each in turn kept the `Vec` in memory
+/// and checked its capacity for each string, since a later string could
+/// fail.
 #[inline]
-fn slice_strings<'a>(
+fn slice_strings<I>(
+    run: &[u8],
     start: usize,
-    ends: impl ExactSizeIterator<Item = usize>,
-    slice: impl Fn(usize, usize) -> Option<&'a str>,
-) -> Option<Vec<&'a str>> {
-    let mut strings = Vec::with_capacity(ends.len());
+    ends: I,
+    is_boundary: impl Fn(usize) -> bool,
+) -> Option<Vec<&str>>
+where
+    I: Iterator<Item = usize> + Clone,
+{
     let mut from = 0;
-    for end in ends {
+    for end in ends.clone() {
         // An end before the run's start wraps past its end
         let to = end.wrapping_sub(start);
-        strings.push(slice(from, to)?);
+        if to < from || !is_boundary(to) {
+            return None;
+        }
         from = to;
     }
 
-    Some(strings)
+    // No end lies before the end before it, so none lies past the last
+    if from > run.len() {
+        return None;
+    }
+
+    let mut from = 0;
+    let strings = ends.map(|end| {
+        let to = end.wrapping_sub(start);
+        // SAFETY: the ends were checked above to lie on characters'
+        // boundaries of the run, which is valid UTF-8, each no earlier than
+        // the end before it and no later than the run's end
+        let string = unsafe { str::from_utf8_unchecked(run.get_unchecked(from..to)) };
+        from = to;
+        string
+    });
+
+    Some(strings.collect())
 }
 
 /// Reads the string from `start` to `end`, from the vector's position
@@ -232,11 +273,16 @@ pub struct Strings<'a> {
 impl<'a> Iterator for Strings<'a> {
     type Item = Result<&'a str, DecodeError>;
 
+    // Inlined into its callers, as `StringVector::get()` is: LLVM called it
+    // out of line for each string, which `#[inline]` didn't change, and it
+    // returned each through memory. tafla-gen's view read 100 strings of 16
+    // characters in 357 ns rather than 177 ns.
+    #[allow(clippy::inline_always)]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector();
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| string(vector, start, end)))
+        Some(string(self.ends.vector(), start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

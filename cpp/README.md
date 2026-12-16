@@ -94,10 +94,11 @@ type, offset size, vector, builder and decode error.
   `TableBuilder::Item` that `fill` sets the fields on, rather than from a
   builder of its own. They write the bytes that nested builders write, and
   leave the builder as it was if `fill` throws or leaves fields unset. The
-  benchmarks' vector of 100 nested tables took about 4.0 µs so, against
-  7.5 µs from a builder per item and 3.0 µs through FlatBuffers. A table nested
-  from a builder or bytes, with `set_table(table)` and `set_vector(items)`,
-  is still what a table built elsewhere, or reused, needs.
+  benchmarks' vector of 100 nested tables takes about 2.3 µs so, against
+  3.0 µs through FlatBuffers, and took 6.9 µs from a builder per item on
+  2026-11-13. A table nested from a builder or bytes, with
+  `set_table(table)` and `set_vector(items)`, is still what a table built
+  elsewhere, or reused, needs.
 - **Absent fields.** `TableBuilder::set_absent()`, and `Item`'s, set the
   next field as absent, and `TableWriter::set_absent(index)` writes field
   `index` so: the offset 0 and no value, which a `TableSizer` adds nothing
@@ -128,9 +129,11 @@ type, offset size, vector, builder and decode error.
   23.5 ns into new bytes, 28 ns for the document of 100 rows against 45 ns,
   and 61 ns for the array of 100 structs against 79 ns. It saves less where
   the bytes cost little beside the rest: 5% for the vector of 100 nested
-  tables, whose codec allocates the items' fields, and 2% for the document of
-  1.2 MB, which copying its columns takes most of. A `serialize()` compiles
-  to the same code as before.
+  tables, whose codec allocated the items' fields, and nothing for the
+  document of 1.2 MB, which copying its columns takes most of: the
+  comparison's write of it into reused bytes takes about 19 µs, against 16
+  to 19 µs into new bytes. A `serialize()` compiles to the same code as
+  before.
 - **Arrays of bools are bytes, read into `Bools`.** An array of bools is a
   `uint8` array of 1 for true and 0 for false, which a reader reads as true
   wherever a byte isn't 0. A byte other than 0 or 1 isn't a `bool`, so no
@@ -193,7 +196,14 @@ type, offset size, vector, builder and decode error.
   `BasicTableWriter<true>`. `TableBuilder`, whose setters check each field
   as they record it, writes through a `BasicTableWriter<false>`, which skips
   those checks of room, indexes and items, and whose `finish()` still checks
-  the length that it wrote.
+  the length that it wrote. So does tafla-gen's code of a fields struct, from
+  `TableSizer::unchecked_writer()`, since it writes the strings, spans and
+  nested fields that it sized, without running any of the caller's code
+  between. A generic fields struct, which converts its items with the
+  caller's code again as it writes them, writes through a `TableWriter`.
+  A field that the unchecked writer is given longer than the one sized
+  writes past the bytes, so a fields struct mustn't change while it's
+  written, as by another thread.
 - **Reads and writes inline.** `TableReader`'s, `Vector`'s, `TableSizer`'s and
   `TableWriter`'s functions are `TAFLA_ALWAYS_INLINE`, and their failures
   are values or static functions, so that no call takes a reader's or
@@ -229,6 +239,19 @@ type, offset size, vector, builder and decode error.
   Writing through a `BasicTableWriter<false>` then made `to_bytes()` of that
   vector a further 13% faster, 1.27 µs against 1.45 µs, with half the
   machine code.
+  A builder records each field in one 8-byte word or two: a scalar of up to
+  4 bytes, an absent field, and the head of a table recorded in place or of
+  a vector in one, and 8-byte scalars and fields of bytes, with their bits
+  or their address, in two. It holds 16 words within itself, 128 bytes, as
+  many as its four records of 32 bytes took when every field took one, and
+  the others in an array that it allocates, to which a field of two words
+  is appended with one check of the room for both. A builder of more than
+  16 fields reserves two words for each, of up to 256 fields, so that a
+  table of 100 strings allocates the array once. Against records of 32
+  bytes, the builder shapes that `tafla_builders` times took 0.45 to 0.98
+  times as long, a table of 20,000 uint32s 0.70, and arrays of 1,000
+  float64s as long; the comparison's document of 100 rows and vector of
+  100 nested tables took 0.70 and 0.78.
 - **Strings are checked for ASCII in words OR-ed together, and then from
   their first byte that isn't.** A read checks that a string is UTF-8, and
   most strings are ASCII, so `valid_utf8()` ORs a string's 8-byte words
@@ -251,6 +274,55 @@ type, offset size, vector, builder and decode error.
   took as long or up to 55% less time. A string whose first byte isn't
   ASCII, which a branch tests on its own, took up to 0.8 ns longer, such as
   6-byte strings of 2- and 3-byte characters, 14 to 17% longer.
+- **Strings of 16 bytes or more that aren't ASCII are checked in blocks of
+  16 bytes with NEON or SSSE3**, by John Keiser's and Daniel Lemire's
+  algorithm as simdjson implements it, where the target has them: NEON on
+  little-endian AArch64, and SSSE3 where the compiler targets it, with
+  `-mssse3` or a `-march` that includes it. C++ has no portable way to
+  choose an instruction set at run time, so an x86-64 build without either,
+  as CMake's default, and every other target, check a character at a time,
+  as before. Every translation unit of a program must be compiled for the
+  same target, as for `TAFLA_FORCE_BYTE_SWAP`: `valid_utf8()` would differ
+  otherwise, against the one-definition rule. The blocks start at the first
+  byte that isn't ASCII, or 16 bytes before the end, whichever is first,
+  where 8 bytes or more remain from that byte: fewer are checked one by one,
+  which took as long as before for the character or two that end a string
+  of ASCII, rather than 1.45 times as long for a block. The check is out of
+  line, so that the readers that inline `valid_utf8()` don't grow, and with
+  Clang it's called with the preserve_most convention: otherwise every
+  inlined `get_string()` saved registers for the call in its prologue, and
+  reading a string of 16 bytes of ASCII took 1.10 to 1.19 times as long. On
+  an Apple M2 Pro, reading the strings benchmark's tables of 16 strings
+  then took 0.39 to 0.66 times as long for 18 and 24 bytes of characters
+  that aren't all ASCII, 0.21 to 0.32 for 63 to 96 bytes, and 0.16 to 0.20
+  for 768 bytes to 1 KiB, and 0.70 to 0.75 for 256 bytes of ASCII after a
+  character of 2 bytes. ASCII, empty strings, the comparison's record and
+  its document of 100 rows took 0.94 to 1.03 times as long.
+- **Short strings and structs are copied by their ends.** A writer copies up
+  to 16 bytes as it zeroes them, with two loads and two stores of 8 or 4
+  bytes, which overlap, or as the first, middle and last of one to three,
+  and longer ones with `memcpy()`. It tests for no bytes first, as before,
+  and then for more than 16, as likely with a probability of 0.9: with no
+  probability, Apple Clang moved the call out of line, and strings of 17
+  bytes and more took 2 to 7% longer, and with `[[likely]]`'s, it moved the
+  shorter copies into cold functions, which it called, and empty strings
+  took 1.24 to 1.58 times as long. Serializing the strings benchmark's
+  tables of 16 strings of 1 to 16 bytes then took 0.50 to 0.91 times as
+  long, a builder's tables of strings of 8 bytes 0.85 to 0.94, tables of
+  empty strings 1.01 to 1.05, and strings of 17 bytes and more 0.98 to
+  1.03.
+- **Vector iterators read an item's end when it's dereferenced.** The
+  iterators of `Vector::Items`, `TableVector` and `StringVector` keep the
+  item's start, read its end when they're dereferenced, and read it again as
+  the next item's start when they step. Only an iterator before the end
+  steps, so that end exists, and `TableReader::get_vector()` checked that it
+  lies within the bytes. When they read the next item's end as they stepped,
+  that read needed a test that the next item exists, beside the loop's own:
+  Apple Clang's loop over the comparison's vector of 100 nested tables took
+  20 instructions an item besides the reads of its fields, rather than 11.
+  Summing every item now takes 0.93 to 0.94 times as long, reading the
+  vector 0.94 to 0.98, and reading every string of the lists benchmark's
+  vectors of tables of one string each 0.90 to 0.96.
 - **A vector of strings is checked as one run.** Its strings lie one after
   another, without counts, between the ends that delimit them, and each must
   be valid UTF-8 on its own. `StringVector::get()` finds a string from its
@@ -306,12 +378,16 @@ The options of the build:
 | `-DTAFLA_BUILD_BENCHMARKS=ON`    | Builds the comparison in `benchmarks/`, as its README describes          |
 
 CI builds the tests with AddressSanitizer and UndefinedBehaviorSanitizer,
-with the byte-swapping path, for 32-bit x86, with `-DCMAKE_CXX_FLAGS=-m32`,
-and on s390x, a big-endian host, under QEMU:
+on x86-64 and on arm64, with the byte-swapping path, for 32-bit x86, with
+`-DCMAKE_CXX_FLAGS=-m32`, on s390x, a big-endian host, under QEMU, and with
+SSSE3, with `-DCMAKE_CXX_FLAGS=-mssse3`, with GCC and with the sanitizers, so
+that both the check of UTF-8 in blocks and the check of a character at a
+time run on x86:
 
 ```sh
 cmake -S . -B build-sanitized -G Ninja -DCMAKE_BUILD_TYPE=Debug -DTAFLA_SANITIZERS=address,undefined
 cmake -S . -B build-swapped -G Ninja -DTAFLA_FORCE_BYTE_SWAP=ON
+cmake -S . -B build-ssse3 -G Ninja -DCMAKE_CXX_FLAGS=-mssse3
 ```
 
 ### Tests
@@ -323,11 +399,14 @@ and a failure prints the `RC_PARAMS` that reproduces it.
 - `conformance_test`: the conformance suite in `conformance/`: valid tables
   read back their values and rebuild byte for byte, also through
   `TableSizer` and `TableWriter`, equivalent tables read their valid case's
-  values, and invalid tables fail with a `DecodeError` at their field. So do
-  its cases of presence in `conformance/presence/`, whose absent fields have
-  the offset 0, and whose tables lack the fields that a reader of a later
-  revision knows. Every float16 setter writes each of the suite's
-  conversions as its bytes.
+  values, and invalid tables fail with a `DecodeError` at their field, of
+  the kind and numbers that the suite describes. So do its cases of
+  presence in `conformance/presence/`, whose absent fields have the offset
+  0, and whose tables lack the fields that a reader of a later revision
+  knows. Every float16 setter writes each of the suite's conversions as its
+  bytes, each of its reads at the limits of a getter's bytes returns its
+  value or error, and builders reject each of its rejections with its
+  `BuildError` and build the neighbour beside it.
 - `presence_test`: tables generated as the others' are, with fields left out
   at every depth: they read back at any address, the sizer and writer write
   what the builder writes, into new bytes and into given ones, a reader of
@@ -338,13 +417,16 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   conformance suite's descriptions, by `tests/common/strategy.cpp`, as Rust's
   tests generate them: they read back their values at any address, follow
   the format's rules, read as values or decode errors cut short, overwritten
-  or arbitrary, and fail with a `BuildError` where they can't be written, with
-  examples of every error.
+  or arbitrary, and fail with a `BuildError` where they can't be written.
+  Examples document the messages of the errors and the limits of `size_t`
+  that the suite can't describe.
 - `table_reader_test`, `array_view_test`, `bools_test`, `float16_test`,
   `utf8_test`, `layout_test` and `compatibility_test`: every getter at every
   position of arbitrary bytes, views at every alignment, bools read from
   bytes, float16s rounded from any float and widened from every float16,
-  UTF-8 at its limits, layouts, and tables that the TypeScript runtime
+  UTF-8 at its limits, at every position of strings of any length to 104
+  bytes, and across the boundaries of the blocks that NEON and SSSE3 check
+  it in, from every start, layouts, and tables that the TypeScript runtime
   wrote.
 - `string_vector_test`: vectors of strings read back every string, at once
   and each from its ends alone, take the bytes of a vector of tables whose
@@ -405,7 +487,9 @@ build-fuzz/fuzz/fuzz_table_reader build-fuzz/corpus/table_reader \
 ```
 
 The C++ workflow runs each target for a minute, and the fuzz workflow for
-five minutes every week, uploading what fails. A finding becomes a regression
+five minutes every week, uploading what fails, both as x86-64 is built by
+default and with `-DCMAKE_CXX_FLAGS=-mssse3`, so that they fuzz the check of
+UTF-8 a character at a time and in blocks. A finding becomes a regression
 test in `tests/`.
 
 ### Benchmarks

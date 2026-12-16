@@ -143,6 +143,14 @@ returns depend on the same bytes, so they can't outlive them either:
   read through `RawSpan(_unsafeBytes:)`, within the scope where they stay
   valid.
 
+A function that reads a table, such as an item of a vector, takes the
+table's bytes and makes its `TableReader` where it reads, of the table's
+layout, as the views that tafla-gen generates do: `TableReader(item)` for the
+default layout, and a layout of its parent's offset type and no header for an
+item read in place. There the layout is a constant, and the compiler reads
+each offset at its width. A reader passed to a function that isn't inlined
+holds a layout that each read checks the offset type of, which is slower.
+
 The views are nonescapable types of the package's own, which Swift 6.2 to 6.4
 declare with the experimental feature `Lifetimes` and the attribute
 `@_lifetime`. The package enables the feature for its own target only: code
@@ -309,9 +317,11 @@ A nested table's fields follow its `addTable(alignment:)` and
 and so do each vector item's, after the vector's `addVector(count:)` and
 `setVector(_:count:)`, followed by the writer's `setItemEnd(_:item:)`. A
 struct's scalars follow its `setStruct(_:)`, and an array's structs its
-`setStructArray(_:count:alignment:)`, each scalar written with
-`writeScalar(_:)`, so that the generated code writes its structs without
-collecting their bytes first. An absent field isn't added to the sizer, and
+`setStructArray(_:count:alignment:)`. `writeStruct(size:)` reserves a
+struct's bytes, zeroed, after a check of the table's length, and its `StructWriter`
+stores each scalar at its offset in them, so that the generated code writes
+its structs without collecting their bytes first, and checks each struct's
+length once rather than each scalar's. An absent field isn't added to the sizer, and
 the writer's `setAbsent(_:)` writes its offset, 0. The writer writes into the
 bytes that `bytes(_:)` returns, rather than into bytes of its own that it
 copies, so it lives only while the closure runs, and can't be copied.
@@ -426,6 +436,7 @@ swift test --scratch-path .build/portable -Xswiftc -DTAFLA_PORTABLE
 ASAN_OPTIONS=detect_leaks=0 swift test --scratch-path .build/asan --sanitize=address
 swift build --scratch-path .build/watchos --target Tafla --triple arm64_32-apple-watchos9.0 --sdk "$(xcrun --sdk watchos --show-sdk-path)"
 swift format lint --strict --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources
+swift format lint --strict --configuration .swift-format ../Package.swift
 ```
 
 `swift format --in-place --recursive Package.swift Sources Tests Fuzz/Package.swift Fuzz/Sources`
@@ -455,10 +466,12 @@ The tests are:
   string that fails does, in overwritten and arbitrary bytes, with examples
   of each decode error, of an end that splits a character and of a string
   that starts within the ends.
-- `UTF8Tests.swift`: the decoders of strings, as a `UTF8Span` where the
-  standard library has one, and through a validator of its own on Apple's
-  systems before 2024, whose standard library can't validate UTF-8, against
-  the standard library's `String(validating:as:)`.
+- `UTF8Tests.swift`: the decoders of strings, each of those that a reader
+  chooses among, as a `UTF8Span` where the standard library has one, with
+  `String(validating:as:)` where it has no `UTF8Span`, and through a
+  validator of its own on Apple's systems before 2024, whose standard
+  library can't validate UTF-8, against the standard library's
+  `String(validating:as:)`.
 - `FieldPresenceTests.swift`: tables of the same descriptions with fields
   left out at every depth, which read back, write the offset 0 for each
   absent field, and are written by `TableSizer` and `TableWriter` as by
@@ -511,8 +524,9 @@ them. A trap, a report of AddressSanitizer's, or a read that disagrees with
   when they lie within the input, and the decode error otherwise.
 - `FuzzConformance` mutates the conformance suite's tables and reads them as
   every valid case's description, as the conformance test reads them. Its
-  `Cases.swift`, `Description.swift` and `Read.swift` are links to the test
-  target's in `Tests/TaflaTests/Tables/`.
+  `Build.swift`, `Cases.swift`, `Description.swift`, `Read.swift` and
+  `Rejections.swift` are links to the test target's in
+  `Tests/TaflaTests/Tables/`.
 
 They build only with Linux's toolchain, since Xcode's has no libFuzzer, so
 on macOS they run in Docker, from the repository's root. Swift's backtracer

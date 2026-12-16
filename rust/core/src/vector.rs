@@ -136,9 +136,24 @@ impl<'a> Vector<'a> {
     }
 
     pub(crate) const fn ends(&self) -> Ends<'a> {
+        let width = self.offset_type.size();
+
+        // The count and the ends lie within the bytes, as the reader
+        // checked, so this finds them, and LLVM folds the check of the
+        // count's slot into the reader's where it's inlined. Were they past
+        // the bytes, the vector would read as empty, rather than panic, as
+        // `split_at()` would.
+        let slots = match self.bytes.split_at_checked(width) {
+            Some((_, slots)) => match slots.split_at_checked(self.len * width) {
+                Some((slots, _)) => slots,
+                None => &[],
+            },
+            None => &[],
+        };
+
         Ends {
             vector: *self,
-            index: 0,
+            slots,
             start: self.items_start(),
         }
     }
@@ -251,10 +266,9 @@ impl<'a> Iterator for Items<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector;
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| vector.item(start, end)))
+        Some(self.ends.vector.item(start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -278,10 +292,9 @@ impl<'a> Iterator for ItemsInPlace<'a> {
     type Item = Result<&'a [u8], DecodeError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let vector = self.ends.vector;
-        let bounds = self.ends.next()?;
+        let (start, end) = self.ends.next()?;
 
-        Some(bounds.and_then(|(start, end)| vector.item_in_place(start, end)))
+        Some(self.ends.vector.item_in_place(start, end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -298,7 +311,12 @@ impl FusedIterator for ItemsInPlace<'_> {}
 #[derive(Clone, Debug)]
 pub struct Ends<'a> {
     vector: Vector<'a>,
-    index: usize,
+    /// The slots of the ends of the items not yet read, which the reader
+    /// checked to lie within the bytes. Each is split off as `ChunksExact`
+    /// splits its chunks, which `Vector::iter()` can't make, as a `const fn`.
+    /// Read with `Vector::end()`, from the vector's bytes, each slot was
+    /// checked again.
+    slots: &'a [u8],
     /// Where the next item starts, from the vector's position, which is
     /// where the item before it ends
     start: usize,
@@ -312,24 +330,31 @@ impl<'a> Ends<'a> {
 }
 
 impl Iterator for Ends<'_> {
-    type Item = Result<(usize, usize), DecodeError>;
+    type Item = (usize, usize);
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index == self.vector.len {
-            return None;
-        }
+        let (end, slots) = match self.vector.offset_type {
+            OffsetType::Uint8 => {
+                let (&end, slots) = self.slots.split_first()?;
+                (u32::from(end), slots)
+            }
+            OffsetType::Uint16 => {
+                let (&end, slots) = self.slots.split_first_chunk()?;
+                (u32::from(u16::from_le_bytes(end)), slots)
+            }
+            OffsetType::Uint32 => {
+                let (&end, slots) = self.slots.split_first_chunk()?;
+                (u32::from_le_bytes(end), slots)
+            }
+        };
+        self.slots = slots;
 
-        let bounds = self
-            .vector
-            .end(self.index)
-            .map(|end| (mem::replace(&mut self.start, end), end));
-        self.index += 1;
-
-        Some(bounds)
+        let end = end as usize;
+        Some((mem::replace(&mut self.start, end), end))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.vector.len - self.index;
+        let remaining = self.slots.len() / self.vector.offset_type.size();
         (remaining, Some(remaining))
     }
 }

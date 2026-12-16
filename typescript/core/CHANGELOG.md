@@ -14,6 +14,20 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- The string scratch, bytes that the runtime keeps between calls, into which the
+  code that tafla-gen generates encodes a message's strings once, so that a
+  table's length follows from its strings as they're encoded, rather than from a
+  count of each one's UTF-8 before it's encoded: `takeStringScratch()`,
+  `encodeScratchString()`, `encodeScratchUtf8()`, `holdsScratchStrings()` and
+  `copyScratchStrings()`, with `TableSizer.addStringRun()` and
+  `TableWriter.reserveStringRun()`, which add and move past a run of strings
+  that follow one another, encoded as they lie in the table. They're for the
+  generated code, and may change with the generator. The scratch starts at 4 KiB
+  and keeps up to 64 KiB, with room for 3 bytes for each UTF-16 code unit:
+  strings that may need more are counted and encoded as before. Generated code
+  writes tables of 16 strings of 8 to 32 characters in 0.50–0.80 times the time,
+  of 33 to 1,024 in 0.59–0.95, and the comparison's record in 0.90–0.98, in Node
+  24, 26 and 27. `TableBuilder` and hand-written code write as before.
 - `TableLayout.maxLength()`, the longest table that the layout's offset type
   addresses: 255, 65,535 or 4,294,967,295 bytes. The layout works it out once,
   and the checks of a table's header and length, and `TableBuilder`'s
@@ -34,6 +48,27 @@ repository's first commits, for code built from its source before the release.
 - Bounds-checked reads, which fail on malformed input with `DecodeError`.
 - The runtime reads and rebuilds the golden tables of tafla's conformance suite
   byte for byte, as every implementation of the format does.
+- `DecodeError.detail`, the kind of a decode error and its numbers, as the
+  conformance suite names them: `'out-of-range'` with the read's `position`,
+  `byteLength` and the bytes `available`, `'invalid-utf8'` with the string's
+  `position`, `'item-ends-before-start'` with the item's `position` and `end`,
+  `'unsupported-version'` with the header's `version` and the reader's
+  `supported` one, and `'version-outside-range'` with the header's `version` and
+  the reader's `first` and `last`, of the `DecodeErrorDetail` type.
+  `DecodeError`'s constructor takes a detail, and builds the message from it, or
+  a message, which leaves `detail` undefined. The code that tafla-gen generates
+  throws the version kinds for a table of a version that its reader doesn't
+  read.
+- `BuildError`, which extends `RangeError`, and its `detail` of the
+  `BuildErrorDetail` type, for a table that can't be written in its layout:
+  `'version-too-large'`, `'header-too-long'`, `'too-many-fields'`, `'too-long'`,
+  `'incomplete'`, `'not-whole-structs'` and `'not-as-sized'`. The errors are
+  built out of line, so the functions that throw them are no larger: their
+  bytecode shrank by 13 to 30 bytes in Node 26.
+- The runtime's `DecodeError` of each invalid table of the conformance suite has
+  the kind and numbers that the suite describes, and so do those of its reads at
+  the limits of each getter's bytes. Its `BuildError` of each of the suite's
+  rejections does too, and the largest table next to each builds.
 - `TableReader.getVectorItemOffset()`, which finds a vector item from the count
   that `getVectorLength()` read, so that a reader of several items reads and
   checks the count once.
@@ -79,6 +114,33 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
+  array getters in `TableReader`, array element writers and standalone scalar
+  writes share helpers within each group. The 64-bit reads and stores also share
+  the code that copies each value's two 32-bit words. The build inlines these
+  helpers into their callers with `rolldown-plugin-inline-functions`, so the
+  published JavaScript and declarations are unchanged.
+- `TableBuilder`, `TableSizer`, `TableWriter` and `TableLayout` throw a
+  `BuildError`, which extends `RangeError`, with the same message as before, for
+  a version too large for its slots, a header too long for its offset type, a
+  field beyond the table's count, a table too long, fields left to set, bytes
+  that aren't a whole number of structs, or fields that didn't fill the bytes
+  that the sizer counted. A struct size of 0 for an array of structs, which no
+  bytes are a whole number of, throws one too. Misuse, such as a count that
+  isn't an integer, still throws a `RangeError` or a `TypeError`.
+- In Node, strings are written and counted with `Buffer`, where it takes less
+  time than a loop or `TextEncoder`, and where `Buffer.prototype.write()` writes
+  into any `Uint8Array`, as it does in Node 24.14 and 26, and doesn't in Node 22
+  and 24.12: `Buffer.prototype.write()` writes ASCII of more than 32 characters,
+  a string with more than 16 UTF-16 code units after its ASCII, the first of
+  them below U+0100, and any string with more than 32 units after its ASCII, and
+  `Buffer.byteLength()` counts a string of 33 to 256 units. Tables of 16 strings
+  of 33 to 256 characters of ASCII are written in 0.49–0.70 times the time in
+  Node 26 and 27, and in 0.64–0.93 in Node 24, of 1,024 characters in 0.81–0.98,
+  and of 256 characters of 3 bytes in 0.66–0.74. Other strings of up to 32 units
+  are written as before, and so are all strings where there's no `Buffer`, as in
+  a browser, or where it's one written in JavaScript. The bytes and the errors
+  are the same.
 - The classes hold their fields as TypeScript's `private` fields, named with a
   `_`, rather than as `#` fields, which V8 holds as mutable and of any type,
   since they're defined before the constructor assigns them. Reads of nested
@@ -262,6 +324,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `StringVector.toArray()` and `TableReader.getStringVector()` now take time
+  linear in the number of strings plus their UTF-8 bytes. Long lists of empty
+  strings and lists with an invalid string near the end could take quadratic
+  time, as the reader repeatedly scanned the same ends. Lists that alternate
+  pairs of strings of ASCII with pairs outside it took linear time, but many
+  times as long, since the reader left each run of up to 16 KiB after two
+  strings and then scanned and decoded the rest of it again.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.

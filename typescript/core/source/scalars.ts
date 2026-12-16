@@ -60,22 +60,7 @@ export function storeInt64(
     offset: number,
     value: bigint
 ): void {
-    scratch.setBigInt64(0, value, true);
-
-    // Each 64-bit store copies the scratch's two 32-bit words itself. A copy
-    // that both shared would be one more call, whose bytecode counts against
-    // the inlining budget of the code that calls the store, and made the
-    // 64-bit write functions 4% to 5% slower in Node 26. A loop of two takes
-    // less bytecode than 8 copies, and Turboshaft unrolls a loop of fewer
-    // than 4 iterations.
-    for (let i = 0; i < SIZEOF_64; i += SIZEOF_32) {
-        const word = scratch.getInt32(i, true);
-        const position = offset + i;
-        bytes[position] = word;
-        bytes[position + 1] = word >> 8;
-        bytes[position + 2] = word >> 16;
-        bytes[position + 3] = word >> 24;
-    }
+    store64(bytes, offset, value, 'setBigInt64');
 }
 
 /**
@@ -121,9 +106,24 @@ export function storeFloat64(
     offset: number,
     value: number
 ): void {
-    scratch.setFloat64(0, value, true);
+    store64(bytes, offset, value, 'setFloat64');
+}
 
-    // The scratch's words, as storeInt64() copies them
+/* @inline */
+function store64<K extends 'setBigInt64' | 'setFloat64'>(
+    bytes: Uint8Array,
+    offset: number,
+    value: Parameters<DataView[K]>[1],
+    method: K
+): void {
+    // The signature pairs the value with its setter. TypeScript checks a
+    // call through their union against both setters, requiring number & bigint.
+    scratch[method](0, value as never, true);
+
+    // Inlining keeps the copy in each store. Sharing it in a runtime call
+    // made 64-bit writes 4% to 5% slower in Node 26. A loop of two takes
+    // less bytecode than 8 copies, and Turboshaft unrolls a loop of fewer
+    // than 4 iterations.
     for (let i = 0; i < SIZEOF_64; i += SIZEOF_32) {
         const word = scratch.getInt32(i, true);
         const position = offset + i;

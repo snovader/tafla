@@ -96,16 +96,16 @@ export const TABLE_SHAPES: readonly Shape[] = [
 
 /** What a shape whose table is nested in a root of one field is made of */
 interface NestedTable {
-    readonly name: string;
-    readonly size: number;
+    name: string;
+    size: number;
     /** The fields of the nested table */
-    readonly fields: number;
+    fields: number;
     /** Sets the nested table's fields */
-    readonly fill: (table: TableItem) => void;
+    fill: (table: TableItem) => void;
     /** Throws unless the nested table at `table` holds the shape's values */
-    readonly check: (reader: TableReader, table: number) => void;
+    check: (reader: TableReader, table: number) => void;
     /** Runs before each way writes the table, apart from it */
-    readonly before?: () => void;
+    before?: () => void;
 }
 
 /**
@@ -420,15 +420,15 @@ function largeTablesShape(count: number, size: number): Shape {
 
 /** What a shape of a root of a vector of tables is made of */
 interface VectorOfTables {
-    readonly name: string;
-    readonly size: number;
-    readonly count: number;
+    name: string;
+    size: number;
+    count: number;
     /** The fields of each item */
-    readonly fields: number;
+    fields: number;
     /** Sets the fields of item `index` */
-    readonly fill: (item: TableItem, index: number) => void;
+    fill: (item: TableItem, index: number) => void;
     /** Throws unless the item at `item` holds item `index`'s values */
-    readonly check: (reader: TableReader, item: number, index: number) => void;
+    check: (reader: TableReader, item: number, index: number) => void;
 }
 
 /**

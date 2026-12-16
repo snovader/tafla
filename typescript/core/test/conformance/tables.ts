@@ -1,4 +1,6 @@
 import {
+    copyScratchStrings,
+    encodeScratchString,
     readFloat16,
     readFloat32,
     readFloat64,
@@ -10,6 +12,7 @@ import {
     readUint16,
     readUint32,
     readUint64,
+    takeStringScratch,
     StringVector,
     StructWriter,
     TableBuilder,
@@ -460,8 +463,108 @@ function writeReserved(
     }
 }
 
+/** A run of string fields in the string scratch, from `start` to `end` */
+interface ScratchRun {
+    start: number;
+    end: number;
+    /** Where the run goes in the table, once the sizer has added it */
+    position: number;
+}
+
+/**
+ * Writes a table with a `TableSizer` and a `TableWriter`, as
+ * {@link writeTable} does, but with its own strings encoded once, into the
+ * string scratch, as the code that tafla-gen generates writes a message:
+ * the strings of fields that follow one another as a run, which the sizer
+ * adds by its length, and which is copied to its position in the table,
+ * with each string's offset, before the writer writes the other fields. Strings that may need more room than
+ * the scratch keeps are counted and encoded, as `writeTable()` writes them.
+ */
+export function writeTableFromScratch(table: TableDescription): Uint8Array {
+    const size = OFFSET_SIZES[table.layout.offsetType];
+    const strings = table.fields.filter(field => field.type === 'string');
+    const units = strings.reduce((sum, { value }) => sum + value.length, 0);
+    if (takeStringScratch(units, strings.length * size) === 0) {
+        return writeTable(table);
+    }
+
+    // The end of each string in the scratch, by its field's index, and the
+    // runs, by the index of the first field of each
+    const ends = new Map<number, number>();
+    const runs = new Map<number, ScratchRun>();
+    let run: ScratchRun | undefined;
+    let end = 0;
+    for (const [index, field] of table.fields.entries()) {
+        if (field.type !== 'string') {
+            run = undefined;
+            continue;
+        }
+
+        if (run == null) {
+            run = { start: end, end, position: 0 };
+            runs.set(index, run);
+        }
+        end = encodeScratchString(end, field.value, size);
+        ends.set(index, end);
+        run.end = end;
+    }
+
+    const sizer = createSizer(table);
+    for (const [index, field] of table.fields.entries()) {
+        const first = runs.get(index);
+        if (first != null) {
+            first.position = sizer.addStringRun(first.end - first.start);
+        } else if (field.type !== 'string') {
+            addField(sizer, field);
+        }
+    }
+
+    const writer = sizer.writer();
+    const target = writer.target();
+    const header = headerSizeOf(table.layout);
+    for (const [first, { start, end: runEnd, position }] of runs) {
+        copyScratchStrings(start, runEnd, target, position);
+
+        // Each string's offset, as the generated code writes it: its
+        // run's position, and its own from the start of the run
+        let stringStart = start;
+        for (let index = first; ends.has(index); index++) {
+            writeUnsigned(
+                target,
+                header + index * size,
+                size,
+                position + stringStart - start
+            );
+            stringStart = ends.get(index)!;
+        }
+    }
+
+    for (const [index, field] of table.fields.entries()) {
+        const first = runs.get(index);
+        if (first != null) {
+            writer.reserveStringRun(first.end - first.start);
+        } else if (field.type !== 'string') {
+            writeField(writer, index, field);
+        }
+    }
+
+    return writer.bytes();
+}
+
+/** Writes an offset of `size` bytes at `position`, little-endian */
+function writeUnsigned(
+    target: Uint8Array,
+    position: number,
+    size: number,
+    value: number
+): void {
+    for (let i = 0; i < size; i++) {
+        target[position + i] = value >>> (8 * i);
+    }
+}
+
 /** The byte length of each of a vector's items, when they're of one length */
-function itemLength(items: readonly NestedTable[]): number | undefined {
+function itemLength(items: NestedTable[]): number | undefined {
     const lengths = new Set(items.map(({ table }) => writeTable(table).length));
 
     return lengths.size > 1 ? undefined : ([...lengths][0] ?? 0);
@@ -829,12 +932,12 @@ function writeNested(writer: TableWriter, table: TableDescription): void {
 }
 
 /** The byte length of a struct of scalars of these types */
-export function structSize(types: readonly ScalarType[]): number {
+export function structSize(types: ScalarType[]): number {
     return types.reduce((size, type) => size + ELEMENT_SIZES[type], 0);
 }
 
 /** The alignment of an array of structs: their largest scalar's size */
-export function structAlignment(types: readonly ScalarType[]): Alignment {
+export function structAlignment(types: ScalarType[]): Alignment {
     let largest: Alignment = 1;
     for (const type of types) {
         if (ELEMENT_SIZES[type] > largest) {
@@ -846,10 +949,7 @@ export function structAlignment(types: readonly ScalarType[]): Alignment {
 }
 
 /** The bytes of structs of scalars of these types, one after another */
-function packStructs(
-    types: readonly ScalarType[],
-    items: readonly JsonNumber[][]
-): Uint8Array {
+function packStructs(types: ScalarType[], items: JsonNumber[][]): Uint8Array {
     const writer = new StructWriter(
         new Uint8Array(items.length * structSize(types))
     );
@@ -921,7 +1021,7 @@ function setScalar(
  */
 function readStruct(
     bytes: Uint8Array,
-    types: readonly ScalarType[],
+    types: ScalarType[],
     offset: number
 ): JsonNumber[] {
     let position = offset;
@@ -1092,6 +1192,18 @@ export class DescriptionReader {
     readRootField(index: number, field: FieldDescription): FieldDescription {
         const position = this.#reader.rootOffset(index);
 
+        return field.type === 'absent'
+            ? readAbsent(position, field)
+            : this.#readField(position, field);
+    }
+
+    /**
+     * Reads a field at `position`, as reading a field of a table reads it
+     *
+     * @throws {DescriptionMismatch} If the field is described as absent and
+     * `position` isn't 0.
+     */
+    readField(position: number, field: FieldDescription): FieldDescription {
         return field.type === 'absent'
             ? readAbsent(position, field)
             : this.#readField(position, field);

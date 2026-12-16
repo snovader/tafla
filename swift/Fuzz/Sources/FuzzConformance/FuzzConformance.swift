@@ -7,9 +7,11 @@ import Tafla
 //
 // Cases.swift, Description.swift and Read.swift are links to the test
 // target's, which parse the suite and read a table as its description sets
-// it out, rather than a second model of tables. The links lie as deep in the
-// repository as the files, so that Cases.swift finds the suite from its own
-// path either way.
+// it out, rather than a second model of tables. Rejections.swift, and
+// Build.swift, which it sets fields with, are links too, since Cases.swift
+// parses the suite's reads and rejections with it. The links lie as deep in
+// the repository as the files, so that Cases.swift finds the suite from its
+// own path either way.
 //
 // Reads may fail, but only with the decode error, and every way of reading
 // an array, or a vector's item, must agree. A trap is a finding, and so is

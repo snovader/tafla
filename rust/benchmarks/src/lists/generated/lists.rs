@@ -46,6 +46,7 @@ impl StringListFields<'_> {
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, StringList::LAYOUT)?;
         sizer.add_str_vector(self.items);
@@ -104,6 +105,7 @@ where
     /// # Errors
     ///
     /// Returns a [`BuildError`] if it's longer than its offset type, `uint32`, addresses.
+    #[inline(never)]
     pub fn serialize(&self) -> Result<Vec<u8>, BuildError> {
         let mut sizer = TableSizer::new(1, NameList::LAYOUT)?;
         sizer.add_vector(self.items.len());

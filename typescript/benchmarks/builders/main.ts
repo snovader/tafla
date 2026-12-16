@@ -5,9 +5,8 @@
  * shape, the vector of 100,000 tables of a uint32. `benchmarks/README.md`
  * describes the suite.
  */
-import { bench, parseOptions, type Group } from 'benk';
+import { bench, parseOptions, type Group } from '@snovader/benk';
 import { TableReader } from 'tafla';
-import { printer } from '../print.ts';
 import { SHAPES, type Shape } from './shapes.ts';
 import { TABLE_SHAPES } from './table-shapes.ts';
 
@@ -18,7 +17,7 @@ const LONG = '--long';
  * Checks that each shape's two ways write the same bytes, of the shape's
  * length, and that they read back as the shape's values
  */
-function checkShapes(shapes: readonly Shape[]): void {
+function checkShapes(shapes: Shape[]): void {
     for (const { name, size, rejected, builders, inPlace, check } of shapes) {
         const built = builders();
         const recorded = inPlace();
@@ -45,7 +44,7 @@ function checkShapes(shapes: readonly Shape[]): void {
     }
 }
 
-function groups(shapes: readonly Shape[]): Group[] {
+function groups(shapes: Shape[]): Group[] {
     return shapes.map(({ name, builders, inPlace }) => ({
         name,
         variants: [
@@ -55,10 +54,7 @@ function groups(shapes: readonly Shape[]): Group[] {
     }));
 }
 
-function printSizes(
-    shapes: readonly Shape[],
-    print: (line: string) => void
-): void {
+function printSizes(shapes: Shape[], print: (line: string) => void): void {
     print('\nEncoded size (bytes)');
 
     for (const { name, builders } of shapes) {
@@ -73,10 +69,7 @@ function printSizes(
  * matches it, or all of them. The check runs only these, so that the other
  * shapes' callbacks don't reach the builder's call sites before timing.
  */
-function timedShapes(
-    shapes: readonly Shape[],
-    filter: RegExp | undefined
-): readonly Shape[] {
+function timedShapes(shapes: Shape[], filter: RegExp | undefined): Shape[] {
     return filter ? shapes.filter(shape => filter.test(shape.name)) : shapes;
 }
 
@@ -91,8 +84,9 @@ const shapes = timedShapes(
         : ALL_SHAPES.filter(shape => !shape.long),
     filter
 );
-const print = printer(args);
 
 checkShapes(shapes);
-await bench(groups(shapes), { args, print });
-printSizes(shapes, print);
+await bench(groups(shapes), {
+    args,
+    after: print => printSizes(shapes, print)
+});

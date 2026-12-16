@@ -90,9 +90,22 @@ between them: the author does.
 ## Encapsulation and API design
 
 - Prefer private fields and method-style accessors, especially when access
-  performs computation, validation, caching, or other logic. Use `readonly` where
-  the field should not be reassigned. This preference can evolve when language
-  features offer a compelling improvement.
+  performs computation, validation, caching, or other logic. This preference can
+  evolve when language features offer a compelling improvement.
+- Use `readonly` on class fields that aren't reassigned, and in the types of
+  exported constants, which importers share. Beyond those, tafla allows two
+  readonly types: an array that a method of the runtime's or the generated
+  code's API takes and never changes, as `setStringVector()` does, so that
+  callers can pass one they hold as readonly without copying it, and a lookup
+  table of the runtime that no code should write, such as `TableBuilder`'s
+  sizes. Leave it off everything else: interface and type members, other
+  parameters, return types, and a class field's type. A member's modifier
+  enforces nothing when a value is assigned, and a readonly array spreads to
+  every function that the value is passed to. tafla turns off
+  `snovader/no-readonly-types` to allow these exceptions, so no check
+  reports a readonly type added elsewhere: add one only where it meets this
+  rule. Take a library's readonly type by reference, or copy the value at the
+  boundary.
 - In the TypeScript runtime, declare a class's fields as
   `declare private readonly _name`, or `private _name = value` where a field
   starts with a constant, and assign them in the constructor. V8 defines a
@@ -155,6 +168,13 @@ between them: the author does.
   Python. The native classes take about half the time of the pure-Python
   ones, which remain for every other platform. Adding a dependency to a
   runtime needs strong justification.
+- The native classes match the pure-Python ones within the contract that
+  `python/core/tests/test_implementations.py` states: for the calls that
+  generated code makes, the same bytes, values and exception classes. Don't
+  reproduce the pure-Python classes' messages, or their behavior for
+  arguments outside that domain, such as negative positions or integers
+  past `sys.maxsize`, in the native code. Outside it, the native code must only
+  stay within the bytes and raise rather than crash.
 
 ## Untrusted input
 
@@ -256,9 +276,10 @@ between them: the author does.
 - TypeScript's configurations extend the shared ones of `@snovader/tsconfig`
   and `@snovader/oxc-config`, and keep only what is tafla's own: the paths
   that the tools ignore, the name `tafla` that oxfmt sorts after other
-  packages, the `tafla-source` condition, and in `oxlint.config.ts`, the two
+  packages, the `tafla-source` condition, and in `oxlint.config.ts`, the three
   rules that tafla turns off, `unicorn/prefer-spread`, for `.slice()` of
-  typed arrays, and `unicorn/escape-case`, and the rules that the
+  typed arrays, `unicorn/escape-case`, and `snovader/no-readonly-types`, for
+  the readonly types that the guideline above allows, and the rules that the
   FlatBuffers codec written in flatc's shape breaks. Each has its comment.
   The shared base already allows the idioms above and turns off what tafla
   used to turn off itself, such as `new Array(length)`, code units, and
@@ -272,6 +293,7 @@ between them: the author does.
   lists them, and `.github/workflows/<language>.yml` runs the same checks in CI.
 - A change to `conformance/` runs every language's tests.
 - Yarn installs a version of a package only a day after it's published.
-  `typescript/.yarnrc.yml` exempts `@snovader/*` and `hypotes`, the owner's
-  own packages, with `npmPreapprovedPackages`, so that a new shared
-  configuration or test runner installs on the day it's published.
+  `typescript/.yarnrc.yml` exempts `@snovader/*`, `hypotes` and
+  `rolldown-plugin-inline-functions`, the owner's own packages, with
+  `npmPreapprovedPackages`, so that a new shared configuration, test runner
+  or plugin installs on the day it's published.

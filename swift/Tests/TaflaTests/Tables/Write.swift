@@ -188,23 +188,34 @@ extension TableWriter {
         endTable(parent)
     }
 
-    /// Writes a struct's scalars where the writer is, one after another
+    /// Writes a struct's scalars where the writer is, one after another,
+    /// into the bytes that writeStruct(size:) reserves for them
     mutating func writeScalars(_ scalars: [Field]) {
+        let types = scalars.map { scalar in
+            guard let type = scalar.scalarType else {
+                preconditionFailure("A struct holds scalars")
+            }
+            return type
+        }
+        let bytes = writeStruct(size: structSize(types))
+
+        var offset = 0
         for scalar in scalars {
             switch scalar {
-            case .int8(let value): writeScalar(value)
-            case .uint8(let value): writeScalar(value)
-            case .int16(let value): writeScalar(value)
-            case .uint16(let value): writeScalar(value)
-            case .int32(let value): writeScalar(value)
-            case .uint32(let value): writeScalar(value)
-            case .int64(let value): writeScalar(value)
-            case .uint64(let value): writeScalar(value)
-            case .float16(let bits): writeScalar(Float16Bits(bitPattern: bits))
-            case .float32(let bits): writeScalar(bits)
-            case .float64(let bits): writeScalar(bits)
+            case .int8(let value): bytes.store(value, at: offset)
+            case .uint8(let value): bytes.store(value, at: offset)
+            case .int16(let value): bytes.store(value, at: offset)
+            case .uint16(let value): bytes.store(value, at: offset)
+            case .int32(let value): bytes.store(value, at: offset)
+            case .uint32(let value): bytes.store(value, at: offset)
+            case .int64(let value): bytes.store(value, at: offset)
+            case .uint64(let value): bytes.store(value, at: offset)
+            case .float16(let bits): bytes.store(Float16Bits(bitPattern: bits), at: offset)
+            case .float32(let bits): bytes.store(bits, at: offset)
+            case .float64(let bits): bytes.store(bits, at: offset)
             default: preconditionFailure("A struct holds scalars")
             }
+            offset += scalar.scalarType?.size ?? 0
         }
     }
 }

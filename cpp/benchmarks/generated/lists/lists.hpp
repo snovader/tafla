@@ -159,8 +159,13 @@ struct NameFields {
     /** Adds a `Name` to its parent's sizer, after the field or vector that holds it */
     TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
 
-    /** Writes a `Name` where its parent's writer is, after the field or vector that holds it */
-    TAFLA_ALWAYS_INLINE void write(::tafla::TableWriter& writer_) const;
+    /**
+     * Writes a `Name` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
 };
 
 inline ::tafla::StringVector StringList::items() const {
@@ -173,7 +178,7 @@ inline ::tafla::Bytes StringListFields::serialize() const {
     ::tafla::TableSizer sizer_(1, StringList::LAYOUT);
     sizer_.add_string_vector(items);
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     writer_.set_string_vector(0, items);
 
     return writer_.finish();
@@ -183,7 +188,7 @@ inline std::size_t StringListFields::serialize_into(std::span<std::uint8_t> byte
     ::tafla::TableSizer sizer_(1, StringList::LAYOUT);
     sizer_.add_string_vector(items);
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_string_vector(0, items);
 
     return writer_.finish_into();
@@ -202,7 +207,7 @@ inline ::tafla::Bytes NameListFields::serialize() const {
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer();
+    auto writer_ = sizer_.unchecked_writer();
     const auto vector0_ = writer_.set_vector(0, items.size());
     for (std::size_t index_ = 0; index_ < items.size(); ++index_) {
         items[index_].write(writer_);
@@ -219,7 +224,7 @@ inline std::size_t NameListFields::serialize_into(std::span<std::uint8_t> bytes_
         item_.size(sizer_);
     }
 
-    auto writer_ = sizer_.writer(bytes_);
+    auto writer_ = sizer_.unchecked_writer(bytes_);
     const auto vector0_ = writer_.set_vector(0, items.size());
     for (std::size_t index_ = 0; index_ < items.size(); ++index_) {
         items[index_].write(writer_);
@@ -287,7 +292,8 @@ inline void NameFields::size(::tafla::TableSizer& sizer_) const {
     sizer_.end_table(parent_);
 }
 
-inline void NameFields::write(::tafla::TableWriter& writer_) const {
+template <bool Checked>
+inline void NameFields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
     const auto parent_ = writer_.start_table(1);
     writer_.set_string(0, value);
     writer_.end_table(parent_);

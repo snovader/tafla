@@ -334,149 +334,119 @@ const fn nested(from: Source, fields: Vec<Field>) -> Nested {
     }
 }
 
-#[test]
-fn test_reject_field_beyond_count() {
-    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    builder.set_u8(1).unwrap();
-    let bytes = builder.to_bytes().unwrap();
-
-    let error = builder.set_u8(2).unwrap_err();
-    assert_eq!(error, BuildError::TooManyFields { fields: 1 });
-    assert_eq!(error.to_string(), "Can't add field 2 to a table of 1");
-    assert_eq!(builder.to_bytes().unwrap(), bytes);
-}
+// The conformance suite's rejections give the kinds and numbers of the
+// errors of tables that builders reject, which every runtime reports, and
+// the neighbouring tables that they build. These examples are Rust's own:
+// its messages, and counts as large as a usize.
 
 #[test]
-fn test_reject_writing_before_every_field_is_set() {
-    for set in 0..5 {
-        let mut builder = TableBuilder::new(set + 1, TableLayout::DEFAULT).unwrap();
-        for _ in 0..set {
-            builder.set_u8(1).unwrap();
-        }
-
-        let error = builder.to_bytes().unwrap_err();
-        assert_eq!(
-            error,
-            BuildError::Incomplete {
-                set,
-                fields: set + 1
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!("Only {set} of the table's {} fields were set", set + 1)
-        );
-    }
-}
-
-#[test]
-fn test_reject_field_that_makes_table_too_long() {
-    for (offset_type, max) in [(OffsetType::Uint8, 0xff), (OffsetType::Uint16, 0xffff)] {
-        let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-        let width = offset_type.size();
-
-        // Two offsets, the array's length prefix and bytes, and then one byte
-        let bytes = vec![0; max - 3 * width - 1];
-        let mut fits = TableBuilder::new(2, layout).unwrap();
-        fits.set_u8_array(&bytes).unwrap();
-        fits.set_u8(7).unwrap();
-
-        let table = fits.to_bytes().unwrap();
-        let reader = TableReader::new(&table, layout);
-        assert_eq!(table.len(), max);
-        assert_eq!(reader.get_u8(reader.root_offset(1).unwrap()).unwrap(), 7);
-
-        let bytes = vec![0; max - 3 * width];
-        let mut too_long = TableBuilder::new(2, layout).unwrap();
-        too_long.set_u8_array(&bytes).unwrap();
-
-        let error = too_long.set_u8(7).unwrap_err();
-        assert_eq!(
-            error,
+fn test_describe_build_errors() {
+    let cases = [
+        (
+            BuildError::VersionTooLarge {
+                version: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "Version 256 doesn't fit in a uint8 slot",
+        ),
+        (
+            BuildError::HeaderTooLong {
+                fields: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "A header of 256 fields doesn't fit in uint8 offsets",
+        ),
+        (
+            BuildError::TooManyFields { fields: 1 },
+            "Can't add field 2 to a table of 1",
+        ),
+        (
             BuildError::TooLong {
                 index: 1,
-                length: max as u64 + 1,
-                offset_type,
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "Field 2 makes the table {} bytes, too long for {offset_type} offsets",
-                max + 1
-            )
-        );
-    }
-}
-
-#[test]
-fn test_reject_bytes_that_arent_whole_structs() {
-    let cases = [
-        (5, 2, "5 bytes aren't a whole number of 2-byte structs"),
-        (4, 0, "A struct can't be 0 bytes"),
-        (0, 0, "A struct can't be 0 bytes"),
+                length: 256,
+                offset_type: OffsetType::Uint8,
+            },
+            "Field 2 makes the table 256 bytes, too long for uint8 offsets",
+        ),
+        (
+            BuildError::Incomplete { set: 2, fields: 3 },
+            "Only 2 of the table's 3 fields were set",
+        ),
+        (
+            BuildError::NotWholeStructs { length: 5, size: 2 },
+            "5 bytes aren't a whole number of 2-byte structs",
+        ),
+        (
+            BuildError::NotWholeStructs { length: 4, size: 0 },
+            "A struct can't be 0 bytes",
+        ),
     ];
 
-    for (length, size, message) in cases {
-        let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-        let error = builder
-            .set_struct_array(vec![0; length], size, Alignment::One)
-            .unwrap_err();
-        assert_eq!(error, BuildError::NotWholeStructs { length, size });
+    for (error, message) in cases {
         assert_eq!(error.to_string(), message);
-
-        // The builder was left as it was
-        builder
-            .set_struct_array(&[1, 2, 3, 4], 2, Alignment::Two)
-            .unwrap();
-        assert_eq!(
-            builder.to_bytes().unwrap(),
-            [4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4]
-        );
     }
 }
 
+/// A field that a builder rejects leaves it as it was, whatever the error
 #[test]
-fn test_reject_header_too_long() {
-    for (offset_type, max) in [(OffsetType::Uint8, 0xff), (OffsetType::Uint16, 0xffff)] {
-        let width = offset_type.size();
+fn test_a_rejected_field_leaves_the_builder_as_it_was() {
+    let mut full = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    full.set_u8(1).unwrap();
+    let bytes = full.to_bytes().unwrap();
+    assert_eq!(full.set_u8(2), Err(BuildError::TooManyFields { fields: 1 }));
+    assert_eq!(full.to_bytes().unwrap(), bytes);
 
-        for sized in [false, true] {
-            let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-            let layout = if sized { layout.sized() } else { layout };
-            let fields = max / width - usize::from(sized);
+    let mut structs = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    assert_eq!(
+        structs.set_struct_array(&[0; 5], 2, Alignment::One),
+        Err(BuildError::NotWholeStructs { length: 5, size: 2 })
+    );
+    structs
+        .set_struct_array(&[1, 2, 3, 4], 2, Alignment::Two)
+        .unwrap();
+    assert_eq!(
+        structs.to_bytes().unwrap(),
+        [4, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4]
+    );
 
-            assert!(TableBuilder::new(fields, layout).is_ok());
-            assert_eq!(
-                TableBuilder::new(fields + 1, layout).unwrap_err(),
-                BuildError::HeaderTooLong {
-                    fields: fields + 1,
-                    offset_type
-                }
-            );
+    let mut incomplete = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    incomplete.set_u8(1).unwrap();
+    let mut nested = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    nested.set_u8(1).unwrap();
+    nested.set_u8(2).unwrap();
+
+    let mut parent = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
+    let error = BuildError::Incomplete { set: 1, fields: 2 };
+    assert_eq!(parent.set_table(&incomplete), Err(error));
+    let byte = [0];
+    let items = [tafla::NestedTable::from(&byte), (&incomplete).into()];
+    assert_eq!(parent.set_vector(items), Err(error));
+    parent.set_table(&nested).unwrap();
+    parent.set_vector([&nested]).unwrap();
+
+    let table = parent.to_bytes().unwrap();
+    let reader = TableReader::new(&table, TableLayout::DEFAULT);
+    let position = reader.root_offset(0).unwrap();
+    assert_eq!(position, 8);
+    let field = reader.field_offset(position, 1).unwrap();
+    assert_eq!(reader.get_u8(field).unwrap(), 2);
+
+    let vector = reader.get_vector(reader.root_offset(1).unwrap()).unwrap();
+    assert_eq!(
+        vector.iter().collect::<Result<Vec<_>, _>>(),
+        Ok(vec![&nested.to_bytes().unwrap()[..]])
+    );
+}
+
+#[test]
+fn test_reject_header_of_usize_max_fields() {
+    assert_eq!(
+        TableBuilder::new(usize::MAX, TableLayout::DEFAULT).unwrap_err(),
+        BuildError::HeaderTooLong {
+            fields: usize::MAX,
+            offset_type: OffsetType::Uint32
         }
-    }
-
-    assert!(matches!(
-        TableBuilder::new(usize::MAX, TableLayout::DEFAULT),
-        Err(BuildError::HeaderTooLong { .. })
-    ));
-}
-
-// A table of 4 GiB can't be allocated in a test, but a vector that nests a
-// builder of 64 MiB 64 times is that long without allocating more
-#[test]
-#[cfg_attr(miri, ignore = "allocates 64 MiB")]
-fn test_reject_table_of_32_bit_offsets_past_4_gib_before_writing() {
-    let bytes = vec![0; 1 << 26];
-    let mut nested = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    nested.set_u8_array(&bytes).unwrap();
-
-    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
-    let error = builder.set_vector(vec![&nested; 64]).unwrap_err();
-    assert!(matches!(error, BuildError::TooLong { index: 0, length, .. } if length > 1 << 32));
-
-    builder.set_vector(vec![&nested; 63]).unwrap();
+    );
 }
 
 #[test]
@@ -493,65 +463,6 @@ fn test_write_the_layouts_version() {
     // A reader reads a table of any version, whatever its layout's
     assert_eq!(TableReader::new(&bytes, FIRST).version(), Ok(2));
     assert_eq!(TableReader::new(&bytes, SECOND).version(), Ok(2));
-}
-
-#[test]
-fn test_reject_version_too_large_for_slot() {
-    for (offset_type, version) in [(OffsetType::Uint8, 0x100), (OffsetType::Uint16, 0x1_0000)] {
-        let layout = TableLayout::DEFAULT.with_offset_type(offset_type);
-
-        let error = TableBuilder::new(1, layout.with_version(version)).unwrap_err();
-        assert_eq!(
-            error,
-            BuildError::VersionTooLarge {
-                version,
-                offset_type
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            format!("Version {version} doesn't fit in a {offset_type} slot")
-        );
-        assert!(TableBuilder::new(1, layout.with_version(version - 1)).is_ok());
-    }
-}
-
-#[test]
-fn test_reject_incomplete_nested_builder() {
-    let mut incomplete = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
-    incomplete.set_u8(1).unwrap();
-
-    let mut parent = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
-    let error = BuildError::Incomplete { set: 1, fields: 2 };
-    assert_eq!(parent.set_table(&incomplete).unwrap_err(), error);
-
-    let bytes = [0];
-    let items = [tafla::NestedTable::from(&bytes), (&incomplete).into()];
-    assert_eq!(parent.set_vector(items).unwrap_err(), error);
-
-    // The parent was left as it was
-    let mut nested = TableBuilder::new(2, TableLayout::DEFAULT).unwrap();
-    nested.set_u8(1).unwrap();
-    nested.set_u8(2).unwrap();
-    parent.set_table(&nested).unwrap();
-    parent.set_vector([&nested]).unwrap();
-
-    let table = parent.to_bytes().unwrap();
-    let reader = TableReader::new(&table, TableLayout::DEFAULT);
-    let position = reader.root_offset(0).unwrap();
-    assert_eq!(position, 8);
-    assert_eq!(
-        reader
-            .get_u8(reader.field_offset(position, 1).unwrap())
-            .unwrap(),
-        2
-    );
-
-    let vector = reader.get_vector(reader.root_offset(1).unwrap()).unwrap();
-    assert_eq!(
-        vector.iter().collect::<Result<Vec<_>, _>>(),
-        Ok(vec![&nested.to_bytes().unwrap()[..]])
-    );
 }
 
 /// The values of the items of the vector in the examples below

@@ -22,7 +22,7 @@ import * as typescript from './presence/typescript/presence.ts';
 
 type Presence = typeof typescript | typeof javascript;
 
-const PRESENCE: ReadonlyArray<readonly [string, Presence]> = [
+const PRESENCE: Array<[string, Presence]> = [
     ['TypeScript', typescript],
     ['JavaScript', javascript]
 ];
@@ -339,7 +339,7 @@ function float16Bits(values: Float16Array): number[] {
 }
 
 /** The bytes of an array of bools: 1 for true and 0 for false */
-function boolBytes(flags: readonly boolean[] | undefined): number[] | undefined {
+function boolBytes(flags: MeasuredV1Fields['flags']): number[] | undefined {
     return flags?.map(Number);
 }
 
@@ -468,6 +468,16 @@ describe.each(PRESENCE)('%s', (_, presence) => {
                     expect(() => new presence.Record(bytes)).not.toThrow();
                 } else {
                     expect(() => new presence.Record(bytes)).toThrow(DecodeError);
+                    expect(() => new presence.Record(bytes)).toThrow(
+                        expect.objectContaining({
+                            detail: {
+                                kind: 'version-outside-range',
+                                version,
+                                first: presence.Record.FIRST_VERSION,
+                                last: presence.Record.FORMAT_VERSION
+                            }
+                        })
+                    );
                 }
                 expect(presence.Record.versionOf(bytes)).toBe(version);
             }
