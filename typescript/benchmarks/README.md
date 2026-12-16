@@ -1163,9 +1163,10 @@ yarn bench:report [--lead median|fastest] <run.json>...
 
 The first two run the command in 5 processes, or `--processes`, one after
 another, each with `--json <path>` added to its arguments. The command's own
-output goes to stderr, and the tables to stdout. `--out` keeps the runs in a
-directory, and a temporary one keeps them otherwise, whose path the reporter
-prints. The last reports runs that were written before.
+output goes to stderr, and the tables to stdout. Use a new directory or one
+without JSON files for `--out`, so replaying `*.json` covers only this run.
+Without `--out`, the reporter prints the path of a temporary directory that
+keeps the runs. The last command reports runs that were written before.
 
 A process has one placement of the code and the heap, which all of its rounds
 share, so its rounds, and its A/A copy, can't show how a ratio varies between
@@ -1197,11 +1198,12 @@ process. Separate processes still share the same build.
 The reporter checks that suite, runtime, timing options, revision, build and
 group membership agree before combining runs. By default it passes the
 checkout's HEAD and the SHA-256 of the executable given by path to each command.
-Set `TAFLA_REVISION` and `TAFLA_BUILD` to identify a different or modified
-checkout, a wrapper or a build with separate libraries. The executable hash
-alone cannot identify changes to those libraries. A harness launched directly
-records the same environment variables or empty strings when unknown. Only
-combine runs you know came from the same build.
+It checks that hash before each launch and stops if the executable changes. Set
+`TAFLA_REVISION` and `TAFLA_BUILD` to identify a different or modified checkout,
+a wrapper or a build with separate libraries. The executable hash alone cannot
+identify changes to those libraries. A harness launched directly records the
+same environment variables or empty strings when unknown. Only combine runs you
+know came from the same build.
 
 A run is a JSON object of these fields, which `benchmarks/report/runs.ts` types:
 

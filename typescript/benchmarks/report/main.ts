@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -76,12 +76,7 @@ async function runProcesses(
         throw new Error('Expected a command after --');
     }
 
-    const out =
-        options.out == null
-            ? await mkdtemp(join(tmpdir(), 'tafla-runs-'))
-            : resolve(options.out);
-    await mkdir(out, { recursive: true });
-
+    const out = await outputDirectory(options.out);
     const env = {
         ...process.env,
         TAFLA_REVISION: process.env.TAFLA_REVISION ?? checkout(),
@@ -89,7 +84,19 @@ async function runProcesses(
     };
     const paths: string[] = [];
     for (let i = 1; i <= count; i++) {
+        if (
+            i > 1 &&
+            process.env.TAFLA_BUILD == null &&
+            (await fingerprint(executable)) !== env.TAFLA_BUILD
+        ) {
+            throw new Error(
+                `The executable changed before process ${i}: ${executable}`
+            );
+        }
+
         const path = join(out, `process-${i}.json`);
+        // Reserve the name exclusively even if two reporters start together.
+        await writeFile(path, '', { flag: 'wx' });
         console.error(`Process ${i} of ${count}, writing ${path}`);
 
         const { status, error } = spawnSync(
@@ -102,10 +109,29 @@ async function runProcesses(
                 `Expected process ${i} to succeed, got ${error?.message ?? `exit status ${status}`}`
             );
         }
+        if ((await stat(path)).size === 0) {
+            throw new Error(
+                `Expected process ${i} to write its run to ${path}`
+            );
+        }
         paths.push(path);
     }
 
     return paths;
+}
+
+/** Keep a later replay of *.json from including runs of an earlier invocation. */
+async function outputDirectory(directory?: string): Promise<string> {
+    if (directory == null) {
+        return mkdtemp(join(tmpdir(), 'tafla-runs-'));
+    }
+
+    const out = resolve(directory);
+    await mkdir(out, { recursive: true });
+    if ((await readdir(out)).some(name => name.endsWith('.json'))) {
+        throw new Error(`The output directory ${out} already contains JSON`);
+    }
+    return out;
 }
 
 /** The checkout at launch. A binary built elsewhere can supply its own revision. */

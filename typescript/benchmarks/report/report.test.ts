@@ -1,3 +1,4 @@
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -94,3 +95,89 @@ it('checks metadata and the recorded groups when reading saved runs', async () =
         await rm(dir, { recursive: true });
     }
 });
+
+it('shows a variant named A/A alongside the reference copy in every table', () => {
+    const first = run(990);
+    first.groups[0].variants[1].name = 'A/A';
+    const lines = reportLines([first]);
+
+    const headers = lines.filter(line => line.startsWith('| Benchmark'));
+    expect(headers).toHaveLength(3);
+    for (const header of headers) {
+        expect(header.split('|').map(cell => cell.trim())).toEqual(
+            expect.arrayContaining(['A/A', 'A/A (control)'])
+        );
+    }
+    const [times, intervals, bytes] = lines.filter(line => line.startsWith('| record'));
+    expect(times).toContain('990 ns (1.10×)');
+    expect(times).toContain('900 ns (1.00×)');
+    expect(intervals).toContain('1.10–1.10');
+    expect(intervals).toContain('1.00–1.00');
+    expect(bytes).toContain('990 B (1)');
+});
+
+function launch(out: string, command: string[], build?: string): SpawnSyncReturns<string> {
+    return spawnSync(
+        process.execPath,
+        [join(import.meta.dirname, 'main.ts'), '--processes', '2', '--out', out, '--', ...command],
+        { encoding: 'utf8', env: { ...process.env, TAFLA_BUILD: build } }
+    );
+}
+
+it('refuses to reuse saved runs, including leftovers from a longer run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+    try {
+        const previous = run(990);
+        const path = join(dir, 'process-3.json');
+        await writeFile(path, JSON.stringify(previous));
+
+        const result = launch(dir, [process.execPath, '-e', '', '--']);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('already contains JSON');
+        expect(result.stdout).toBe('');
+        expect(await readRun(path)).toStrictEqual(previous);
+    } finally {
+        await rm(dir, { recursive: true });
+    }
+});
+
+it('stops when a command succeeds without writing its run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+    try {
+        const result = launch(dir, [process.execPath, '-e', '', '--']);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('process 1 to write');
+        expect(result.stdout).toBe('');
+    } finally {
+        await rm(dir, { recursive: true });
+    }
+});
+
+// Executable scripts with a shebang need a Unix host.
+it.skipIf(process.platform === 'win32')(
+    'detects an executable replaced between processes unless the build is explicit',
+    async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+        try {
+            const executable = join(dir, 'suite.cjs');
+            const script = `#!/usr/bin/env node
+const fs = require('node:fs');
+const run = ${JSON.stringify(run(990))};
+run.build = process.env.TAFLA_BUILD;
+fs.writeFileSync(process.argv[3], JSON.stringify(run));
+fs.appendFileSync(__filename, '// rebuilt\\n');
+`;
+            await writeFile(executable, script, { mode: 0o755 });
+            const changed = launch(join(dir, 'automatic'), [executable]);
+            expect(changed.status).toBe(1);
+            expect(changed.stderr).toContain('executable changed');
+            expect(changed.stdout).toBe('');
+
+            const explicit = launch(join(dir, 'explicit'), [executable], 'my-build');
+            expect(explicit.status).toBe(0);
+            expect(explicit.stdout).toContain('Build my-build.');
+        } finally {
+            await rm(dir, { recursive: true });
+        }
+    }
+);

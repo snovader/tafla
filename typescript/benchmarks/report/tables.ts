@@ -21,7 +21,8 @@ import {
 import type { Run } from './runs.ts';
 
 /** The column of every group's A/A copy, whatever its first variant */
-const AA_COLUMN = 'A/A';
+const AA_COLUMN = Symbol('A/A');
+type Column = string | typeof AA_COLUMN;
 
 /** A group's results in every process, and its ratios across them */
 interface Compared {
@@ -112,7 +113,7 @@ function describe(runs: Run[]): string[] {
 
 /** A table's columns, and the groups whose variants it shows */
 interface Section {
-    columns: string[];
+    columns: Column[];
     groups: Compared[];
 }
 
@@ -157,7 +158,7 @@ function tablesOf(compared: Compared[], processes: number): string[][] {
 
 /** A group's cells in a table's columns, from the cells of its variants */
 function cellsIn(
-    columns: string[],
+    columns: Column[],
     group: Compared,
     cells: string[],
     from = 0
@@ -169,8 +170,18 @@ function cellsIn(
     return columns.slice(from).map(column => byColumn.get(column) ?? '');
 }
 
-function columnOf({ name, role }: { name: string; role: string }): string {
+function columnOf({ name, role }: { name: string; role: string }): Column {
     return role === 'aa' ? AA_COLUMN : name;
+}
+
+/** Choose the control's label from all columns, even in tables that omit the reference. */
+function labels(columns: Column[]): string[] {
+    let control = 'A/A';
+    for (let i = 1; columns.includes(control); i++) {
+        control = i === 1 ? 'A/A (control)' : `A/A (control ${i})`;
+    }
+
+    return columns.map(column => (column === AA_COLUMN ? control : column));
 }
 
 /**
@@ -179,6 +190,7 @@ function columnOf({ name, role }: { name: string; role: string }): string {
  * ratios, or both ratios in process order with two
  */
 function timesTable({ columns, groups }: Section, processes: number): string[] {
+    const names = labels(columns);
     const ratio =
         processes >= 3
             ? `the median of the ${processes} processes' ratios`
@@ -187,10 +199,10 @@ function timesTable({ columns, groups }: Section, processes: number): string[] {
               : "the process's";
 
     return [
-        `Time per call, by the round that each group leads with, the median over the processes, and its ratio to ${possessive(columns[0])}, ${ratio}:`,
+        `Time per call, by the round that each group leads with, the median over the processes, and its ratio to ${possessive(names[0])}, ${ratio}:`,
         '',
         ...markdown(
-            ['Benchmark', 'Round', ...columns],
+            ['Benchmark', 'Round', ...names],
             groups.map(group => [
                 group.across.name,
                 group.across.lead,
@@ -246,7 +258,7 @@ function spreadTable(
         heading,
         '',
         ...markdown(
-            ['Benchmark', ...columns.slice(1)],
+            ['Benchmark', ...labels(columns).slice(1)],
             groups.map(group => [
                 group.across.name,
                 ...cellsIn(
@@ -305,7 +317,7 @@ function bytesTable({ columns, groups }: Section): string[] {
             ? 'Median bytes allocated per call, and the allocations that ask for them:'
             : 'Median bytes allocated per call:',
         '',
-        ...markdown(['Benchmark', ...columns], rows)
+        ...markdown(['Benchmark', ...labels(columns)], rows)
     ];
 }
 
