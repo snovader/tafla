@@ -54,7 +54,12 @@ internal static class Loops
 {
     public static Variant Of<TCall, TCopy>(TCall call)
         where TCall : struct, ICall
-        where TCopy : struct, ICopy => new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check);
+        where TCopy : struct, ICopy
+    {
+        var kept = call as IKeepsMemory;
+        var memory = kept == null ? null : new KeptMemory(kept.Prepare, kept.Release);
+        return new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check, memory);
+    }
 
     /// <summary>A variant of the call and its A/A copy, in that order.</summary>
     public static Variant[] WithCopy<TCall>(TCall call)

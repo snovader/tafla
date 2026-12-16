@@ -11,9 +11,16 @@ namespace Tafla.Benchmarks;
 /// result in <see cref="Sink"/>, so that the JIT can't leave the work out, and a check of the result
 /// that a call stored, which <see cref="Comparison.Check"/> runs before the variant is timed. Each
 /// variant's loop is a method of its own, so that dynamic PGO profiles its calls apart from the
-/// others'.
+/// others'. A variant whose calls keep memory between them has <paramref name="Memory"/>, which the
+/// harness prepares before each of its samples and releases after.
 /// </summary>
-internal sealed record Variant(string Name, Action<long> Loop, Func<bool> Check);
+internal sealed record Variant(string Name, Action<long> Loop, Func<bool> Check, KeptMemory? Memory = null);
+
+/// <summary>
+/// The memory that a variant's calls keep between them: <paramref name="Prepare"/> grows it, as a
+/// call does, and <paramref name="Release"/> lets it go
+/// </summary>
+internal sealed record KeptMemory(Action Prepare, Action Release);
 
 /// <summary>
 /// A variant's fastest and median round, in nanoseconds per call, and the bytes that a call
@@ -30,7 +37,8 @@ internal sealed record HarnessOptions(int Rounds, int WarmupRounds, TimeSpan Sam
 /// counts. Load from other processes then slows every variant alike, and only for some rounds. Each
 /// variant's sample, in every round, starts after a full garbage collection, so that one variant's
 /// garbage doesn't slow another, and the collections that a variant's allocations cause within its
-/// sample count as its own.
+/// sample count as its own. The memory that a variant keeps between calls is prepared before each of
+/// its samples, outside the time, and let go after it.
 /// </summary>
 internal static class Harness
 {
@@ -81,10 +89,13 @@ internal static class Harness
         {
             foreach (var variant in variants)
             {
+                variant.Memory?.Prepare();
                 for (var call = 0; call < TieringCalls; call++)
                 {
                     variant.Loop(1);
                 }
+
+                variant.Memory?.Release();
             }
 
             Thread.Sleep(TieringPause);
@@ -114,12 +125,14 @@ internal static class Harness
     /// <summary>Returns the time per call of <paramref name="n"/> calls, in nanoseconds, after a full collection</summary>
     private static double PerCall(Variant variant, long n)
     {
+        variant.Memory?.Prepare();
         Collect();
 
         var start = Stopwatch.GetTimestamp();
         variant.Loop(n);
         var elapsed = Stopwatch.GetElapsedTime(start);
 
+        variant.Memory?.Release();
         return elapsed.TotalNanoseconds / n;
     }
 
@@ -128,9 +141,11 @@ internal static class Harness
     {
         for (long n = 1; ; n *= 2)
         {
+            variant.Memory?.Prepare();
             var start = Stopwatch.GetTimestamp();
             variant.Loop(n);
             var elapsed = Stopwatch.GetElapsedTime(start);
+            variant.Memory?.Release();
 
             if (elapsed >= sampleTime / 10)
             {
@@ -149,11 +164,13 @@ internal static class Harness
         var fewest = double.MaxValue;
         for (var sample = 0; sample < 3; sample++)
         {
+            variant.Memory?.Prepare();
             Collect();
 
             var before = GC.GetAllocatedBytesForCurrentThread();
             variant.Loop(n);
             var after = GC.GetAllocatedBytesForCurrentThread();
+            variant.Memory?.Release();
 
             fewest = Math.Min(fewest, (double)(after - before) / n);
         }
