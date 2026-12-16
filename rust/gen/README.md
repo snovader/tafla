@@ -401,11 +401,13 @@ and the items of vectors with their own `Fields()`, in one function rather
 than a getter's call for each field, and `ReadFields(*<Name>Fields)`,
 which reads them into a struct that the caller holds rather than returning
 them, as Go returns a struct too large for registers through the stack, and
-leaves it zero where it fails. A table has none when a vector of it
-holds tables that allocate when they're read whole, with arrays, arrays of
+leaves it zero where it fails. Where a table has a fast path, which reads
+every offset after one comparison with the bytes, it's generated once, in
+`ReadFields()`, and `Fields()` reads through it. A table has neither when a
+vector of it holds tables that allocate when they're read whole, with arrays, arrays of
 structs or vectors, which corrupted offsets could lead every item to, so
 that what `Fields()` allocates stays in proportion to the bytes; no table
-that holds itself has one. Go lays out the same fields itself, at positions that
+that holds itself has them. Go lays out the same fields itself, at positions that
 the generator works out, since Go's compiler keeps a sizer's and a writer's
 fields in memory at every call: its sizer and writer take a table's leading
 fields of fixed size together, and a nested table of only those fields
