@@ -90,6 +90,41 @@ public readonly record struct Uint8OffsetsFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint8Offsets"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 9L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint8Offsets.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint8Offsets.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint8Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -192,6 +227,41 @@ public readonly record struct Uint8OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint8OffsetsSized"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 10L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint8OffsetsSized.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint8OffsetsSized.TableLayout);
     }
 
     /// <summary>
@@ -318,6 +388,41 @@ public readonly record struct Uint8OffsetsVersionedFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint8OffsetsVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 10L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint8OffsetsVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint8OffsetsVersioned.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint8OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -441,6 +546,41 @@ public readonly record struct Uint8OffsetsSizedVersionedFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint8OffsetsSizedVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 11L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint8OffsetsSizedVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint8OffsetsSizedVersioned.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint8OffsetsSizedVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -546,6 +686,41 @@ public readonly record struct Uint16OffsetsFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint16Offsets"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 13L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint16Offsets.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint16Offsets.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint16Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -648,6 +823,41 @@ public readonly record struct Uint16OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint16OffsetsSized"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 15L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint16OffsetsSized.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint16OffsetsSized.TableLayout);
     }
 
     /// <summary>
@@ -774,6 +984,41 @@ public readonly record struct Uint16OffsetsVersionedFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint16OffsetsVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 15L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint16OffsetsVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint16OffsetsVersioned.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint16OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -897,6 +1142,41 @@ public readonly record struct Uint16OffsetsSizedVersionedFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint16OffsetsSizedVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 17L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt16) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint16OffsetsSizedVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint16OffsetsSizedVersioned.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint16OffsetsSizedVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -1002,6 +1282,41 @@ public readonly record struct Uint32OffsetsFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint32Offsets"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 21L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint32Offsets.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint32Offsets.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint32Offsets"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -1104,6 +1419,41 @@ public readonly record struct Uint32OffsetsSizedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32OffsetsSized"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 25L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint32OffsetsSized.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint32OffsetsSized.TableLayout);
     }
 
     /// <summary>
@@ -1230,6 +1580,41 @@ public readonly record struct Uint32OffsetsVersionedFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Uint32OffsetsVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 25L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint32OffsetsVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint32OffsetsVersioned.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Uint32OffsetsVersioned"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -1350,6 +1735,41 @@ public readonly record struct Uint32OffsetsSizedVersionedFields
         writer.SetUInt16Array(2, Values.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Uint32OffsetsSizedVersioned"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 29L + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32) + 2L * Values.Length;
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(3, Uint32OffsetsSizedVersioned.TableLayout);
+        writer.SetUInt32(0, Id);
+        writer.SetString(1, Name);
+        writer.SetUInt16Array(2, Values.Span);
+
+        return table.Finish(in writer, 3, Uint32OffsetsSizedVersioned.TableLayout);
     }
 
     /// <summary>
