@@ -205,11 +205,20 @@ public readonly struct BufferWriterTable
     /// The string ends past the table's room, of kind <see cref="BuildErrorKind.NotAsSized"/>, as when
     /// the room counted another string or none, which wrote <paramref name="position"/> bytes of the room.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException">The count lies outside the table's room.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The count lies outside the table's room, as at a negative position, before anything is written.
+    /// </exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Encode(int position, string value, OffsetType offsetType)
     {
         var width = offsetType.Size;
+
+        // A count outside the room would write over bytes that the buffer writer held before the table,
+        // or past the memory that it gave
+        if ((uint)position > (long)_room - width)
+        {
+            ThrowOutsideRoom(position, nameof(position));
+        }
 
         // A room of 3 bytes a code unit, as StringScratch.Room() counts it, holds the UTF-8 of any
         // string of its length. A count that its slot can't hold is of a string too long for the
@@ -245,7 +254,9 @@ public readonly struct BufferWriterTable
     /// <see cref="TableSizer"/> rejects it, and the buffer writer isn't advanced.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="length"/> lies outside the table's room, before anything is written.
+    /// <paramref name="length"/> lies outside the table's room, or is shorter than the header and
+    /// offsets of <paramref name="fields"/> fields in <paramref name="layout"/>, or
+    /// <paramref name="fields"/> is negative, before anything is written.
     /// </exception>
     /// <exception cref="ArgumentException">
     /// The buffer writer, whose memory isn't an array's, gave memory of fewer bytes than the table for
@@ -258,6 +269,14 @@ public readonly struct BufferWriterTable
     public int Finish(int fields, TableLayout layout, int length)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)length, (uint)_room, nameof(length));
+        ArgumentOutOfRangeException.ThrowIfNegative(fields);
+
+        // The header is written within the length, so that it never lies past the memory that the
+        // buffer writer gave
+        if (((long)layout.HeaderSlots + fields) * layout.OffsetSize > length)
+        {
+            ThrowShorterThanHeader(length, nameof(length));
+        }
         if (_rented != null)
         {
             return FinishPooled(fields, layout, length);
@@ -349,6 +368,16 @@ public readonly struct BufferWriterTable
             $"The buffer writer gave {given} bytes, fewer than the {asked} that it was asked for",
             parameter
         );
+
+    /// <summary>Throws the error of a string's count at <paramref name="position"/>, outside the table's room</summary>
+    [DoesNotReturn]
+    private static void ThrowOutsideRoom(int position, string parameter) =>
+        throw new ArgumentOutOfRangeException(parameter, position, "The string's count lies outside the table's room");
+
+    /// <summary>Throws the error of a table's <paramref name="length"/> that's shorter than its header and offsets</summary>
+    [DoesNotReturn]
+    private static void ThrowShorterThanHeader(int length, string parameter) =>
+        throw new ArgumentOutOfRangeException(parameter, length, "The table's length is shorter than its header and offsets");
 
     /// <summary>Throws the error of a field that ends past the table's <paramref name="room"/>, after <paramref name="written"/> bytes</summary>
     [DoesNotReturn]

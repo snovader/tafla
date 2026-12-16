@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CsCheck;
@@ -129,6 +130,64 @@ public class BufferWriterTableTests
 
         Assert.Equal((BuildErrorKind.NotAsSized, 4, 12L), (error.Kind, error.Written, error.Length));
         Assert.Equal([1, 2, 3], bufferWriter.WrittenSpan.ToArray());
+    }
+
+    /// <summary>
+    /// A string's count outside the room, as at a negative position, is rejected before anything is
+    /// written, so the bytes that the buffer writer held before the table stay as they were
+    /// </summary>
+    [Theory]
+    [InlineData(-4)]
+    [InlineData(-1)]
+    [InlineData(9)]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MinValue)]
+    public void ACountOutsideTheRoomThrowsArgumentOutOfRangeExceptionBeforeItIsWritten(int position)
+    {
+        var bufferWriter = new BoundedBufferWriter(16);
+        bufferWriter.Write<byte>([0xAA, 0xBB, 0xCC, 0xDD]);
+        var table = BufferWriterTable.Get(bufferWriter, 12);
+
+        var error = Assert.Throws<ArgumentOutOfRangeException>(() => table.Encode(position, "x", OffsetType.UInt32));
+
+        Assert.Equal("position", error.ParamName);
+        Assert.Equal([0xAA, 0xBB, 0xCC, 0xDD], bufferWriter.Written.ToArray());
+        Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
+        Assert.Equal(12, table.Encode(8, "", OffsetType.UInt32));
+    }
+
+    /// <summary>
+    /// A length shorter than the table's header and offsets, or a negative number of fields, is rejected
+    /// before the header is written, so nothing is written past the memory that the buffer writer gave
+    /// </summary>
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(0, 3)]
+    [InlineData(1, 7)]
+    [InlineData(-1, 1)]
+    public void ALengthShorterThanTheHeaderThrowsArgumentOutOfRangeExceptionBeforeItIsWritten(int fields, int length)
+    {
+        var layout = new TableLayout { Sized = true };
+        var bufferWriter = new BoundedBufferWriter(length);
+        var table = BufferWriterTable.Get(bufferWriter, length);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => table.Finish(fields, layout, length));
+
+        Assert.Equal(0, bufferWriter.Advances);
+        Assert.All(bufferWriter.PastCapacity.ToArray(), value => Assert.Equal(BoundedBufferWriter.Guard, value));
+    }
+
+    /// <summary>A table of just its header and offsets is finished, at the shortest length that holds them</summary>
+    [Fact]
+    public void ATableOfItsHeaderAndOffsetsAloneIsFinished()
+    {
+        var layout = new TableLayout { Sized = true };
+        var bufferWriter = new BoundedBufferWriter(8);
+        var table = BufferWriterTable.Get(bufferWriter, 8);
+        BinaryPrimitives.WriteUInt32LittleEndian(table.Bytes[4..], 0);
+
+        Assert.Equal(8, table.Finish(1, layout, 8));
+        Assert.Equal([8, 0, 0, 0, 0, 0, 0, 0], bufferWriter.Written.ToArray());
     }
 
     [Fact]

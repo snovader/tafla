@@ -59,7 +59,7 @@ const MAX_LAID_OUT: usize = i32::MAX as usize;
 
 /// The most room that the runtime's `BufferWriterTable` asks a buffer writer
 /// for, its `MaxRoom`, the most bytes of a .NET array
-const BUFFER_WRITER_MAX_ROOM: usize = 0x7FFF_FFC7;
+const BUFFER_WRITER_MAX_ROOM: u64 = 0x7FFF_FFC7;
 
 /// The standard library's little-endian reads and writes of scalars
 const BINARY_PRIMITIVES: &str = "global::System.Buffers.Binary.BinaryPrimitives";
@@ -1019,13 +1019,13 @@ impl Generator<'_> {
             Some(whole) => match &whole.string {
                 // The string's room holds its count
                 Some(string) => (
-                    whole.prefix.end(),
+                    room_bytes(whole.prefix.end()),
                     vec![format!(
                         "{}.Room({string}, {offset_type})",
                         self.runtime_type("StringScratch")
                     )],
                 ),
-                None => (whole.length, Vec::new()),
+                None => (room_bytes(whole.length), Vec::new()),
             },
             None => self.rooms(
                 definition,
@@ -1033,13 +1033,16 @@ impl Generator<'_> {
                 layout.offset_type,
             ),
         };
+        // A message whose fixed bytes alone are more than an array's room is
+        // always written into new bytes
+        if fixed > BUFFER_WRITER_MAX_ROOM {
+            writer.line(format!("return {table}.Write(bufferWriter, Serialize());"));
+            writer.close("}");
+            return;
+        }
+
         let loops = whole.is_none() && self.has_room_loops(definition);
         let room = if terms.is_empty() && !loops {
-            if fixed > BUFFER_WRITER_MAX_ROOM {
-                writer.line(format!("return {table}.Write(bufferWriter, Serialize());"));
-                writer.close("}");
-                return;
-            }
             fixed.to_string()
         } else {
             let mut sum_terms = vec![format!("{fixed}L")];
@@ -1122,13 +1125,16 @@ impl Generator<'_> {
     /// and nested tables, which it returns as a number, and the terms of the
     /// fields whose sizes vary, each a `long`. An optional field's fixed bytes
     /// are counted whether it's present or not. The items of vectors of
-    /// tables of varying sizes are added by [`Self::room_loops`].
+    /// tables of varying sizes are added by [`Self::room_loops`]. The bytes
+    /// are counted in a `u64` that saturates, since the sizes of nested
+    /// tables and structs that a 32-bit `usize` holds may add up to more
+    /// than it does, as in tafla-gen's WebAssembly module.
     fn rooms(
         &self,
         definition: &Definition,
         offsets: usize,
         offset_type: OffsetType,
-    ) -> (usize, Vec<String>) {
+    ) -> (u64, Vec<String>) {
         let scratch = self.runtime_type("StringScratch");
         let width = offset_type.size();
         let runtime_offset_type = format!(
@@ -1136,7 +1142,7 @@ impl Generator<'_> {
             self.runtime_type("OffsetType"),
             offset_type_name(offset_type)
         );
-        let mut fixed = offsets;
+        let mut fixed = room_bytes(offsets);
         let mut terms = Vec::new();
         for field in &definition.fields {
             let property = member(&field.name, &definition.name);
@@ -1147,11 +1153,11 @@ impl Generator<'_> {
             };
             let term = match field.field_type {
                 FieldType::Scalar(scalar) => {
-                    fixed += usize::from(scalar.size());
+                    fixed = fixed.saturating_add(u64::from(scalar.size()));
                     None
                 }
                 FieldType::Struct(index) => {
-                    fixed += self.struct_size(index);
+                    fixed = fixed.saturating_add(room_bytes(self.struct_size(index)));
                     None
                 }
                 FieldType::String => {
@@ -1164,20 +1170,20 @@ impl Generator<'_> {
                 // size, or of the structs' alignment
                 FieldType::Array(scalar) => {
                     let size = usize::from(scalar.size());
-                    fixed += width + size - 1;
+                    fixed = fixed.saturating_add(room_bytes(width + size - 1));
                     Some(times(size, &format!("{value}.Length")))
                 }
                 FieldType::StructArray(index) => {
                     let size = self.struct_size(index);
                     let alignment = self.schema.definition(index).struct_layout().alignment;
-                    fixed += width + usize::from(alignment) - 1;
+                    fixed = fixed.saturating_add(room_bytes(width + usize::from(alignment) - 1));
                     Some(times(size, &format!("{value}.Length")))
                 }
                 FieldType::Table(index) => {
-                    fixed += usize::from(self.schema.table_alignment(index)) - 1;
+                    fixed = fixed.saturating_add(u64::from(self.schema.table_alignment(index)) - 1);
                     match self.fixed.table(index) {
                         Some(size) => {
-                            fixed += size;
+                            fixed = fixed.saturating_add(room_bytes(size));
                             None
                         }
                         None => Some(format!("{value}.MaxByteLength()")),
@@ -1186,8 +1192,8 @@ impl Generator<'_> {
                 // A count and the end of each item, and items of a fixed
                 // size, which aren't padded
                 FieldType::Vector(index) => {
-                    fixed += width;
-                    let size = width + self.fixed.table(index).unwrap_or(0);
+                    fixed = fixed.saturating_add(room_bytes(width));
+                    let size = width.saturating_add(self.fixed.table(index).unwrap_or(0));
                     Some(times(size, &format!("{value}.Length")))
                 }
             };
@@ -1690,7 +1696,9 @@ impl Generator<'_> {
 
         let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
         let (fixed, mut terms) = self.rooms(definition, offsets, OffsetType::Uint32);
-        terms.insert(0, format!("{fixed}L"));
+        // Any room past an array's makes its message's room so, so the
+        // constant stays within a `long`
+        terms.insert(0, format!("{}L", fixed.min(BUFFER_WRITER_MAX_ROOM + 1)));
         if !self.has_room_loops(definition) {
             expression_body(writer, "internal long MaxByteLength()", &terms.join(" + "));
             return;
@@ -2841,6 +2849,11 @@ fn sum(writer: &mut CodeWriter, target: &str, terms: &[String]) {
         writer.line(format!("{sign}{term}{end}"));
     }
     writer.dedent();
+}
+
+/// Bytes of a room, which a `u64` holds on every platform
+fn room_bytes(bytes: usize) -> u64 {
+    u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
 /// `count` items of `size` bytes, in a `long`, of which a byte each is
