@@ -8,7 +8,8 @@ import {
     BYTE_OFFSETS,
     CORRUPTIONS,
     MAX_VALUES,
-    SLICES
+    SLICES,
+    type AnyCorruption
 } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
 import { headerSizeOf } from '../conformance/format.ts';
@@ -351,12 +352,51 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
+    describe('presence.Measured', () => {
+        const message = messageNamed('presence.Measured');
+        const Message = message.classIn(target);
+
+        example(
+            'should read the fields that version 2 added as missing from bytes corrupted to version 1',
+            () => {
+                const values = {
+                    id: 0,
+                    ratios: [0, 0, 0],
+                    flags: [false, false],
+                    names: [],
+                    tags: [''],
+                    scale: -0
+                };
+                // fast-check's counterexample, which writes the header's
+                // version over with 1
+                const corruption: AnyCorruption = {
+                    kind: 'overwrite',
+                    at: 862_242_451,
+                    bytes: [0, 0, 0, 1]
+                };
+                const serialized = Message.serialize(values);
+                const bytes = corrupt(serialized, corruptionOf(corruption, serialized.length));
+                const reader = new Message(bytes);
+                const expected = {
+                    ...values,
+                    ratio: undefined,
+                    detail: undefined,
+                    tags: undefined,
+                    scale: 0
+                };
+
+                expect(readFields(message.shape, reader, IN_ORDER)).toEqual(expected);
+                expect(readFields(message.shape, reader, fromLast(bytes.length))).toEqual(expected);
+            }
+        );
+    });
+
     describe.each(VERSIONED)('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
 
         it.prop([fields, versionsOf(message)])(
-            'should read its version from bytes of any version, and reject each that it does not read with a DecodeError of its kind and numbers',
+            'should read its version from bytes of any version, read the fields of each that it reads, and reject each that it does not read with a DecodeError of its kind and numbers',
             (values, version) => {
                 const bytes = buildTable(describeMessage(message, values, version)).bytes();
 
@@ -364,7 +404,9 @@ describe.each(TARGETS)('%s', target => {
                 if (version === message.version) {
                     expect(readFields(message.shape, new Message(bytes), IN_ORDER)).toEqual(values);
                 } else if (readsVersion(message, version)) {
-                    expect(() => new Message(bytes)).not.toThrow();
+                    expect(() =>
+                        readFields(message.shape, new Message(bytes), IN_ORDER)
+                    ).not.toThrow();
                 } else {
                     expect(() => new Message(bytes)).toThrow(DecodeError);
                     expect(() => new Message(bytes)).toThrow(
