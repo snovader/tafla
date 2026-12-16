@@ -1,7 +1,9 @@
 namespace Tafla.Benchmarks.Tests;
 
 // The harness runs each variant once a round, in an order that rotates, so that over whole rotations
-// each variant takes each position, and follows each other variant, equally often
+// each variant takes each position, and follows each other variant, equally often.
+// The builder loops write to the same static Sink that RoundTripTests reads.
+[Collection(nameof(Sink))]
 public class HarnessTests
 {
     private static readonly HarnessOptions Options = new(Rounds: 5, WarmupRounds: 0, SampleTime: TimeSpan.FromMilliseconds(0.01), TieringPasses: 0);

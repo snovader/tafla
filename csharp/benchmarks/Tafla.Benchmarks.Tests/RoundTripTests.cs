@@ -4,6 +4,7 @@ namespace Tafla.Benchmarks.Tests;
 
 // Every codec reads back exactly what it wrote, with floats compared by their bits, on every
 // workload, and sums column a to the same bits, as the benchmarks check before they time a codec.
+[Collection(nameof(Sink))]
 public class RoundTripTests
 {
     public static TheoryData<string> CodecNames() => [.. EncodingReport.Codecs.Select(codec => codec.Name)];
