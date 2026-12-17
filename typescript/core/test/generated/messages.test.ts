@@ -26,7 +26,13 @@ import {
     SHORT
 } from './kinds.ts';
 import { messageNamed, MESSAGES, VERSIONED } from './messages.ts';
-import { describeMessage, TARGETS, type Message, type VersionedMessage } from './schemas.ts';
+import {
+    describeMessage,
+    heldIn,
+    TARGETS,
+    type Message,
+    type VersionedMessage
+} from './schemas.ts';
 import type { View } from './views.ts';
 
 // Every message of the example schemas, which messages.ts lists, in the
@@ -193,7 +199,7 @@ function itemsOf<T>(length: number, item: (index: number) => T): T[] {
 }
 
 describe.each(TARGETS)('%s', target => {
-    describe.each(MESSAGES)('$name', message => {
+    describe.each(heldIn(MESSAGES, target))('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
 
@@ -332,7 +338,9 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(RUNS)('$name of $field', run => {
+    const runs = RUNS.filter(run => messageNamed(run.name).targets.includes(target));
+
+    describe.each(runs)('$name of $field', run => {
         const message = messageNamed(run.name);
         const Message = message.classIn(target);
 
@@ -391,7 +399,7 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(VERSIONED)('$name', message => {
+    describe.each(heldIn(VERSIONED, target))('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
 
@@ -427,7 +435,9 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(MESSAGES.filter(({ shape }) => holdsViews(shape)))('$name', message => {
+    const withViews = heldIn(MESSAGES, target).filter(({ shape }) => holdsViews(shape));
+
+    describe.each(withViews)('$name', message => {
         const Message = message.classIn(target);
 
         it.prop([fieldsThatFit(message), OUTSIDE_INDICES, OUTSIDE_STRUCT_INDICES])(

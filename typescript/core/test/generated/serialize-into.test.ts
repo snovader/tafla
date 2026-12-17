@@ -3,7 +3,7 @@ import { fc, it } from 'hypotes/fast-check';
 import { BYTE_OFFSETS } from '../conformance/arbitraries.ts';
 import { fieldsOf, LONG, SHORT } from './kinds.ts';
 import { MESSAGES } from './messages.ts';
-import { SCHEMAS, TARGETS } from './schemas.ts';
+import { heldIn, SCHEMAS, TARGETS } from './schemas.ts';
 
 // The serializeInto() of every message of the example schemas, which writes
 // a message forward, each string encoded once, straight into the caller's
@@ -48,7 +48,7 @@ function expectLeftAsTheyWere(bytes: Uint8Array, table: Uint8Array, fill: number
 }
 
 describe.each(TARGETS)('%s', target => {
-    describe.each(MESSAGES)('$name', message => {
+    describe.each(heldIn(MESSAGES, target))('$name', message => {
         const Message = message.classIn(target);
         const fields = fc.oneof(fieldsOf(message.shape, SHORT), fieldsOf(message.shape, LONG));
 
@@ -117,9 +117,8 @@ describe.each(TARGETS)('%s', target => {
     });
 });
 
-describe.each(TARGETS)('%s', target => {
-    const layouts = SCHEMAS.layouts[target];
-    const shapes = SCHEMAS.shapes[target];
+describe('TypeScript', () => {
+    const layouts = SCHEMAS.layouts.TypeScript;
 
     describe('offset types', () => {
         // 80 characters of ASCII may take 240 bytes for all that the room
@@ -181,6 +180,10 @@ describe.each(TARGETS)('%s', target => {
             }
         );
     });
+});
+
+describe.each(TARGETS)('%s', target => {
+    const shapes = SCHEMAS.shapes[target];
 
     describe('arrays', () => {
         const COLUMNS = { base: 7n, keys: [1, 2], a: [0.5, -0], b: [Number.NaN, 2.5] };

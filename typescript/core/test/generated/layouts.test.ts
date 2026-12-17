@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'hypotes';
 import { readFields, IN_ORDER } from './kinds.ts';
 import { messageNamed } from './messages.ts';
-import { SCHEMAS, TARGETS } from './schemas.ts';
+import { SCHEMAS } from './schemas.ts';
 
 // The limit of uint16 offsets in the code generated from
 // schemas/layouts.tafla. messages.test.ts checks its messages, the same
@@ -10,8 +10,8 @@ import { SCHEMAS, TARGETS } from './schemas.ts';
 
 const UINT16_OFFSETS_SIZED = messageNamed('layouts.Uint16OffsetsSized');
 
-describe.each(TARGETS)('%s', target => {
-    const layouts = SCHEMAS.layouts[target];
+describe('TypeScript', () => {
+    const layouts = SCHEMAS.layouts.TypeScript;
 
     it('should write the longest table that uint16 offsets address, and throw RangeError for a longer one', () => {
         // The table's length, 3 offsets, the id, an empty string's length and

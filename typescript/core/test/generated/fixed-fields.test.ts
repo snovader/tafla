@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'hypotes';
 import { buildTable } from '../conformance/tables.ts';
 import { message, scalar, struct } from './descriptions.ts';
-import { SCHEMAS, TARGETS } from './schemas.ts';
+import { SCHEMAS } from './schemas.ts';
 
 // What's specific to the code generated from schemas/fixed_fields.tafla,
 // which writes its messages and nested tables of fixed fields whole, at
@@ -37,8 +37,8 @@ function classOf(write: () => Uint8Array): Uint8Array | string {
     }
 }
 
-describe.each(TARGETS)('%s', target => {
-    const fixed = SCHEMAS.fixed_fields[target];
+describe('TypeScript', () => {
+    const fixed = SCHEMAS.fixed_fields.TypeScript;
 
     it('should write a Tagged of 255 bytes, and throw the sizer’s BuildError for one more byte of label', () => {
         // The header, offsets, fields and length take 18 of the 255 bytes
