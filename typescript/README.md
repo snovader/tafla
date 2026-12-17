@@ -141,6 +141,18 @@ code compiled without comments too, and so without the code's `@__PURE__`
 annotations, which keeps every class, and runs each bundle. It prints the
 bundles' sizes, minified and compressed with gzip.
 
+Last, `core/test/consumer/runtime.ts` bundles the build's own exports the same
+way: `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and every
+export, each from an entry that only exports it, so that each bundle's size is
+tafla's code alone. The script then calls each bundle's exports, and checks the
+values they read, the bytes they write, against the build's, and the errors they
+throw. It checks that a consumer that only reads leaves out the writers:
+`readUint32`'s bundle takes at most 0.25 of every export's, and `TableReader`'s
+at most 0.5. Code that runs as the module loads keeps what it reaches, so
+nothing that only a writer calls may run then: while a static block of
+`TableWriter` assigned the package's writes into its fields, the two took 0.41
+and 0.64.
+
 ### Inlining scalar and array operations
 
 The build inlines the helpers marked `/* @inline */` into the functions that

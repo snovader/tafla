@@ -502,14 +502,26 @@ export class TableSizer {
  * `setItemEnd()`. `TableBuilder` copies the tables that it can't write in
  * place with it: tables nested as bytes, builders that were written already,
  * and builders whose layout has a header or another offset type. Generated
- * code writes every nested table in place, so it's internal to the package,
- * and `TableWriter` assigns it in its static block, which can reach its
- * private fields.
+ * code writes every nested table in place, so it's internal to the package.
+ *
+ * It and the package's other writes into a writer's fields are functions of
+ * this module, rather than private members of `TableWriter` that a static
+ * block of the class assigns to them, so that a bundler can leave the class
+ * out of a consumer that only reads: the static block was a side effect,
+ * which kept the class and every write that it calls. The fields are
+ * private to TypeScript only, which lets these functions reach them as
+ * `writer['_bytes']`.
  *
  * @throws {RangeError} If the bytes don't fit, without writing any of them.
  */
-// oxlint-disable-next-line import/no-mutable-exports -- Assigned once, in TableWriter's static block
-export let copyTable: (writer: TableWriter, table: Uint8Array) => void;
+export function copyTable(writer: TableWriter, table: Uint8Array): void {
+    const bytes = writer['_bytes'];
+    const position = writer['_position'];
+    assertFits(bytes, position + table.length);
+
+    bytes.set(table, position);
+    writer['_position'] = position + table.length;
+}
 
 /**
  * The vectors of strings that a sizer of `TableSizer.withStringScratch()`
@@ -577,10 +589,12 @@ class ScratchVectors {
 /**
  * Gives a writer the vectors of strings that its sizer encoded into the
  * string scratch, which its `setStringVector()` then copies, in order, while
- * the scratch holds them. Assigned in `TableWriter`'s static block, as
- * {@link copyTable} is.
+ * the scratch holds them. A function of the module, as {@link copyTable} is.
  */
-let useScratchStrings: (writer: TableWriter, scratch: ScratchVectors) => void;
+function useScratchStrings(writer: TableWriter, scratch: ScratchVectors): void {
+    writer['_scratch'] = scratch;
+    writer['_strings'] = scratch.start();
+}
 
 // The scalar types, which are also the kinds of `TableBuilder`'s scalar fields
 export const INT8 = 0;
@@ -600,15 +614,29 @@ export const FLOAT64 = 9;
  * and otherwise writes its offset, moves past it, and returns its position
  * in `target()`, where `TableBuilder` then stores it with the setter's
  * store. Each is a function that inlines little, so that TurboFan inlines
- * the builder's scalars whole. Internal to the package, as
- * {@link copyTable} is.
+ * the builder's scalars whole. Internal to the package, and a function of
+ * the module, as {@link copyTable} is.
  */
-// oxlint-disable-next-line import/no-mutable-exports -- Assigned once, in TableWriter's static block
-export let reserveScalar: (
+export function reserveScalar(
     writer: TableWriter,
     index: number,
     size: ElementSize
-) => number;
+): number {
+    const bytes = writer['_bytes'];
+    const position = writer['_position'];
+    assertFits(bytes, position + size);
+
+    const offsetSize = writer['_size'];
+    setSlot(
+        bytes,
+        writer['_slots'] + index * offsetSize,
+        offsetSize,
+        position - writer['_table']
+    );
+    writer['_position'] = position + size;
+
+    return position;
+}
 
 /**
  * Passed to `TableWriter`'s constructor by {@link newTableWriter}, whose
@@ -692,13 +720,6 @@ export class TableWriter {
     private _strings = 0;
     /** The number of the sizer's vectors that the writer copied */
     private _copied = 0;
-
-    static {
-        copyTable = (writer, table) => writer.#copyTable(table);
-        useScratchStrings = (writer, scratch) =>
-            writer.#useScratchStrings(scratch);
-        reserveScalar = TableWriter.#reserveScalar;
-    }
 
     /**
      * Returns bytes for a table of `fields` fields in `layout`, `length`
@@ -1290,39 +1311,6 @@ export class TableWriter {
         return this._bytes;
     }
 
-    /** {@link reserveScalar}, which reaches the writer's fields */
-    static #reserveScalar(
-        this: void,
-        writer: TableWriter,
-        index: number,
-        size: ElementSize
-    ): number {
-        /* oxlint-disable eslint/no-underscore-dangle -- another writer's own field, which the rule allows only after `this` */
-        const bytes = writer._bytes;
-        const position = writer._position;
-        assertFits(bytes, position + size);
-
-        const offsetSize = writer._size;
-        setSlot(
-            bytes,
-            writer._slots + index * offsetSize,
-            offsetSize,
-            position - writer._table
-        );
-        writer._position = position + size;
-        /* oxlint-enable eslint/no-underscore-dangle */
-
-        return position;
-    }
-
-    /** {@link copyTable}'s write, which only this class's fields can reach */
-    #copyTable(table: Uint8Array): void {
-        assertFits(this._bytes, this._position + table.length);
-
-        this._bytes.set(table, this._position);
-        this._position += table.length;
-    }
-
     /**
      * Where an array's elements go, after the padding that aligns them and
      * its count, once its count and its elements fit. It writes nothing, so
@@ -1380,12 +1368,6 @@ export class TableWriter {
             this._slots + index * this._size,
             this._position - this._table
         );
-    }
-
-    /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
-    #useScratchStrings(scratch: ScratchVectors): void {
-        this._scratch = scratch;
-        this._strings = scratch.start();
     }
 
     /**
