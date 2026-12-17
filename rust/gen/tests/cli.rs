@@ -94,6 +94,7 @@ fn accepts_abbreviated_targets() {
         ("js", "javascript"),
         ("py", "python"),
         ("rs", "rust"),
+        ("cs", "csharp"),
     ] {
         if !generates(name) {
             continue;
