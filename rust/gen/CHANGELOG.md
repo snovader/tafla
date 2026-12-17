@@ -704,6 +704,11 @@ first commits, for code built from its source before the release.
   vectors, and the vectors whose items' rooms vary. It counts them in a
   `u64` that saturates, on every host, as both targets did since their
   WebAssembly fixes. The code that it generates is the same.
+- tafla-gen checks the names of a definition's fields and of an enum's
+  values with one check: each is `snake_case` and declared once, and no two
+  valid names are one name in camelCase. Each passes its own help for a
+  camelCase collision. The errors, their order and their positions are the
+  same.
 
 ### Fixed
 
