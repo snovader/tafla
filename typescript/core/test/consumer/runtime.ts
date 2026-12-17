@@ -3,6 +3,8 @@
 // each bundle writes and reads the tables that the build itself does, with
 // the errors that it throws. `yarn package:check` runs it, and prints the
 // bundles' sizes.
+import assert from 'node:assert/strict';
+import type { OutputOptions } from 'rolldown';
 import type * as Tafla from 'tafla';
 import {
     TableBuilder,
@@ -16,12 +18,14 @@ type Exports = Partial<typeof Tafla>;
 
 /**
  * An entry module, which only exports what it names from tafla, so that its
- * bundle's size is tafla's code alone, and the check of the values that its
- * bundle writes and reads, which runs in this process
+ * bundle's size is tafla's code alone, the check of the values that its
+ * bundle writes and reads, which runs in this process, and how the bundle is
+ * minified, if not with rolldown's defaults
  */
 interface Entry {
     exports: string;
     check: (bundle: Exports) => void;
+    minify?: OutputOptions['minify'];
 }
 
 /** The entry that exports every export of the package */
@@ -32,7 +36,22 @@ const ENTRIES: Record<string, Entry> = {
     TableReader: { exports: '{ TableReader }', check: checkReader },
     TableWriter: { exports: '{ TableWriter }', check: checkWriter },
     TableBuilder: { exports: '{ TableBuilder }', check: checkBuilder },
-    [EVERY_EXPORT]: { exports: '*', check: checkEveryExport }
+    [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
+    // A minifier that renames properties renames the fields that the
+    // package's classes keep private to TypeScript, as `_bytes`, wherever
+    // they're read and written by name. The writes into a writer's fields
+    // that are functions of its module, as `reserveScalar()`, must be renamed
+    // with the class's own.
+    'every export, _ properties renamed': {
+        exports: '*',
+        check: checkEveryExport,
+        minify: {
+            compress: true,
+            mangle: true,
+            codegen: { removeWhitespace: true },
+            mangleProps: { include: /^_/ }
+        }
+    }
 };
 
 /**
@@ -57,9 +76,9 @@ const bundles = new Map<string, ConsumerBundle>();
 const consumer = Consumer.create();
 
 try {
-    for (const [name, { exports, check }] of Object.entries(ENTRIES)) {
+    for (const [name, { exports, check, minify }] of Object.entries(ENTRIES)) {
         consumer.write('entry.js', `export ${exports} from 'tafla';\n`);
-        const bundle = await consumer.bundle('entry.js');
+        const bundle = await consumer.bundle('entry.js', minify);
 
         checkBundle(name, await consumer.run(bundle), check);
         bundles.set(name, bundle);
@@ -81,11 +100,10 @@ console.table(
 for (const [name, maxShare] of MAX_SHARES) {
     const { bytes } = bundles.get(name)!;
 
-    if (bytes > maxShare * every) {
-        throw new Error(
-            `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
-        );
-    }
+    assert.ok(
+        bytes <= maxShare * every,
+        `The bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
+    );
 }
 
 /**
@@ -133,13 +151,8 @@ function stringsTable(): Uint8Array {
 function checkReadUint32({ readUint32 }: Exports): void {
     const bytes = Uint8Array.of(0, 4, 3, 2, 1);
 
-    assertEqual(readUint32!(bytes, 1), NUMBER, 'readUint32() read');
-    assertThrows(
-        () => readUint32!(bytes, 2),
-        RangeError,
-        'DecodeError',
-        'out-of-range'
-    );
+    assert.equal(readUint32!(bytes, 1), NUMBER);
+    assertThrows(() => readUint32!(bytes, 2), 'DecodeError', 'out-of-range');
 }
 
 /** Reads the nested table that the build wrote, and a truncated one */
@@ -148,16 +161,14 @@ function checkReader({ TableReader }: Exports): void {
     const reader = new TableReader!(bytes);
     const nested = reader.rootOffset(2);
 
-    assertEqual(reader.getUint32(reader.rootOffset(0)), NUMBER, 'uint32');
-    assertEqual(reader.getString(reader.rootOffset(1)), STRING, 'string');
-    assertEqual(
+    assert.equal(reader.getUint32(reader.rootOffset(0)), NUMBER);
+    assert.equal(reader.getString(reader.rootOffset(1)), STRING);
+    assert.equal(
         reader.getUint32(reader.fieldOffset(nested, 0)),
-        NESTED_NUMBER,
-        'nested uint32'
+        NESTED_NUMBER
     );
     assertThrows(
         () => reader.getString(reader.rootOffset(1) - 2),
-        RangeError,
         'DecodeError',
         'out-of-range'
     );
@@ -171,11 +182,11 @@ function checkWriter({ TableWriter }: Exports): void {
     writer.setString(1, STRING);
     writer.setStringVector(2, STRINGS);
 
-    assertBytes(writer.bytes(), expected, 'TableWriter');
+    assert.deepEqual(writer.bytes(), expected);
 
     // A string longer than the bytes throws before it's written
     const short = new TableWriter!(new Uint8Array(8), 1);
-    assertThrows(() => short.setString(0, STRING), RangeError, 'RangeError');
+    assertThrows(() => short.setString(0, STRING), 'RangeError');
 }
 
 /**
@@ -190,22 +201,18 @@ function checkBuilder({ TableBuilder: Builder }: Exports): void {
     builder.setUint32(NUMBER);
     builder.setString(STRING);
     builder.setTable(nested.bytes());
-    assertBytes(builder.bytes(), nestedTable(), 'TableBuilder');
+    assert.deepEqual(builder.bytes(), nestedTable());
 
     const incomplete = new Builder!(2);
     incomplete.setUint32(NUMBER);
-    assertThrows(
-        () => incomplete.bytes(),
-        RangeError,
-        'BuildError',
-        'incomplete'
-    );
+    assertThrows(() => incomplete.bytes(), 'BuildError', 'incomplete');
 }
 
 /**
  * Writes the strings table through a sizer that encodes its vector into the
  * string scratch, which its writer copies, and reads it back, besides the
- * checks of each other entry
+ * checks of each other entry. A vector changed after the sizer encoded it is
+ * written as the sizer encoded it, which only a writer that copies it does.
  */
 function checkEveryExport(bundle: Exports): void {
     checkReadUint32(bundle);
@@ -213,12 +220,13 @@ function checkEveryExport(bundle: Exports): void {
     checkWriter(bundle);
     checkBuilder(bundle);
 
+    const strings = [...STRINGS];
     // Each string's count and the vector's, of 4 bytes
     const take = bundle.takeStringScratch!(
-        STRINGS.join('').length,
-        (STRINGS.length + 1) * 4
+        strings.join('').length,
+        (strings.length + 1) * 4
     );
-    assertEqual(take > 0, true, 'takeStringScratch() took the scratch');
+    assert.ok(take > 0, "takeStringScratch() didn't take the scratch");
 
     const sizer = bundle.TableSizer!.withStringScratch(
         3,
@@ -228,72 +236,34 @@ function checkEveryExport(bundle: Exports): void {
     );
     sizer.addUint32();
     sizer.addString(STRING);
-    sizer.addStringVector(STRINGS);
+    sizer.addStringVector(strings);
     const writer = sizer.stringScratchWriter();
+    strings[0] = 'z';
     writer.setUint32(0, NUMBER);
     writer.setString(1, STRING);
-    writer.setStringVector(2, STRINGS);
+    writer.setStringVector(2, strings);
     const bytes = writer.bytes();
-    assertBytes(bytes, stringsTable(), 'TableSizer.withStringScratch()');
+    assert.deepEqual(bytes, stringsTable());
 
     const reader = new bundle.TableReader!(bytes);
-    assertEqual(
-        reader.getStrings(reader.rootOffset(2)).join(),
-        STRINGS.join(),
-        'vector of strings'
-    );
-}
-
-function assertEqual<Value extends boolean | number | string>(
-    actual: Value,
-    expected: Value,
-    what: string
-): void {
-    if (!Object.is(actual, expected)) {
-        throw new Error(`The bundle's ${what} is ${actual}, not ${expected}`);
-    }
-}
-
-function assertBytes(
-    actual: Uint8Array,
-    expected: Uint8Array,
-    what: string
-): void {
-    if (
-        actual.length !== expected.length ||
-        actual.some((byte, i) => byte !== expected[i])
-    ) {
-        throw new Error(
-            `The bundle's ${what} wrote [${actual.join()}], not the build's [${expected.join()}]`
-        );
-    }
+    assert.deepEqual(reader.getStrings(reader.rootOffset(2)), STRINGS);
 }
 
 /**
- * Checks that `run` throws an error of `type` named `name`, whose detail is
- * of `kind`, or which has none. The bundle's error classes aren't the
- * build's, so they're checked by their name.
+ * Checks that `run` throws a `RangeError` named `name`, whose detail is of
+ * `kind`, or which has none. The bundle's error classes aren't the build's,
+ * so they're checked by their name.
  */
 function assertThrows(
     run: () => unknown,
-    type: new (...args: never[]) => Error,
     name: string,
     kind?: BuildErrorDetail['kind'] | DecodeErrorDetail['kind']
 ): void {
-    let error: unknown;
-    try {
-        run();
-    } catch (thrown) {
-        error = thrown;
-    }
-
-    if (
-        !(error instanceof type) ||
-        error.name !== name ||
-        (error as { detail?: { kind: string } }).detail?.kind !== kind
-    ) {
-        throw new Error(`The bundle didn't throw its ${name}`, {
-            cause: error
-        });
-    }
+    assert.throws(
+        run,
+        (error: unknown) =>
+            error instanceof RangeError &&
+            error.name === name &&
+            (error as { detail?: { kind: string } }).detail?.kind === kind
+    );
 }

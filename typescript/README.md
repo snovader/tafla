@@ -151,7 +151,13 @@ throw. It checks that a consumer that only reads leaves out the writers:
 at most 0.5. Code that runs as the module loads keeps what it reaches, so
 nothing that only a writer calls may run then: while a static block of
 `TableWriter` assigned the package's writes into its fields, the two took 0.41
-and 0.64.
+and 0.64. It bundles every export again with the properties whose names start
+with `_` renamed, as a consumer's minifier may rename them, and runs the same
+checks. The functions of `table-writer.ts` that write into a writer's fields
+read them by the same property access as the class, so that they're renamed
+alike, and the check of the string scratch writes a vector changed after the
+sizer encoded it, which only a writer that copies the sizer's vectors writes as
+the sizer encoded it.
 
 ### Inlining scalar and array operations
 

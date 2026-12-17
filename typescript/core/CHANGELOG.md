@@ -353,21 +353,24 @@ repository's first commits, for code built from its source before the release.
   1.08–1.10 and 1.14 times as long in Node 24, where the setters' size isn't the
   cause. In a process that built only the trees, they took as long as before in
   both, within 3%. The bytes written and the errors thrown don't change.
-- A bundler leaves `TableWriter`, `TableSizer` and the writes that they call
-  out of a consumer that only reads. A static block of `TableWriter` assigned
-  the functions with which `TableBuilder` and `TableSizer` write into a
-  writer's fields, and kept the class, as a side effect, in every bundle of
-  the package. They're functions of the module now. Minified with Rolldown,
-  a bundle of `readUint32()` alone is 4,330 bytes rather than 16,586, 1,699
-  gzipped rather than 4,993, one of `TableReader` 14,150 rather than 25,721,
-  and the generated `Sample` 6,660 rather than 18,636; esbuild's bundles shrink
-  alike. Bundles that write are 49 to 138 bytes smaller. The bytes written,
-  the errors thrown and the exported declarations don't change. Writes take
-  as long, and allocate as much: in Node 24 and 26, `TableBuilder`'s record,
-  16 scalars and nested table bytes, and the generated record, document and
-  vector of 100 tables took 0.99–1.03 times as long, and the generated
-  vectors of strings copied from the string scratch 1.01–1.02, within the
-  noise of an A/A copy.
+- A bundler leaves `TableWriter`, `TableSizer` and the writes that they call out
+  of a consumer that only reads. A static block of `TableWriter` assigned the
+  functions with which `TableBuilder` and `TableSizer` write into a writer's
+  fields, and kept the class, as a side effect, in every bundle of the package.
+  They're functions of the module now. Minified with Rolldown, a bundle of
+  `readUint32()` alone is 4,330 bytes rather than 16,586, 1,699 gzipped rather
+  than 4,993, one of `TableReader` 14,150 rather than 25,721, and the generated
+  `Sample` 6,660 rather than 18,636; esbuild's bundles shrink alike. Bundles
+  that write are 41 to 138 bytes smaller. The bytes written, the errors thrown
+  and the exported declarations don't change. `stringScratchWriter()` no longer
+  checks that the writer that `writer()` returns is a `TableWriter` of the same
+  copy of the package, as a private method of the class did: a writer that an
+  override returns, such as a `Proxy`, throws later, if at all. Writes take as
+  long, and allocate as much: in Node 24 and 26, `TableBuilder`'s record, 16
+  scalars and nested table bytes took 0.98–1.03 times as long, but for one run
+  of the record in Node 26, at 0.87, the generated record, document and vector
+  of 100 tables 0.99–1.03, and the generated vectors of strings copied from the
+  string scratch 1.00–1.01, within the noise of an A/A copy.
 
 ### Removed
 
