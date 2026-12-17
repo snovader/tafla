@@ -275,33 +275,38 @@ func listFromBuilders(values []float32) []byte {
 
 // An item has the builder's setters, which take and return the same, but not
 // Bytes, and isn't a table to nest, so the function that fills it can set
-// its fields but can't write the table or nest it
+// its fields but can't write the table or nest it. The function's item is
+// addressable, so that holds for the methods of *Item too.
 func TestAnItemHasTheBuildersSettersButCantWriteOrNestItsTable(t *testing.T) {
-	item := reflect.TypeFor[tafla.Item]()
 	builder := reflect.TypeFor[*tafla.TableBuilder]()
 	nested := reflect.TypeFor[tafla.NestedTable]()
+	if !builder.Implements(nested) {
+		t.Errorf("a builder isn't a NestedTable")
+	}
 
-	for index := range builder.NumMethod() {
-		method := builder.Method(index)
-		setter, ok := item.MethodByName(method.Name)
-		if method.Name == "Bytes" {
-			if ok {
-				t.Errorf("an item has Bytes")
+	for _, item := range []reflect.Type{reflect.TypeFor[tafla.Item](), reflect.TypeFor[*tafla.Item]()} {
+		for index := range builder.NumMethod() {
+			method := builder.Method(index)
+			setter, ok := item.MethodByName(method.Name)
+			if method.Name == "Bytes" {
+				if ok {
+					t.Errorf("%v has Bytes", item)
+				}
+				continue
 			}
-			continue
+			if !ok {
+				t.Errorf("%v hasn't %s", item, method.Name)
+			} else if !sameSignature(method.Type, setter.Type) {
+				t.Errorf("%v's %s is %v, and the builder's %v", item, method.Name, setter.Type, method.Type)
+			}
 		}
-		if !ok {
-			t.Errorf("an item hasn't %s", method.Name)
-		} else if !sameSignature(method.Type, setter.Type) {
-			t.Errorf("an item's %s is %v, and the builder's %v", method.Name, setter.Type, method.Type)
+		if item.NumMethod() != builder.NumMethod()-1 {
+			t.Errorf("%v has %d methods, and the builder %d", item, item.NumMethod(), builder.NumMethod())
 		}
-	}
-	if item.NumMethod() != builder.NumMethod()-1 {
-		t.Errorf("an item has %d methods, and the builder %d", item.NumMethod(), builder.NumMethod())
-	}
 
-	if !builder.Implements(nested) || item.Implements(nested) || reflect.PointerTo(item).Implements(nested) {
-		t.Errorf("only a builder is a NestedTable")
+		if item.Implements(nested) {
+			t.Errorf("%v is a NestedTable", item)
+		}
 	}
 }
 
