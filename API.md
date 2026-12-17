@@ -69,9 +69,11 @@ ends, lie within the bytes, so a count that the bytes can't hold fails before
 anything is allocated for it. The ends' values are checked when the items that
 they bound are read: a view, or a lazy iteration, fails at the first item that
 ends before it starts or past the bytes, and a read of every item at once fails
-before it returns any. In Python, `iter(view)` of a generated view reads and
-checks every item's end before it returns the first item, while the view's
-`iter_field_values()` checks each item's end as it reaches the item.
+before it returns any. In Python, iterating a generated view checks every item's
+end before it returns the first item. For a table of fixed size without structs,
+the view's `iter_field_values()` instead checks each item's end as it reaches
+the item; for any other table, it iterates the view, and so checks every end
+first.
 
 - **Items as positions or as bytes.** In TypeScript, Python and Java, an item is
   a position, which the reader of the whole buffer reads, and in the other
