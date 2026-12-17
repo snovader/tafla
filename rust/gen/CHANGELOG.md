@@ -697,6 +697,13 @@ first commits, for code built from its source before the release.
   `pointCloud.ts`. Its other characters stay as they are. This breaks the
   imports of code generated before: an application that regenerates its
   modules imports them by their new names.
+- tafla-gen works out the rooms of C#'s `SerializeTo()` and `MaxByteLength()`
+  and of TypeScript's and JavaScript's `serializeInto()` and `room()` with
+  one calculation, from the sizes that it lays out fixed fields with: each
+  field's fixed bytes, counts and most padding, the strides of arrays and
+  vectors, and the vectors whose items' rooms vary. It counts them in a
+  `u64` that saturates, on every host, as both targets did since their
+  WebAssembly fixes. The code that it generates is the same.
 - tafla-gen checks the names of a definition's fields and of an enum's
   values with one check: each is `snake_case` and declared once, and no two
   valid names are one name in camelCase. Each passes its own help for a
