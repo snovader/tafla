@@ -31,6 +31,12 @@ use crate::{
 /// long for the layout's offset type: longer than 255 bytes, 64 KiB or
 /// 4 GiB. Errors are values rather than panics, since a WebAssembly build
 /// that aborts on panic couldn't report them.
+///
+/// Tables nest at most [`TableBuilder::MAX_DEPTH`] deep below the builder's
+/// own, as nested builders, vectors of them and tables recorded in place,
+/// since writing a nested table, and dropping a builder that owns one, uses
+/// the thread's stack for each level. A setter that would nest them deeper
+/// returns [`BuildError::TooDeep`].
 #[derive(Debug)]
 pub struct TableBuilder<'a> {
     // Narrow fields, since the builder is inline in a field that nests it,
@@ -58,6 +64,10 @@ pub struct TableBuilder<'a> {
     /// which a parent pads this table to when it nests it, unless the parent
     /// owns it and was given another
     alignment: Alignment,
+    /// How deep tables nest below this one: 0 when it nests none, and
+    /// otherwise one more than the deepest table that it nests. It's at
+    /// most `MAX_DEPTH`, and lies in the padding after the narrow fields.
+    depth: u16,
 }
 
 /// The fewest fields that a builder makes room to record when it starts, its
@@ -106,6 +116,21 @@ macro_rules! array_setters {
 }
 
 impl<'a> TableBuilder<'a> {
+    /// The most levels that tables nest below a builder's own: a table
+    /// nested in it, from a builder, from bytes or in place, or a vector of
+    /// them, is one level, and each table nested in that one is another.
+    ///
+    /// Writing a builder, and dropping one that owns the builders nested in
+    /// it, takes the thread's stack in proportion to how deep they nest, and
+    /// a stack overflow aborts the process. Tables nested this deep were
+    /// written on 211 KiB of stack in a release build and 1,474 KiB in a
+    /// debug one, on Apple silicon, when each was a builder of a layout with
+    /// a header, which is written into bytes of its own, and 115 KiB and
+    /// 1,106 KiB without one: within the 2 MiB that Rust gives a spawned
+    /// thread by default. It allows the 400 levels of the benchmarks'
+    /// deepest chain, which every language's builders write.
+    pub const MAX_DEPTH: usize = 512;
+
     /// Starts a table of `fields` fields in `layout`, which its readers must
     /// use too, with the layout's version in its header when it has one.
     /// Nested tables use [`TableLayout::DEFAULT`].
@@ -147,6 +172,7 @@ impl<'a> TableBuilder<'a> {
             owns: false,
             offset_type: layout.offset_type(),
             alignment: Alignment::One,
+            depth: 0,
         }
     }
 
@@ -386,8 +412,9 @@ impl<'a> TableBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// [`BuildError::Incomplete`] if the builder has fields left to set, or
-    /// an error of any setter.
+    /// [`BuildError::Incomplete`] if the builder has fields left to set,
+    /// [`BuildError::TooDeep`] if the builder nests tables
+    /// [`TableBuilder::MAX_DEPTH`] deep already, or an error of any setter.
     pub fn set_table(&mut self, table: impl Into<NestedTable<'a>>) -> Result<(), BuildError> {
         self.add_table(table.into())
     }
@@ -416,19 +443,26 @@ impl<'a> TableBuilder<'a> {
     ///
     /// # Errors
     ///
-    /// [`BuildError::Incomplete`] if a builder has fields left to set, or an
-    /// error of any setter.
+    /// [`BuildError::Incomplete`] if a builder has fields left to set,
+    /// [`BuildError::TooDeep`] if a builder nests tables
+    /// [`TableBuilder::MAX_DEPTH`] deep already, or an error of any setter.
     pub fn set_vector<I>(&mut self, items: I) -> Result<(), BuildError>
     where
         I: IntoIterator,
         I::Item: Into<NestedTable<'a>>,
     {
         let items: Vec<_> = items.into_iter().map(Into::into).collect();
+        let mut deepest = 0;
         for item in &items {
             item.check_complete()?;
+            deepest = deepest.max(item.depth());
         }
+        let depth = self.check_depth(deepest)?;
 
-        self.add_field(Field::Vector(items))
+        self.add_field(Field::Vector(items))?;
+        self.depth = self.depth.max(depth);
+
+        Ok(())
     }
 
     /// Records a table of `fields` fields nested in this one, in place, as a
@@ -448,9 +482,11 @@ impl<'a> TableBuilder<'a> {
     /// [`BuildError::TooManyFields`] if this table holds all its fields
     /// already, [`BuildError::HeaderTooLong`] if the nested table's header
     /// alone is too long for the offset type, [`BuildError::Incomplete`] if
-    /// `fill` leaves its fields unset, or an error of any setter, each
-    /// converted into `E`, or the error that `fill` returns. Each leaves the
-    /// builder as it was, as a panic in `fill` does.
+    /// `fill` leaves its fields unset, [`BuildError::TooDeep`] if the
+    /// tables that `fill` nests in it nest [`TableBuilder::MAX_DEPTH`] deep
+    /// already, or an error of any setter, each converted into `E`, or the
+    /// error that `fill` returns. Each leaves the builder as it was, as a
+    /// panic in `fill` does.
     #[allow(clippy::cast_possible_truncation)]
     pub fn set_table_with<E, F>(&mut self, fields: usize, fill: F) -> Result<(), E>
     where
@@ -471,13 +507,14 @@ impl<'a> TableBuilder<'a> {
             },
         );
         let table = recording.record_table(fields, header, fill)?;
+        let depth = recording.builder.check_depth(table.depth)?;
 
         // Padded from this table's length, as a nested builder is
         let padding = table
             .alignment
             .length_padding(u64::from(recording.parent.length));
         recording.set_alignment(table.alignment);
-        recording.finish(padding + u64::from(table.length), table.alignment)?;
+        recording.finish(padding + u64::from(table.length), table.alignment, depth)?;
 
         Ok(())
     }
@@ -542,11 +579,14 @@ impl<'a> TableBuilder<'a> {
         );
 
         let mut byte_length = slots;
+        let mut deepest = 0;
         for index in 0..count {
             let item = vector.record_table(fields, header, |item| fill(index, item))?;
             byte_length = byte_length.saturating_add(u64::from(item.length));
+            deepest = deepest.max(item.depth);
         }
-        vector.finish(byte_length, Alignment::One)?;
+        let depth = vector.builder.check_depth(deepest)?;
+        vector.finish(byte_length, Alignment::One, depth)?;
 
         Ok(())
     }
@@ -569,7 +609,28 @@ impl<'a> TableBuilder<'a> {
 
     fn add_table(&mut self, table: NestedTable<'a>) -> Result<(), BuildError> {
         table.check_complete()?;
-        self.add_field(Field::Table(table))
+        let depth = self.check_depth(table.depth())?;
+
+        self.add_field(Field::Table(table))?;
+        self.depth = self.depth.max(depth);
+
+        Ok(())
+    }
+
+    /// How deep tables nest below this one with a field that nests tables
+    /// `nested` deep below their own, unless that's deeper than
+    /// `MAX_DEPTH`. It's checked apart from `add_field()`, which every
+    /// setter inlines, and only for fields that nest tables.
+    const fn check_depth(&self, nested: u16) -> Result<u16, BuildError> {
+        // A nested table's depth is at most `MAX_DEPTH`, so this fits
+        let depth = nested + 1;
+        if depth as usize > Self::MAX_DEPTH {
+            return Err(BuildError::TooDeep {
+                index: self.set as usize,
+            });
+        }
+
+        Ok(depth)
     }
 
     /// Records a field after the padding that it needs. It checks the
@@ -637,12 +698,13 @@ impl<'a> TableBuilder<'a> {
             })
     }
 
-    /// Counts a field, which makes the table `length` bytes long and needs
-    /// `alignment` from its start
-    fn count_field(&mut self, length: u32, alignment: Alignment) {
+    /// Counts a field, which makes the table `length` bytes long, needs
+    /// `alignment` from its start and nests tables `depth` deep below it
+    fn count_field(&mut self, length: u32, alignment: Alignment, depth: u16) {
         self.set += 1;
         self.length = length;
         self.alignment = self.alignment.max(alignment);
+        self.depth = self.depth.max(depth);
     }
 
     const fn check_complete(&self) -> Result<(), BuildError> {
@@ -669,6 +731,7 @@ impl<'a> TableBuilder<'a> {
             set: self.set,
             length: self.length,
             alignment: self.alignment,
+            depth: self.depth,
         }
     }
 
@@ -677,6 +740,7 @@ impl<'a> TableBuilder<'a> {
         self.set = counters.set;
         self.length = counters.length;
         self.alignment = counters.alignment;
+        self.depth = counters.depth;
     }
 
     /// Writes the fields into the table that `writer` is writing, each at
@@ -766,6 +830,7 @@ struct Counters {
     set: u32,
     length: u32,
     alignment: Alignment,
+    depth: u16,
 }
 
 /// A field that a builder records in place, a table or a vector of them,
@@ -806,6 +871,7 @@ impl<'b, 'a> Recording<'b, 'a> {
             set: 0,
             length: header,
             alignment: Alignment::One,
+            depth: 0,
         });
         fill(&mut InPlaceTable {
             builder: &mut *self.builder,
@@ -829,11 +895,12 @@ impl<'b, 'a> Recording<'b, 'a> {
     }
 
     /// Counts the field as one of the builder's own, `byte_length` bytes
-    /// long with its padding and needing `alignment`, unless that makes the
-    /// table too long, and keeps what was recorded
-    fn finish(self, byte_length: u64, alignment: Alignment) -> Result<(), BuildError> {
+    /// long with its padding, needing `alignment` and nesting tables `depth`
+    /// deep, unless that makes the table too long, and keeps what was
+    /// recorded
+    fn finish(self, byte_length: u64, alignment: Alignment, depth: u16) -> Result<(), BuildError> {
         let length = self.builder.check_field(byte_length)?;
-        self.builder.count_field(length, alignment);
+        self.builder.count_field(length, alignment, depth);
         std::mem::forget(self);
 
         Ok(())
@@ -976,6 +1043,16 @@ impl<'a> NestedTable<'a> {
             Nested::Builder(builder, _) => Some(builder),
             Nested::OwnedBuilder(builder) => Some(builder),
             Nested::Bytes(..) => None,
+        }
+    }
+
+    /// How deep tables nest below this one: a builder's depth, or 0 for
+    /// bytes, which are copied as they are
+    const fn depth(&self) -> u16 {
+        match &self.0 {
+            Nested::Builder(builder, _) => builder.depth,
+            Nested::OwnedBuilder(builder) => builder.depth,
+            Nested::Bytes(..) => 0,
         }
     }
 

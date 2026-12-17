@@ -293,6 +293,16 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `TableBuilder` rejects a nested table, or a vector of them, that would
+  nest tables more than `TableBuilder::MAX_DEPTH`, 512, levels below its
+  own, with `BuildError::TooDeep`, and leaves the builder as it was. Writing
+  a table recurses into each nested table, and dropping a builder into each
+  builder that it owns, so a chain of builders nested about 8,000 deep
+  overflowed a 2 MiB thread's stack in `to_bytes()` in a release build, and
+  about 26,000 deep when it was dropped, which aborts the process. Tables
+  nested 512 deep are written and dropped on 2 MiB in a debug build. Each
+  builder keeps its depth in its padding, so it's 48 bytes as before, and
+  only the setters of nested tables check it.
 - `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
   strings or items whose bytes sum past `u64::MAX`, such as strings that
   share their bytes, with `BuildError::TooLong`, and leave the builder as it
