@@ -54,6 +54,14 @@ impl CodeWriter {
         self.depth -= 1;
     }
 
+    #[cfg(any(
+        feature = "typescript",
+        feature = "python",
+        feature = "java",
+        feature = "rust",
+        feature = "go",
+        feature = "swift"
+    ))]
     pub fn open(&mut self, text: impl AsRef<str>) {
         self.line(text);
         self.depth += 1;
@@ -78,6 +86,13 @@ impl CodeWriter {
 
     /// Whether a line of `text` fits within the style's width at the current
     /// depth
+    #[cfg(any(
+        feature = "typescript",
+        feature = "python",
+        feature = "rust",
+        feature = "swift",
+        feature = "csharp"
+    ))]
     pub const fn fits(&self, style: &Style, text: &str) -> bool {
         self.depth * self.indent.len() + text.len() <= style.width
     }
