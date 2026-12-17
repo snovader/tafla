@@ -299,13 +299,14 @@ struct TableBuilderTests {
     // nested builder takes their fields back, whether they were within the
     // builder or had moved into its array, before the table or while it was
     // recorded: the fields set afterwards are written as if the table had
-    // never been recorded
-    @Test(arguments: [0, 1, 2, 3])
+    // never been recorded. With 5 fields before it, more than a builder
+    // holds within itself, the parent's fields are in its array already.
+    @Test(arguments: 0...5)
     func aTableRecordedInPlaceThatFailsTakesBackItsFields(before: Int) throws {
         // More fields than a builder holds within itself, so its parent
         // shares them
-        var nested = try TableBuilder(fields: 4)
-        for index in 0..<3 {
+        var nested = try TableBuilder(fields: 5)
+        for index in 0..<4 {
             try nested.setString("nested \(index)")
         }
         try nested.setUInt8(1)
