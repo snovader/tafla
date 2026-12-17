@@ -479,12 +479,11 @@ func (b *tableFields) SetTableFunc(fields int, fill func(table Item) error) erro
 //
 // It fails with TooLong before recording any item if the vector's count and
 // the ends of its items alone make the table too long, with the length that
-// they make it, or once fill has set every item if the items do, with the
-// length that they make it. The builder stops keeping the items' fields once
-// they make the table too long, so however long such a vector is, it
-// allocates no more than the longest table that fits would, and the item
-// that makes it too long, which it keeps until fill has set it. It fails
-// otherwise as SetTableFunc does, for each item, and returns what fill
+// they make it, and once fill has set the item that makes the table too
+// long, with the length up to that item, without calling fill for the items
+// after it. So however long such a vector is, it allocates no more than the
+// longest table that fits would, and the item that makes it too long. It
+// fails otherwise as SetTableFunc does, for each item, and returns what fill
 // returns, leaving the builder as it was in each case. It panics if count or
 // fields is negative. If fill panics, the builder is left recording the
 // item, and mustn't be used again.
@@ -520,37 +519,19 @@ func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item
 	start := len(b.values)
 	b.values = append(b.values, field{length: count, bits: uint64(fields), fieldType: fieldType{kind: vectorInPlaceField}})
 
-	// The first item reserves room for the others, once it shows what an item
-	// records, so that recording them grows the values once, unless they record
-	// more. Against room for one value per field of each item, reserved before
-	// the first, which nested tables recorded in place outgrow, the benchmarks'
-	// vector of 100 nested tables took 8% less time and 26% fewer bytes. It
-	// doesn't if it makes the vector too long, as each item after it may. Such a
-	// vector fails once every item is counted, so it keeps none of their fields.
-	// The first item is recorded apart from the others, which leaves them the
-	// one comparison that each made before they were checked against the limit:
-	// with a second, to tell the first, the vector of 100,000 tables of a uint32
-	// took 3-5% longer. A function that recorded an item, called in both places,
-	// would be too large to inline.
-	if count > 0 {
-		b.startInPlace(fields, header)
-		err := fill(0, Item{b})
-		if err == nil {
-			err = b.checkComplete()
-		}
-		if err != nil {
-			b.rollBack(parent, start)
-			return err
-		}
-
-		length += uint64(b.length)
-		if length > limit {
-			b.truncate(start + 1)
-		} else {
-			b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
-		}
-	}
-	for index := 1; index < count; index++ {
+	// Each item compares the table's length with checked, which the first
+	// passes, since the vector's count and ends take bytes, and the items
+	// after it pass only once they make the table too long. The first item
+	// then reserves room for the others, once it shows what an item records,
+	// so that recording them grows the values once, unless they record more.
+	// Against room for one value per field of each item, reserved before the
+	// first, which nested tables recorded in place outgrow, the benchmarks'
+	// vector of 100 nested tables took 8% less time and 26% fewer bytes. Go
+	// doesn't peel the first item off the loop, so telling it apart by its
+	// index would be a second comparison for every item: with it, the vector
+	// of 100,000 tables of a uint32 took 3-5% longer.
+	checked := uint64(0)
+	for index := range count {
 		b.startInPlace(fields, header)
 		err := fill(index, Item{b})
 		if err == nil {
@@ -562,17 +543,17 @@ func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item
 		}
 
 		length += uint64(b.length)
-		if length > limit {
-			b.truncate(start + 1)
+		if length > checked {
+			if length > limit {
+				b.rollBack(parent, start)
+				return b.tooLong(b.set(), length)
+			}
+			b.reserve(uint64(count-index-1)*uint64(len(b.values)-start-1), length)
+			checked = limit
 		}
 	}
 
 	b.restore(parent)
-	if err := b.checkLength(b.setAt(start), length); err != nil {
-		b.rollBack(parent, start)
-		return err
-	}
-
 	b.inPlace(start, length, Align1)
 	return nil
 }
@@ -749,20 +730,10 @@ func (b *tableFields) inPlace(start int, length uint64, alignment Alignment) {
 // rollBack removes what was recorded from start, and counts the fields of
 // the table of counters again, leaving the builder as it was
 func (b *tableFields) rollBack(counters counters, start int) {
-	b.truncate(start)
-	b.restore(counters)
-}
-
-// truncate removes the values recorded from start. It isn't inlined, so that
-// in SetVectorFunc, an item that fits the table branches straight back to
-// the loop's start, rather than past the truncation, as the loop's first
-// item did before its items were checked against the limit.
-//
-//go:noinline
-func (b *tableFields) truncate(start int) {
 	// Cleared, so that the builder doesn't keep their values
 	clear(b.values[start:])
 	b.values = b.values[:start]
+	b.restore(counters)
 }
 
 // setAt returns the number of the table's fields that were set when it had

@@ -225,12 +225,15 @@ first commits, for code built from its source before the release.
 
 - `TableSizer` accepts a struct of 0 bytes and rejects an array of 0-byte
   structs, as the builders and writers do.
-- `TableBuilder.SetVectorFunc()` and `Item.SetVectorFunc()` stop keeping the
-  items of a vector once they make the table too long, and still fail with
-  `TooLong` and the length that all of them make it once every item is set.
-  They kept every item, and reserved room for all of them, before failing:
-  a vector of 30,000 tables of 30 strings of 200 bytes, in a table of uint16
-  offsets, allocated 28.8 MB, or 171 MB if its first item was short, and
-  now 92 KB at most.
+- `TableBuilder.SetVectorFunc()` and `Item.SetVectorFunc()` stop at the
+  item that makes the table too long, and fail then with `TooLong` and the
+  length up to that item, without calling the function for the items after
+  it. They kept every item, and reserved room for all of them, before
+  failing with the length that all of them make it: a vector of 30,000
+  tables of 30 strings of 200 bytes, in a table of uint16 offsets, allocated
+  28.8 MB, or 171 MB if its first item was short, and now 92 KB at most. An
+  error that the function returns for an item after that one no longer
+  wins, since it isn't called. The benchmarks' rejected vector of 2,000
+  tables of 1,000 bytes stops at its 62nd item.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/go

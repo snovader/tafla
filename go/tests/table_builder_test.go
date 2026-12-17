@@ -156,9 +156,10 @@ func TestATableNestedFromItsBuilderWritesTheSameParentAsFromItsBytes(t *testing.
 // SetVectorFunc, write the bytes that their builders write, and fail as they
 // fail, for tables of any offset type and of short ones, whose limits the
 // fields reach. A vector whose count and item ends alone make its table too
-// long fails before its items, where its builders fail for them or count
-// them too. Most tables nest only tables that are recorded in place, and
-// others any tables, of which those are recorded in place among the others.
+// long fails before its items, and one whose items make it too long fails at
+// the item that does, where its builders fail for its items or count them
+// all. Most tables nest only tables that are recorded in place, and others
+// any tables, of which those are recorded in place among the others.
 func TestTablesRecordedInPlaceWriteWhatTheirBuildersWrite(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		table := rapid.OneOf(tables.Tables(), tablesOfShortOffsets()).Draw(t, "table")
@@ -168,19 +169,19 @@ func TestTablesRecordedInPlaceWriteWhatTheirBuildersWrite(t *testing.T) {
 
 		inPlace, inPlaceErr := table.BytesInPlace()
 		fromBuilders, err := table.Bytes()
-		sameFailure := equalErrors(inPlaceErr, err) || failsBeforeItsItems(inPlaceErr, err)
+		sameFailure := equalErrors(inPlaceErr, err) || failsAsTooLongEarlier(inPlaceErr, err)
 		if !bytes.Equal(inPlace, fromBuilders) || !sameFailure {
 			t.Fatalf("wrote % x, %v\nin place and % x, %v\nfrom builders", inPlace, inPlaceErr, fromBuilders, err)
 		}
 	})
 }
 
-// failsBeforeItsItems reports whether a table recorded in place failed for a
-// vector whose count and item ends alone make its table too long, which fails
-// before its items are recorded: with that length, where its builders failed
-// for the vector with its items too, which is longer, or for an item of it
-// first
-func failsBeforeItsItems(inPlace, fromBuilders error) bool {
+// failsAsTooLongEarlier reports whether a table recorded in place failed for
+// a vector that makes its table too long before all its items are recorded:
+// with the length of its count and item ends alone, or up to the item that
+// makes it too long, where its builders failed for the vector with all its
+// items, which is longer, or for an item of it first
+func failsAsTooLongEarlier(inPlace, fromBuilders error) bool {
 	var early, late *tafla.BuildError
 	if !errors.As(inPlace, &early) || !errors.As(fromBuilders, &late) {
 		return false
@@ -526,12 +527,40 @@ func TestAVectorTooLongBeforeItsItemsReportsItsLengthWithoutThem(t *testing.T) {
 	expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 262, OffsetType: tafla.Uint8})
 }
 
-// Items that make a vector too long fail it once every item is recorded, with
-// the vector's whole length, or with an item's own error if one fails later,
+// A vector recorded in place stops at the item that makes its table too long,
+// without calling fill for the items after it, and fails with the length up
+// to that item: here 10,000 items of an array of 1,000 bytes, in a table of
+// uint16 offsets that 45 of them fit in
+func TestAVectorInPlaceStopsAtTheItemThatMakesItTooLong(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+	builder := must(tafla.NewTableBuilder(1, layout))
+	array := make([]byte, 1_000)
+
+	calls := 0
+	err := builder.SetVectorFunc(10_000, 1, func(_ int, item tafla.Item) error {
+		calls++
+		return item.SetUint8Array(array)
+	})
+
+	// The offset, the count and the ends, then 46 items of an offset and an
+	// array of a count and 1,000 bytes
+	length := 2 + 2 + 10_000*2 + 46*(2+2+1_000)
+	expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: uint64(length), OffsetType: tafla.Uint16})
+	if calls != 46 {
+		t.Errorf("called fill %d times", calls)
+	}
+	check(t, builder.SetVectorFunc(0, 0, nil))
+	if table := must(builder.Bytes()); !bytes.Equal(table, []byte{2, 0, 0, 0}) {
+		t.Errorf("wrote % x", table)
+	}
+}
+
+// Items that make a vector too long fail it at the item that makes it too
+// long, with the length up to that item, or with that item's own error,
 // without the builder keeping their fields: here 30,000 items of 30 strings
-// of 200 bytes, which make 184 MB in a table of uint16 offsets. The first
-// item makes it too long on its own, or, when its strings are empty, fits,
-// and the items after it make the vector too long.
+// of 200 bytes, which would make 184 MB in a table of uint16 offsets. The
+// first item makes it too long on its own, or, when its strings are empty,
+// fits, and the second makes the vector too long.
 func TestAVectorOfItemsTooLongFailsWithoutKeepingThem(t *testing.T) {
 	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
 	value := strings.Repeat("a", 200)
@@ -560,18 +589,21 @@ func TestAVectorOfItemsTooLongFailsWithoutKeepingThem(t *testing.T) {
 		builder := must(tafla.NewTableBuilder(1, layout))
 		var err error
 		allocated := allocatedBy(func() { err = builder.SetVectorFunc(30_000, 30, fill(firstEmpty, -1)) })
-		// The offset, the count and the ends, then 30,000 items of 30 offsets
-		// and 30 strings of a count and 200 bytes, or none in the first
-		length := 2 + 2 + 30_000*2 + 30_000*30*(2+2+200)
+		// The offset, the count and the ends, then the items up to the one
+		// that makes the table too long, of 30 offsets and 30 strings of a
+		// count and 200 bytes, or none in the first
+		tooLong := 0
+		length := 2 + 2 + 30_000*2 + 30*(2+2+200)
 		if firstEmpty {
-			length -= 30 * 200
+			tooLong = 1
+			length += 30 * (2 + 2)
 		}
 		expectError(t, err, &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: uint64(length), OffsetType: tafla.Uint16})
 		if allocated > 1<<20 {
 			t.Errorf("allocated %d bytes", allocated)
 		}
 
-		if err := builder.SetVectorFunc(30_000, 30, fill(firstEmpty, 29_999)); err != callers {
+		if err := builder.SetVectorFunc(30_000, 30, fill(firstEmpty, tooLong)); err != callers {
 			t.Errorf("returned %v", err)
 		}
 		check(t, builder.SetVectorFunc(0, 0, nil))
@@ -584,12 +616,13 @@ func TestAVectorOfItemsTooLongFailsWithoutKeepingThem(t *testing.T) {
 // A vector recorded in place that fails, as too long or for an item's own
 // error, leaves the builder holding none of the arrays that its items set,
 // which the builder keeps by reference until it writes them: here 1,000
-// items of an array of 1,000 bytes each, in a table of uint16 offsets
+// items of an array of 1,000 bytes each, in a table of uint16 offsets, whose
+// 64th makes it too long
 func TestAVectorThatFailsKeepsNoneOfItsItemsArrays(t *testing.T) {
 	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
 	callers := errors.New("the caller's")
 
-	for _, failing := range []int{-1, 999} {
+	for _, failing := range []int{-1, 50} {
 		builder := must(tafla.NewTableBuilder(1, layout))
 		var collected atomic.Int64
 		err := builder.SetVectorFunc(1_000, 1, func(index int, item tafla.Item) error {
@@ -606,7 +639,7 @@ func TestAVectorThatFailsKeepsNoneOfItsItemsArrays(t *testing.T) {
 			t.Fatalf("returned %v", err)
 		}
 
-		set := int64(1_000)
+		set := int64(64)
 		if failing >= 0 {
 			set = int64(failing)
 		}
