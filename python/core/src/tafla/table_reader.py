@@ -3,13 +3,14 @@ from collections.abc import Buffer, Callable, Iterator
 from struct import Struct, error as StructError
 from typing import Any, overload
 
-from . import structs
+# string_vector as a module rather than its class, since it imports this
+# module for StringVector's annotations
+from . import string_vector, structs
 from .constants import SIZEOF_8, SIZEOF_16, SIZEOF_32, SIZEOF_64
 from .elements import check_struct_size, from_little_endian, not_contiguous
 from .errors import DecodeError, describe_int
 from .fixed_fields import FixedFields
 from .layout import TableLayout
-from .string_vector import StringVector
 from .structs import OFFSET_CODES, OFFSET_STRUCTS
 from .types import FloatTypeCode, IntTypeCode, OffsetSize, TypeCode
 
@@ -665,7 +666,7 @@ class TableReader:
 
             yield read(offset)
 
-    def get_string_vector(self, position: int) -> StringVector:
+    def get_string_vector(self, position: int) -> string_vector.StringVector:
         """Views the vector of strings at ``position``, as a ``StringVector``,
         which reads each string when it's asked for. Only the count and the
         ends of the strings are checked here: a string that doesn't read
@@ -675,7 +676,7 @@ class TableReader:
         Raises ``DecodeError`` if the count or the ends after it don't lie
         within the buffer.
         """
-        return StringVector(self, position)
+        return string_vector.StringVector(self, position)
 
     def get_strings(self, position: int) -> list[str]:
         """Reads every string of the vector of strings at ``position``, in

@@ -1,10 +1,10 @@
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    # Imported for its type alone, since TableReader imports this module to
-    # return a StringVector from get_string_vector()
-    from .table_reader import TableReader
+# The module rather than its class, since table_reader imports this module to
+# return a StringVector from get_string_vector(). Its TableReader is defined
+# by the time an annotation that names it is evaluated, as by
+# inspect.signature() or typing.get_type_hints().
+from . import table_reader
 
 
 class StringVector:
@@ -21,7 +21,7 @@ class StringVector:
 
     __slots__ = ["__length", "__position", "__reader"]
 
-    def __init__(self, reader: TableReader, position: int) -> None:
+    def __init__(self, reader: table_reader.TableReader, position: int) -> None:
         """Views the vector of strings at ``position``, as ``root_offset()``
         or ``field_offset()`` finds it.
 

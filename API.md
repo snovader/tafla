@@ -32,8 +32,8 @@ the reader was given. Reading the length of a sized table fails with the decode
 error when the bytes can't hold it. Reading the version of a layout without one
 is a mistake of the caller's, rather than of the bytes: it fails with
 `TypeError` in TypeScript and Python, `IllegalStateException` in Java,
-`InvalidOperationException` in C#, and a precondition in Swift. Rust and C++
-offer `version()` only on a reader of a versioned layout.
+`InvalidOperationException` in C#, a panic in Go, and a precondition in Swift.
+Rust and C++ offer `version()` only on a reader of a versioned layout.
 
 A layout's flags say what a layout is. A layout's `version()` is the version
 that writers write, which `TableReader`'s `version()` reads back from a table.
@@ -53,7 +53,7 @@ A vector's items are tables, and each is read either in place, with the reader
 of its parent, or from its own bytes, with a reader of its own layout, as
 `SPEC.md` describes.
 
-| Runtime    | Count                         | One item                                                                       | Every item                                                                              | A view                             |
+| Runtime    | Count                         | One item                                                                       | Every item                                                                                 | A view                             |
 | ---------- | ----------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------- |
 | TypeScript | `getVectorLength(position)`   | `getVectorOffset(position, i)`, `getVectorItemOffset(position, count, i)`      | `getVectorOffsets()`: `number[]`; `getVectorItemBytes()`: `Uint8Array[]`, views            | Generated `<Item>Vector`           |
 | Python     | `get_vector_length(position)` | `get_vector_offset(position, i)`, `get_vector_item_offset(position, count, i)` | `get_vector_offsets()`: `array[int]`; `get_vector_item_bytes()`: `list[memoryview]`, views | Generated `<Item>Vector`           |
@@ -64,11 +64,13 @@ of its parent, or from its own bytes, with a reader of its own layout, as
 | Swift      | `Vector.count`                | `item(at:)`, `itemInPlace(at:)`: `RawSpan`                                     | `indices`, lazy                                                                            | `vector(at:)`: `Vector`            |
 | C#         | `Vector.Count`                | `Get(i)`, `GetInPlace(i)`: `ReadOnlySpan<byte>`                                | `Items()`, `ItemsInPlace()`, lazy                                                          | `GetVector(position)`: `Vector`    |
 
-Reading the count checks that the count and every item's end lie within the
-bytes, so a count that the bytes can't hold fails before anything is allocated
-for it. An item is checked when it's read: a view, or a lazy iteration, fails at
-the first item that doesn't lie within the bytes, and a read of every item at
-once fails before it returns any.
+Reading the count checks that the count, and the slots that hold the items'
+ends, lie within the bytes, so a count that the bytes can't hold fails before
+anything is allocated for it. The ends' values are checked when the items that
+they bound are read: a view, or a lazy iteration, fails at the first item that
+ends before it starts or past the bytes, and a read of every item at once fails
+before it returns any. The iterators of Python's generated views read and check
+every item's end before they return the first item.
 
 - **Items as positions or as bytes.** In TypeScript, Python and Java, an item is
   a position, which the reader of the whole buffer reads, and in the other
@@ -115,19 +117,42 @@ string when it's asked for, from its two ends, without reading the others.
 | Swift      | `stringVector(at:)`: `StringVector`                           | `view[i]`, a throwing subscript | `[String](view)`                                              |
 | C#         | `GetStringVector(position)`: `StringVector`                   | `view[i]`                       | `ToArray()`: `string[]`                                       |
 
-Viewing the vector checks its count and every string's end, and fails with the
-decode error otherwise. A string is checked when it's read: through the view, a
-string that isn't valid UTF-8, or doesn't lie within the bytes, fails when it's
-read, and the strings before it read. Reading every string at once fails with
-the error of the first string that fails, before it returns any. A view holds
-the reader, and so its bytes, while it's held.
+Viewing the vector checks that its count, and the slots that hold its strings'
+ends, lie within the bytes, and fails with the decode error otherwise. The ends'
+values are checked when the strings that they bound are read, and so is each
+string's UTF-8: through the view's index, a string that ends before it starts or
+past the bytes, or isn't valid UTF-8, fails when it's read, and the strings
+before it read. Reading every string at once fails with the error of the first
+string that fails, before it returns any. Python's `iter(view)` reads every
+string at once, as `tolist()` does, and then iterates over them, so it fails
+before it returns any string; its index reads one string. Java's iterator, and
+Rust's, C++'s and C#'s iteration, read each string as it's reached.
 
-Reading every string at once takes less time than reading each, since the
-strings lie one after another: TypeScript decodes runs of strings of ASCII at
-once (`yarn bench:lists`, which `typescript/benchmarks/README.md` describes),
-and the other runtimes read each end once, as the next string's start. Rust's,
-Go's and C++'s strings are views of the bytes, which must not change while
-they're held, and the other runtimes' are new strings.
+A view reads the bytes that its reader was given, and how long they stay
+readable follows each language's rules for memory:
+
+- In TypeScript, Python and Java, a view holds its reader, which holds the
+  bytes, so they stay alive while the view is held.
+- In Go, a view holds a slice of the bytes, which keeps them alive, and the
+  strings that it returns share them, so the bytes must not change while the
+  strings are in use.
+- In Rust, a view and its strings borrow the bytes, and the borrow checker keeps
+  them from outliving the bytes.
+- In Swift, a view is nonescapable, and in C#, a `ref struct` over the reader's
+  span, so neither can outlive the bytes. The strings that they return are new
+  strings, the caller's to keep.
+- In C++, a view and its `std::string_view`s borrow the bytes, and the caller
+  must keep the bytes alive, and unchanged, while they're used.
+
+In every runtime but Swift, reading every string at once takes less time than
+reading each, since the strings lie one after another: TypeScript decodes runs
+of strings of ASCII at once (`yarn bench:lists`, which
+`typescript/benchmarks/README.md` describes), and the others read each end once,
+as the next string's start. Swift's `[String](view)` reads each string through
+the view's subscript, from its two ends, since a Swift `String` validates its
+UTF-8 as it's copied, which leaves no saving in reading the strings as one run.
+Rust's, Go's and C++'s strings are views of the bytes, and the other runtimes'
+are new strings.
 
 `getStringVectorItem(position, count, index)`, in TypeScript, Python and Java,
 and Rust's `get_str_vector_item()`, read one string with the count that a caller
@@ -163,10 +188,14 @@ take a count and call it with each index.
 
 ## Writing for generated code
 
-Every runtime's `TableSizer` and `TableWriter` share the calls that write a
-field: `startTable()`, `endTable()`, a setter of each type that takes the
-field's index, `setVector()` and `setItemEnd()`, in each language's case. Python
-has no `TableSizer`: its writer appends each field as it's set.
+Every runtime's `TableWriter` shares the calls that write fields, in each
+language's case: `startTable()` and `endTable()` around a nested table, a setter
+of each type that takes the field's index, and `setVector()` and `setItemEnd()`
+around a vector's items. Its `TableSizer`, which counts a table's length before
+the writer is made, has an adder for each setter, such as `addString()` for
+`setString()` and `addVector()` for `setVector()`, and its own `startTable()`
+and `endTable()`. Python has no `TableSizer`: its writer appends each field as
+it's set.
 
 Each runtime's writer has paths of its own for the code that tafla-gen
 generates, such as Go's `ReserveFields()`, C#'s `SetEncodedStrings()` and
@@ -181,5 +210,5 @@ These differ in name or shape without differing in meaning, and are left as they
 are: the names of the bytes that a builder returns, such as `bytes()`,
 `to_bytes()`, `Bytes()` and `ToArray()`; TypeScript's `addStringRun()` and C#'s
 `AddEncodedStrings()`, which size the strings that generated code encoded once;
-and the type of an item built in place, `InPlaceTable` in Rust and `Item`
-elsewhere.
+and the type of an item built in place, which is `TableItem` in TypeScript, the
+builder itself in Python, `InPlaceTable` in Rust and `Item` in the others.

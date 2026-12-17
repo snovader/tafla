@@ -3,8 +3,10 @@ read by ``TableReader`` and ``StringVector``, a string at a time from its
 ends and every string at once, which reads what reading each string reads
 and raises where any of them does."""
 
+import inspect
 import struct
 import sys
+import typing
 import unittest
 from collections.abc import Callable
 
@@ -31,6 +33,8 @@ from tafla import (
     TableLayout,
     TableReader,
     TableWriter,
+    string_vector as pure_string_vector,
+    table_reader as pure_table_reader,
 )
 from tests.byte_order import big_endian_host
 from tests.descriptions import STRINGS
@@ -358,6 +362,26 @@ class TestViewingAndReadingAtOnce(unittest.TestCase):
             reader.get_string_vector(position)
         with self.assertRaises(DecodeError):
             reader.get_strings(position)
+
+
+class TestIntrospection(unittest.TestCase):
+    def test_resolves_the_pure_python_annotations_that_name_each_other(self) -> None:
+        """string_vector and table_reader import each other by module, so that
+        each class is defined when an annotation that names it is evaluated"""
+        reader_class = pure_table_reader.TableReader
+        vector_class = pure_string_vector.StringVector
+
+        self.assertEqual(
+            list(inspect.signature(vector_class).parameters), ["reader", "position"]
+        )
+        self.assertEqual(
+            typing.get_type_hints(vector_class.__init__),
+            {"reader": reader_class, "position": int, "return": type(None)},
+        )
+        self.assertEqual(
+            typing.get_type_hints(reader_class.get_string_vector),
+            {"position": int, "return": vector_class},
+        )
 
 
 class TestRejectedStringVectors(unittest.TestCase):

@@ -1818,9 +1818,7 @@ impl Generator<'_> {
                     FieldType::Array(Scalar::Bool) => {
                         call(format!("{reader}.getBoolArray"), vec![offset])
                     }
-                    FieldType::StringVector => {
-                        call(format!("{reader}.getStrings"), vec![offset])
-                    }
+                    FieldType::StringVector => call(format!("{reader}.getStrings"), vec![offset]),
                     FieldType::Array(scalar) => call(
                         format!("{reader}.get{}Array", scalar_method(scalar)),
                         vec![offset],
