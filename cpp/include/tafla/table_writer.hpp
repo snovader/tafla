@@ -62,6 +62,8 @@ concept FixedTable = requires(const T& value, std::uint8_t* to) {
 
 namespace detail {
 
+class TableFields;
+
 [[noreturn]] TAFLA_COLD inline void throw_version_too_large(std::uint32_t version, OffsetType offset_type) {
     throw BuildError::version_too_large(version, offset_type);
 }
@@ -664,7 +666,7 @@ private:
     template <bool>
     friend class BasicTableWriter;
     /// Keeps them in the stack of its walk of the tables nested in place
-    friend class TableBuilder;
+    friend class detail::TableFields;
 
     WriterParent() noexcept = default;
 
@@ -680,7 +682,7 @@ class VectorPosition {
 private:
     template <bool>
     friend class BasicTableWriter;
-    friend class TableBuilder;
+    friend class detail::TableFields;
 
     VectorPosition() noexcept = default;
 
@@ -1226,7 +1228,7 @@ public:
 
 private:
     friend class TableSizer;
-    friend class TableBuilder;
+    friend class detail::TableFields;
 
     /// Writes the header of the root table of `fields` fields, into new bytes
     /// of `length`, which the sizer or `TableBuilder` checked are at least the
