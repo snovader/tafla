@@ -472,6 +472,19 @@ fn alignment_within(definitions: &[Definition], index: usize, alignments: &mut [
 }
 
 impl Definition {
+    /// The definitions of the tables that the definition holds, nested in a
+    /// field or as a vector's items, one for each such field in the order
+    /// declared, so that a table held twice, or holding itself, comes as
+    /// often as it's held
+    pub fn held_tables(&self) -> impl Iterator<Item = usize> + '_ {
+        self.fields
+            .iter()
+            .filter_map(|field| match field.field_type {
+                FieldType::Table(index) | FieldType::Vector(index) => Some(index),
+                _ => None,
+            })
+    }
+
     /// Whether any field may be missing from a table, so that the table's
     /// length and what its reader reads depend on which fields it holds
     pub fn has_missing_fields(&self) -> bool {

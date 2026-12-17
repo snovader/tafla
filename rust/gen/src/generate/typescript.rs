@@ -241,7 +241,7 @@ impl Class {
 /// the getters of the items that create it.
 fn class_order(schema: &Schema) -> Vec<Class> {
     let definitions = &schema.definitions;
-    let components = strongly_connected_components(definitions, tables);
+    let components = strongly_connected_components(definitions, Definition::held_tables);
 
     // The tables that a table of their own component holds in a vector,
     // whose views lie in a cycle
@@ -316,17 +316,6 @@ fn class_order(schema: &Schema) -> Vec<Class> {
     }
 
     order
-}
-
-/// The tables that a definition holds, nested or in vectors
-fn tables(definition: &Definition) -> impl Iterator<Item = usize> + '_ {
-    definition
-        .fields
-        .iter()
-        .filter_map(|field| match field.field_type {
-            FieldType::Table(index) | FieldType::Vector(index) => Some(index),
-            _ => None,
-        })
 }
 
 struct Generator<'a> {
