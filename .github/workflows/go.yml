@@ -65,12 +65,16 @@ jobs:
               - "conformance/**"
               - "go/**"
             # The reporter that every language's suites share, which the
-            # benchmark job runs on the comparison's runs
+            # benchmark job runs on the comparison's runs, with the script
+            # that runs it and the dependencies that Yarn installs for it
             reporter:
               - ".github/actions/prepare-node-dependencies/action.yml"
               - ".github/actions/prepare-node-environment/action.yml"
+              - "typescript/.yarnrc.yml"
               - "typescript/benchmarks/package.json"
               - "typescript/benchmarks/report/**"
+              - "typescript/package.json"
+              - "typescript/yarn.lock"
 
   formatting:
     name: Formatting
