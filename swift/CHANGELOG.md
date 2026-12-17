@@ -94,6 +94,17 @@ The first release.
   its own for each, as the other runtimes' builders do, and write the bytes
   that nested builders write. The closure throws `BuildError`, and whatever
   it throws, the builder is left as it was.
+- `TableBuilder.maxDepth`, 32. A builder writes a table, and releases it,
+  by recursion, and records tables in place by the recursion of their
+  closures, so a thread of 512 KiB, a secondary thread's stack on Apple
+  platforms, overflowed at 524 vectors of builders nested one in another in
+  an optimized build, and at 106 tables recorded in place in vectors in a
+  debug one. Nested builders and tables of bytes now nest at any depth: a
+  builder that would make more than 32 tables one within another is written
+  to its bytes when it's set. Recording a table in place that would make
+  more throws `BuildError.tooDeep(depth:)` before its closure runs. 32 tables
+  recorded in place in vectors, with a chain of 32 vectors of builders in the
+  innermost, took 320 KiB of the stack in a debug build.
 - `ArrayElement`'s `init(littleEndianBytes:at:)`, which reads a scalar at a
   fixed offset in bytes, as a struct's scalars lie, and which the generated
   structs read themselves with.

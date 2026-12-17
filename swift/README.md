@@ -457,6 +457,12 @@ The tests are:
   boundary: signed zero, NaN, integer limits, empty arrays, the limits of each
   offset type, strings outside the Basic Multilingual Plane and unaligned
   bytes.
+- `NestingDepthTests.swift`: builders write nested builders at any depth
+  on a thread of 512 KiB, the bytes that nesting each table's bytes writes,
+  record tables in place `TableBuilder.maxDepth` deep, with builders nested
+  in the innermost, and reject one more with `BuildError.tooDeep` before its
+  closure runs, in exit tests, so that a stack that overflows fails the test
+  rather than the run.
 - `TableWriterTests.swift`: `TableSizer` and `TableWriter` write the tables
   that `TableBuilder` writes from the same descriptions, whose nested tables
   `Tables/Write.swift` writes in place, and fail as it fails, with examples of

@@ -407,6 +407,9 @@ struct TableBuilderTests {
         #expect(
             "\(BuildError.notWholeStructs(length: 5, size: 2))" == "5 bytes aren't a whole number of 2-byte structs")
         #expect("\(BuildError.notWholeStructs(length: 0, size: 0))" == "A struct can't be 0 bytes")
+        #expect(
+            "\(BuildError.tooDeep(depth: 33))"
+                == "33 tables recorded in place one within another are more than the 32 that a builder records")
     }
 
     @Test func stopsTheProgramForAMistakeOfTheCaller() async {
