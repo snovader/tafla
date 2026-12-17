@@ -2309,18 +2309,7 @@ fn readable_into(
 /// tables of the same, and no vectors, so no table that holds itself has
 /// `Fields()`, nor a table that holds one.
 fn readable_whole(schema: &Schema) -> Vec<bool> {
-    let tables = |definition: &Definition| {
-        definition
-            .fields
-            .iter()
-            .filter_map(|field| match field.field_type {
-                FieldType::Table(index) | FieldType::Vector(index) => Some(index),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-    };
-    let components = strongly_connected_components(&schema.definitions, tables);
+    let components = strongly_connected_components(&schema.definitions, Definition::held_tables);
 
     // A component completes after those that it reaches, so each table's
     // nested tables and items come before it in the order of their

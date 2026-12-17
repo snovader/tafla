@@ -6,16 +6,7 @@
 //! the tables of [`inlined_tables()`], and Swift their writing functions, and
 //! the sizing functions of those that are [`sized_per_item()`] too.
 
-use crate::model::{Definition, Field, FieldType, Schema, strongly_connected_components};
-
-/// The definition of the table that a field nests, or of the items of the
-/// vector that it holds
-fn nested_table(field: &Field) -> Option<usize> {
-    match field.field_type {
-        FieldType::Table(nested) | FieldType::Vector(nested) => Some(nested),
-        _ => None,
-    }
-}
+use crate::model::{Definition, FieldType, Schema, strongly_connected_components};
 
 /// Whether each table's functions can be forced inline into their parent's,
 /// of which a target forces both or, as Swift, only some tables' sizing:
@@ -31,13 +22,6 @@ fn nested_table(field: &Field) -> Option<usize> {
 /// writes a field.
 pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
     let recursive = recursive_tables(schema);
-    let nested = |index: usize| {
-        schema
-            .definition(index)
-            .fields
-            .iter()
-            .filter_map(nested_table)
-    };
 
     // The fields that each table's functions write, counted after those of
     // the tables nested in it, which, but for tables that hold themselves,
@@ -52,7 +36,8 @@ pub fn inlined_tables(schema: &Schema, max_fields: usize) -> Vec<bool> {
             }
             if !counted_nested {
                 stack.push((index, true));
-                stack.extend(nested(index).map(|table| (table, false)));
+                let nested = schema.definition(index).held_tables();
+                stack.extend(nested.map(|table| (table, false)));
                 continue;
             }
 
@@ -95,8 +80,7 @@ pub fn sized_per_item(schema: &Schema) -> Vec<bool> {
         }
         reached[index] = true;
 
-        let fields = &schema.definition(index).fields;
-        stack.extend(fields.iter().filter_map(nested_table));
+        stack.extend(schema.definition(index).held_tables());
     }
 
     reached
@@ -106,15 +90,7 @@ pub fn sized_per_item(schema: &Schema) -> Vec<bool> {
 /// and nested tables, which a vector of its own type, or of a table that
 /// nests it, makes it, and whose functions would then inline without end
 fn recursive_tables(schema: &Schema) -> Vec<bool> {
-    let tables = |definition: &Definition| {
-        definition
-            .fields
-            .iter()
-            .filter_map(nested_table)
-            .collect::<Vec<_>>()
-            .into_iter()
-    };
-    let components = strongly_connected_components(&schema.definitions, tables);
+    let components = strongly_connected_components(&schema.definitions, Definition::held_tables);
 
     // Counted once, so that a schema of many definitions takes linear time
     let mut sizes = vec![0_usize; schema.definitions.len()];
@@ -125,7 +101,10 @@ fn recursive_tables(schema: &Schema) -> Vec<bool> {
     (0..schema.definitions.len())
         .map(|index| {
             sizes[components[index]] > 1
-                || tables(schema.definition(index)).any(|nested| nested == index)
+                || schema
+                    .definition(index)
+                    .held_tables()
+                    .any(|held| held == index)
         })
         .collect()
 }

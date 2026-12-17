@@ -736,6 +736,12 @@ first commits, for code built from its source before the release.
   valid names are one name in camelCase. Each passes its own help for a
   camelCase collision. The errors, their order and their positions are the
   same.
+- tafla-gen finds the tables that a definition holds, nested or as a
+  vector's items, with one iterator over its fields, which TypeScript's
+  order of classes, Go's `Fields()`, C++'s and Swift's inlining and
+  Python's missing fields share. Go, C++ and Swift no longer copy each
+  definition's tables into a vector to search them. The code that it
+  generates is the same.
 
 ### Fixed
 

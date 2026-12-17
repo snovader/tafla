@@ -2279,10 +2279,8 @@ impl MissingFields {
             if definition.has_missing_fields() {
                 found.push(index);
             }
-            for field in &definition.fields {
-                if let FieldType::Table(held) | FieldType::Vector(held) = field.field_type {
-                    holders[held].push(index);
-                }
+            for held in definition.held_tables() {
+                holders[held].push(index);
             }
         }
 
