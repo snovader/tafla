@@ -4,7 +4,7 @@
 // ratio to the vector of strings', the median call and what a call
 // allocates, and then the lists' sizes. README.md describes the suite.
 //
-//     swift run -c release Lists [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
+//     swift run -c release Lists [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick] [--json path]
 
 import Codecs
 import Harness
@@ -20,13 +20,11 @@ do {
 
     try addLists(reference, to: &benchmarks)
     try addLists(TaflaGenNameList(), to: &benchmarks)
-    // The vector of strings twice, an A/A pair that shows the harness's noise
-    try addLists(TaflaGenStringList(name: "tafla-gen [string] A/A"), to: &benchmarks)
 } catch {
     fail(error)
 }
 
-try run(benchmarks, arguments: arguments, reference: reference.name)
+try run(benchmarks, suite: "lists", arguments: arguments, reference: reference.name)
 try printSizes(of: [reference, TaflaGenNameList()])
 
 /// Adds a codec's variants of every list's benchmarks, after checking that it

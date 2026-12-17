@@ -3,7 +3,7 @@
 // to tafla's, the median call and what a call allocates. README.md describes
 // the method.
 //
-//     swift run -c release Comparison [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
+//     swift run -c release Comparison [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick] [--json path]
 
 import Codecs
 import Reporting
@@ -27,4 +27,4 @@ do {
     fail(error)
 }
 
-try run(benchmarks.all, arguments: arguments, reference: "tafla")
+try run(benchmarks.all, suite: "comparison", arguments: arguments, reference: "tafla")

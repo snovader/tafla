@@ -5,7 +5,7 @@
 // median call and what a call allocates, and then the tables' sizes, 0 for
 // the vector that the builder rejects. README.md describes the suite.
 //
-//     swift run -c release Builders [--long] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
+//     swift run -c release Builders [--long] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick] [--json path]
 //
 // --long times the vector of 100,000 tables too.
 
@@ -31,7 +31,7 @@ if let run = arguments.run, !long, selectsOnlyLongShapes(run) {
     failToSelectWithoutLong()
 }
 
-try run(benchmarks, arguments: arguments, reference: "builders")
+try run(benchmarks, suite: "builders", arguments: arguments, reference: "builders")
 try printSizes(of: shapes)
 
 /// Adds a shape's variants, after checking that both write the same bytes,
