@@ -16,9 +16,8 @@ use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::builders::{
-    self, BUILDERS, Shape, Variant, chains, float64_arrays, int16_arrays, large_items, nestings,
-    padded_document, rejected_vector, short_string_fields, small_items, string_fields,
-    string_items, trees, uint8_arrays, uint32_fields, uint32_items,
+    self, BUILDERS, Shape, Variant, chains, large_items, rejected_vector, small_items,
+    string_items, trees, uint32_items,
 };
 use tafla_benchmarks::codec::Error;
 use tafla_benchmarks::results::criterion_directory;
@@ -63,25 +62,9 @@ fn shapes(criterion: &mut Criterion) {
     }
     time(criterion, &uint32_items(), options);
     time(criterion, &string_items(), options);
-    for shape in nestings() {
-        time(criterion, &shape, options);
-    }
 
-    for shape in uint8_arrays() {
-        time(criterion, &shape, options);
-    }
-    time(criterion, &int16_arrays(), options);
-    time(criterion, &float64_arrays(), options);
-    for shape in string_fields() {
-        time(criterion, &shape, options);
-    }
-    time(criterion, &padded_document(), options);
-    for shape in short_string_fields() {
-        time(criterion, &shape, options);
-    }
     time(criterion, &small_items(), options);
     time(criterion, &large_items(), options);
-    time(criterion, &uint32_fields(), options);
     time(criterion, &rejected_vector(), options);
 }
 

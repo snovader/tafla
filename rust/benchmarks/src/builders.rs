@@ -1,10 +1,9 @@
 //! Tables nested in one another, which the builders suite times.
 //!
-//! Its shapes are chains of tables, trees of them, vectors of many small
-//! tables, and tables nested deep around a padded one, and then the tables
-//! of arrays, strings and scalars, and the vectors, that later changes to
-//! the builder must hold. Every language's suite writes the same shapes
-//! with the same values, and README.md describes them.
+//! Its shapes are chains of tables, trees of them, and vectors of them,
+//! among which the vectors that later changes to the builder must hold.
+//! They're the chains, trees and vectors of TypeScript's and Python's
+//! suites, with the same values, and README.md describes them.
 //!
 //! Each shape is written in each of the ways that the builder offers to nest
 //! a table: from a builder of its own, moved into its parent with
@@ -14,21 +13,15 @@
 //! before timing, with the structure that it reads back.
 
 mod chain;
-mod nesting;
-mod tables;
 mod tree;
 mod vectors;
 
 pub use self::chain::{Chain, chains};
-pub use self::nesting::{Nesting, nestings};
-pub use self::tables::{
-    Fields, Float64Arrays, Int16Arrays, ItemContents, LargeItem, NestedShape, PaddedDocument,
-    RejectedVector, SmallItem, StringFields, TableContents, Uint8Arrays, Uint32Fields, VectorShape,
-    float64_arrays, int16_arrays, large_items, padded_document, rejected_vector,
-    short_string_fields, small_items, string_fields, uint8_arrays, uint32_fields,
-};
 pub use self::tree::{Tree, trees};
-pub use self::vectors::{StringItems, Uint32Items, string_items, uint32_items};
+pub use self::vectors::{
+    Fields, ItemContents, LargeItem, RejectedVector, SmallItem, StringItems, Uint32Items,
+    VectorShape, large_items, rejected_vector, small_items, string_items, uint32_items,
+};
 
 use tafla::{BuildError, TableLayout, TableReader};
 
