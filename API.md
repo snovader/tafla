@@ -69,8 +69,9 @@ ends, lie within the bytes, so a count that the bytes can't hold fails before
 anything is allocated for it. The ends' values are checked when the items that
 they bound are read: a view, or a lazy iteration, fails at the first item that
 ends before it starts or past the bytes, and a read of every item at once fails
-before it returns any. The iterators of Python's generated views read and check
-every item's end before they return the first item.
+before it returns any. In Python, `iter(view)` of a generated view reads and
+checks every item's end before it returns the first item, while the view's
+`iter_field_values()` checks each item's end as it reaches the item.
 
 - **Items as positions or as bytes.** In TypeScript, Python and Java, an item is
   a position, which the reader of the whole buffer reads, and in the other
@@ -144,15 +145,16 @@ readable follows each language's rules for memory:
 - In C++, a view and its `std::string_view`s borrow the bytes, and the caller
   must keep the bytes alive, and unchanged, while they're used.
 
-In every runtime but Swift, reading every string at once takes less time than
-reading each, since the strings lie one after another: TypeScript decodes runs
-of strings of ASCII at once (`yarn bench:lists`, which
-`typescript/benchmarks/README.md` describes), and the others read each end once,
-as the next string's start. Swift's `[String](view)` reads each string through
-the view's subscript, from its two ends, since a Swift `String` validates its
-UTF-8 as it's copied, which leaves no saving in reading the strings as one run.
-Rust's, Go's and C++'s strings are views of the bytes, and the other runtimes'
-are new strings.
+Reading every string at once can take less time than reading each, since the
+strings lie one after another: TypeScript decodes runs of strings of ASCII at
+once, and the other runtimes but Swift read each end once, as the next string's
+start. It isn't faster for every workload: `yarn bench:lists`, which
+`typescript/benchmarks/README.md` describes, measures some where TypeScript's
+reads at once take longer than its reads of each. Swift's `[String](view)` reads
+each string through the view's subscript, from its two ends, since a Swift
+`String` validates its UTF-8 as it's copied, which leaves no saving in reading
+the strings as one run. Rust's, Go's and C++'s strings are views of the bytes,
+and the other runtimes' are new strings.
 
 `getStringVectorItem(position, count, index)`, in TypeScript, Python and Java,
 and Rust's `get_str_vector_item()`, read one string with the count that a caller
