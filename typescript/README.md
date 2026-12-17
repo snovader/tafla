@@ -136,7 +136,7 @@ version, `Document`, each of which writes and reads back a table, and one that
 imports them all and exports every export, and checks that the bundler left out
 the classes that each lone entry doesn't import: `Sample`'s bundle takes at most
 0.6 of every export's, since a single message kept by its layout takes it past
-0.8, and the others' at most 0.9. It bundles the same entries of the generated
+0.7, and the others' at most 0.9. It bundles the same entries of the generated
 code compiled without comments too, and so without the code's `@__PURE__`
 annotations, which keeps every class, and runs each bundle. It prints the
 bundles' sizes, minified and compressed with gzip.

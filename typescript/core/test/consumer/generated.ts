@@ -23,7 +23,8 @@ const EVERY_EXPORT = 'every export';
  * entry doesn't import takes 97% or more, and one that leaves them out, 44%
  * for `Sample` to 77% for `Document`. `Sample` reads no layout and no
  * table, so its bound is the tighter: a single message kept by its layout,
- * such as `Document` alone with its annotation left out, takes it to 81%.
+ * with only its own annotation left out, takes it to 71% for `Point` and
+ * 81% for `Document`.
  */
 const MAX_SHARES = new Map([
     ['Sample', 0.6],
