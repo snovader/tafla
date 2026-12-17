@@ -137,9 +137,13 @@ commits, for code built from its source before the release.
   back once: finishing the table again, or a copy of it, throws an
   `InvalidOperationException`. A field that ends past the room throws a
   `BuildException` of kind `NotAsSized`, and a table too long for its
-  offset type one of kind `TooLong`, before the buffer writer advances, and
-  a buffer writer that gives less than the room throws an
-  `ArgumentException`, even for a table that its memory would hold.
+  offset type one of kind `TooLong`, before the buffer writer advances. A
+  buffer writer that can't give the room throws as its `GetMemory()` does,
+  even for a table that its memory would hold, and one that returns fewer
+  bytes than it was asked for, which `IBufferWriter<T>` doesn't allow,
+  throws an `ArgumentException`. A `PipeWriter` gives each table of 16,512
+  bytes of ASCII a block of 64 KiB of its own, its room of 49,280 bytes
+  rounded up, where a copy of it fills blocks of 4 KiB.
   `BufferWriterTable.Write()` copies a table written otherwise, asking for
   its length alone. tafla-gen's code wrote the record into a kept
   `ArrayBufferWriter<byte>` in 0.76 of the time that it took to write it

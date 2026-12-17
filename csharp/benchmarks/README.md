@@ -1074,8 +1074,12 @@ characters of 3 bytes, through the comparison's tafla-gen codec's fields:
   `ArrayBufferWriter<byte>` for its exact length, written with
   `BufferWriterTable` and a forward `TableWriter` as `SerializeTo()` writes.
 - **Serialize, copied to pipe**, `Serialize()`'s new bytes copied into the
-  pipe, with `BufferWriterTable.Write()`, as code without `SerializeTo()`
-  writes a message into a pipe.
+  pipe, with the `Write()` extension of `IBufferWriter<byte>`, which fills
+  the pipe's blocks of 4 KiB, as code without `SerializeTo()` writes a
+  message into a pipe.
+- **SerializeInto, copied to pipe**, `SerializeInto()` into the start of
+  bytes of the message's length that the call keeps, copied into the pipe
+  as above, as code that writes messages into reused bytes already would.
 
 Before timing, every variant must hold the bytes of `Serialize()`, in its
 bytes or its buffer writer. The suite runs with the comparison's harness
@@ -1093,4 +1097,4 @@ dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- buffer-writers --
 
 `--run`, `--rounds` and the comparison's other options apply to it too, and
 `--quick` runs each row briefly, to check that it works, as CI does. A full
-run takes about 35 seconds.
+run takes about 37 seconds.

@@ -279,12 +279,14 @@ public readonly record struct ScalarsFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
         var table = global::Tafla.BufferWriterTable.Get(bufferWriter, 93);
@@ -475,12 +477,14 @@ public readonly record struct ArraysFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -653,12 +657,14 @@ public readonly record struct NestedFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -1083,12 +1089,14 @@ public readonly record struct ReservedFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -1244,12 +1252,14 @@ public readonly record struct StringVectorsFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -1511,12 +1521,14 @@ public readonly record struct NarrowStringVectorsFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint16, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -1677,12 +1689,14 @@ public readonly record struct StructsFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {
@@ -2559,12 +2573,14 @@ public readonly record struct EnumsFields
     /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
     /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
     /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
-    /// rejects the message, even one that its memory would hold, which <see cref="Serialize"/> writes.
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
     /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
     /// </remarks>
     /// <returns>The message's length, by which the buffer writer advanced.</returns>
     /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
-    /// <exception cref="global::System.ArgumentException">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
     /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
     public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
     {

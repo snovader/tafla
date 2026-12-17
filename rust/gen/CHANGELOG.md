@@ -243,8 +243,10 @@ first commits, for code built from its source before the release.
   holds is written by `Serialize()` and copied. The bytes and the errors
   are those of `Serialize()`, for fields that don't change while they're
   written, and a message that's rejected leaves the buffer writer as it
-  was, as does a buffer writer that can't give the room, which throws an
-  `ArgumentException`. Fields named `serialize_to` or `max_byte_length` are
+  was, as does a buffer writer that can't give the room, which throws as
+  its `GetMemory()` does, or an `ArgumentException` for one that returns
+  fewer bytes than it was asked for, which `IBufferWriter<T>` doesn't
+  allow. Fields named `serialize_to` or `max_byte_length` are
   the properties `SerializeTo_` and `MaxByteLength_`, and the checker keeps
   declarations from taking the name `SerializeTo`. C#'s buffer writers suite, on an Apple M2
   Pro with .NET 10, wrote the record into a kept `ArrayBufferWriter<byte>`

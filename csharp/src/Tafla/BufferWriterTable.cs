@@ -30,11 +30,21 @@ namespace Tafla;
 /// </para>
 /// <para>
 /// The room is the most that the table can take, 3 bytes for each UTF-16 code unit of its strings, so a
-/// table of strings of ASCII asks the buffer writer for about 3 times its length, which a buffer writer
-/// that grows, such as an <see cref="ArrayBufferWriter{T}"/>, grows by, and then advances by its length.
-/// A buffer writer that can't give that much, such as one of a fixed buffer that's nearly full, throws,
-/// or gives too little and the table throws an <see cref="ArgumentException"/>, even for a table that
-/// its memory would hold.
+/// table of strings of ASCII asks the buffer writer for about 3 times its length, in one block, which a
+/// buffer writer that grows, such as an <see cref="ArrayBufferWriter{T}"/>, grows by, and then advances
+/// by its length. A <c>PipeWriter</c> of the default options gives it from the block that it's
+/// writing into only when the block has that many bytes left, and otherwise rents a block of the room
+/// of <see cref="MemoryPool{T}.Shared"/>, rounded up to a power of 2, so that each table of 16 strings of
+/// 1,024 chars of ASCII, of 16,512 bytes, takes a block of 64 KiB until the pipe's reader takes it. The
+/// C# README compares the memory that buffer writers hold.
+/// </para>
+/// <para>
+/// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full, throws as
+/// its <see cref="IBufferWriter{T}.GetMemory"/> does when it can't give the size asked for, an
+/// <see cref="OutOfMemoryException"/> for a <c>PipeWriter</c> or an exception of its own, even
+/// for a table that its memory would hold. The table throws an <see cref="ArgumentException"/> only for a
+/// buffer writer that returns fewer bytes than it was asked for, which <see cref="IBufferWriter{T}"/>
+/// doesn't allow.
 /// </para>
 /// <para>
 /// Memory that isn't an array's, such as native memory, is written into an array of
@@ -122,7 +132,10 @@ public readonly struct BufferWriterTable
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="room"/> is negative or more than <see cref="MaxRoom"/>.
     /// </exception>
-    /// <exception cref="ArgumentException">The buffer writer gave memory of fewer bytes than the room.</exception>
+    /// <exception cref="ArgumentException">
+    /// The buffer writer returned memory of fewer bytes than the room, which <see cref="IBufferWriter{T}"/>
+    /// doesn't allow. A buffer writer that can't give the room throws an exception of its own.
+    /// </exception>
     public static BufferWriterTable Get(IBufferWriter<byte> bufferWriter, long room)
     {
         ArgumentNullException.ThrowIfNull(bufferWriter);
@@ -151,7 +164,9 @@ public readonly struct BufferWriterTable
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The buffer writer gave memory of fewer bytes than the table, which leaves it as it was.
+    /// The buffer writer returned memory of fewer bytes than the table, which
+    /// <see cref="IBufferWriter{T}"/> doesn't allow, and which leaves it as it was. A buffer writer that
+    /// can't give that many throws an exception of its own.
     /// </exception>
     public static int Write(IBufferWriter<byte> bufferWriter, ReadOnlySpan<byte> table)
     {
@@ -268,8 +283,8 @@ public readonly struct BufferWriterTable
     /// <paramref name="fields"/> is negative, before anything is written.
     /// </exception>
     /// <exception cref="ArgumentException">
-    /// The buffer writer, whose memory isn't an array's, gave memory of fewer bytes than the table for
-    /// its copy, and isn't advanced.
+    /// The buffer writer, whose memory isn't an array's, returned memory of fewer bytes than the table
+    /// for its copy, which <see cref="IBufferWriter{T}"/> doesn't allow, and isn't advanced.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The buffer writer's memory isn't an array's, and the table, or a copy of it, was finished

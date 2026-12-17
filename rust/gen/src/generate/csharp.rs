@@ -1102,7 +1102,9 @@ impl Generator<'_> {
             ),
             format!("more than <see cref=\"{table}.MaxRoom\"/> bytes is written by <see cref=\"Serialize\"/>, and copied."),
             "A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,".to_owned(),
-            "rejects the message, even one that its memory would hold, which <see cref=\"Serialize\"/> writes.".to_owned(),
+            "throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which".to_owned(),
+            "<see cref=\"Serialize\"/> writes. A <c>PipeWriter</c> gives a message whose room is more than".to_owned(),
+            "what's left of its block a block of its own, of the room rounded up to a power of 2.".to_owned(),
             "The buffer writer isn't advanced when the message is too long, or its fields are invalid.".to_owned(),
         ] {
             writer.line(format!("/// {line}"));
@@ -1115,7 +1117,7 @@ impl Generator<'_> {
             "/// <exception cref=\"global::System.ArgumentNullException\"><paramref name=\"bufferWriter\"/> is null.</exception>",
         );
         writer.line(
-            "/// <exception cref=\"global::System.ArgumentException\">The buffer writer gave memory of fewer bytes than it was asked for, and isn't advanced.</exception>",
+            "/// <exception cref=\"global::System.ArgumentException\">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref=\"global::System.Buffers.IBufferWriter{T}\"/> doesn't allow, and isn't advanced.</exception>",
         );
     }
 

@@ -16,7 +16,8 @@ namespace Tafla.Benchmarks;
 /// <see cref="Pipe"/> that the call keeps writing into, whose reader takes what it holds once it holds
 /// 64 KiB, so that its segments are rented as messages fill them, and given back and rented again.
 /// Beside them, <c>SerializeTo()</c>'s alternative that counts the strings first and asks for the
-/// message's exact length, and <c>Serialize()</c>'s bytes copied into the pipe.
+/// message's exact length, and the bytes of <c>Serialize()</c>, and of <c>SerializeInto()</c> into
+/// bytes that the call keeps, copied into the pipe.
 /// </summary>
 internal static class BufferWriters
 {
@@ -54,6 +55,7 @@ internal static class BufferWriters
             Loops.Of<WriteToPipe<TWrites, TValue>, Original>(new(value, new KeptPipe(), expected)),
             Loops.Of<WriteToArrayExact<TWrites, TValue>, Original>(new(value, new KeptArrayBufferWriter(), expected)),
             Loops.Of<CopyToPipe<TWrites, TValue>, Original>(new(value, new KeptPipe(), expected)),
+            Loops.Of<CopyIntoToPipe<TWrites, TValue>, Original>(new(value, new byte[expected.Length], new KeptPipe(), expected)),
         ];
 
         return new Benchmark(Group, name, variants, Batch: Group);
@@ -144,6 +146,32 @@ internal readonly struct CopyToPipe<TWrites, TValue>(TValue value, KeptPipe pipe
         var bytes = TWrites.Serialize(value);
         pipe.Writer.Write(bytes);
         pipe.Wrote(bytes.Length);
+    }
+
+    public bool Check() => pipe.Holds(expected);
+
+    public void Prepare() => Call();
+
+    public void Release() => pipe.Release();
+}
+
+/// <summary>
+/// Writes the message into the start of bytes that the call keeps, of its length, with
+/// <c>SerializeInto()</c>, and copies them into the pipe that the call keeps, as code that writes
+/// messages into reused bytes already would without <c>SerializeTo()</c>.
+/// </summary>
+internal readonly struct CopyIntoToPipe<TWrites, TValue>(TValue value, byte[] kept, KeptPipe pipe, byte[] expected)
+    : ICall,
+        IKeepsMemory
+    where TWrites : struct, IMessageWrites<TValue>
+{
+    public string Name => "SerializeInto, copied to pipe";
+
+    public void Call()
+    {
+        var length = TWrites.SerializeInto(value, kept);
+        pipe.Writer.Write(kept.AsSpan(0, length));
+        pipe.Wrote(length);
     }
 
     public bool Check() => pipe.Holds(expected);
