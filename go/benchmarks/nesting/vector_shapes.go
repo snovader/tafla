@@ -1,8 +1,8 @@
 package nesting
 
-// The vectors among the shapes that later changes to TableBuilder must
-// hold, as table_shapes.go describes them: vectors of many small tables,
-// and a vector too long for its table, which the builder rejects.
+// The vectors that later changes to TableBuilder must hold: vectors of
+// many small tables and of large ones, and a vector too long for its
+// table, which the builder rejects.
 
 import (
 	"bytes"

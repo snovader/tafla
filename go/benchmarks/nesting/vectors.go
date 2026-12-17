@@ -13,6 +13,19 @@ import (
 // string: 300 characters of ASCII
 var itemString = strings.Repeat("e", 300)
 
+// arrayByte is the byte of each uint8 array of the rejected vector's items
+const arrayByte = 9
+
+// elements returns count elements, element j of them element(j)
+func elements[T any](count int, element func(j int) T) []T {
+	values := make([]T, count)
+	for j := range values {
+		values[j] = element(j)
+	}
+
+	return values
+}
+
 // uint32Vector is a root of a vector of count tables, each of a uint32, its
 // index
 func uint32Vector(count int) Shape {

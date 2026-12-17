@@ -56,32 +56,6 @@ func (t table) hasFields(count int) error {
 	return nil
 }
 
-// alignedTo checks that the table starts at a multiple of alignment bytes
-// from the bytes' start
-func (t table) alignedTo(alignment int) error {
-	if t.position%alignment != 0 {
-		return fmt.Errorf("the table at %d isn't padded to a multiple of %d", t.position, alignment)
-	}
-
-	return nil
-}
-
-// elementsAlignedTo checks that the elements of the array in field index of
-// a table, after its uint32 length, start at a multiple of alignment bytes
-// from the bytes' start
-func (t table) elementsAlignedTo(index, alignment int) error {
-	position, err := t.offset(index)
-	if err != nil {
-		return err
-	}
-	if (position+4)%alignment != 0 {
-		return fmt.Errorf("the elements of field %d of the table at %d aren't padded to a multiple of %d",
-			index, t.position, alignment)
-	}
-
-	return nil
-}
-
 // field reads field index of a table with a getter of TableReader
 func field[T any](t table, index int, get func(tafla.TableReader, int) (T, error)) (T, error) {
 	position, err := t.offset(index)

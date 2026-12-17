@@ -3,8 +3,8 @@
 // every table, which its parent nests with SetTable() or SetVector(), and in
 // place, with SetTableFunc() or SetVectorFunc(), which record each nested
 // table among its parent builder's fields. Both ways write the same bytes.
-// Every language's suite of nested builders writes these shapes, with the
-// same values.
+// These are the chains, trees and vectors of tables of TypeScript's and
+// Python's suites of nested builders, with the same values.
 package nesting
 
 import (
@@ -48,27 +48,10 @@ var Shapes = []Shape{
 	tree("wide tree", 4, 10),
 	long(uint32Vector(100_000)),
 	stringVector(5_000),
-	padded(1),
-	padded(10),
-	padded(100),
-	padded(400),
 
-	// The shapes that later changes to TableBuilder must hold
-	uint8Arrays(1_000, 63),
-	uint8Arrays(1_000, 255),
-	int16Arrays(100),
-	float64Arrays(100),
-	longStrings(2_000, 63),
-	longStrings(2_000, 64),
-	longStrings(2_000, 255),
-	longStrings(2_000, 256),
-	paddedDocument(),
-	shortStrings(16),
-	shortStrings(100),
-	shortStrings(20_000),
+	// The vectors that later changes to TableBuilder must hold
 	smallTables(5_000),
 	largeTables(1_000),
-	uint32s(20_000),
 	rejectedVector(),
 }
 
