@@ -690,12 +690,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@snovader/benk@https://github.com/snovader/benk.git#commit=ef49c9777eb53a61b061602526dabaafa67cd304":
-  version: 0.1.0
-  resolution: "@snovader/benk@https://github.com/snovader/benk.git#commit=ef49c9777eb53a61b061602526dabaafa67cd304"
+"@snovader/benk@npm:^0.2.0":
+  version: 0.2.0
+  resolution: "@snovader/benk@npm:0.2.0"
   bin:
-    benk-d8: ./dist/benk-d8.js
-  checksum: 10c0/c3d7ebee36ef9b82774ed02ff7a9891aac804154b29085e5a45e6d07ce1f5b295caaa6734ba44823e81a0a8ad8a30f77d04c83437be1716b04a960c23e04d882
+    benk-d8: dist/benk-d8.js
+  checksum: 10c0/ef31a3c0bf7ddb3795abb708d75e884627f843bb9e0ca87ffe8abbbb35aad0f2363e01a6b950631457dd6cca6247a178a99a1038ba4ed535c938194321b922d7
   languageName: node
   linkType: hard
 
@@ -1510,7 +1510,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "tafla-benchmarks@workspace:benchmarks"
   dependencies:
-    "@snovader/benk": "https://github.com/snovader/benk.git#commit=ef49c9777eb53a61b061602526dabaafa67cd304"
+    "@snovader/benk": "npm:^0.2.0"
     flatbuffers: "npm:25.9.23"
     msgpackr: "npm:2.1.4"
     protobufjs: "npm:8.8.1"

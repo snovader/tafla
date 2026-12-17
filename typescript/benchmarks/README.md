@@ -1151,8 +1151,7 @@ parentheses. A third process of each, without `--no-heap`, counted the bytes:
 whose harness times its variants as benk does: interleaved, in an order that
 rotates, with an A/A copy of each group's first variant. The harness writes
 every round as JSON. The reporter uses benk to compare the recorded rounds. Run
-`yarn install --immutable` from `typescript/` first. Until benk publishes the
-recorded-round API, the benchmarks pin its Git commit.
+`yarn install --immutable` from `typescript/` first.
 
 ```sh
 uptime
