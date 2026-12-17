@@ -178,7 +178,18 @@ public struct TableBuilder: Sendable {
         // `UInt64(_:)`, generic over both integers, took some 20 calls of
         // witnesses, and the truncating conversion of the bits, which are
         // never wider, takes one. Specialized, both are a move.
-        try add(.scalar(bits: UInt64(truncatingIfNeeded: value._taflaBits), size: MemoryLayout<T>.size))
+        //
+        // Only the eleven element types should conform to ArrayElement, but
+        // any type can, so the size is checked here, where it's a constant
+        // that the check folds away for each of them: the writer stores a
+        // scalar of 1, 2, 4 or 8 bytes, as wide as its bits, with one store
+        // of 8 bytes where the table has room.
+        let size = MemoryLayout<T>.size
+        precondition(
+            (size == 1 || size == 2 || size == 4 || size == 8) && MemoryLayout<T._TaflaBits>.size == size,
+            "A scalar of another size than an element's"
+        )
+        try add(.scalar(bits: UInt64(truncatingIfNeeded: value._taflaBits), size: size))
     }
 
     /// Sets an array field of `int8`s, and throws as ``setInt8(_:)`` does.

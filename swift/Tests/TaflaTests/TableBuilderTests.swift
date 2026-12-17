@@ -343,6 +343,22 @@ struct TableBuilderTests {
         }
     }
 
+    // Only the eleven element types should conform to ArrayElement, but any
+    // type can: a scalar of another size stops the program rather than
+    // writing past the table
+    @Test func stopsTheProgramForAScalarOfAnotherSizeThanAnElements() async {
+        await #expect(processExitsWith: .failure) {
+            var builder = try! TableBuilder(fields: 1)
+            try? builder.setScalar(ThreeBytes(_taflaBits: 0x0102_03))
+        }
+        await #expect(processExitsWith: .failure) {
+            var builder = try! TableBuilder(fields: 1)
+            try? builder.setTable(fields: 1) { table throws(BuildError) in
+                try table.setScalar(ThreeBytes(_taflaBits: 0x0102_03))
+            }
+        }
+    }
+
     @Test func rejectsATableRecordedInPlaceThatMakesItsParentTooLong() throws {
         var builder = try TableBuilder(fields: 2, layout: TableLayout(offsetType: .uint8))
         try builder.setUInt8Array(Array(repeating: 7, count: 240))
@@ -514,4 +530,18 @@ func fromBytes(_ table: Table) -> Table {
     }
 
     return converted
+}
+
+/// A type of 3 bytes that conforms to `ArrayElement`, which only the eleven
+/// element types should
+private struct ThreeBytes: ArrayElement {
+    var low: UInt16
+    var high: UInt8
+
+    init(_taflaBits bits: UInt32) {
+        low = UInt16(truncatingIfNeeded: bits)
+        high = UInt8(truncatingIfNeeded: bits >> 16)
+    }
+
+    var _taflaBits: UInt32 { UInt32(low) | UInt32(high) << 16 }
 }

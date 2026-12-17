@@ -325,9 +325,10 @@ struct ByteWriter {
         }
     }
 
-    /// Writes a scalar of `size` bytes, 1, 2, 4 or 8, from the low bytes of
-    /// its bits. Where 8 bytes remain, it stores all 8, one store for any
-    /// size, as ``writePadding(_:)`` does. The bytes past the scalar then
+    /// Writes a scalar of `size` bytes, 1, 2, 4 or 8, which
+    /// `TableBuilder.setScalar(_:)` checks, from the low bytes of its bits.
+    /// Where 8 bytes remain, it stores all 8, one store for any size, as
+    /// ``writePadding(_:)`` does. The bytes past the scalar then
     /// hold whatever the bits hold past its size, which needn't be 0, and are
     /// written again by the fields that follow: a `TableBuilder` writes its
     /// bytes in order, every one up to the table's length, which is the
@@ -344,7 +345,8 @@ struct ByteWriter {
         case 1: UInt8(truncatingIfNeeded: bits).store(to: address(start))
         case 2: UInt16(truncatingIfNeeded: bits).store(to: address(start))
         case 4: UInt32(truncatingIfNeeded: bits).store(to: address(start))
-        default: bits.store(to: address(start))
+        case 8: bits.store(to: address(start))
+        default: preconditionFailure("A scalar of another size than an element's")
         }
     }
 
