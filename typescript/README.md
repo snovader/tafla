@@ -130,15 +130,16 @@ V8's limit for inlining, 460 bytes, so that V8 compiles each on its own, as
 generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
 does, with `core/test/consumer/generated.ts`. `core/test/consumer/consumer.ts`
 makes the consumer: a package of its own, outside tafla's, whose `tafla` is the
-build in `dist`. The check bundles an entry that imports a lone struct,
-`Sample`, a message, `Point`, and a message with a version, `Document`, each of
-which writes and reads back a table, and one that imports them all and exports
-every export, and checks that each lone class's bundle takes at most 0.9 of
-every export's, so that the bundler left out the classes that it doesn't import.
-It bundles the same entries of the generated code compiled without comments too,
-and so without the code's `@__PURE__` annotations, which keeps every class, and
-runs each bundle. It prints the bundles' sizes, minified and compressed with
-gzip.
+build in `dist`, which each bundle must hold. The check bundles an entry that
+imports a lone struct, `Sample`, a message, `Point`, and a message with a
+version, `Document`, each of which writes and reads back a table, and one that
+imports them all and exports every export, and checks that the bundler left out
+the classes that each lone entry doesn't import: `Sample`'s bundle takes at most
+0.6 of every export's, since a single message kept by its layout takes it past
+0.8, and the others' at most 0.9. It bundles the same entries of the generated
+code compiled without comments too, and so without the code's `@__PURE__`
+annotations, which keeps every class, and runs each bundle. It prints the
+bundles' sizes, minified and compressed with gzip.
 
 ### Inlining scalar and array operations
 

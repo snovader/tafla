@@ -17,12 +17,19 @@ const TARGETS = [
 const EVERY_EXPORT = 'every export';
 
 /**
- * The largest share of the bundle of every export that the bundle of one
- * export takes. The shapes module is about the size of the runtime's code that
- * its messages read, so a bundle that keeps the classes that its entry doesn't
- * import takes 98% or more, and one that leaves them out, at most 77%.
+ * The largest share of the bundle of every export that the bundle of each
+ * other entry takes. The shapes module is about the size of the runtime's
+ * code that its messages read, so a bundle that keeps the classes that its
+ * entry doesn't import takes 97% or more, and one that leaves them out, 44%
+ * for `Sample` to 77% for `Document`. `Sample` reads no layout and no
+ * table, so its bound is the tighter: a single message kept by its layout,
+ * such as `Document` alone with its annotation left out, takes it to 81%.
  */
-const MAX_SHARE = 0.9;
+const MAX_SHARES = new Map([
+    ['Sample', 0.6],
+    ['Point', 0.9],
+    ['Document, versioned', 0.9]
+]);
 
 /**
  * The entry modules, each of which writes and reads back one export, or
@@ -168,10 +175,12 @@ function checkLeftOut(
 ): void {
     const every = bundles.get(EVERY_EXPORT)!.bytes;
 
-    for (const [name, bundle] of bundles) {
-        if (name !== EVERY_EXPORT && bundle.bytes > MAX_SHARE * every) {
+    for (const [name, maxShare] of MAX_SHARES) {
+        const { bytes } = bundles.get(name)!;
+
+        if (bytes > maxShare * every) {
             throw new Error(
-                `The ${target} bundle of ${name} is ${bundle.bytes} bytes, more than ${MAX_SHARE} of every export's ${every}`
+                `The ${target} bundle of ${name} is ${bytes} bytes, more than ${maxShare} of every export's ${every}`
             );
         }
     }

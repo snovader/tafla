@@ -64,8 +64,11 @@ export class Consumer {
     }
 
     /**
-     * Bundles the module at `input` and the modules that it imports, and
-     * checks that it bundled tafla's build
+     * Bundles the module at `input` and the modules that it imports, which
+     * import tafla
+     *
+     * @throws {Error} If the bundle doesn't hold tafla's build, or holds
+     * another module of tafla's package, such as its source.
      */
     async bundle(input: string): Promise<ConsumerBundle> {
         const build = await rolldown({
@@ -83,6 +86,13 @@ export class Consumer {
                 id => id.startsWith(PACKAGE) && id !== DIST
             );
 
+            // Without the build, a bundle that leaves tafla to be imported
+            // as it runs would measure the consumer's code alone
+            if (!chunk.moduleIds.includes(DIST)) {
+                throw new Error(
+                    `The bundle of ${input} doesn't hold tafla's build`
+                );
+            }
             if (other != null) {
                 throw new Error(
                     `The bundle of ${input} imports tafla's ${other}, not its build`
