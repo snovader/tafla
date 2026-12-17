@@ -6,7 +6,8 @@ own, `yarn bench:compare` compares the package with other JavaScript libraries,
 `yarn bench:lists` and `yarn bench:list-layouts` how they write and read lists
 of strings, `yarn bench:builders` times `TableBuilder` writing tables of nested
 tables, and `yarn bench:presence` times optional fields and fields that later
-versions append. Run them from `typescript/`.
+versions append. Run them from `typescript/`. `yarn bench:report` prints the
+tables of another language's suite, as [Reporting](#reporting) describes.
 
 ## Getters and setters
 
@@ -1143,3 +1144,79 @@ parentheses. A third process of each, without `--no-heap`, counted the bytes:
   to 1.09 times `Plain` (1.07 to 1.08), for their offsets and checks. `Ranged`
   wrote as fast as `Exact`, 1.08 to 1.10 times against 1.08 to 1.12 times (1.07
   to 1.09 against 1.05 to 1.06).
+
+## Reporting
+
+`yarn bench:report` prints the Markdown tables of a suite of another language,
+whose harness times its variants as benk does: interleaved, in an order that
+rotates, with an A/A copy of each group's first variant. The harness writes
+every round as JSON. The reporter uses benk to compare the recorded rounds. Run
+`yarn install --immutable` from `typescript/` first.
+
+```sh
+uptime
+yarn bench:report -- <command> [arguments...]
+yarn bench:report [--processes n] [--out dir] -- <command> [arguments...]
+yarn bench:report [--lead median|fastest] <run.json>...
+```
+
+The first two run the command in 5 processes, or `--processes`, one after
+another, each with `--json <path>` added to its arguments. The command's own
+output goes to stderr, and the tables to stdout. Use a new directory or one
+without JSON files for `--out`, so replaying `*.json` covers only this run.
+Without `--out`, the reporter prints the path of a temporary directory that
+keeps the runs. The last command reports runs that were written before. Give it
+one file per process. It rejects the same file twice, even through different
+paths or links.
+
+A process has one placement of the code and the heap, which all of its rounds
+share, so its rounds, and its A/A copy, can't show how a ratio varies between
+processes. On 2026-12-13, Go's and C#'s comparisons ran in four processes each:
+within a process, the A/A copy's median round was within about 1% of its
+variant's. Between processes, a ratio moved by a median of 2.8% in Go and 1.6%
+in C#, by more than 5% for 29 of 99 ratios in Go and 14 of 121 in C#, and by up
+to 19% and 73%. So the reporter runs several processes, and gives each ratio's
+range over them, as benk's `--processes` does.
+
+Every group uses the same statistic, which the heading of the times table names,
+so adding a slower codec cannot change how the others compare. For each
+reference variant, the report gives
+
+1. The median time per call in each process and the median of the paired
+   per-round ratios to the reference. `--lead fastest` uses each variant's
+   fastest round and the ratio of fastest times instead, for every group. Either
+   option also works before `--` when launching processes. Times and ratios are
+   summarized separately across processes. With two processes both ratios appear
+   in process order. With three or more, benk reports their median (the higher
+   middle value for an even count).
+2. The observed range of those ratios across processes. For one process the 95%
+   interval always estimates the median paired ratio, even with
+   `--lead fastest`. It describes variation within that process alone.
+3. Median bytes and allocations per call across processes, where measured.
+
+Notes flag two modes and position effects. An A/A copy measures noise within one
+process. Separate processes still share the same build.
+
+The reporter checks that suite, runtime, timing options, revision, build and
+group membership agree before combining runs. By default it passes the
+checkout's HEAD and the SHA-256 of the executable given by path to each command.
+It checks that hash before each launch and stops if the executable changes. Set
+`TAFLA_REVISION` and `TAFLA_BUILD` to identify a different or modified checkout,
+a wrapper or a build with separate libraries. The executable hash alone cannot
+identify changes to those libraries. A harness launched directly records the
+same environment variables or empty strings when unknown. Only combine runs you
+know came from the same build.
+
+A run is a JSON object of these fields, which `benchmarks/report/runs.ts` types:
+
+| Field                                          | What it has                                                                                                                                                                  |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`                                       | 2, which changes when a field does.                                                                                                                                          |
+| `revision`, `build`                            | Source revision and build identifier, as above.                                                                                                                              |
+| `suite`                                        | The suite's name, such as `comparison`.                                                                                                                                      |
+| `runtime`                                      | The language's runtime, its `name`, `version`, `platform`, `arch` and `cpus`.                                                                                                |
+| `options`                                      | The `rounds` that the run asked for, at least, its `warmupRounds`, and its `sampleTime`, of a round, in milliseconds. Optional `tieringPasses` and `serverGC` describe .NET. |
+| `load`                                         | The machine's load, as `uptime` prints it, before the first group and after the last.                                                                                        |
+| `groups`                                       | Each group's rounds, as benk's `RecordedGroup`: its `name` and its `variants`, the first variant first.                                                                      |
+| `groups[].variants[]`                          | A variant's `name`, `aa` for the first variant's A/A copy, `repetitions`, `samples` in nanoseconds and `positions`.                                                          |
+| `groups[].variants[].heapBytes`, `allocations` | The bytes and the allocations of a call, where the harness counts them.                                                                                                      |

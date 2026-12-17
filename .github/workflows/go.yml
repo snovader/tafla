@@ -46,6 +46,7 @@ jobs:
       pull-requests: read
     outputs:
       go: ${{ inputs.all_paths && 'true' || steps.filter.outputs.go }}
+      reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -63,6 +64,17 @@ jobs:
               - ".github/workflows/go.yml"
               - "conformance/**"
               - "go/**"
+            # The reporter that every language's suites share, which the
+            # benchmark job runs on the comparison's runs, with the script
+            # that runs it and the dependencies that Yarn installs for it
+            reporter:
+              - ".github/actions/prepare-node-dependencies/action.yml"
+              - ".github/actions/prepare-node-environment/action.yml"
+              - "typescript/.yarnrc.yml"
+              - "typescript/benchmarks/package.json"
+              - "typescript/benchmarks/report/**"
+              - "typescript/package.json"
+              - "typescript/yarn.lock"
 
   formatting:
     name: Formatting
@@ -303,7 +315,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.go == 'true' && !inputs.skip_benchmarks
+    if: (needs.changes.outputs.go == 'true' || needs.changes.outputs.reporter == 'true') && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -336,6 +348,17 @@ jobs:
 
       - name: Run the nested tables briefly
         run: go run ./cmd/nesting -quick
+
+      # That the harness writes runs that the shared reporter reads and
+      # compares, from two processes of one benchmark
+      - name: Prepare the reporter's dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Report two short runs of the comparison
+        working-directory: typescript
+        run: |
+          go -C ../go/benchmarks build -o "$RUNNER_TEMP/comparison" ./cmd/comparison
+          yarn bench:report --processes 2 -- "$RUNNER_TEMP/comparison" -quick -run '^record: serialize$'
 
       - name: Print the encoded sizes
         run: go run ./cmd/encoding
