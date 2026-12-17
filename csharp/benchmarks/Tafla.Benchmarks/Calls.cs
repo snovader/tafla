@@ -54,7 +54,8 @@ internal static class Loops
 {
     public static Variant Of<TCall, TCopy>(TCall call)
         where TCall : struct, ICall
-        where TCopy : struct, ICopy => new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check);
+        where TCopy : struct, ICopy =>
+        new(call.Name + TCopy.Suffix, n => Run<TCall, TCopy>(call, n), call.Check, typeof(TCopy) == typeof(Again));
 
     /// <summary>A variant of the call and its A/A copy, in that order.</summary>
     public static Variant[] WithCopy<TCall>(TCall call)
@@ -286,12 +287,13 @@ internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
 
 /// <summary>
 /// One way of writing one of the <see cref="NestedShapes"/>, whose result must be the bytes of the
-/// shape's first way, <paramref name="expected"/>, and read back as the shape.
+/// shape's first way, <paramref name="expected"/>, and read back as the shape. Its name is the way's:
+/// <see cref="Builders.FromBuilders"/> or <see cref="Builders.InPlace"/>.
 /// </summary>
-internal readonly struct WriteNested<TWrite>(TWrite write, byte[] expected) : ICall
+internal readonly struct WriteNested<TWrite>(string way, TWrite write, byte[] expected) : ICall
     where TWrite : struct, INestedWrite
 {
-    public string Name => "tafla";
+    public string Name => way;
 
     public void Call() => Sink.Bytes = write.Write();
 

@@ -5,7 +5,7 @@ namespace Tafla.Benchmarks;
 
 /// <summary>
 /// The benchmarks that are timed together: the harness interleaves the variants of them all in the
-/// same rounds, and each benchmark keeps its own measurements.
+/// same rounds, and reports them as one group.
 /// </summary>
 internal static class Batch
 {
@@ -33,21 +33,25 @@ internal static class Batch
 
     /// <summary>
     /// Times the variants of every benchmark of <paramref name="batch"/>, interleaved in the same
-    /// rounds, and returns each benchmark's measurements, in its order.
+    /// rounds, and returns them as one group: a benchmark's own, or for a batch of several, the batch's,
+    /// whose rows' variants have names of their own, such as <see cref="Builders.InPlace"/>, so that
+    /// each row's compares with the first's. Only the first row's A/A copy counts as the group's, and
+    /// the others' are variants of their own.
     /// </summary>
-    public static Result[] Measure(IReadOnlyList<Benchmark> batch, HarnessOptions options)
+    public static Result Measure(IReadOnlyList<Benchmark> batch, HarnessOptions options)
     {
         var measurements = Harness.Measure([.. batch.SelectMany(benchmark => benchmark.Variants)], options);
-
-        var results = new Result[batch.Count];
-        var start = 0;
-        for (var index = 0; index < batch.Count; index++)
+        if (batch.Count == 1)
         {
-            var end = start + batch[index].Variants.Count;
-            results[index] = new Result(batch[index], measurements[start..end]);
-            start = end;
+            return new Result(batch[0].Name, measurements);
         }
 
-        return results;
+        var firstRow = batch[0].Variants.Count;
+        for (var index = firstRow; index < measurements.Length; index++)
+        {
+            measurements[index] = measurements[index] with { IsCopy = false };
+        }
+
+        return new Result(batch[0].Batch!, measurements);
     }
 }
