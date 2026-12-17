@@ -6,7 +6,7 @@
 // call allocates, and then each codec's encoded sizes. README.md describes
 // the suite.
 //
-//     swift run -c release Strings [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick]
+//     swift run -c release Strings [--run regex] [--rounds n] [--warmup n] [--sample ms] [--quick] [--json path]
 
 import Codecs
 import Harness
@@ -27,28 +27,25 @@ do {
     try addStrings(MessagePackCodec(), to: &benchmarks)
     // The reads of systems without UTF8Span, which write as tafla does
     try addStrings(TaflaStringValidatingCodec(), readsOnly: true, to: &benchmarks)
-    // tafla's twice, an A/A pair that shows the harness's noise
-    try addStrings(reference, name: "tafla A/A", to: &benchmarks)
 } catch {
     fail(error)
 }
 
-try run(benchmarks, arguments: arguments, reference: reference.name)
+try run(benchmarks, suite: "strings", arguments: arguments, reference: reference.name)
 try printSizes(of: [reference, TaflaGenCodec(), FlatBuffersCodec(), ProtobufCodec(), MessagePackCodec()])
 
 /// Adds a codec's variants of every shape's benchmarks, or only of its reads,
-/// named `name` or the codec's name, after checking that it reads back every
-/// shape. It's generic, so that the compiler specializes it for each codec's
+/// after checking that the codec reads back every shape. The compiler
+/// specializes this generic function for each codec's
 /// type, and each variant's loop, which Package.swift keeps from being merged
 /// with others, is code of its own that calls the codec directly.
 func addStrings<C: StringsCodec>(
     _ codec: C,
-    name: String? = nil,
     readsOnly: Bool = false,
     to benchmarks: inout [Benchmark]
 ) throws {
     try checkStrings(codec)
-    let name = name ?? codec.name
+    let name = codec.name
 
     for shape in stringShapes {
         let strings = shape.strings

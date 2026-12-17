@@ -16,6 +16,12 @@ internal static class Builders
     /// <summary>The report's table of nested builders</summary>
     public const string Group = "builders";
 
+    /// <summary>The variant of a row that writes from a builder for each table, as the other languages name it</summary>
+    public const string FromBuilders = "builders";
+
+    /// <summary>The variant of a row that writes in place, as the other languages name it</summary>
+    public const string InPlace = "in place";
+
     /// <summary>The lengths of the chains, in tables of the string and the table before them</summary>
     public static readonly int[] ChainLengths = [10, 200, 400];
 
@@ -90,8 +96,8 @@ internal static class Builders
 
         return
         [
-            Row($"{chain} builders", chain, builders, expected),
-            Row($"{chain} tables in place", chain, new ChainInPlace(length), expected),
+            Row($"{chain} builders", FromBuilders, chain, builders, expected),
+            Row($"{chain} tables in place", InPlace, chain, new ChainInPlace(length), expected),
         ];
     }
 
@@ -103,8 +109,8 @@ internal static class Builders
 
         return
         [
-            Row($"{tree} of builders", tree, builders, expected),
-            Row($"{tree} in place", tree, new TreeInPlace(depth, fanout), expected),
+            Row($"{tree} of builders", FromBuilders, tree, builders, expected),
+            Row($"{tree} in place", InPlace, tree, new TreeInPlace(depth, fanout), expected),
         ];
     }
 
@@ -116,8 +122,8 @@ internal static class Builders
 
         return
         [
-            Row($"{vector} builders of a uint32", vector, builders, expected),
-            Row($"{vector} tables of a uint32 in place", vector, new UInt32sInPlace(count), expected),
+            Row($"{vector} builders of a uint32", FromBuilders, vector, builders, expected),
+            Row($"{vector} tables of a uint32 in place", InPlace, vector, new UInt32sInPlace(count), expected),
         ];
     }
 
@@ -129,8 +135,8 @@ internal static class Builders
 
         return
         [
-            Row($"{vector} builders of a string", vector, builders, expected),
-            Row($"{vector} tables of a string in place", vector, new StringsInPlace(count), expected),
+            Row($"{vector} builders of a string", FromBuilders, vector, builders, expected),
+            Row($"{vector} tables of a string in place", InPlace, vector, new StringsInPlace(count), expected),
         ];
     }
 
@@ -142,8 +148,8 @@ internal static class Builders
 
         return
         [
-            Row($"{nesting} from builders", nesting, builders, expected),
-            Row($"{nesting} in place", nesting, new PaddedInPlace(depth), expected),
+            Row($"{nesting} from builders", FromBuilders, nesting, builders, expected),
+            Row($"{nesting} in place", InPlace, nesting, new PaddedInPlace(depth), expected),
         ];
     }
 
@@ -204,17 +210,18 @@ internal static class Builders
 
         return
         [
-            Row($"{shape} from builders", shape, builders, expected),
-            Row($"{shape} in place", shape, inPlace, expected),
+            Row($"{shape} from builders", FromBuilders, shape, builders, expected),
+            Row($"{shape} in place", InPlace, shape, inPlace, expected),
         ];
     }
 
     /// <summary>
-    /// A row of one way of writing a shape, and its A/A copy, which must write <paramref name="expected"/>,
-    /// timed in the batch of the shape's rows, <paramref name="shape"/>.
+    /// A row of one way of writing a shape, <paramref name="way"/>, and its A/A copy, which must write
+    /// <paramref name="expected"/>, timed in the batch of the shape's rows, <paramref name="shape"/>.
     /// </summary>
-    private static Benchmark Row<TWrite>(string name, string shape, TWrite write, byte[] expected)
-        where TWrite : struct, INestedWrite => new(Group, name, Loops.WithCopy(new WriteNested<TWrite>(write, expected)), shape);
+    private static Benchmark Row<TWrite>(string name, string way, string shape, TWrite write, byte[] expected)
+        where TWrite : struct, INestedWrite =>
+        new(Group, name, Loops.WithCopy(new WriteNested<TWrite>(way, write, expected)), shape);
 
     /// <summary>A count with its thousands separated, as the other languages name their rows</summary>
     private static string Count(int count) => count.ToString("N0", CultureInfo.InvariantCulture);

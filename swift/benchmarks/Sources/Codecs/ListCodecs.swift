@@ -23,11 +23,9 @@ public protocol StringListCodec: Codec where Bytes == [UInt8] {
 public struct TaflaGenStringList: StringListCodec {
     public typealias Bytes = [UInt8]
 
-    public let name: String
+    public init() {}
 
-    public init(name: String = "tafla-gen [string]") {
-        self.name = name
-    }
+    public var name: String { "tafla-gen [string]" }
 
     public func serializeStrings(_ strings: [String]) throws -> [UInt8] {
         try StringListFields(items: strings).serialize()

@@ -102,6 +102,7 @@ let package = Package(
             swiftSettings: [separateLoops]
         ),
         .executableTarget(name: "Encoding", dependencies: ["Codecs", "Workloads"]),
+        .testTarget(name: "HarnessTests", dependencies: ["Harness", "Reporting"]),
         .testTarget(name: "CodecsTests", dependencies: ["Codecs", "Workloads"]),
     ]
 )

@@ -14,6 +14,7 @@
     "bench": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/fields/main.ts",
     "bench:builders": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/builders/main.ts",
     "bench:compare": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/comparison/main.ts",
+    "bench:report": "node --no-strip-types --import @snovader/node-hooks/register benchmarks/report/main.ts",
     "bench:strings": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/strings/main.ts",
     "bench:strings:no-buffer": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --import ./core/test/no-buffer.ts --conditions=tafla-bundle benchmarks/strings/main.ts",
     "bench:lists": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle benchmarks/strings/lists/main.ts",
@@ -28,6 +29,7 @@
     "package:check": "yarn workspace tafla build && node --no-strip-types --import @snovader/node-hooks/register core/test/dist.ts",
     "test": "node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-bundle --test --test-isolation=none 'core/test/**/!(big-endian).test.ts' && node --no-strip-types --import @snovader/node-hooks/register bundle.ts node --no-strip-types --import @snovader/node-hooks/register --import ./core/test/no-buffer.ts --conditions=tafla-bundle --test --test-isolation=none 'core/test/**/!(big-endian).test.ts' && node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source --import hypotes/register --test core/test/big-endian.test.ts",
     "test:gen": "yarn workspace @tafla/gen build && node --no-strip-types --import @snovader/node-hooks/register --import hypotes/register --test 'gen/test/**/*.test.ts'",
+    "test:report": "node --no-strip-types --import @snovader/node-hooks/register --import hypotes/register --test benchmarks/report/report.test.ts",
     "test:watch": "node --no-strip-types --import @snovader/node-hooks/register --conditions=tafla-source --import hypotes/register --test --watch 'core/test/**/*.test.ts'",
     "typecheck": "tsrs -b --fast"
   },

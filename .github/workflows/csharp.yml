@@ -340,6 +340,16 @@ jobs:
       - name: Print the encoded sizes
         run: dotnet run -c Release --no-build --project benchmarks/Tafla.Benchmarks -- encoding
 
+      # That the harness writes runs that the shared reporter reads and
+      # compares, from two processes of one benchmark
+      - name: Prepare the reporter's dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Report two short runs of the comparison
+        working-directory: typescript
+        run: |
+          yarn bench:report --processes 2 -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll --quick --run '^record: serialize$'
+
   # A 32-bit process on x86, with Microsoft's x86 SDK, where a .NET array's
   # elements are aligned only to 4 bytes, positions plus lengths can overflow
   # 32 bits, and floats return on the x87 stack

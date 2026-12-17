@@ -1,17 +1,15 @@
 // Command strings times how tafla and the other libraries write and read
-// tables of 16 distinct strings of one shape, interleaved, and prints each
-// benchmark's fastest call, its ratio to tafla's, the median call, what a
-// call allocates and each shape's encoded size. README.md describes the
-// suite.
+// tables of 16 distinct strings of one shape, interleaved, with an A/A copy
+// of tafla's, writes every round as JSON with -json, for
+// typescript/benchmarks/report, and prints each shape's encoded size.
+// README.md describes the suite.
 //
-//	go run ./cmd/strings [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick]
+//	go run ./cmd/strings [-run regexp] [-rounds n] [-warmup n] [-sample duration] [-quick] [-json path]
 package main
 
 import (
-	"flag"
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"time"
 
@@ -35,18 +33,8 @@ type benchmark struct {
 }
 
 func main() {
-	run := flag.String("run", "", "a regular expression of the benchmarks to run")
-	rounds := flag.Int("rounds", 30, "the timed rounds of each benchmark")
-	warmup := flag.Int("warmup", 3, "the warm-up rounds of each benchmark")
-	sample := flag.Duration("sample", 20*time.Millisecond, "the time of a round of a variant")
-	quick := flag.Bool("quick", false, "runs every benchmark briefly, to check that it works")
-	flag.Parse()
-
-	options := harness.Options{Rounds: *rounds, WarmupRounds: *warmup, SampleTime: *sample}
-	if *quick {
-		options = harness.Options{Rounds: 2, WarmupRounds: 0, SampleTime: time.Millisecond}
-	}
-	selected := regexp.MustCompile(*run)
+	command := harness.ParseFlags()
+	options, selected := command.Options, command.Selected
 
 	codecs := stringtables.Codecs()
 	if err := check(codecs); err != nil {
@@ -55,10 +43,10 @@ func main() {
 	}
 
 	fmt.Printf("%s on %s/%s, %d CPUs\n", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Printf("Start: %s", harness.Uptime())
+	fmt.Printf("Start: %s\n", harness.Uptime())
 	started := time.Now()
 
-	var results []harness.Result
+	run := harness.NewRun("strings", options)
 	for _, shape := range stringtables.Shapes {
 		for _, benchmark := range benchmarks(codecs, shape) {
 			if !selected.MatchString(benchmark.name) {
@@ -66,15 +54,17 @@ func main() {
 			}
 
 			measurements := harness.Measure(benchmark.variants, options)
-			results = append(results, harness.Result{Name: benchmark.name, Measurements: measurements})
-			fmt.Fprintf(os.Stderr, "%s: %s\n", benchmark.name, harness.Summary(measurements))
+			run.Add(harness.Result{Name: benchmark.name, Measurements: measurements})
 		}
 	}
 
-	fmt.Printf("End: %s", harness.Uptime())
-	fmt.Printf("Took %s, %d rounds of %s after %d warm-up rounds\n\n",
+	fmt.Printf("End: %s\n", harness.Uptime())
+	fmt.Printf("Took %s, at least %d rounds of %s after %d warm-up rounds\n\n",
 		time.Since(started).Round(time.Second), options.Rounds, options.SampleTime, options.WarmupRounds)
-	harness.Report(results)
+	if err := run.Finish(command.JSON); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	printSizes(codecs)
 
 	runtime.KeepAlive(sinkBytes)

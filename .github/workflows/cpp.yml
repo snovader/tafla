@@ -401,6 +401,15 @@ jobs:
       - name: Print allocations of strings
         run: build/benchmarks/tafla_allocation --strings
 
+      # That the harness writes runs that the shared reporter reads and
+      # compares, from two processes of the comparison
+      - name: Prepare the reporter's dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Report two short runs of the comparison
+        working-directory: typescript
+        run: yarn bench:report --processes 2 -- ../cpp/build/benchmarks/tafla_comparison --quick
+
   # The check that the main branch's ruleset requires. It passes when every job
   # passed, or was skipped because the change doesn't touch C++.
   checks:

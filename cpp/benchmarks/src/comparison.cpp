@@ -9,9 +9,8 @@ int main(int argc, char** argv) {
     using namespace tafla::benchmarks;
 
     const auto arguments = parse(argc, argv);
-    print_load("before");
 
     const Inputs inputs;
-    run(arguments, benchmarks(inputs));
+    run("comparison", arguments, benchmarks(inputs));
     return 0;
 }

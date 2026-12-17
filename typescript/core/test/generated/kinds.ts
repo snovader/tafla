@@ -264,7 +264,17 @@ function optionalScalarOf(
     return getters[has]() ? value : undefined;
 }
 
+/**
+ * Reads a field's value from what its getter returned, which is undefined
+ * where the table leaves the field out: one that's optional, or one that a
+ * version after the table's added, which a table of every version that the
+ * class reads may lack, whatever its kind
+ */
 function readValue(kind: Kind, value: unknown, order: Order): unknown {
+    if (value == null) {
+        return undefined;
+    }
+
     if (typeof kind === 'string') {
         return kind === 'strings'
             ? readStrings(value as StringView, order)
@@ -280,7 +290,7 @@ function readValue(kind: Kind, value: unknown, order: Order): unknown {
 
         case 'table':
         case 'struct':
-            return readFields(kind, value as object, order);
+            return readFields(kind, value, order);
 
         case 'vector':
             return readVector(kind.item, value as View<object>, order);
@@ -291,7 +301,7 @@ function readValue(kind: Kind, value: unknown, order: Order): unknown {
             );
 
         case 'optional':
-            return value == null ? undefined : readValue(kind.of, value, order);
+            return readValue(kind.of, value, order);
     }
 }
 
