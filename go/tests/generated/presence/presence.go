@@ -853,34 +853,17 @@ func (t PointV1) Fields() (PointV1Fields, error) {
 //go:noinline
 func (t PointV1) checkedFields() (PointV1Fields, error) {
 	var fields PointV1Fields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.X, err = t.X(); err != nil {
+		return PointV1Fields{}, err
+	}
+
+	if fields.Y, err = t.Y(); err != nil {
 		return PointV1Fields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [PointV1] into fields, as Fields reads
-// them, which a table that holds it reads into its own.
-func (t PointV1) readFields(fields *PointV1Fields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	if fields.X, err = reader.GetFloat64(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return err
-	}
-	if fields.Y, err = reader.GetFloat64(position); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // PointV1Fields are the fields of a [PointV1], to write.
@@ -1355,14 +1338,10 @@ func (t SampleV1) Fields() (SampleV1Fields, error) {
 //
 //go:noinline
 func (t SampleV1) checkedFields() (SampleV1Fields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields SampleV1Fields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return SampleV1Fields{}, err
-	}
-	if fields.Key, err = reader.GetUint32(position); err != nil {
+	if fields.Key, err = t.Key(); err != nil {
 		return SampleV1Fields{}, err
 	}
 
@@ -2334,27 +2313,13 @@ func (t DetailV1) Fields() (DetailV1Fields, error) {
 //go:noinline
 func (t DetailV1) checkedFields() (DetailV1Fields, error) {
 	var fields DetailV1Fields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Count, err = t.Count(); err != nil {
 		return DetailV1Fields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [DetailV1] into fields, as Fields reads
-// them, which a table that holds it reads into its own.
-func (t DetailV1) readFields(fields *DetailV1Fields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	if fields.Count, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // DetailV1Fields are the fields of a [DetailV1], to write.
@@ -2577,14 +2542,10 @@ func (t WideV1) Fields() (WideV1Fields, error) {
 //
 //go:noinline
 func (t WideV1) checkedFields() (WideV1Fields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields WideV1Fields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return WideV1Fields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
+	if fields.Id, err = t.Id(); err != nil {
 		return WideV1Fields{}, err
 	}
 
@@ -2715,21 +2676,14 @@ func (t Interval) Fields() (IntervalFields, error) {
 //
 //go:noinline
 func (t Interval) checkedFields() (IntervalFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields IntervalFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return IntervalFields{}, err
-	}
-	if fields.Start, err = reader.GetInt32(position); err != nil {
+	if fields.Start, err = t.Start(); err != nil {
 		return IntervalFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return IntervalFields{}, err
-	}
-	if fields.Stop, err = reader.GetInt32(position); err != nil {
+	if fields.Stop, err = t.Stop(); err != nil {
 		return IntervalFields{}, err
 	}
 
@@ -2859,21 +2813,14 @@ func (t IntervalV1) Fields() (IntervalV1Fields, error) {
 //
 //go:noinline
 func (t IntervalV1) checkedFields() (IntervalV1Fields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields IntervalV1Fields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return IntervalV1Fields{}, err
-	}
-	if fields.Start, err = reader.GetInt32(position); err != nil {
+	if fields.Start, err = t.Start(); err != nil {
 		return IntervalV1Fields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return IntervalV1Fields{}, err
-	}
-	if fields.Stop, err = reader.GetInt32(position); err != nil {
+	if fields.Stop, err = t.Stop(); err != nil {
 		return IntervalV1Fields{}, err
 	}
 

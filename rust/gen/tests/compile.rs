@@ -542,8 +542,8 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
     // Go writes a message's fields of fixed size itself, with
     // encoding/binary for offsets and scalars wider than a byte, and math
     // for floats, and others with the runtime's writer. Fields() reads those
-    // of a message or table with uint32 offsets itself, with encoding/binary
-    // for every offset, and math for floats, and others with the reader.
+    // itself, with encoding/binary for every offset wider than a byte, and
+    // math for floats, and others with the reader.
     for (source, binary, math) in [
         (
             "message M (offset_type: uint8) { b: bool; s: string; }",
