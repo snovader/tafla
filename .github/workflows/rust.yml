@@ -524,7 +524,7 @@ jobs:
   # passed, or was skipped because the change doesn't touch Rust.
   checks:
     name: Rust checks
-    needs: [changes, formatting, lint, test, miri, i686, arm64, benchmark, wasm, pypi]
+    needs: [changes, formatting, lint, test, gen-features, miri, i686, arm64, benchmark, wasm, pypi]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()
