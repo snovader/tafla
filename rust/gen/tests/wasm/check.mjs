@@ -468,8 +468,8 @@ function checkBufferWriterRooms(what, code) {
  * native generation does, rather than in a 32-bit `usize` that wrapped, which
  * would write a message too long for its offsets: the fixed bytes that start
  * `Top`'s room are its offsets, its nested tables of fixed size, a string's
- * count and the 4 bytes that a forward write keeps spare, and each nested
- * table's `room()` returns its length, as
+ * count and the 4 bytes that a forward write keeps spare, and the `room()` of
+ * each nested table too long to have a fixed size returns its length, as
  * `forward_rooms_count_tables_longer_than_a_32_bit_usize()` in
  * tests/compile.rs checks natively
  *
@@ -492,11 +492,21 @@ function checkForwardRooms(what, code, top) {
     if (room === null || Number(room[1]) !== fixed) {
         fail(`${what}: a room of ${room?.[1]} rather than ${fixed}`);
     }
-    for (const [, table, length] of code.matchAll(
-        /The most bytes that an? `(T\d+)` takes[^]*?return (\d+);/g
-    )) {
+    // Each table too long to have a fixed size works out its room itself,
+    // in a static room() of its own class
+    const unfixed = top.filter(fieldType => lengthOf(fieldType) > 0xffffffff);
+    for (const table of new Set(unfixed)) {
+        const classes = code.split(/^(?=(?:export )?class )/m);
+        const body = classes.find(part =>
+            new RegExp(`^(?:export )?class ${table} \\{`).test(part)
+        );
+        const length = /static room\([^)]*\)[^{]*\{\s*return (\d+);/.exec(
+            body ?? ''
+        )?.[1];
         if (Number(length) !== lengthOf(table)) {
-            fail(`${what}: ${table}.room() returns ${length}`);
+            fail(
+                `${what}: ${table}.room() returns ${length} rather than ${lengthOf(table)}`
+            );
         }
     }
 }

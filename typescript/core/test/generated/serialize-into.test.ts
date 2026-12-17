@@ -122,11 +122,11 @@ describe.each(TARGETS)('%s', target => {
     const shapes = SCHEMAS.shapes[target];
 
     describe('offset types', () => {
-        // 64 characters of ASCII may take 192 bytes for all that the room
-        // knows, so the room of the Uint8Offsets is more than its offsets
-        // address, while the table is 8 bytes of offsets, an id, the string
-        // and an array of 4 bytes and two uint16s, 76 bytes
-        const NAME = 'a'.repeat(64);
+        // 80 characters of ASCII may take 240 bytes for all that the room
+        // knows, so the room of the Uint8Offsets, 258 bytes, is more than
+        // its offsets address, while its table, of an id, the string and an
+        // array of two uint16s, is 94 bytes
+        const NAME = 'a'.repeat(80);
         const FIELDS = { id: 1, name: NAME, values: [2, 3] };
 
         it('should write a table that its offsets address into bytes of more room than they address', () => {
