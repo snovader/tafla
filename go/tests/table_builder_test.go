@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -270,6 +271,57 @@ func listFromBuilders(values []float32) []byte {
 	}
 
 	return must(builder.Bytes())
+}
+
+// An item has the builder's setters, which take and return the same, but not
+// Bytes, and isn't a table to nest, so the function that fills it can set
+// its fields but can't write the table or nest it
+func TestAnItemHasTheBuildersSettersButCantWriteOrNestItsTable(t *testing.T) {
+	item := reflect.TypeFor[tafla.Item]()
+	builder := reflect.TypeFor[*tafla.TableBuilder]()
+	nested := reflect.TypeFor[tafla.NestedTable]()
+
+	for index := range builder.NumMethod() {
+		method := builder.Method(index)
+		setter, ok := item.MethodByName(method.Name)
+		if method.Name == "Bytes" {
+			if ok {
+				t.Errorf("an item has Bytes")
+			}
+			continue
+		}
+		if !ok {
+			t.Errorf("an item hasn't %s", method.Name)
+		} else if !sameSignature(method.Type, setter.Type) {
+			t.Errorf("an item's %s is %v, and the builder's %v", method.Name, setter.Type, method.Type)
+		}
+	}
+	if item.NumMethod() != builder.NumMethod()-1 {
+		t.Errorf("an item has %d methods, and the builder %d", item.NumMethod(), builder.NumMethod())
+	}
+
+	if !builder.Implements(nested) || item.Implements(nested) || reflect.PointerTo(item).Implements(nested) {
+		t.Errorf("only a builder is a NestedTable")
+	}
+}
+
+// sameSignature reports whether two methods' types, whose first parameter is
+// the receiver, take and return the same types
+func sameSignature(a, b reflect.Type) bool {
+	if a.NumIn() != b.NumIn() || a.NumOut() != b.NumOut() || a.IsVariadic() != b.IsVariadic() {
+		return false
+	}
+	for index := 1; index < a.NumIn(); index++ {
+		if a.In(index) != b.In(index) {
+			return false
+		}
+	}
+	for index := range a.NumOut() {
+		if a.Out(index) != b.Out(index) {
+			return false
+		}
+	}
+	return true
 }
 
 // What an item's function returns, an item left incomplete, and a table
