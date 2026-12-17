@@ -1082,11 +1082,14 @@ export class Header {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1343,11 +1346,14 @@ export class Strip {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1681,11 +1687,14 @@ export class Track {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,

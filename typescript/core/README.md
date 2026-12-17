@@ -176,6 +176,15 @@ then the fields in the order they were set:
   arrays of structs, which `setStructArray()` writes, to their largest scalar's
   size. `setTable()` aligns a nested table to the largest alignment of its
   arrays when given its builder, and to 4 bytes by default when given bytes.
+- An array's length must read the same throughout a write. Arrays are copied
+  with `set()`, which copies a typed array's own elements and reads any other
+  array-like's length again: one that reads longer throws a `RangeError` before
+  any element is written, and one that reads shorter, such as a `Proxy` whose
+  length changes, or a typed array whose `length` property hides its own, leaves
+  the elements after it as the bytes were. A writer from
+  `TableWriter.forward()`, whose bytes are a scratch's, throws a `RangeError`
+  for such a typed array instead, and reads any other array-like once, value by
+  value to the count, writing a value that it doesn't hold as NaN or 0.
 - A vector starts with its item count and the end of each item, counted from the
   vector's start, so `getVectorOffset()` finds any item from two ends, without
   reading the items before it. `getVectorItemOffset()` finds it from the count

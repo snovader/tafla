@@ -1010,34 +1010,37 @@ message that may take more, such as one whose strings hold more than about
 fixed fields alone that's longer always is. Either way, for fields that read
 the same each time, the bytes and the errors are those of `serialize()`.
 
-A message written whole reads each field once, and its string again when
-it's too long for the scratch and `serialize()` writes it. Any other reads its
+A message written whole reads each field once, and its string again when it's
+too long for the scratch and `serialize()` writes it. Any other reads its
 strings, arrays, vectors and nested tables for its room, and again to write
-them, or for `serialize()` to, so their getters run more than once, and a
-field that changes between the reads is written as it was read the second
-time, or throws: `lendTableScratch()` throws a `BuildError` of kind
-`'not-as-sized'` for a table longer than its room, and the writer a
-`RangeError`, or its `finish()` that `BuildError`, for one longer than the
-scratch, where `serialize()` may write the table or throw another error. The
-second read of an array of structs or a vector of tables, and of its length,
-gives both its count and its items, so the table holds as many as it reserves,
-and an array of structs whose length reads otherwise when its items are
-written, or a vector of tables that a getter of an item shortens while it's
-written, throws a `TypeError`, as the second does in `serialize()`. An array of scalars' count, which an
-`ArrayLike` gives, is checked as `serialize()` checks it, and the elements that
-a shorter length read again leaves out are written as zero, as in
+them, or for `serialize()` to, so their getters run more than once, and a field
+that changes between the reads is written as it was read the second time, or
+throws: `lendTableScratch()` throws a `BuildError` of kind `'not-as-sized'` for
+a table longer than its room, and the writer a `RangeError`, or its `finish()`
+that `BuildError`, for one longer than the scratch, where `serialize()` may
+write the table or throw another error. The second read of an array of structs
+or a vector of tables, and of its length, gives both its count and its items, so
+the table holds as many as it reserves, and an array of structs whose length
+reads otherwise when its items are written, or a vector of tables that a getter
+of an item shortens while it's written, throws a `TypeError`, as the second does
+in `serialize()`. An array of scalars' count, which an `ArrayLike` gives, is
+checked as `serialize()` checks it. A typed array whose own length isn't that
+count throws a `RangeError`, and any other array-like is read once, value by
+value, to its count, with NaN or 0 for a value that it no longer holds, rather
+than leaving the scratch's bytes. An array's length must still read the same
+each time: `serialize()` and `serializeInto()` copy an array with `set()`, which
+leaves the values that it no longer holds as the bytes were, zero in
 `serialize()`'s new bytes. A message written into the same scratch by a getter
-of another's fields, while the other is written, takes bytes of its own, and
-the table scratch is separate from the string scratch, so `serialize()`,
-`serializeInto()` and a write into another scratch leave the bytes lent as
-they were. The next `serializeBorrowed()` given the same scratch, though,
-writes its message over the bytes lent before it reads its fields, so a caller
-copies them, or writes into another scratch, before they, or an array that a
-reader of them returns, are a field of the next. A call that throws before it
-gives the scratch's bytes back, such as for a getter that throws, leaves them
-to the collector, and the scratch's next write allocates others. A static
-method doesn't clash with a field's getter, so no field name takes a `_` for
-it.
+of another's fields, while the other is written, takes bytes of its own, and the
+table scratch is separate from the string scratch, so `serialize()`,
+`serializeInto()` and a write into another scratch leave the bytes lent as they
+were. The next `serializeBorrowed()` given the same scratch, though, writes its
+message over the bytes lent before it reads its fields, so a caller copies them,
+or writes into another scratch, before they, or an array that a reader of them
+returns, are a field of the next. A call that throws before it gives the
+scratch's bytes back, such as for a getter that throws, leaves them to the
+collector, and the scratch's next write allocates others. A static method
+doesn't clash with a field's getter, so no field name takes a `_` for it.
 
 On TypeScript's comparison and strings suites, on an Apple M2 Pro with Node
 24, 26 and 27, `serializeBorrowed()` lent the document of 100 rows in 0.56 to

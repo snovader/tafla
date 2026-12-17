@@ -14,12 +14,32 @@ import type { ElementSize, TypedArray } from './types.ts';
 // element type is copied as bytes, and any other array-like converted as the
 // typed array's constructor would.
 //
-// The count is the length that the caller checked, rather than read again:
-// the view that an aligned array is written through starts at `position` in
-// the bytes' buffer, so a length that grew in between would reach past bytes
-// that are part of a larger buffer. A longer array-like throws a RangeError
-// before any element is written, as a typed array's set() throws for a longer
-// source.
+// The count is the length that the caller checked, rather than read again: the
+// view that an aligned array is written through starts at `position` in the
+// bytes' buffer, so a length that grew in between would reach past bytes that
+// are part of a larger buffer.
+//
+// The values are copied by `set()`, which copies a typed array's own elements,
+// and reads any other array-like's length again. A longer array-like throws a
+// RangeError before any element is written, as `set()` throws for a longer
+// source. A shorter one, such as a `Proxy` whose length changes between the
+// reads, or a typed array whose `length` property says it holds more than it
+// does, leaves the elements after it as the bytes were: zero in new bytes, or
+// the caller's own in theirs.
+//
+// A writer into a scratch's bytes, which may hold another caller's message,
+// passes `once`. A typed array must then hold `count` elements by its own
+// length, which `%TypedArray%`'s getter reads, or the functions throw a
+// RangeError before any is written, and any other array-like is read once,
+// value by value, to `count`, with a value that it doesn't hold written as
+// `set()` writes a missing one, as NaN or 0. The check took 1.06–1.09 times
+// the time to lend the document of 100 rows, and the loop 1.01–1.04 times with
+// `number[]` columns. Reading every array-like that way took 1.43–1.53 times
+// the time of a document of 100,000 rows of `number[]` columns, and checking
+// every typed array 1.02–1.06 times the time to write the document of 100
+// rows; a table in a scratch is 64 KiB at most, and its loop sees no typed
+// arrays, so it shares no type feedback with them, as below. Neither copy
+// writes the bytes before it, which may be of the same buffer as the values.
 //
 // The bundle inlines setElements into each of its callers so that each
 // conversion and typed array construction sees one type, whatever other
@@ -32,74 +52,110 @@ export function setInt8Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Int8Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
     const byteOffset = bytes.byteOffset + position;
-    new Int8Array(bytes.buffer, byteOffset, count).set(values);
+    const target = new Int8Array(bytes.buffer, byteOffset, count);
+    if (!once) {
+        target.set(values);
+    } else if (ArrayBuffer.isView(values)) {
+        assertHolds(values, count);
+        target.set(values);
+    } else {
+        for (let i = 0; i < count; i++) {
+            target[i] = values[i];
+        }
+    }
 }
 
 export function setUint8Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Uint8Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
     const byteOffset = bytes.byteOffset + position;
-    new Uint8Array(bytes.buffer, byteOffset, count).set(values);
+    const target = new Uint8Array(bytes.buffer, byteOffset, count);
+    if (!once) {
+        target.set(values);
+    } else if (ArrayBuffer.isView(values)) {
+        assertHolds(values, count);
+        target.set(values);
+    } else {
+        for (let i = 0; i < count; i++) {
+            target[i] = values[i];
+        }
+    }
 }
 
 export function setInt16Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Int16Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Int16Array, SIZEOF_16);
+    setElements(bytes, position, values, count, once, Int16Array, SIZEOF_16);
 }
 
 export function setUint16Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Uint16Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Uint16Array, SIZEOF_16);
+    setElements(bytes, position, values, count, once, Uint16Array, SIZEOF_16);
 }
 
 export function setInt32Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Int32Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Int32Array, SIZEOF_32);
+    setElements(bytes, position, values, count, once, Int32Array, SIZEOF_32);
 }
 
 export function setUint32Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Uint32Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Uint32Array, SIZEOF_32);
+    setElements(bytes, position, values, count, once, Uint32Array, SIZEOF_32);
 }
 
 export function setInt64Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<bigint> | BigInt64Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, BigInt64Array, SIZEOF_64);
+    setElements(bytes, position, values, count, once, BigInt64Array, SIZEOF_64);
 }
 
 export function setUint64Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<bigint> | BigUint64Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, BigUint64Array, SIZEOF_64);
+    setElements(
+        bytes,
+        position,
+        values,
+        count,
+        once,
+        BigUint64Array,
+        SIZEOF_64
+    );
 }
 
 // A `number[]` is rounded to float16s as `TableWriter.setFloat16()` rounds
@@ -112,25 +168,37 @@ export function setFloat16Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Float16Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
     const byteOffset = bytes.byteOffset + position;
     const converted = !(values instanceof Float16Array);
 
     if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
-        new Float16Array(bytes.buffer, byteOffset, count).set(values);
+        const target = new Float16Array(bytes.buffer, byteOffset, count);
+        if (!once) {
+            target.set(values);
+        } else if (ArrayBuffer.isView(values)) {
+            assertHolds(values, count);
+            target.set(values);
+        } else {
+            for (let i = 0; i < count; i++) {
+                target[i] = values[i];
+            }
+        }
 
         if (converted) {
             quietNaNs(bytes.buffer, byteOffset, count);
         }
     } else {
         const elements = converted ? new Float16Array(values) : values;
+        assertHolds(elements, count);
 
         if (converted) {
             quietNaNs(elements.buffer, 0, count);
         }
 
-        copyElements(bytes, position, count, elements);
+        copyElements(bytes, position, elements);
     }
 }
 
@@ -194,18 +262,20 @@ export function setFloat32Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Float32Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Float32Array, SIZEOF_32);
+    setElements(bytes, position, values, count, once, Float32Array, SIZEOF_32);
 }
 
 export function setFloat64Elements(
     bytes: Uint8Array,
     position: number,
     values: ArrayLike<number> | Float64Array,
-    count: number
+    count: number,
+    once: boolean
 ): void {
-    setElements(bytes, position, values, count, Float64Array, SIZEOF_64);
+    setElements(bytes, position, values, count, once, Float64Array, SIZEOF_64);
 }
 
 interface ElementArrayConstructor<T extends number | bigint> {
@@ -225,21 +295,58 @@ function setElements<T extends number | bigint>(
     position: number,
     values: ArrayLike<T>,
     count: number,
+    once: boolean,
     ArrayType: ElementArrayConstructor<T>,
     elementSize: ElementSize
 ): void {
     const byteOffset = bytes.byteOffset + position;
 
     if (IS_LITTLE_ENDIAN && byteOffset % elementSize === 0) {
-        new ArrayType(bytes.buffer, byteOffset, count).set(values);
+        const target = new ArrayType(bytes.buffer, byteOffset, count);
+        if (!once) {
+            target.set(values);
+        } else if (ArrayBuffer.isView(values)) {
+            assertHolds(values, count);
+            target.set(values);
+        } else {
+            for (let i = 0; i < count; i++) {
+                target[i] = values[i];
+            }
+        }
     } else {
-        copyElements(
-            bytes,
-            position,
-            count,
-            values instanceof ArrayType ? values : new ArrayType(values)
-        );
+        const elements =
+            values instanceof ArrayType ? values : new ArrayType(values);
+        assertHolds(elements, count);
+        copyElements(bytes, position, elements);
     }
+}
+
+/** `%TypedArray%.prototype`'s `length`, whose getter gives the length that `set()` copies */
+const TYPED_ARRAY_LENGTH = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(Int8Array.prototype) as object,
+    'length'
+);
+
+// oxlint-disable-next-line typescript/unbound-method -- it's called on a typed array with call()
+const typedArrayLength = TYPED_ARRAY_LENGTH!.get as (this: object) => number;
+
+/**
+ * Throws unless `elements` hold `count`, by their own length, which a
+ * `length` property of theirs doesn't hide
+ *
+ * @throws {RangeError} If they hold other than `count`.
+ */
+function assertHolds(elements: object, count: number): void {
+    const length = typedArrayLength.call(elements);
+    if (length !== count) {
+        throw heldError(count, length);
+    }
+}
+
+function heldError(count: number, length: number): RangeError {
+    return new RangeError(
+        `An array of ${count} elements held ${length} when it was written`
+    );
 }
 
 /**
@@ -249,15 +356,8 @@ function setElements<T extends number | bigint>(
 function copyElements(
     bytes: Uint8Array,
     position: number,
-    count: number,
     values: TypedArray
 ): void {
-    if (values.length > count) {
-        throw new RangeError(
-            `An array of ${count} elements held ${values.length} when it was written`
-        );
-    }
-
     const destination = bytes.subarray(position, position + values.byteLength);
 
     if (IS_LITTLE_ENDIAN) {

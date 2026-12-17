@@ -160,12 +160,16 @@ repository's first commits, for code built from its source before the release.
   non-negative integer, as `TableSizer`'s `add…Array()` methods do, since a
   writer from `TableWriter.forward()` or the constructor has no sizer. Such a
   length moved the writer back, or between bytes, where later writes were
-  dropped. They also write every byte of the elements that they reserve: a typed
-  array's `set()` reads the values' length again, and the elements that it
-  leaves out, when that length is shorter, as a `Proxy`'s may be, are written as
-  zero, as in new bytes, rather than left as the bytes were. They mark the
-  elements' last byte before the write, and zero the elements and write them
-  again only if it's still marked.
+  dropped. A writer from `forward()`, whose bytes are a scratch's and may hold
+  another caller's message, also throws a `RangeError` for a typed array whose
+  own length, which `set()` copies, isn't the count, as one whose `length`
+  property hides it, and reads any other array-like once, value by value, to its
+  count, rather than with `set()`, which reads its length again: a `Proxy` whose
+  length shrank between the reads left the scratch's bytes in the elements that
+  it didn't write. It writes a value that the array-like doesn't hold as `set()`
+  does, as NaN or 0. Other writers keep `set()`, whose elements left out are the
+  bytes' own, zero in new bytes: an array's length must read the same throughout
+  a write.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit reads and stores also share

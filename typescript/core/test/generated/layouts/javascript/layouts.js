@@ -119,11 +119,14 @@ export class Uint8Offsets {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint8OffsetsFields} fields
@@ -293,10 +296,13 @@ export class Uint8OffsetsSized {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint8OffsetsSizedFields} fields
@@ -502,10 +508,13 @@ export class Uint8OffsetsVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint8OffsetsVersionedFields} fields
@@ -719,10 +728,13 @@ export class Uint8OffsetsSizedVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint8OffsetsSizedVersionedFields} fields
@@ -896,11 +908,14 @@ export class Uint16Offsets {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint16OffsetsFields} fields
@@ -1071,10 +1086,13 @@ export class Uint16OffsetsSized {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint16OffsetsSizedFields} fields
@@ -1285,10 +1303,13 @@ export class Uint16OffsetsVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint16OffsetsVersionedFields} fields
@@ -1503,10 +1524,13 @@ export class Uint16OffsetsSizedVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint16OffsetsSizedVersionedFields} fields
@@ -1682,11 +1706,14 @@ export class Uint32Offsets {
      * `TableScratch.DEFAULT` is shared by every caller that passes it. Copy
      * it too before the view, or an array that a reader of it returns, is a
      * field of the next `serializeBorrowed()` given the same scratch, which
-     * writes over the bytes lent before it reads that field. A message that
-     * may take more than 64 KiB is written into new bytes, as `serialize()`
-     * writes it. It reads the fields whose lengths vary for their lengths
-     * before it or `serialize()` writes them, so their getters run more than
-     * once.
+     * writes over the bytes lent before it reads that field. An array's
+     * length must read the same each time it's read: a typed array whose own
+     * length differs throws a `RangeError`, and any other array-like is read
+     * once to the length that it gave first, with NaN or 0 for a value that
+     * it no longer holds. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint32OffsetsFields} fields
@@ -1859,10 +1886,13 @@ export class Uint32OffsetsSized {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint32OffsetsSizedFields} fields
@@ -2074,10 +2104,13 @@ export class Uint32OffsetsVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint32OffsetsVersionedFields} fields
@@ -2293,10 +2326,13 @@ export class Uint32OffsetsSizedVersioned {
      * passes it. Copy it too before the view, or an array that a reader of
      * it returns, is a field of the next `serializeBorrowed()` given the
      * same scratch, which writes over the bytes lent before it reads that
-     * field. A message that may take more than 64 KiB is written into new
-     * bytes, as `serialize()` writes it. It reads the fields whose lengths
-     * vary for their lengths before it or `serialize()` writes them, so
-     * their getters run more than once.
+     * field. An array's length must read the same each time it's read: a
+     * typed array whose own length differs throws a `RangeError`, and any
+     * other array-like is read once to the length that it gave first, with
+     * NaN or 0 for a value that it no longer holds. A message that may take
+     * more than 64 KiB is written into new bytes, as `serialize()` writes
+     * it. It reads the fields whose lengths vary for their lengths before it
+     * or `serialize()` writes them, so their getters run more than once.
      *
      * @param {TableScratch} scratch
      * @param {Uint32OffsetsSizedVersionedFields} fields
