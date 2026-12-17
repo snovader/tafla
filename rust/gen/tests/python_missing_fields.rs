@@ -82,8 +82,7 @@ fn diamond(missing: bool, reversed: bool) -> String {
 }
 
 fn python(schema: &str) -> String {
-    let target = Target::from_name("python").unwrap();
-    let files = compile("missing.tafla", schema, target, &Options::default()).unwrap();
+    let files = compile("missing.tafla", schema, Target::Python, &Options::default()).unwrap();
     files.into_iter().map(|file| file.contents).collect()
 }
 

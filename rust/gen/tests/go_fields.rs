@@ -4,6 +4,8 @@
 //! past that. The example schemas' tables stay within 16 fields, so these
 //! cover the others.
 
+#![cfg(feature = "go")]
+
 use std::fmt::Write as _;
 
 use tafla_gen::{Options, Target, compile};
@@ -52,8 +54,7 @@ fn fields_body<'a>(go: &'a str, table: &str) -> &'a str {
 
 #[test]
 fn go_reads_a_table_of_more_than_16_fields_through_its_own_fields() {
-    let target = Target::from_name("go").unwrap();
-    let files = compile("fields.tafla", &schema(), target, &Options::default()).unwrap();
+    let files = compile("fields.tafla", &schema(), Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
     let root = fields_body(&go, "Root");
 
@@ -118,8 +119,7 @@ message Wide {
     count: uint8;
 }
 ";
-    let target = Target::from_name("go").unwrap();
-    let files = compile("wide.tafla", source, target, &Options::default()).unwrap();
+    let files = compile("wide.tafla", source, Target::Go, &Options::default()).unwrap();
     let go: String = files.into_iter().map(|file| file.contents).collect();
     let wide = fields_body(&go, "Wide");
 

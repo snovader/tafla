@@ -5,6 +5,8 @@
 //! of strings that a message's `StringCursor` encodes. `TAFLA_GEN_UPDATE=1`
 //! rewrites them.
 
+#![cfg(feature = "csharp")]
+
 mod common;
 
 use std::fs;
@@ -18,9 +20,6 @@ const SCHEMAS: [(&str, &str); 2] = [("names", "Names.event.global"), ("cursor", 
 
 #[test]
 fn generated_code_of_the_csharp_tests_schemas_matches_their_files() {
-    let Some(target) = Target::from_name("csharp") else {
-        return; // A build without the C# target
-    };
     let tests = Path::new(REPOSITORY).join("csharp/tests");
 
     for (name, package) in SCHEMAS {
@@ -30,7 +29,7 @@ fn generated_code_of_the_csharp_tests_schemas_matches_their_files() {
             runtime: None,
             package: Some(package.parse().unwrap()),
         };
-        let files = compile(&file_name, &source, target, &options)
+        let files = compile(&file_name, &source, Target::CSharp, &options)
             .unwrap_or_else(|_| panic!("{file_name} has errors"));
 
         assert_no_differences(&compare_tree(&tests.join(name), &files));

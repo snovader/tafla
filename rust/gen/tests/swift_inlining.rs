@@ -6,6 +6,8 @@
 //! compile for minutes. Their `add(to:)` is forced inline too where their
 //! parent sizes them for each item of a vector.
 
+#![cfg(feature = "swift")]
+
 use tafla_gen::{Options, Target, compile};
 
 /// What `always_inline()` writes before a method that's forced inline

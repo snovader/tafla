@@ -6,6 +6,8 @@
 //! `cpp/tests/macros.tafla`, whose names are macros' in a namespace of
 //! macros' and reserved names. `TAFLA_GEN_UPDATE=1` rewrites them.
 
+#![cfg(feature = "cpp")]
+
 mod common;
 
 use std::fs;
@@ -20,9 +22,6 @@ const SCHEMAS: [(&str, Option<&str>); 2] =
 
 #[test]
 fn generated_code_of_the_cpp_tests_schemas_matches_their_files() {
-    let Some(target) = Target::from_name("cpp") else {
-        return; // A build without the C++ target
-    };
     let tests = Path::new(REPOSITORY).join("cpp/tests");
 
     let mut differences = Vec::new();
@@ -33,7 +32,7 @@ fn generated_code_of_the_cpp_tests_schemas_matches_their_files() {
             runtime: None,
             package: package.map(|package| package.parse().unwrap()),
         };
-        let files = compile(&file_name, &source, target, &options)
+        let files = compile(&file_name, &source, Target::Cpp, &options)
             .unwrap_or_else(|_| panic!("{file_name} has errors"));
 
         differences.extend(compare_tree(&tests.join(name), &files));

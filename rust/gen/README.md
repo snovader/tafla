@@ -1420,6 +1420,7 @@ it. Every generated file's path is relative to the output directory and
 within it.
 
 ```rust
+# #[cfg(all(feature = "python", feature = "rust"))] {
 use tafla_gen::{Diagnostic, Options, Target, compile};
 
 let source = "message Point { x: float64; y: float64; }";
@@ -1432,6 +1433,7 @@ let errors = compile("point.tafla", source, Target::Rust, &Options::default())
     .expect_err("the schema has an error");
 assert!(Diagnostic::render_all(&errors, "point.tafla", source)
     .starts_with("error: unknown type `flaot64`\n --> point.tafla:1:20\n"));
+# }
 ```
 
 The `cli` module is the command without its files, for a program that runs
@@ -1443,6 +1445,7 @@ each of its `schemas()`, and returns the files of each schema to write under
 its `out()`, and the errors, as the command prints them, of the others.
 
 ```rust
+# #[cfg(feature = "rust")] {
 use tafla_gen::cli::{Command, USAGE_ERROR};
 
 let Command::Generate(generation) = Command::parse(["rs", "point.tafla"].map(Into::into)) else {
@@ -1457,6 +1460,7 @@ let Command::Print(output) = Command::parse(["cobol".into()]) else {
 };
 assert_eq!(output.code, USAGE_ERROR);
 assert!(output.stderr.starts_with("error: unknown target `cobol`"));
+# }
 ```
 
 Each target has a Cargo feature, `typescript` (which generates JavaScript
