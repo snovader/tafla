@@ -12,7 +12,7 @@ import {
 
 /** A list of strings, as a vector of strings */
 export class StringList {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -229,7 +229,7 @@ export class NameVector {
 
 /** A list of strings, as a vector of tables of one string each */
 export class NameList {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 

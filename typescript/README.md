@@ -43,8 +43,9 @@ which need Node 26 to load oxfmt's and oxlint's. `oxfmt.config.ts` adds the
 paths that oxfmt ignores and the name `tafla`, which sorts after the other
 packages. `oxlint.config.ts` turns off two rules, `unicorn/prefer-spread` and
 `unicorn/escape-case`, and those that the FlatBuffers codec of the benchmarks
-breaks, which is written in the shape that flatc generates. The shared base
-allows the idioms that `AGENTS.md` lists, such as `== null` and truthiness
+breaks, which is written in the shape that flatc generates, and allows the
+`/* @__PURE__ */` annotations that tafla-gen writes inline with code. The shared
+base allows the idioms that `AGENTS.md` lists, such as `== null` and truthiness
 checks of nullable values, and reports a disable directive that suppresses
 nothing. Files are named in kebab-case, as the shared rule checks, and as
 tafla-gen names the modules that it generates. `tsconfig.base.json`,
@@ -124,6 +125,21 @@ it and imports the build to read back a table. It also checks that
 `TableBuilder`'s `writeField()` and `#writeFields()` take more bytecode than
 V8's limit for inlining, 460 bytes, so that V8 compiles each on its own, as
 `core/source/table-builder.ts` describes.
+
+`yarn package:check` then bundles the TypeScript and JavaScript that tafla-gen
+generates from `schemas/shapes.tafla` with the build, as a consumer's bundler
+does, with `core/test/consumer/generated.ts`. `core/test/consumer/consumer.ts`
+makes the consumer: a package of its own, outside tafla's, whose `tafla` is the
+build in `dist`, which each bundle must hold. The check bundles an entry that
+imports a lone struct, `Sample`, a message, `Point`, and a message with a
+version, `Document`, each of which writes and reads back a table, and one that
+imports them all and exports every export, and checks that the bundler left out
+the classes that each lone entry doesn't import: `Sample`'s bundle takes at most
+0.6 of every export's, since a single message kept by its layout takes it past
+0.7, and the others' at most 0.9. It bundles the same entries of the generated
+code compiled without comments too, and so without the code's `@__PURE__`
+annotations, which keeps every class, and runs each bundle. It prints the
+bundles' sizes, minified and compressed with gzip.
 
 ### Inlining scalar and array operations
 

@@ -1,0 +1,59 @@
+error: `first` is declared twice in `Sample`
+ --> field_name_errors.tafla:5:5
+  |
+5 |     first: uint16;
+  |     ^^^^^
+
+error: `Third` should be snake_case
+ --> field_name_errors.tafla:7:5
+  |
+7 |     Third: uint8;
+  |     ^^^^^
+
+error: `Third` should be snake_case
+ --> field_name_errors.tafla:8:5
+  |
+8 |     Third: uint8;
+  |     ^^^^^
+
+error: `Third` is declared twice in `Sample`
+ --> field_name_errors.tafla:8:5
+  |
+8 |     Third: uint8;
+  |     ^^^^^
+
+error: `A_1` should be snake_case
+  --> field_name_errors.tafla:10:5
+   |
+10 |     A_1: uint8;
+   |     ^^^
+
+error: `a_1` and `a1` are both `a1` in camelCase
+  --> field_name_errors.tafla:12:5
+   |
+12 |     a_1: uint8;
+   |     ^^^ TypeScript, JavaScript, Java and Swift name fields in camelCase
+
+error: `a1_` should be snake_case
+  --> field_name_errors.tafla:13:5
+   |
+13 |     a1_: uint8;
+   |     ^^^
+
+error: `a_1` is declared twice in `Sample`
+  --> field_name_errors.tafla:15:5
+   |
+15 |     a_1: uint8;
+   |     ^^^
+
+error: `x12` and `x_1_2` are both `x12` in camelCase
+  --> field_name_errors.tafla:17:5
+   |
+17 |     x12: uint8;
+   |     ^^^ TypeScript, JavaScript, Java and Swift name fields in camelCase
+
+error: `x1_2` and `x_1_2` are both `x12` in camelCase
+  --> field_name_errors.tafla:18:5
+   |
+18 |     x1_2: uint8;
+   |     ^^^^ TypeScript, JavaScript, Java and Swift name fields in camelCase

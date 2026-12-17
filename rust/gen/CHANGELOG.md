@@ -268,6 +268,22 @@ first commits, for code built from its source before the release.
   through the generated header, and `--runtime tafla/tafla.hpp` generates
   the code as before, which C++ headers without `tafla/generated.hpp` need.
   The code needs the C++ runtime with `tafla/generated.hpp`.
+- The TypeScript and JavaScript that tafla-gen generates create a message's
+  layout in an arrow function that they call at once, marked as removable
+  with a `/* @__PURE__ */` annotation, rather than with
+  `TableLayout.DEFAULT` or `TableLayout.create()` alone, whose reads and call
+  a bundler kept for their possible side effects, and with them every
+  message's class and the runtime's code that it reads. A consumer's bundle
+  that imports one class of a module now leaves out the messages that it
+  doesn't import. With rolldown 1.5, a minified bundle of `Sample` alone from
+  the code generated from `schemas/shapes.tafla` shrank from 42,128 bytes to
+  18,636, 10,711 to 5,486 with gzip, of `Point` alone from 41,509 to 28,428,
+  and of `Document` alone from 41,506 to 32,589. A bundle of every export
+  grew by 16 bytes, and by 176 for the 16 messages of `layouts.tafla`. A
+  class that a bundle keeps creates its layout as it's defined, as before,
+  with the same layout, and the code that imports another `--runtime`
+  creates its layouts as before, since only tafla's runtime promises that
+  they have no side effects.
 - The code generated for TypeScript, JavaScript, Python and Java reads a
   message's version with the runtimes' `version()`, rather than
   `getVersion()` and `get_version()`, and the `fields()` of TypeScript and
@@ -708,6 +724,18 @@ first commits, for code built from its source before the release.
   `pointCloud.ts`. Its other characters stay as they are. This breaks the
   imports of code generated before: an application that regenerates its
   modules imports them by their new names.
+- tafla-gen works out the rooms of C#'s `SerializeTo()` and `MaxByteLength()`
+  and of TypeScript's and JavaScript's `serializeInto()` and `room()` with
+  one calculation, from the sizes that it lays out fixed fields with: each
+  field's fixed bytes, counts and most padding, the strides of arrays and
+  vectors, and the vectors whose items' rooms vary. It counts them in a
+  `u64` that saturates, on every host, as both targets did since their
+  WebAssembly fixes. The code that it generates is the same.
+- tafla-gen checks the names of a definition's fields and of an enum's
+  values with one check: each is `snake_case` and declared once, and no two
+  valid names are one name in camelCase. Each passes its own help for a
+  camelCase collision. The errors, their order and their positions are the
+  same.
 
 ### Fixed
 
@@ -725,6 +753,13 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- tafla-gen finds which Python messages and tables hold a field that may be
+  missing, in themselves or in a table nested in them or a vector's item, in
+  one pass over the schema, rather than by a search from each table, which
+  took time quadratic in the length of a chain or cycle of vectors of tables.
+  On an Apple M2 Pro, the command generates Python for 2,048 tables that each
+  hold a vector of the next in 49 ms rather than 323 ms, and for a cycle of
+  them in 49 ms rather than 662 ms. The generated code is unchanged.
 - tafla-gen skips a byte-order mark at the start of a schema, points at the
   first bytes of a schema that aren't UTF-8, and rejects doc comments that
   hold control characters, rather than generating Rust that doesn't compile.

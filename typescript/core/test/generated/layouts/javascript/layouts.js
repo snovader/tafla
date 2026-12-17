@@ -15,7 +15,8 @@ import {
 
 /** `uint8` offsets, for tables of up to 255 bytes */
 export class Uint8Offsets {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -161,7 +162,8 @@ export class Uint8Offsets {
 
 /** `uint8` offsets, after the table's length */
 export class Uint8OffsetsSized {
-    static #LAYOUT = TableLayout.create({ sized: true, offsetType: 'uint8' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -313,10 +315,11 @@ export class Uint8OffsetsVersioned {
      */
     static FORMAT_VERSION = 255;
 
-    static #LAYOUT = TableLayout.create({
-        version: Uint8OffsetsVersioned.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint8OffsetsVersioned.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -496,11 +499,12 @@ export class Uint8OffsetsSizedVersioned {
      */
     static FORMAT_VERSION = 0;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint8OffsetsSizedVersioned.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint8OffsetsSizedVersioned.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -680,7 +684,8 @@ export class Uint8OffsetsSizedVersioned {
 
 /** `uint16` offsets, for tables of up to 65,535 bytes */
 export class Uint16Offsets {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -827,7 +832,8 @@ export class Uint16Offsets {
 
 /** `uint16` offsets, after the table's length */
 export class Uint16OffsetsSized {
-    static #LAYOUT = TableLayout.create({ sized: true, offsetType: 'uint16' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint16' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -984,10 +990,11 @@ export class Uint16OffsetsVersioned {
      */
     static FORMAT_VERSION = 65535;
 
-    static #LAYOUT = TableLayout.create({
-        version: Uint16OffsetsVersioned.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint16OffsetsVersioned.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1168,11 +1175,12 @@ export class Uint16OffsetsSizedVersioned {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint16OffsetsSizedVersioned.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint16OffsetsSizedVersioned.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1353,7 +1361,7 @@ export class Uint16OffsetsSizedVersioned {
 
 /** `uint32` offsets, the default, for tables of up to 4 GiB */
 export class Uint32Offsets {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1502,7 +1510,8 @@ export class Uint32Offsets {
 
 /** `uint32` offsets, after the table's length */
 export class Uint32OffsetsSized {
-    static #LAYOUT = TableLayout.create({ sized: true });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1661,9 +1670,10 @@ export class Uint32OffsetsVersioned {
      */
     static FORMAT_VERSION = 4294967295;
 
-    static #LAYOUT = TableLayout.create({
-        version: Uint32OffsetsVersioned.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint32OffsetsVersioned.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1846,10 +1856,11 @@ export class Uint32OffsetsSizedVersioned {
      */
     static FORMAT_VERSION = 2;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint32OffsetsSizedVersioned.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint32OffsetsSizedVersioned.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes

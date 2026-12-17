@@ -17,7 +17,14 @@ export default defineConfig({
         // A class's own fields are `declare private _name`, since V8 holds
         // a `#name` field, which is defined before it's assigned, as mutable
         // and of any type
-        'eslint/no-underscore-dangle': ['error', { allowAfterThis: true }]
+        'eslint/no-underscore-dangle': ['error', { allowAfterThis: true }],
+        // The shared base's, which allows a JSDoc cast inline, and the
+        // `/* @__PURE__ */` annotation that tafla-gen writes inline before
+        // the call that creates a message's layout, where bundlers expect it
+        'eslint/no-inline-comments': [
+            'error',
+            { ignorePattern: String.raw`^\*\s*@type\s|^\s*[@#]__PURE__\s*$` }
+        ]
     },
     overrides: [
         {

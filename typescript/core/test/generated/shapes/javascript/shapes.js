@@ -57,7 +57,7 @@ export const State = globalThis.Object.freeze({
 
 /** A small table of two coordinates, an identifier and a name */
 export class Point {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -385,10 +385,11 @@ export class Document {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Document.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Document.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -952,7 +953,7 @@ export class ItemVector {
 
 /** A list of items, each a table of its own */
 export class ItemList {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1324,7 +1325,7 @@ export class Step {
 
 /** A task, whose fields are enums, alone, in an array and in a struct */
 export class Task {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {

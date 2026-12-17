@@ -86,6 +86,7 @@ pub fn generate(
     writer.line(format!("# {header}"));
     writer.blank();
     imports(&mut writer, schema, runtime);
+    let missing = MissingFields::new(schema);
 
     for enumeration in &schema.enums {
         writer.blanks(2);
@@ -95,8 +96,8 @@ pub fn generate(
     for (index, definition) in schema.definitions.iter().enumerate() {
         writer.blanks(2);
         match definition.kind {
-            Kind::Message(layout) => message(&mut writer, schema, index, layout),
-            Kind::Table => table(&mut writer, schema, index),
+            Kind::Message(layout) => message(&mut writer, schema, &missing, index, layout),
+            Kind::Table => table(&mut writer, schema, &missing, index),
             Kind::Struct(_) => structure(&mut writer, schema, definition),
         }
 
@@ -106,7 +107,7 @@ pub fn generate(
         } else {
             fields_type(&mut writer, schema, definition);
             // The tuple of values that only field_values() reads
-            if !holds_missing_fields(schema, index) {
+            if !missing.holds(index) {
                 writer.blanks(2);
                 values_type(&mut writer, schema, definition);
             }
@@ -117,7 +118,7 @@ pub fn generate(
             if definition.is_struct() {
                 struct_array_view(&mut writer, schema, definition);
             } else {
-                vector_view(&mut writer, schema, index);
+                vector_view(&mut writer, schema, &missing, index);
             }
         }
     }
@@ -321,7 +322,13 @@ fn int_enum(writer: &mut CodeWriter, enumeration: &Enum) {
     writer.dedent();
 }
 
-fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layout) {
+fn message(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    missing: &MissingFields,
+    index: usize,
+    layout: Layout,
+) {
     let definition = schema.definition(index);
     let name = &definition.name;
 
@@ -381,17 +388,17 @@ fn message(writer: &mut CodeWriter, schema: &Schema, index: usize, layout: Layou
     }
 
     serialize(writer, schema, definition, fixed);
-    if has_serialize_values(schema, index) {
+    if has_serialize_values(schema, missing, index) {
         writer.blank();
         serialize_values(writer, schema, index);
     }
 
     getters(writer, schema, definition, true);
-    if has_fields(schema, index) {
-        field_reader(writer, schema, index, true, Form::Fields);
+    if has_fields(schema, missing, index) {
+        field_reader(writer, schema, missing, index, true, Form::Fields);
     }
-    if !holds_missing_fields(schema, index) {
-        field_reader(writer, schema, index, true, Form::Values);
+    if !missing.holds(index) {
+        field_reader(writer, schema, missing, index, true, Form::Values);
         if fixed > 0 && fixed == definition.fields.len() {
             read_values(writer, schema, definition, layout);
         } else {
@@ -656,7 +663,7 @@ fn version_of(writer: &mut CodeWriter) {
     writer.dedent();
 }
 
-fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+fn table(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, index: usize) {
     let definition = schema.definition(index);
     let name = &definition.name;
 
@@ -738,11 +745,11 @@ fn table(writer: &mut CodeWriter, schema: &Schema, index: usize) {
     writer.dedent();
 
     getters(writer, schema, definition, false);
-    if has_fields(schema, index) {
-        field_reader(writer, schema, index, false, Form::Fields);
+    if has_fields(schema, missing, index) {
+        field_reader(writer, schema, missing, index, false, Form::Fields);
     }
-    if !holds_missing_fields(schema, index) {
-        field_reader(writer, schema, index, false, Form::Values);
+    if !missing.holds(index) {
+        field_reader(writer, schema, missing, index, false, Form::Values);
     }
     writer.dedent();
 }
@@ -1076,7 +1083,7 @@ fn slot_setter(name: &str, field: &str) -> String {
 /// The view of a vector of a table, which reads each item when it's asked
 /// for, from the item's end and the end of the item before it, and every
 /// item's fields at once, when the table has `fields()`
-fn vector_view(writer: &mut CodeWriter, schema: &Schema, index: usize) {
+fn vector_view(writer: &mut CodeWriter, schema: &Schema, missing: &MissingFields, index: usize) {
     let definition = schema.definition(index);
     let table = &definition.name;
 
@@ -1156,7 +1163,7 @@ fn vector_view(writer: &mut CodeWriter, schema: &Schema, index: usize) {
     writer.dedent();
     writer.dedent();
 
-    if !holds_missing_fields(schema, index) {
+    if !missing.holds(index) {
         vector_readers(writer, schema, index);
     }
     writer.dedent();
@@ -1821,10 +1828,10 @@ fn push_fixed_values(
 /// reads them. A struct's value would be its bytes there, and a nested
 /// table's values would be written by code of its own. A message that holds
 /// fields that may be missing has no `field_values()` to write from.
-fn has_serialize_values(schema: &Schema, index: usize) -> bool {
+fn has_serialize_values(schema: &Schema, missing: &MissingFields, index: usize) -> bool {
     let definition = schema.definition(index);
     matches!(definition.kind, Kind::Message(_))
-        && !holds_missing_fields(schema, index)
+        && !missing.holds(index)
         && definition
             .fields
             .iter()
@@ -2220,8 +2227,8 @@ fn is_fixed(schema: &Schema, index: usize) -> bool {
 /// bytes hold, since the items of a vector can hold the same vector. Those
 /// tables have `field_values()` alone, which returns views of vectors. A
 /// table that holds fields that may be missing has neither.
-fn has_fields(schema: &Schema, index: usize) -> bool {
-    if holds_missing_fields(schema, index) {
+fn has_fields(schema: &Schema, missing: &MissingFields, index: usize) -> bool {
+    if missing.holds(index) {
         return false;
     }
 
@@ -2242,34 +2249,59 @@ fn has_fields(schema: &Schema, index: usize) -> bool {
     true
 }
 
-/// Whether the message or table at `index` may lack a field, optional or
-/// added `since` a version, or holds a table that may, nested in it or as a
-/// vector's item, at any depth. Its getters read such a field once checks
-/// find it in the table, which `field_values()`, `fields()`,
-/// `read_values()` and a vector's readers of every item would read without,
-/// as `TableReader.get_fields()` reads, so such a table has none of them,
-/// and neither has `serialize_values()`, which writes what `field_values()`
-/// reads, nor the `FieldValues` alias of their tuple. Its vector's view reads
-/// each item when it's asked for, through the item's getters.
-fn holds_missing_fields(schema: &Schema, index: usize) -> bool {
-    // Each table once, since tables may nest the same one in many fields of
-    // each other, and a vector's item may hold the vector
-    let mut tables = vec![index];
-    let mut seen = HashSet::from([index]);
-    while let Some(table) = tables.pop() {
-        let definition = schema.definition(table);
-        if definition.has_missing_fields() {
-            return true;
-        }
-        for field in &definition.fields {
-            if let FieldType::Table(nested) | FieldType::Vector(nested) = field.field_type
-                && seen.insert(nested)
-            {
-                tables.push(nested);
+/// Which messages and tables may lack a field, optional or added `since` a
+/// version, or hold a table that may, nested in them or as a vector's item,
+/// at any depth. Their getters read such a field once checks find it in the
+/// table, which `field_values()`, `fields()`, `read_values()` and a vector's
+/// readers of every item would read without, as `TableReader.get_fields()`
+/// reads, so such a table has none of them, and neither has
+/// `serialize_values()`, which writes what `field_values()` reads, nor the
+/// `FieldValues` alias of their tuple. Its vector's view reads each item when
+/// it's asked for, through the item's getters.
+struct MissingFields {
+    /// By each definition's index, and `false` for every struct
+    tables: Vec<bool>,
+}
+
+impl MissingFields {
+    /// Finds the messages and tables that hold fields that may be missing. A
+    /// table holds them once a table that it holds does, which may be
+    /// declared after it, or be the table itself through a vector, so
+    /// they're found from the tables that may lack a field of their own,
+    /// through the tables that hold those, each table once, rather than by a
+    /// search from each table, which a long chain or cycle of vectors makes
+    /// quadratic.
+    fn new(schema: &Schema) -> Self {
+        let definitions = &schema.definitions;
+        let mut holders = vec![Vec::new(); definitions.len()];
+        let mut found = Vec::new();
+        for (index, definition) in definitions.iter().enumerate() {
+            if definition.has_missing_fields() {
+                found.push(index);
+            }
+            for field in &definition.fields {
+                if let FieldType::Table(held) | FieldType::Vector(held) = field.field_type {
+                    holders[held].push(index);
+                }
             }
         }
+
+        let mut tables = vec![false; definitions.len()];
+        while let Some(index) = found.pop() {
+            if !tables[index] {
+                tables[index] = true;
+                found.extend(&holders[index]);
+            }
+        }
+
+        Self { tables }
     }
-    false
+
+    /// Whether the message or table at `index` may lack a field, or holds a
+    /// table that may
+    fn holds(&self, index: usize) -> bool {
+        self.tables[index]
+    }
 }
 
 /// The annotation of the values of the fields of `definition`, as
@@ -2363,7 +2395,14 @@ fn holds_struct(schema: &Schema, definition: &Definition, count: usize) -> bool 
 /// tables included, in the order that its getters read them, so that its
 /// values and errors are theirs. When its offsets aren't the ones that its
 /// writer writes, it reads every field through the getters.
-fn field_reader(writer: &mut CodeWriter, schema: &Schema, index: usize, is_root: bool, form: Form) {
+fn field_reader(
+    writer: &mut CodeWriter,
+    schema: &Schema,
+    missing: &MissingFields,
+    index: usize,
+    is_root: bool,
+    form: Form,
+) {
     let definition = schema.definition(index);
     let fixed = fixed_fields(schema, index);
     let mut reads = Reads::new(schema, form);
@@ -2378,7 +2417,7 @@ fn field_reader(writer: &mut CodeWriter, schema: &Schema, index: usize, is_root:
     };
     def_line(writer, form.method(), &["self".to_owned()], &annotation);
     writer.indent();
-    docstring(writer, &reader_docs(schema, index, is_root, form));
+    docstring(writer, &reader_docs(schema, missing, index, is_root, form));
 
     // The leading fields of fixed size, as get_fields() returns them when
     // they're all the fields and none is a struct, which is read from its bytes
@@ -2473,7 +2512,13 @@ fn getter_fallback(writer: &mut CodeWriter, schema: &Schema, definition: &Defini
 
 /// The docstring of a `field_values()` or `fields()`, which describes the
 /// values of the kinds of fields that the table holds
-fn reader_docs(schema: &Schema, index: usize, is_root: bool, form: Form) -> Vec<String> {
+fn reader_docs(
+    schema: &Schema,
+    missing: &MissingFields,
+    index: usize,
+    is_root: bool,
+    form: Form,
+) -> Vec<String> {
     let definition = schema.definition(index);
     let holds = |predicate: fn(FieldType) -> bool| {
         definition
@@ -2491,10 +2536,13 @@ fn reader_docs(schema: &Schema, index: usize, is_root: bool, form: Form) -> Vec<
 
     let mut docs: Vec<String> = match form {
         // The values that serialize_values() takes, but for a vector's view
-        Form::Values if is_root && has_serialize_values(schema, index) && !vectors => vec![
-            "Reads every field's value at once into a tuple, in the fields' order, as".to_owned(),
-            "`serialize_values()` takes them, as `fields()` reads them into a dict.".to_owned(),
-        ],
+        Form::Values if is_root && has_serialize_values(schema, missing, index) && !vectors => {
+            vec![
+                "Reads every field's value at once into a tuple, in the fields' order, as"
+                    .to_owned(),
+                "`serialize_values()` takes them, as `fields()` reads them into a dict.".to_owned(),
+            ]
+        }
         // An array of bools' value is its bools, and a vector of strings' its
         // strings, rather than the bytes and the view that their getters
         // return

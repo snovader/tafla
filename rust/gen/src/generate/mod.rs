@@ -53,6 +53,10 @@ mod prose;
 mod python;
 // The checker rejects every target's names in every build
 pub mod reserved;
+// The rooms that C#'s and TypeScript's generated code reserves for a
+// forward write
+#[cfg(any(feature = "csharp", feature = "typescript"))]
+mod room;
 #[cfg(feature = "rust")]
 mod rust;
 // The strings that C#'s and TypeScript's generated code encodes into a scratch

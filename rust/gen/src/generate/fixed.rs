@@ -16,14 +16,6 @@ use std::ops::Range;
 
 use crate::model::{Definition, FieldType, Kind, NESTED_OFFSET_SIZE, OffsetType, Schema};
 
-/// Bytes of a room, which a `u64` holds on every platform, so that a sum
-/// of rooms that saturates, rather than one in a `usize`, which a 32-bit
-/// generator such as the WebAssembly module wraps, stays above the length
-/// of every table that it can't hold
-pub fn room_bytes(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
-}
-
 /// The byte length of each nested table whose fields' sizes the schema
 /// fixes, which generated code may write whole: its offsets and its fields
 pub struct FixedSizes {

@@ -12,7 +12,7 @@ import {
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
 export class Strings {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 

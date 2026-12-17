@@ -402,10 +402,8 @@ export class Record {
      */
     static readonly FIRST_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Record.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, version: Record.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
     declare private readonly _version: number;
@@ -1051,10 +1049,11 @@ export class RecordV1 {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: RecordV1.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: RecordV1.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1408,7 +1407,7 @@ export interface RecordV1Fields {
 
 /** A message without a version, whose second revision appends `count` */
 export class Sample {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1492,7 +1491,7 @@ export interface SampleFields {
 }
 
 export class SampleV1 {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1563,7 +1562,7 @@ export interface SampleV1Fields {
  * where the message lacks it
  */
 export class Graded {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1899,10 +1898,11 @@ export class Measured {
      */
     static readonly FIRST_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Measured.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Measured.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
     declare private readonly _version: number;
@@ -2329,10 +2329,11 @@ export class MeasuredV1 {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: MeasuredV1.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: MeasuredV1.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -2631,9 +2632,8 @@ export class Wide {
      */
     static readonly FIRST_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Wide.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Wide.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
     declare private readonly _version: number;
@@ -2795,9 +2795,8 @@ export class WideV1 {
      */
     static readonly FORMAT_VERSION = 2147483647;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: WideV1.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: WideV1.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 
@@ -2897,9 +2896,8 @@ export class Interval {
      */
     static readonly FIRST_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Interval.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Interval.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 
@@ -3012,9 +3010,8 @@ export class IntervalV1 {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: IntervalV1.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: IntervalV1.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 

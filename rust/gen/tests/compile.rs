@@ -55,6 +55,35 @@ fn imports_the_runtime_that_the_options_name() {
     }
 }
 
+/// A bundler may drop a layout marked as removable, with its class, so the
+/// generated code marks only tafla's, which has no side effects
+#[test]
+fn marks_a_layout_removable_only_with_taflas_runtime() {
+    let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
+    let created = "#LAYOUT = TableLayout.DEFAULT;\n";
+
+    for (target, runtime, layout) in [
+        ("typescript", None, removable),
+        ("javascript", None, removable),
+        ("typescript", Some("tafla"), removable),
+        ("typescript", Some("./tafla.ts"), created),
+        ("javascript", Some("./tafla.js"), created),
+    ] {
+        let options = Options {
+            runtime: runtime.map(str::to_owned),
+            package: None,
+        };
+
+        for file in generate("point.tafla", SCHEMA, target, &options) {
+            assert!(
+                file.contents.contains(layout),
+                "{target}, {runtime:?}: {}",
+                file.contents
+            );
+        }
+    }
+}
+
 #[test]
 fn imports_taflas_runtimes_by_default() {
     for (target, import) in [
@@ -951,6 +980,43 @@ fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
             }
         }
     }
+}
+
+#[test]
+fn rooms_of_tables_and_vectors_add_up_past_32_bits() {
+    // Four T26 take more than 32 bits, though each
+    // table fits in them, as T27 does in TypeScript, whose vector's items
+    // have a stride of their end and their bytes. C# lays out no table past
+    // an `int`'s length, so its T27 has a MaxByteLength() of its own, and
+    // the fixed bytes alone are more than a buffer writer's MaxRoom.
+    let top = ["T26", "T26", "T26", "T26", "[T27]", "[T26]?"].map(str::to_owned);
+    let source = tables_in_pairs(27, &top);
+    // The offsets, the tables and the vectors' counts
+    let fixed = 4 * 6 + 4 * length_in_pairs(26) + 4 + 4;
+    assert!(fixed > u64::from(u32::MAX));
+
+    let room = format!(
+        "const room = {} + {} * fields.f4.length + (fields.f5 == null ? 0 : {} * fields.f5.length);",
+        fixed + 4,
+        4 + length_in_pairs(27),
+        4 + length_in_pairs(26),
+    );
+    for target in ["typescript", "javascript"] {
+        let files = generate("pairs.tafla", &source, target, &Options::default());
+        // As one line, though it's broken at each term
+        let code = files[0].contents.split_whitespace().collect::<Vec<_>>();
+        assert!(code.join(" ").contains(&room), "{room} in {target}");
+    }
+
+    let files = generate("pairs.tafla", &source, "csharp", &Options::default());
+    let code = &files[0].contents;
+    let serialize_to = &code[code.find("public int SerializeTo(").unwrap()..];
+    let body = &serialize_to[..serialize_to.find("\n    }").unwrap()];
+    assert!(
+        body.contains("return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());"),
+        "{body}"
+    );
+    assert!(!body.contains("BufferWriterTable.Get("), "{body}");
 }
 
 #[test]

@@ -1,0 +1,23 @@
+/// Every kind of error of an enum value's name in one enum, in order
+enum Shade: uint8 {
+    first = 0;
+    second_value = 1;
+    first = 2;
+    // Repeated, each is an error, and the second is also declared twice
+    Third = 3;
+    Third = 4;
+    // `A_1` isn't snake_case, so `a1` takes its camelCase name first
+    A_1 = 5;
+    a1 = 6;
+    a_1 = 7;
+    a1_ = 8;
+    // A repeated name is declared twice, but not compared in camelCase again
+    a_1 = 9;
+    x_1_2 = 10;
+    x12 = 11;
+    x1_2 = 12;
+}
+
+message Uses {
+    shade: Shade;
+}

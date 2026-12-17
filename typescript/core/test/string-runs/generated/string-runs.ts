@@ -25,7 +25,7 @@ import {
  * strings' lengths, with a string that may be left out in the first
  */
 export class Runs {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -225,10 +225,8 @@ export interface RunsFields {
  * counts take a byte each
  */
 export class NarrowRuns {
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -423,10 +421,11 @@ export class ShortRuns {
      */
     static readonly FORMAT_VERSION = 3;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: ShortRuns.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: ShortRuns.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -641,7 +640,7 @@ export interface ShortRunsFields {
 
 /** Only strings and a scalar, whose sizes take nothing else of the fields */
 export class Names {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -808,7 +807,7 @@ export interface NamesFields {
 
 /** Fields of fixed size and a string after them, written whole */
 export class Labeled {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -960,7 +959,8 @@ export interface LabeledFields {
  * count takes a byte
  */
 export class NarrowLabeled {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1393,7 +1393,7 @@ export class PageVector {
  * the message's own string, beside strings of tables, which it counts
  */
 export class Nested {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1573,7 +1573,7 @@ export interface NestedFields {
  * scratch without strings of its own
  */
 export class Shelf {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1683,7 +1683,8 @@ export interface ShelfFields {
 
 /** A vector of strings in a table of `uint16` offsets */
 export class ShortTags {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1796,10 +1797,8 @@ export interface ShortTagsFields {
 
 /** A vector of strings in a sized table of `uint8` offsets */
 export class NarrowTags {
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 

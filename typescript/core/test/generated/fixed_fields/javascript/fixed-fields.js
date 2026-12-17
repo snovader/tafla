@@ -832,7 +832,8 @@ export class Frame {
  * whole
  */
 export class Tiny {
-    static #LAYOUT = TableLayout.create({ sized: true, offsetType: 'uint8' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -925,11 +926,12 @@ export class Tagged {
      */
     static FORMAT_VERSION = 3;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Tagged.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Tagged.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1104,7 +1106,8 @@ export class Tagged {
 
 /** `uint8` offsets: two fixed fields together, and then an array */
 export class Header {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1239,11 +1242,12 @@ export class Pixel {
      */
     static FORMAT_VERSION = 2;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Pixel.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Pixel.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1356,7 +1360,8 @@ export class Pixel {
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
 export class Strip {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1488,7 +1493,8 @@ export class Box {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({ version: Box.FORMAT_VERSION });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Box.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1619,7 +1625,7 @@ export class Box {
  * fields
  */
 export class Track {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1797,7 +1803,7 @@ export class Track {
 
 /** Only a string, written whole */
 export class Label {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1931,7 +1937,7 @@ export class Label {
 
 /** Fixed tables after other fields, alone and in a vector */
 export class Span {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -2124,7 +2130,8 @@ export class Span {
  * generated code writes field by field, and fails to write as too long
  */
 export class Overflow {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {

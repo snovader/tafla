@@ -10,8 +10,11 @@
 //! straight into the caller's bytes, when they have room for the most bytes
 //! that its fields can take, and counts the table first in any other bytes.
 
-use super::fixed::{FixedPrefix, FixedSizes, room_bytes};
+use super::fixed::{FixedPrefix, FixedSizes};
 use super::prose::article;
+use super::room::{
+    FieldRoom, VaryingRoom, has_varying_items, offsets_room, room_bytes, varying_items,
+};
 use super::strings::NestedStrings;
 use super::writer::{
     CodeWriter, Expr, Style, call, comment_text, doc_comment, escape_outside_code_spans, text,
@@ -138,6 +141,7 @@ pub fn generate(
     typed: bool,
 ) -> Vec<GeneratedFile> {
     let fixed = FixedSizes::new(schema, MAX_WHOLE_TABLE);
+    let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
     let generator = Generator {
         schema,
         typed,
@@ -146,8 +150,8 @@ pub fn generate(
         wholes: whole_messages(schema, &fixed),
         fixed,
         strings: NestedStrings::new(schema),
+        standard_runtime: runtime == RUNTIME,
     };
-    let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
 
     let mut writer = CodeWriter::new(STYLE.indent);
     writer.line(format!("// {header}"));
@@ -340,6 +344,10 @@ struct Generator<'a> {
     /// Which tables hold vectors of strings, which a message's `serialize()`
     /// encodes into the string scratch as its sizer adds them
     strings: NestedStrings,
+    /// Whether the code imports tafla's runtime, whose `TableLayout.DEFAULT`
+    /// and `TableLayout.create()` have no side effects, so that a message's
+    /// layout can be marked as removable
+    standard_runtime: bool,
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -758,6 +766,43 @@ impl Generator<'_> {
         scalar_functions("write", &stored)
     }
 
+    /// The private static `#LAYOUT` of message `name`, which the class
+    /// creates as it's defined.
+    ///
+    /// A bundler keeps a class whose static fields may have side effects,
+    /// and with it the runtime's code that the class reads, wherever a
+    /// consumer imports any other class of the module. For all that a bundler
+    /// knows, reading `TableLayout.DEFAULT` or the class's `FORMAT_VERSION`
+    /// may have side effects, as may calling `TableLayout.create()`, and a
+    /// `@__PURE__` annotation of the call covers neither read. So the layout
+    /// is the result of an arrow function, called at once and annotated as a
+    /// whole, which a bundler leaves out with the class when nothing reads
+    /// the class, and which runs as the class is defined wherever something
+    /// does, or a build leaves the annotation out.
+    ///
+    /// Only tafla's runtime promises that its layouts have no side effects,
+    /// so another runtime's layout is created as it's written.
+    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str) {
+        let initializer = format!("{}#LAYOUT = ", self.static_readonly());
+        let expression = layout_expression(layout, name);
+        if !self.standard_runtime {
+            writer.statement(&STYLE, &initializer, &expression, ";");
+            return;
+        }
+
+        let annotated = format!("{initializer}/* @__PURE__ */ (() =>");
+        let flat = format!("{annotated} {})();", expression.flat());
+        if writer.fits(&STYLE, &flat) {
+            writer.line(flat);
+        } else {
+            // As oxfmt breaks it: the arrow's body on a line of its own
+            writer.line(annotated);
+            writer.indent();
+            writer.statement(&STYLE, "", &expression, ")();");
+            writer.dedent();
+        }
+    }
+
     fn message(&self, writer: &mut CodeWriter, index: usize, layout: Layout) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
@@ -788,12 +833,7 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        writer.statement(
-            &STYLE,
-            &format!("{}#LAYOUT = ", self.static_readonly()),
-            &layout_expression(layout, name),
-            ";",
-        );
+        self.layout(writer, layout, name);
         writer.blank();
         self.private_field(writer, "reader", "TableReader");
         let holds_version = definition.holds_version();
@@ -1205,10 +1245,9 @@ impl Generator<'_> {
         self.serializer_signature(writer, index, Output::Into);
 
         let width = layout.offset_type.size();
-        let (fixed, mut terms) =
-            self.rooms(definition, layout.header_size() + fields * width, width);
+        let (fixed, mut terms) = self.rooms(definition, layout.header_size(), width);
         terms.insert(0, fixed.saturating_add(MAX_CHARACTER_BYTES).to_string());
-        let loops = self.has_room_loops(definition);
+        let loops = has_varying_items(&self.fixed, definition);
         sum_statement(
             writer,
             if loops {
@@ -1253,65 +1292,37 @@ impl Generator<'_> {
         writer.close("}");
     }
 
-    /// The most bytes that a table's fields take, after its `offsets` bytes
-    /// of header and offsets, in offsets of `width` bytes: the bytes of
-    /// fields of fixed sizes, each string's count, and the most padding of
-    /// its arrays and nested tables, which it returns as a number, and the
-    /// terms of the fields whose sizes vary. An optional field's fixed bytes
-    /// are counted whether it's present or not. The items of vectors of
-    /// tables of varying sizes are added by [`Generator::room_loops`].
-    fn rooms(&self, definition: &Definition, offsets: usize, width: usize) -> (u64, Vec<String>) {
-        let mut fixed = room_bytes(offsets);
+    /// The most bytes that a table's fields take, with its `header` bytes
+    /// and its offsets, of `width` bytes: the bytes of fields of fixed
+    /// sizes, each string's count, and the most padding of its arrays and
+    /// nested tables, which it returns as a number, and the terms of the
+    /// fields whose sizes vary. An optional field's fixed bytes are counted
+    /// whether it's present or not, and its term is 0 when it's missing.
+    /// The items of vectors of tables of varying sizes are added by
+    /// [`Generator::room_loops`].
+    fn rooms(&self, definition: &Definition, header: usize, width: usize) -> (u64, Vec<String>) {
+        let mut fixed = offsets_room(header, definition.fields.len(), width);
         let mut terms = Vec::new();
         for field in &definition.fields {
             let value = format!("fields.{}", identifier(&field.name));
-            let term = match field.field_type {
-                FieldType::Scalar(scalar) => {
-                    fixed = fixed.saturating_add(u64::from(scalar.size()));
-                    None
-                }
-                FieldType::Struct(_) => {
-                    let size = self.fixed.field(self.schema, field.field_type).unwrap_or(0);
-                    fixed = fixed.saturating_add(room_bytes(size));
-                    None
-                }
-                FieldType::String => {
-                    fixed = fixed.saturating_add(room_bytes(width));
+            let room = FieldRoom::of(self.schema, &self.fixed, field.field_type, width);
+            fixed = fixed.saturating_add(room.fixed);
+            let term = match room.varying {
+                VaryingRoom::None => None,
+                VaryingRoom::String { count } => {
+                    fixed = fixed.saturating_add(count);
                     Some(format!("{MAX_UNIT_BYTES} * {value}.length"))
                 }
-                FieldType::StringVector => Some(format!("stringVectorRoom({value}, {width})")),
-                // A count, and the elements, padded to a multiple of their
-                // size. An array-like's length may be any number, which
-                // arrayRoom() makes a NaN room unless it's a count.
-                FieldType::Array(scalar) => {
-                    let size = usize::from(scalar.size());
-                    fixed = fixed.saturating_add(room_bytes(width + size - 1));
+                VaryingRoom::StringVector => Some(format!("stringVectorRoom({value}, {width})")),
+                // An array-like's length may be any number, which
+                // arrayRoom() makes a NaN room unless it's a count
+                VaryingRoom::Elements { size } => {
                     Some(format!("arrayRoom({value}.length, {size})"))
                 }
-                FieldType::StructArray(index) => {
-                    let structure = self.schema.definition(index);
-                    let size = structure.struct_layout().size;
-                    let alignment = usize::from(structure.struct_layout().alignment);
-                    fixed = fixed.saturating_add(room_bytes(width + alignment - 1));
-                    Some(times(room_bytes(size), &format!("{value}.length")))
-                }
-                FieldType::Table(index) => {
-                    fixed = fixed.saturating_add(u64::from(self.schema.table_alignment(index)) - 1);
-                    if let Some(size) = self.fixed.table(index) {
-                        fixed = fixed.saturating_add(room_bytes(size));
-                        None
-                    } else {
-                        let table = &self.schema.definition(index).name;
-                        Some(format!("{table}.room({value})"))
-                    }
-                }
-                // A count and the end of each item, and items of a fixed
-                // size, which aren't padded
-                FieldType::Vector(index) => {
-                    fixed = fixed.saturating_add(room_bytes(width));
-                    let size = room_bytes(width)
-                        .saturating_add(room_bytes(self.fixed.table(index).unwrap_or(0)));
-                    Some(times(size, &format!("{value}.length")))
+                VaryingRoom::Items { stride } => Some(times(stride, &format!("{value}.length"))),
+                VaryingRoom::Table(index) => {
+                    let table = &self.schema.definition(index).name;
+                    Some(format!("{table}.room({value})"))
                 }
             };
             if let Some(term) = term {
@@ -1326,24 +1337,13 @@ impl Generator<'_> {
         (fixed, terms)
     }
 
-    /// Whether a table has vectors of tables whose sizes vary, whose items'
-    /// rooms [`Generator::room_loops`] adds
-    fn has_room_loops(&self, definition: &Definition) -> bool {
-        definition.fields.iter().any(|field| {
-            matches!(field.field_type, FieldType::Vector(index) if self.fixed.table(index).is_none())
-        })
-    }
-
     /// The loops that add the rooms of the items of a table's vectors of
     /// tables whose sizes vary to its `room`
     fn room_loops(&self, writer: &mut CodeWriter, definition: &Definition) {
         for field in &definition.fields {
-            let FieldType::Vector(index) = field.field_type else {
+            let Some(index) = varying_items(&self.fixed, field.field_type) else {
                 continue;
             };
-            if self.fixed.table(index).is_some() {
-                continue;
-            }
 
             let value = format!("fields.{}", identifier(&field.name));
             if field.optional {
@@ -1366,9 +1366,8 @@ impl Generator<'_> {
     /// adds to its own
     fn room(&self, writer: &mut CodeWriter, definition: &Definition) {
         let name = &definition.name;
-        let offsets = definition.fields.len() * NESTED_OFFSET_SIZE;
-        let (fixed, mut terms) = self.rooms(definition, offsets, NESTED_OFFSET_SIZE);
-        let loops = self.has_room_loops(definition);
+        let (fixed, mut terms) = self.rooms(definition, 0, NESTED_OFFSET_SIZE);
+        let loops = has_varying_items(&self.fixed, definition);
         // A room that the fields' lengths don't change, as of a table of
         // optional scalars, doesn't read them, and noUnusedParameters
         // would reject a parameter that isn't read
