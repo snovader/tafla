@@ -14,10 +14,9 @@ int main(int argc, char** argv) {
     using namespace tafla::benchmarks;
 
     const auto arguments = parse(argc, argv);
-    print_load("before");
 
     const auto shapes = lists_of_strings();
-    run(arguments, list_benchmarks(shapes));
+    run("lists", arguments, list_benchmarks(shapes));
 
     std::printf("\nEncoded size (bytes)\n  %-30s%20s%20s\n", "", TaflaGenStrings::name.data(),
                 TaflaGenNames::name.data());

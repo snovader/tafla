@@ -173,16 +173,28 @@ MessagePack's codecs do for a message that they can't parse.
 
 ## Method
 
-`src/harness.hpp` times each benchmark's codecs interleaved, as the
-TypeScript and Java comparisons do: after calibrating each codec's calls to
-rounds of about 10 ms, it runs 5 warm-up rounds and then 30 rounds of every
-codec, each round running them once in alternating order, and reports the
-fastest round's time per call and the median round's. Load from other
-processes then slows every codec alike, and only for some rounds.
+`src/harness.hpp` calibrates each variant to about 10 ms and refines the
+count after 5 warm-up rounds. It then runs whole rotations of at least 30
+rounds. Each variant takes each position and follows each other variant
+equally often within rounds.
 
-- Every codec is a type of its own, and each benchmark's loop is a lambda
-  compiled for its codec's call alone, so nothing is shared between their
-  loops; C++ has no JIT feedback to share.
+Each group has an A/A copy of its reference. If the suite supplies none,
+the harness copies the reference's loop. In the comparison's serialize and
+deserialize rows, `tafla` and `tafla A/A` use the same compiled loop for
+each operation. Both serialize the same input object. Each deserializes
+its own buffer of identical bytes, so buffer placement can affect the
+ratio. These pairs show noise within a process while keeping the code at
+the same address. The item reads also retain their second control,
+`tafla-gen A/A`.
+
+The [shared reporter](../../typescript/benchmarks/README.md#reporting)
+launches five processes. It reports the median time per call and median
+paired ratio within each process, then the median times and ratios across
+processes and each ratio's range. The published figures below used fastest
+rounds from the previous alternating harness.
+
+- Each codec is a separate type. The compiler specializes the timing loop
+  for the lambda that calls that codec.
 - Inputs pass through an empty `asm` statement, so that the compiler can't
   fold the constant record and fixed-size record into the code, and each
   call's result is kept alive by another and destroyed within the loop, as a
@@ -218,12 +230,25 @@ build/benchmarks/tafla_encoding
 build/benchmarks/tafla_allocation
 ```
 
-The full run takes about 35 seconds. Arguments select benchmarks by a part of
+Arguments select benchmarks by a part of
 their name, such as `'document of 100,000'` or `item`, and `--rounds`,
-`--warmup-rounds` and `--sample-ms` set the method's numbers. `--quick` runs 3
+`--warmup-rounds` and `--sample-ms` set the method's numbers. `--quick` runs at least 3
 rounds of 1 ms, which checks that every benchmark works in a few seconds; CI
-runs it, with the encoding and allocation reports. `--markdown` prints the
-table below too.
+runs it, with the encoding and allocation reports. `--markdown` prints
+one process's fastest rounds. `--json path` keeps every round and position,
+using the tests' pinned nlohmann/json library. Allocation counts remain
+in the separate `tafla_allocation` executable.
+
+For a comparison across processes, build from `cpp/` as above, then run
+from `typescript/`. Replace `tafla_comparison` with `tafla_strings`,
+`tafla_lists` or `tafla_builders` for the other suites.
+
+```sh
+yarn install --immutable
+uptime
+yarn bench:report --out runs -- ../cpp/build/benchmarks/tafla_comparison
+yarn bench:report --lead fastest runs/*.json
+```
 
 ## Code checks
 
@@ -743,7 +768,7 @@ uptime
 build/benchmarks/tafla_lists --markdown
 ```
 
-The full run takes about 30 seconds, and `--quick` under a second.
+Use `--quick` for a short check of every list.
 
 ### Results
 

@@ -42,10 +42,9 @@ void print_sizes(const std::vector<StringsWorkload>& workloads) {
 
 int main(int argc, char** argv) {
     const auto arguments = parse(argc, argv);
-    print_load("before");
 
     const auto workloads = string_workloads();
-    run(arguments, string_benchmarks(workloads));
+    run("strings", arguments, string_benchmarks(workloads));
     print_sizes(workloads);
     return 0;
 }

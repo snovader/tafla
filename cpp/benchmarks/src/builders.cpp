@@ -28,13 +28,12 @@ int main(int argc, char** argv) {
     }
 
     const auto arguments = parse(static_cast<int>(rest.size()), rest.data());
-    print_load("before");
 
     const auto shapes = nested_builder_shapes(long_rows);
     const auto tables = table_shapes();
     auto all = nested_builder_benchmarks(shapes);
     std::ranges::move(table_shape_benchmarks(tables), std::back_inserter(all));
 
-    run(arguments, all);
+    run("builders", arguments, std::move(all));
     return 0;
 }
