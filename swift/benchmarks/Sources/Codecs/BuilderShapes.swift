@@ -1,9 +1,9 @@
 // Tables of builders nested in builders, which the builders suite times
 // `TableBuilder` writing in two ways: from a builder of each table, nested in
 // its parent with `setTable(_:alignment:)` or `setVector(_:)`, and in place,
-// with `setTable(fields:_:)` and `setVector(count:fields:_:)`. Every language's
-// builders suite writes the same shapes with the same values, as Go's, Rust's
-// and Java's harnesses of their builders write them.
+// with `setTable(fields:_:)` and `setVector(count:fields:_:)`. They're the
+// chains, trees and vectors of TypeScript's and Python's suites of nested
+// builders, with the same values.
 
 import Tafla
 import Workloads
@@ -30,11 +30,7 @@ public struct BuilderShape: Sendable {
         case uint32Vector(count: Int)
         /// A vector of `count` tables of a uint32 and a string
         case stringVector(count: Int)
-        /// Tables of a uint8 and the next, `depth + 1` deep, around a table
-        /// of a float64 array and 500 uint8 arrays, so that each is padded
-        case padded(depth: Int)
-        /// A table of `TableShapes.swift`: of arrays, strings or scalars,
-        /// nested in a root, or a vector of tables in it
+        /// A vector of tables of `TableShapes.swift`
         case table(TableShape)
     }
 
@@ -45,7 +41,6 @@ public struct BuilderShape: Sendable {
         case .tree(let depth, let fanout): try treeFromBuilders(depth: depth, fanout: fanout)
         case .uint32Vector(let count): try uint32VectorFromBuilders(count: count)
         case .stringVector(let count): try stringVectorFromBuilders(count: count)
-        case .padded(let depth): try paddedFromBuilders(depth: depth)
         case .table(let shape): try shape.fromBuilders()
         }
     }
@@ -57,7 +52,6 @@ public struct BuilderShape: Sendable {
         case .tree(let depth, let fanout): try treeInPlace(depth: depth, fanout: fanout)
         case .uint32Vector(let count): try uint32VectorInPlace(count: count)
         case .stringVector(let count): try stringVectorInPlace(count: count)
-        case .padded(let depth): try paddedInPlace(depth: depth)
         case .table(let shape): try shape.inPlace()
         }
     }
@@ -74,9 +68,6 @@ public let builderShapes: [BuilderShape] =
         BuilderShape(name: "vector of 100,000 tables of a uint32", kind: .uint32Vector(count: 100_000), isLong: true),
         BuilderShape(name: "vector of 5,000 tables of a string", kind: .stringVector(count: 5_000), isLong: false),
     ]
-    + [1, 10, 100, 400].map { depth in
-        BuilderShape(name: "padded nesting of depth \(thousands(depth))", kind: .padded(depth: depth), isLong: false)
-    }
     + tableShapes
 
 /// The string of each table of a chain
@@ -85,13 +76,6 @@ private let chainString = String(repeating: "c", count: 100)
 private let leafString = String(repeating: "d", count: 20)
 /// The string of each item of the vector of tables of a string
 private let itemString = String(repeating: "e", count: 300)
-/// The float64 array of the innermost table of a padded nesting, which makes
-/// every table around it need 8-byte alignment
-private let paddedColumn = [Double](repeating: 1.5, count: 4)
-/// Each uint8 array of the innermost table of a padded nesting
-private let paddedBytes = [UInt8](repeating: 7, count: 200)
-/// The uint8 arrays of the innermost table of a padded nesting
-private let paddedArrays = 500
 
 // MARK: - Chains
 
@@ -247,68 +231,13 @@ private func stringVectorInPlace(count: Int) throws(BuildError) -> [UInt8] {
     return try builder.bytes()
 }
 
-// MARK: - Padded nesting
-
-private func paddedFromBuilders(depth: Int) throws(BuildError) -> [UInt8] {
-    var innermost = try TableBuilder(fields: 1 + paddedArrays)
-    try innermost.setFloat64Array(paddedColumn)
-    for _ in 0..<paddedArrays {
-        try innermost.setUInt8Array(paddedBytes)
-    }
-
-    var table = try TableBuilder(fields: 2)
-    try table.setUInt8(1)
-    try table.setTable(.builder(innermost))
-    for _ in 0..<depth {
-        var parent = try TableBuilder(fields: 2)
-        try parent.setUInt8(1)
-        try parent.setTable(.builder(table))
-        table = parent
-    }
-
-    var builder = try TableBuilder(fields: 1)
-    try builder.setTable(.builder(table))
-
-    return try builder.bytes()
-}
-
-private func paddedInPlace(depth: Int) throws(BuildError) -> [UInt8] {
-    var builder = try TableBuilder(fields: 1)
-    try builder.setTable(fields: 2) { table throws(BuildError) in
-        try paddedLevelInPlace(&table, level: depth)
-    }
-
-    return try builder.bytes()
-}
-
-/// Sets the table of a padded nesting's `level`, around the innermost table
-/// at level 0
-private func paddedLevelInPlace(_ table: inout TableBuilder.Item, level: Int) throws(BuildError) {
-    try table.setUInt8(1)
-    if level > 0 {
-        try table.setTable(fields: 2) { nested throws(BuildError) in
-            try paddedLevelInPlace(&nested, level: level - 1)
-        }
-        return
-    }
-
-    try table.setTable(fields: 1 + paddedArrays) { innermost throws(BuildError) in
-        try innermost.setFloat64Array(paddedColumn)
-        for _ in 0..<paddedArrays {
-            try innermost.setUInt8Array(paddedBytes)
-        }
-    }
-}
-
 // MARK: - Checks
 
 /// Checks that a shape's builders and its writing in place write the same
 /// bytes, and that they read back as the shape: each table of a chain and
-/// its string, each node of a tree and its leaves' values, each item of a
-/// vector, each table of a padded nesting and the innermost one's arrays,
-/// aligned in place, and the values of `TableShapes.swift`'s tables. A shape
-/// whose table the builder rejects returns no bytes from either way. Returns
-/// the bytes.
+/// its string, each node of a tree and its leaves' values, and each item of
+/// a vector. A shape whose table the builder rejects returns no bytes from
+/// either way. Returns the bytes.
 @discardableResult
 public func checkBuilderShape(_ shape: BuilderShape) throws -> [UInt8] {
     let bytes = try shape.fromBuilders()
@@ -322,7 +251,6 @@ public func checkBuilderShape(_ shape: BuilderShape) throws -> [UInt8] {
     case .tree(let depth, let fanout): try checkTree(reader, depth: depth, fanout: fanout, shape.name)
     case .uint32Vector(let count): try checkUInt32Vector(reader, count: count, shape.name)
     case .stringVector(let count): try checkStringVector(reader, count: count, shape.name)
-    case .padded(let depth): try checkPadded(reader, depth: depth, shape.name)
     case .table(let table): try table.check(reader, shape.name)
     }
 
@@ -403,24 +331,6 @@ private func checkStringVector(_ reader: borrowing TableReader, count: Int, _ na
         let item = TableReader(try items.itemInPlace(at: index))
         try expect(item.uint32(at: item.fieldOffset(0, inTableAt: 0)) == 1, name, "item \(index)'s uint32")
         try expect(item.string(at: item.fieldOffset(1, inTableAt: 0)) == itemString, name, "item \(index)'s string")
-    }
-}
-
-private func checkPadded(_ reader: borrowing TableReader, depth: Int, _ name: String) throws {
-    var table = try reader.rootOffset(0)
-    for level in stride(from: depth, through: 0, by: -1) {
-        try expect(reader.uint8(at: reader.fieldOffset(0, inTableAt: table)) == 1, name, "the uint8 of level \(level)")
-        table = try reader.fieldOffset(1, inTableAt: table)
-    }
-
-    let column = try reader.float64Array(at: reader.fieldOffset(0, inTableAt: table))
-    guard column.span != nil else {
-        throw ReadBackError(description: "\(name)'s float64 array isn't aligned")
-    }
-    try expect(Array(column).map(\.bitPattern) == paddedColumn.map(\.bitPattern), name, "the float64 array")
-    for index in 1...paddedArrays {
-        let array = try reader.uint8Array(at: reader.fieldOffset(index, inTableAt: table))
-        try expect(Array(array) == paddedBytes, name, "uint8 array \(index)")
     }
 }
 
