@@ -475,8 +475,16 @@ impl Definition {
     /// The definitions of the tables that the definition holds, nested in a
     /// field or as a vector's items, one for each such field in the order
     /// declared, so that a table held twice, or holding itself, comes as
-    /// often as it's held
-    pub fn held_tables(&self) -> impl Iterator<Item = usize> + '_ {
+    /// often as it's held. Only the generators that search them call it, and
+    /// it stays out of the crate's API, which `Schema::definitions` reaches.
+    #[cfg(any(
+        feature = "typescript",
+        feature = "python",
+        feature = "go",
+        feature = "cpp",
+        feature = "swift"
+    ))]
+    pub(crate) fn held_tables(&self) -> impl Iterator<Item = usize> + '_ {
         self.fields
             .iter()
             .filter_map(|field| match field.field_type {
