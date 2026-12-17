@@ -6,8 +6,6 @@
 //! is a float32 in Go. The example schemas' structs lie at offsets of 4 bytes
 //! or less, so these cover the others.
 
-#![cfg(feature = "go")]
-
 use tafla_gen::{Options, Target, compile};
 
 const SCHEMA: &str = "\

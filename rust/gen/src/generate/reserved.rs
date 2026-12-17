@@ -1,9 +1,8 @@
 //! The names that each target's generated code imports or relies on beside a
 //! schema's declarations, which a declaration can't take, since it would
 //! clash with them or hide them. They're listed here rather than in each
-//! target's generator, which a build can leave out, since the checker
-//! rejects them in every build, so that a schema that one build accepts
-//! generates code for every target.
+//! target's generator, since the checker rejects them for every target, so
+//! that a schema that it accepts generates code for every target.
 //!
 //! Only names that start with a capital letter are listed, since
 //! declarations are `PascalCase`. `tests/diagnostics.rs` checks that every

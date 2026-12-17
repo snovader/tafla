@@ -20,20 +20,6 @@ crate-type = ["cdylib", "rlib"]
 name = "tafla-gen"
 path = "src/main.rs"
 
-[features]
-default = ["typescript", "python", "java", "rust", "go", "cpp", "swift", "csharp"]
-# Each target language's generator, so that a crate that generates one
-# language from its build script doesn't compile the others. `typescript`
-# generates JavaScript too.
-typescript = []
-python = []
-java = []
-rust = []
-go = []
-cpp = []
-swift = []
-csharp = []
-
 [dev-dependencies]
 # Runs the Rust generated from the example schemas in tests/generated_*.rs. The
 # version, which scripts/version.sh sets to the Rust runtime's, is the one

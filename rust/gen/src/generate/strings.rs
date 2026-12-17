@@ -54,7 +54,6 @@ impl NestedStrings {
     }
 
     /// Whether the table at `index` holds vectors of strings
-    #[cfg(feature = "csharp")]
     pub fn table(&self, index: usize) -> bool {
         self.tables[index]
     }
