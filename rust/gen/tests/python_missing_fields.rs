@@ -1,10 +1,12 @@
 //! A Python message or table that may lack a field, optional or added
 //! `since` a version, or that holds a table that may, in place or as a
 //! vector's item, at any depth, has none of the methods that read its fields
-//! at once: `field_values()`, `read_values()` and `serialize_values()`, its
-//! `FieldValues` alias, and its vector's readers of every item. These cover
-//! chains, diamonds and cycles of tables, declared in either order, beside
-//! tables that hold no such field.
+//! at once: `field_values()`, `fields()`, `read_values()` and
+//! `serialize_values()`, its `FieldValues` alias, and its vector's readers of
+//! every item. These cover chains, diamonds and cycles of tables, declared in
+//! either order, beside tables that hold no such field.
+
+#![cfg(feature = "python")]
 
 use std::fmt::Write as _;
 
@@ -103,6 +105,17 @@ fn has_method(python: &str, class: &str, method: &str) -> bool {
     class_body(python, class).contains(&format!("    def {method}("))
 }
 
+/// Asserts that `table` has `fields()`, which a table has only when it holds
+/// no field that may be missing, and whose vectors, its own and those of the
+/// tables nested in it, are all of tables of fixed size
+fn assert_fields(python: &str, table: &str, expected: bool) {
+    assert_eq!(
+        has_method(python, table, "fields"),
+        expected,
+        "{table}.fields()"
+    );
+}
+
 /// Asserts that `table` reads its fields at once, and its vector's view
 /// every item's, exactly when it holds no field that may be missing
 fn assert_reads_at_once(python: &str, table: &str, expected: bool) {
@@ -136,12 +149,19 @@ fn tables_on_a_chain_or_cycle_to_a_missing_field_read_through_getters() {
                     let at_once = matches!(missing, Missing::None);
 
                     for index in 0..length {
-                        assert_reads_at_once(&python, &format!("T{index}"), at_once);
+                        let table = format!("T{index}");
+                        assert_reads_at_once(&python, &table, at_once);
+                        // Only the last table of a chain is of fixed size, so
+                        // only it and the table before it hold no other vector
+                        let fields = at_once && !cycle && index + 2 >= length;
+                        assert_fields(&python, &table, fields);
                     }
                     assert_reads_at_once(&python, "Root", at_once);
+                    assert_fields(&python, "Root", at_once && !cycle && length <= 2);
                     assert_eq!(has_method(&python, "Root", "read_values"), at_once);
                     for unaffected in ["Sibling", "Leaf", "Lone"] {
                         assert_reads_at_once(&python, unaffected, true);
+                        assert_fields(&python, unaffected, true);
                     }
                 }
             }
@@ -162,9 +182,13 @@ fn tables_that_share_a_table_with_a_missing_field_read_through_getters() {
                 assert_eq!(has_method(&python, message, "read_values"), !missing);
             }
             assert_eq!(has_method(&python, "Flat", "serialize_values"), !missing);
+            for table in ["Flat", "Item"] {
+                assert_fields(&python, table, !missing);
+            }
 
             for unaffected in ["D", "E", "Other"] {
                 assert_reads_at_once(&python, unaffected, true);
+                assert_fields(&python, unaffected, true);
             }
             assert!(has_method(&python, "Other", "read_values"));
         }
@@ -187,5 +211,6 @@ fn a_table_holding_its_own_vector_reads_through_getters_when_it_may_lack_a_field
             assert_reads_at_once(&python, table, !missing);
         }
         assert_reads_at_once(&python, "U", true);
+        assert_fields(&python, "U", true);
     }
 }
