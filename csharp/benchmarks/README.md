@@ -11,8 +11,8 @@ commands below from `csharp/`, and those of `yarn bench:report` from
 `typescript/`. `-- strings` runs the suite of strings
 instead, which [its section](#strings) describes, `-- lists` the suite of
 lists of strings, which [its own](#lists-of-strings) describes, and
-`-- builders` the suite of nested builders, which
-[its own](#nested-builders) describes.
+`-- buffer-writers` the suite of buffer writers, which
+[its own](#buffer-writers) describes.
 
 ## Workloads
 
@@ -975,110 +975,6 @@ bytes that each call allocates:
   code, run on 2026-11-27, the code of 2026-11-28 read 256 characters of
   ASCII and 8 of 3 bytes in 0.68–0.80 of the time, and 16 of ASCII in
   0.93–1.00, which this run didn't repeat.
-
-## Nested builders
-
-`dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders`
-times `TableBuilder` writing tables nested in tables, in the shapes that
-every language's suite of nested builders writes, with the same values, as
-the redesigns of the builder time them. `NestedShapes.cs` writes each shape
-in two ways, each a row of its own:
-
-- **from builders**: a `TableBuilder` for each table, nested in its parent
-  with `SetTable(TableBuilder)`, or with `SetVector()` of the builders as
-  `NestedTable`s, which copies each table, with every table in it, into
-  its parent.
-- **in place**: each nested table, or each item of a vector, recorded in
-  place among its parent's bytes, with the overloads of `SetTable()` and
-  `SetVector()` that take a `static` lambda, and the state that it needs,
-  such as the tables left to nest, so that it allocates no closures.
-
-The shapes:
-
-- **chain of 10, 200 and 400 builders**: a table of a string of 100
-  ASCII characters, then that many tables of the string and the table
-  before them, the last of which is the root.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
-  10)**: each node above the leaves holds its level, as a uint32, and a
-  vector of as many nodes of the level below as the fanout, and each leaf
-  a uint32 1, a float64 2 and a string of 20 characters: 4,096 and 10,000
-  leaves.
-- **vector of 100,000 builders of a uint32**: a table of a vector of
-  100,000 tables of one uint32, the item's index.
-- **vector of 5,000 builders of a string**: a table of a vector of 5,000
-  tables of a uint32 1 and a string of 300 characters.
-- **padded nesting of depth 1, 10, 100 and 400**: a table of one table,
-  then that many tables plus one, each of a uint8 1 and the next, around a
-  table of a float64 array of four 1.5 and 500 uint8 arrays of 200 bytes of
-  7. The float64 array aligns the innermost table, and so every table
-  around it, to 8 bytes, so each is padded where it's nested, and in place
-  each table moves the tables in it by its padding once it's recorded.
-
-The shapes of `TableShapes.cs` follow, those that later changes to
-`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
-root of one field, but for the padded document, in the default layout but for
-the last, and its rows are named after it, **from builders** and
-**in place**:
-
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes
-  of 9, one array shared, at the sizes where a builder could switch between
-  copying a value and keeping it.
-- **table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **table of 100 float64 arrays of 1,000**: a uint8, 1, then the arrays,
-  each element its index + 0.5, so that the first is padded.
-- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
-- **padded document of 1,000 rows**: a root of a uint8 array of one byte
-  and a document of a uint32, its count of rows, an int32 column, each
-  row's index, and a float64 column, each row's index + 0.5, which the
-  array before it leaves unaligned, so it's padded.
-- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 bytes.
-- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
-  float32 array of 124 elements, each its index + 0.25.
-- **table of 20,000 uint32s**: each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets
-  of a vector of tables of uint16 offsets, each of a uint8 array of 996
-  bytes, which make it far too long. Each way checks that the
-  builder throws its `BuildException` for a table too long for uint16
-  offsets, for the root's field at 2,004,004 bytes, and nothing else, and
-  writes no bytes. In place, the builder
-  records every item, about 2 MB, before it rejects the vector.
-
-Before timing, each row writes its shape once, and checks that its bytes
-are those of the shape's builders, and that they read back as the shape:
-the string of every table of a chain, the level and count of every node of
-a tree and the values of every leaf, the count of a vector and every item's
-values, and the uint8 of every level of the padded nesting, and its
-innermost table, at a multiple of 8 bytes, with every value of its arrays.
-Of the shapes of `TableShapes.cs`, it reads every field's value, a float64
-array's elements at a multiple of 8 bytes, and the padded document at a
-multiple of 8 bytes. `dotnet test` runs the same checks, and
-`BuildersTests` checks that the rows are the other languages', and the
-bytes that each shape takes. The
-suite runs with the comparison's harness and method, the fastest of 30
-rounds after 3 warm-up rounds and 4 tiering passes, each row with its
-**A/A** copy, and each way of writing a shape is marked `NoInlining`. The
-two rows of a shape are timed together: every round runs both ways and
-their A/A copies, in rotating order, so that load slows them alike. They are
-one group of the report, named after the shape, whose variants are the
-ways, **builders** and **in place**, as the other languages name them, and
-whose A/A copy is that of **builders**. **in place A/A** is a variant of its
-own.
-
-The long rows, those of the vector of 100,000 tables of a uint32, run only
-with `--long`.
-
-```sh
-uptime
-dotnet build -c Release ../csharp/benchmarks/Tafla.Benchmarks
-yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll builders
-yarn bench:report -- dotnet ../csharp/artifacts/bin/Tafla.Benchmarks/release/Tafla.Benchmarks.dll builders --long
-dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- builders --quick
-```
-
-`--run`, `--rounds` and the comparison's other options apply to it too, and
-`--quick` runs each row briefly, to check that it works, as CI does.
 
 ## Buffer writers
 
