@@ -24,7 +24,7 @@ public class PackageExampleTest {
         byte[] bytes = builder.bytes();
 
         var reader = new TableReader(bytes, layout);
-        if (reader.getVersion() != formatVersion) {
+        if (reader.version() != formatVersion) {
             throw new IllegalStateException("Unsupported format version");
         }
 

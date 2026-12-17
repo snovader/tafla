@@ -55,12 +55,12 @@ public final class TableLayout {
     }
 
     /** {@return whether the header starts with the table's total byte length} */
-    public boolean sized() {
+    public boolean isSized() {
         return sized;
     }
 
     /** {@return whether the header has a slot for a version, after the length when sized} */
-    public boolean versioned() {
+    public boolean isVersioned() {
         return version != NO_VERSION;
     }
 
@@ -213,7 +213,7 @@ public final class TableLayout {
         /**
          * The version that the header holds, after the length when sized, which gives it a slot for
          * one; a layout has none by default. Builders and writers write it, and readers can check
-         * the one that a table holds, with {@link TableReader#getVersion()}, before reading any
+         * the one that a table holds, with {@link TableReader#version()}, before reading any
          * field. {@link #build()} checks that it fits in the offset type.
          */
         public Builder version(long version) {

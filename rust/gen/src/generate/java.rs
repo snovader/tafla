@@ -453,7 +453,7 @@ fn version_of(writer: &mut CodeWriter) {
         "@throws DecodeException if the header doesn't fit in {@code bytes}".to_owned(),
     ]));
     writer.open("public static long versionOf(byte[] bytes) {");
-    writer.line("return new TableReader(bytes, LAYOUT).getVersion();");
+    writer.line("return new TableReader(bytes, LAYOUT).version();");
     writer.close("}");
 }
 
@@ -577,7 +577,7 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
 
     if layout.since.is_some() {
         writer.blank();
-        writer.line("long version = reader.getVersion();");
+        writer.line("long version = reader.version();");
         writer.open("if (version < FIRST_VERSION || version > FORMAT_VERSION) {");
         let error = call(
             "DecodeException.versionOutsideRange",
@@ -594,7 +594,7 @@ fn constructor(writer: &mut CodeWriter, name: &str, layout: Layout, holds_versio
         }
     } else if layout.version.is_some() {
         writer.blank();
-        writer.line("long version = reader.getVersion();");
+        writer.line("long version = reader.version();");
         writer.open("if (version != FORMAT_VERSION) {");
         let error = call(
             "DecodeException.unsupportedVersion",

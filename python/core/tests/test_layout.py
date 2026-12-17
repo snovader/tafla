@@ -10,8 +10,8 @@ class TestTableLayout(unittest.TestCase):
     def test_defaults_to_no_header_slots_and_uint32_offsets(self) -> None:
         for layout in [TableLayout.DEFAULT, TableLayout()]:
             with self.subTest(layout=layout):
-                self.assertFalse(layout.sized())
-                self.assertFalse(layout.versioned())
+                self.assertFalse(layout.is_sized())
+                self.assertFalse(layout.is_versioned())
                 self.assertEqual(layout.offset_type(), "uint32")
                 self.assertEqual(layout.offset_size(), 4)
                 self.assertEqual(layout.header_size(), 0)
@@ -47,7 +47,7 @@ class TestTableLayout(unittest.TestCase):
                 )
 
                 self.assertEqual(layout.header_size(), header_size)
-                self.assertEqual(layout.versioned(), versioned)
+                self.assertEqual(layout.is_versioned(), versioned)
                 self.assertEqual(layout.version(), version)
 
     def test_takes_a_version_as_an_integer_and_rejects_anything_else(self) -> None:
@@ -81,7 +81,7 @@ class TestTableLayout(unittest.TestCase):
         layout = TableLayout(sized=True, offset_type="uint16")
         versioned = layout.with_version(1)
 
-        self.assertFalse(layout.versioned())
+        self.assertFalse(layout.is_versioned())
         self.assertEqual(versioned.version(), 1)
         self.assertEqual(versioned.header_size(), layout.header_size() + 2)
 

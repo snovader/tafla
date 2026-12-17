@@ -102,7 +102,7 @@ export class StringList {
      */
     fields(): StringListFields {
         return {
-            items: this._reader.getStringVector(this._reader.rootOffset(0))
+            items: this._reader.getStrings(this._reader.rootOffset(0))
         };
     }
 }

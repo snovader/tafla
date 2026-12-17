@@ -283,7 +283,7 @@ describe('tables nested from their builders', () => {
             expect(parentOf(() => finalized, length)).toStrictEqual(expected);
 
             const reader = new TableReader(expected);
-            expect(reader.getVector(reader.rootOffset(2))).toStrictEqual([bytes, bytes]);
+            expect(reader.getVectorItemBytes(reader.rootOffset(2))).toStrictEqual([bytes, bytes]);
         }
     );
 
@@ -302,7 +302,7 @@ describe('tables nested from their builders', () => {
         const reader = parent.finalize();
         const table = reader.rootOffset(0);
         expect(reader.getUint8(reader.fieldOffset(table, 1))).toBe(2);
-        expect(reader.getVector(reader.rootOffset(1))).toStrictEqual([nested.bytes()]);
+        expect(reader.getVectorItemBytes(reader.rootOffset(1))).toStrictEqual([nested.bytes()]);
     });
 
     it('should write a builder nested several times, or finalized itself, the same each time', () => {
@@ -324,7 +324,7 @@ describe('tables nested from their builders', () => {
         expect(second.bytes()).toStrictEqual(written);
 
         const reader = second.finalize();
-        expect(reader.getVector(reader.rootOffset(1))).toStrictEqual([own, own]);
+        expect(reader.getVectorItemBytes(reader.rootOffset(1))).toStrictEqual([own, own]);
     });
 
     // Each builder is written into its parent, which is written into its

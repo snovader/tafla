@@ -1281,7 +1281,7 @@ export class Labels {
      */
     static read(reader: TableReader, position: number): LabelsFields {
         return {
-            values: reader.getStringVector(reader.fieldOffset(position, 0))
+            values: reader.getStrings(reader.fieldOffset(position, 0))
         };
     }
 
@@ -1358,7 +1358,7 @@ export class Entry {
     static read(reader: TableReader, position: number): EntryFields {
         return {
             key: reader.getString(reader.fieldOffset(position, 0)),
-            aliases: reader.getStringVector(reader.fieldOffset(position, 1))
+            aliases: reader.getStrings(reader.fieldOffset(position, 1))
         };
     }
 
@@ -1729,7 +1729,7 @@ export class NarrowStringVectors {
      */
     fields(): NarrowStringVectorsFields {
         return {
-            names: this._reader.getStringVector(this._reader.rootOffset(0)),
+            names: this._reader.getStrings(this._reader.rootOffset(0)),
             count: this._reader.getUint8(this._reader.rootOffset(1))
         };
     }

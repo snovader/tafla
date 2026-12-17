@@ -104,13 +104,25 @@ repository's first commits, for code built from its source before the release.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.set_string_vector()` and `TableWriter.set_string_vector()`
   write one from a sequence of strings, rejecting a lone surrogate as
-  `set_string()` does, `TableReader.get_string_vector()` reads every string
-  into a list, `TableReader.get_string_vector_item()` reads one from its ends,
-  and `StringVector`, which the code that tafla-gen generates returns for a
-  `[string]` field, views one: `len()`, a string by index, and `tolist()`.
+  `set_string()` does, `TableReader.get_strings()` reads every string into a
+  list, `TableReader.get_string_vector_item()` reads one from its ends, and
+  `StringVector`, which `TableReader.get_string_vector()` and the code that
+  tafla-gen generates for a `[string]` field return, views one: `len()`, a
+  string by index, and `tolist()`.
 
 ### Changed
 
+- `TableReader`'s names follow the other runtimes', which `API.md` lists, in
+  the native and the pure-Python classes: `get_size()` and `get_version()` are
+  `size()` and `version()`, and `get_vector()`, which returns each item's
+  bytes, is `get_vector_item_bytes()`. `get_string_vector()` returns a
+  `StringVector`, which reads each string when it's asked for, as the other
+  runtimes' readers do, rather than every string at once: a string that
+  doesn't read raises when it's read, rather than when the vector is.
+  `get_strings()` reads every string at once, as `get_string_vector()` did.
+  `TableLayout`'s `sized()` and `versioned()` are `is_sized()` and
+  `is_versioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
+  layout.
 - The native and pure-Python classes share a narrower contract: for the
   calls that generated code makes, with positions, indices and counts from 0
   to `sys.maxsize`, a vector item's index of any size, and values of each

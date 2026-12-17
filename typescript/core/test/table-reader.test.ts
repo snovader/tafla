@@ -48,7 +48,7 @@ it('should find each vector item from its ends, as reading every item finds it',
         20, 21, 21
     ]);
     expect(reader.getVectorLength(vector)).toBe(3);
-    expect(reader.getVector(vector)).toStrictEqual([
+    expect(reader.getVectorItemBytes(vector)).toStrictEqual([
         new Uint8Array([1]),
         new Uint8Array(0),
         new Uint8Array([2, 3])
@@ -78,7 +78,10 @@ test.runIf(LARGE_BUFFER_TESTS)('should find vector items past 4 GiB in a larger 
     expect([0, 1].map(index => reader.getVectorItemOffset(vector, 2, index))).toStrictEqual(
         expected
     );
-    expect(reader.getVector(vector)).toStrictEqual([new Uint8Array([1]), new Uint8Array([2, 3])]);
+    expect(reader.getVectorItemBytes(vector)).toStrictEqual([
+        new Uint8Array([1]),
+        new Uint8Array([2, 3])
+    ]);
 });
 
 describe('versioned tables', () => {
@@ -104,7 +107,7 @@ describe('versioned tables', () => {
         const layout = TableLayout.create({ sized: true });
         const reader = new TableReader(new TableBuilder(0, layout).bytes(), layout);
 
-        expect(() => reader.getVersion()).toThrow(new TypeError('The table has no version'));
+        expect(() => reader.version()).toThrow(new TypeError('The table has no version'));
     });
 
     it("should read a table's version whatever the version of the reader's layout", () => {
@@ -114,9 +117,9 @@ describe('versioned tables', () => {
         const table = new TableBuilder(0, second).bytes();
 
         expect(second.version()).toBe(2);
-        expect(second.sized()).toBe(true);
-        expect(new TableReader(table, first).getVersion()).toBe(2);
-        expect(new TableReader(table, second).getVersion()).toBe(2);
+        expect(second.isSized()).toBe(true);
+        expect(new TableReader(table, first).version()).toBe(2);
+        expect(new TableReader(table, second).version()).toBe(2);
     });
 });
 

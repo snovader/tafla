@@ -9,7 +9,7 @@ export interface TableLayoutOptions {
      * The version that the header holds, after the length when `sized`,
      * which gives it a slot for one: an integer that fits in the offset
      * type. Writers write it, and readers can check the one that a table
-     * holds, with `TableReader.getVersion()`, before reading any field.
+     * holds, with `TableReader.version()`, before reading any field.
      */
     version?: number;
     /**
@@ -115,12 +115,12 @@ export class TableLayout {
         });
     }
 
-    sized(): boolean {
+    isSized(): boolean {
         return this._sized;
     }
 
     /** Whether the header has a slot for a version */
-    versioned(): boolean {
+    isVersioned(): boolean {
         return this._version !== undefined;
     }
 

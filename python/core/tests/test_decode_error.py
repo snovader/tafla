@@ -162,7 +162,7 @@ class TestDecodeError(unittest.TestCase):
         reads: list[tuple[str, Callable[[], object]]] = [
             ("get_vector_length", lambda: reader.get_vector_length(0)),
             ("get_vector_offsets", lambda: reader.get_vector_offsets(0)),
-            ("get_vector", lambda: reader.get_vector(0)),
+            ("get_vector_item_bytes", lambda: reader.get_vector_item_bytes(0)),
             ("get_struct_array", lambda: reader.get_struct_array(0, 8)),
             ("get_bool_array", lambda: reader.get_bool_array(0)),
             ("get_float16_array", lambda: reader.get_float16_array(0)),

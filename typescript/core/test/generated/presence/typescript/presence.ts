@@ -417,7 +417,7 @@ export class Record {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Record.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version < Record.FIRST_VERSION || version > Record.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
@@ -436,7 +436,7 @@ export class Record {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Record.#LAYOUT).getVersion();
+        return new TableReader(bytes, Record.#LAYOUT).version();
     }
 
     /** Writes a `Record` with every field */
@@ -1062,7 +1062,7 @@ export class RecordV1 {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, RecordV1.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== RecordV1.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1079,7 +1079,7 @@ export class RecordV1 {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, RecordV1.#LAYOUT).getVersion();
+        return new TableReader(bytes, RecordV1.#LAYOUT).version();
     }
 
     /** Writes a `RecordV1` with every field */
@@ -1914,7 +1914,7 @@ export class Measured {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Measured.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (
             version < Measured.FIRST_VERSION ||
             version > Measured.FORMAT_VERSION
@@ -1936,7 +1936,7 @@ export class Measured {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Measured.#LAYOUT).getVersion();
+        return new TableReader(bytes, Measured.#LAYOUT).version();
     }
 
     /** Writes a `Measured` with every field */
@@ -2340,7 +2340,7 @@ export class MeasuredV1 {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, MeasuredV1.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== MeasuredV1.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -2357,7 +2357,7 @@ export class MeasuredV1 {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, MeasuredV1.#LAYOUT).getVersion();
+        return new TableReader(bytes, MeasuredV1.#LAYOUT).version();
     }
 
     /** Writes a `MeasuredV1` with every field */
@@ -2645,7 +2645,7 @@ export class Wide {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Wide.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version < Wide.FIRST_VERSION || version > Wide.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
@@ -2664,7 +2664,7 @@ export class Wide {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Wide.#LAYOUT).getVersion();
+        return new TableReader(bytes, Wide.#LAYOUT).version();
     }
 
     /** Writes a `Wide` with every field */
@@ -2805,7 +2805,7 @@ export class WideV1 {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, WideV1.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== WideV1.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -2822,7 +2822,7 @@ export class WideV1 {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, WideV1.#LAYOUT).getVersion();
+        return new TableReader(bytes, WideV1.#LAYOUT).version();
     }
 
     /** Writes a `WideV1` with every field */
@@ -2910,7 +2910,7 @@ export class Interval {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Interval.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (
             version < Interval.FIRST_VERSION ||
             version > Interval.FORMAT_VERSION
@@ -2931,7 +2931,7 @@ export class Interval {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Interval.#LAYOUT).getVersion();
+        return new TableReader(bytes, Interval.#LAYOUT).version();
     }
 
     /** Writes an `Interval` with every field */
@@ -3022,7 +3022,7 @@ export class IntervalV1 {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, IntervalV1.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== IntervalV1.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -3039,7 +3039,7 @@ export class IntervalV1 {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, IntervalV1.#LAYOUT).getVersion();
+        return new TableReader(bytes, IntervalV1.#LAYOUT).version();
     }
 
     /** Writes an `IntervalV1` with every field */

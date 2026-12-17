@@ -1,14 +1,19 @@
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
-from .table_reader import TableReader
+if TYPE_CHECKING:
+    # Imported for its type alone, since TableReader imports this module to
+    # return a StringVector from get_string_vector()
+    from .table_reader import TableReader
 
 
 class StringVector:
     """A vector of strings in a table, which reads each string when it's asked
     for, from its end and the end of the string before it, so that a string
     whose bytes are corrupt raises ``DecodeError`` when it's read, rather than
-    when the vector is viewed. The code that tafla-gen generates returns one
-    from the getter of a ``[string]`` field.
+    when the vector is viewed. ``TableReader.get_string_vector()`` returns
+    one, and so does the getter of a ``[string]`` field in the code that
+    tafla-gen generates.
 
     This is the pure-Python class, which reads through the pure-Python
     ``TableReader``, as the native one reads through the native reader.
@@ -58,10 +63,10 @@ class StringVector:
 
     def tolist(self) -> list[str]:
         """Reads every string into a list, from the first to the last, as
-        ``TableReader.get_string_vector()`` reads them, which a list of
+        ``TableReader.get_strings()`` reads them, which a list of
         many strings takes less time to than reading each.
 
         Raises ``DecodeError`` if a string lies outside the bytes or isn't
         valid UTF-8.
         """
-        return self.__reader.get_string_vector(self.__position)
+        return self.__reader.get_strings(self.__position)

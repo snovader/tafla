@@ -83,7 +83,7 @@ final class Reads {
         }));
         if (index == count - 1) {
             assertEquals(item, outcomeOf(() -> itemAt(reader, reader.getVectorOffsets(position)[index], index, position)));
-            assertEquals(item, outcomeOf(() -> bytesOf(ByteBuffer.wrap(reader.getVector(position)[index]))));
+            assertEquals(item, outcomeOf(() -> bytesOf(ByteBuffer.wrap(reader.getVectorItemBytes(position)[index]))));
         }
 
         return fromItsEnds.get();

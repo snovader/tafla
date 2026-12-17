@@ -1056,7 +1056,7 @@ class Tagged:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1069,7 +1069,7 @@ class Tagged:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[TaggedFields]) -> bytes:
@@ -1274,7 +1274,7 @@ class Pixel:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1287,7 +1287,7 @@ class Pixel:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[PixelFields]) -> bytes:
@@ -1479,7 +1479,7 @@ class Box:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1492,7 +1492,7 @@ class Box:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[BoxFields]) -> bytes:

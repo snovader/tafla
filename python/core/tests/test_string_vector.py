@@ -110,7 +110,7 @@ class TestStringVector(unittest.TestCase):
         self.assertEqual(vector.tolist(), strings)
         self.assertEqual(list(vector), strings)
         self.assertEqual(each_string(vector), strings)
-        self.assertEqual(reader.get_string_vector(reader.root_offset(0)), strings)
+        self.assertEqual(reader.get_strings(reader.root_offset(0)), strings)
 
     @given(VECTORS)
     def test_counts_negative_indices_from_the_end(self, strings: list[str]) -> None:
@@ -230,12 +230,12 @@ class TestReadingEveryString(unittest.TestCase):
             vector = StringVector(reader, position)
         except DecodeError:
             with self.assertRaises(DecodeError):
-                reader.get_string_vector(position)
+                reader.get_strings(position)
             return
 
         each = outcome(lambda: each_string(vector))
         self.assertEqual(outcome(vector.tolist), each)
-        self.assertEqual(outcome(lambda: reader.get_string_vector(position)), each)
+        self.assertEqual(outcome(lambda: reader.get_strings(position)), each)
         if isinstance(each, tuple):
             self.assertIs(each[0], DecodeError)
 
@@ -251,12 +251,12 @@ class TestReadingEveryString(unittest.TestCase):
                 vector = StringVector(reader, position)
             except DecodeError:
                 with self.assertRaises(DecodeError):
-                    reader.get_string_vector(position)
+                    reader.get_strings(position)
                 continue
 
             each = outcome(lambda vector=vector: each_string(vector))
             self.assertEqual(
-                outcome(lambda position=position: reader.get_string_vector(position)),
+                outcome(lambda position=position: reader.get_strings(position)),
                 each,
             )
             if isinstance(each, tuple):
@@ -312,6 +312,52 @@ class TestReadingEveryString(unittest.TestCase):
             str(raised.exception), f"The string at {len(data) - 40} isn't valid UTF-8"
         )
         self.assertIsInstance(raised.exception.__cause__, UnicodeDecodeError)
+
+
+class TestViewingAndReadingAtOnce(unittest.TestCase):
+    def test_views_the_vector_with_get_string_vector_as_the_constructor_does(
+        self,
+    ) -> None:
+        reader = TableReader(table_of(["north", "Ö", "東"]))
+        position = reader.root_offset(0)
+
+        vector = reader.get_string_vector(position)
+
+        self.assertIsInstance(vector, StringVector)
+        self.assertEqual(len(vector), 3)
+        self.assertEqual(vector[2], "東")
+        self.assertEqual(vector.tolist(), reader.get_strings(position))
+
+    def test_reads_an_earlier_string_through_the_view_where_get_strings_raises(
+        self,
+    ) -> None:
+        data = bytearray(table_of(["first", "second", "third"]))
+        data[-1] = 0xFF
+        reader = TableReader(bytes(data))
+        position = reader.root_offset(0)
+        message = f"The string at {len(data) - 5} isn't valid UTF-8"
+
+        vector = reader.get_string_vector(position)
+
+        self.assertEqual(vector[0], "first")
+        self.assertEqual(vector[1], "second")
+        with self.assertRaisesRegex(DecodeError, message):
+            vector[2]
+        with self.assertRaisesRegex(DecodeError, message):
+            reader.get_strings(position)
+
+    def test_raises_from_get_string_vector_for_ends_outside_the_bytes(self) -> None:
+        data = bytearray(table_of(["a", "b"]))
+        reader = TableReader(bytes(data))
+        position = reader.root_offset(0)
+        # A count of 1,000 strings, whose ends the bytes can't hold
+        struct.pack_into("<I", data, position, 1000)
+        reader = TableReader(bytes(data))
+
+        with self.assertRaises(DecodeError):
+            reader.get_string_vector(position)
+        with self.assertRaises(DecodeError):
+            reader.get_strings(position)
 
 
 class TestRejectedStringVectors(unittest.TestCase):
@@ -403,7 +449,7 @@ class TestWritingStringVectors(unittest.TestCase):
                 self.assertEqual(len(data), longest)
                 self.assertEqual(reader.get_uint8(reader.root_offset(0)), 7)
                 self.assertEqual(
-                    reader.get_string_vector(reader.root_offset(1)), ["a" * room]
+                    reader.get_strings(reader.root_offset(1)), ["a" * room]
                 )
 
     def test_raises_from_the_writer_for_an_end_too_long_for_the_offset_type(

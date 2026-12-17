@@ -21,7 +21,7 @@ public final class IntervalV1 {
     public IntervalV1(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.getVersion();
+        long version = reader.version();
         if (version != FORMAT_VERSION) {
             throw DecodeException.unsupportedVersion(version, FORMAT_VERSION);
         }
@@ -34,7 +34,7 @@ public final class IntervalV1 {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).getVersion();
+        return new TableReader(bytes, LAYOUT).version();
     }
 
     /** Writes an {@code IntervalV1} with every field */

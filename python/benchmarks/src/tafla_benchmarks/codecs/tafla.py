@@ -96,8 +96,8 @@ def sum_a(data: Buffer) -> float:
 def _open_document(data: Buffer) -> TableReader:
     """Raises ``ValueError`` if the document is in another version"""
     reader = TableReader(data, DOCUMENT_LAYOUT)
-    if reader.get_version() != DOCUMENT_VERSION:
-        raise ValueError(f"Unsupported document version {reader.get_version()}")
+    if reader.version() != DOCUMENT_VERSION:
+        raise ValueError(f"Unsupported document version {reader.version()}")
 
     return reader
 

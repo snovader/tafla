@@ -397,7 +397,7 @@ export class Document {
     constructor(bytes) {
         this._reader = new TableReader(bytes, Document.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Document.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -416,7 +416,7 @@ export class Document {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes) {
-        return new TableReader(bytes, Document.#LAYOUT).getVersion();
+        return new TableReader(bytes, Document.#LAYOUT).version();
     }
 
     /**

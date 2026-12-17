@@ -73,12 +73,12 @@ public final class TableWriter {
         this.position = headerSize + fields * offsetSize;
 
         var slot = 0;
-        if (layout.sized()) {
+        if (layout.isSized()) {
             setLength(slot, length);
             slot += offsetSize;
         }
 
-        if (layout.versioned()) {
+        if (layout.isVersioned()) {
             setLength(slot, layout.headerVersion());
         }
     }

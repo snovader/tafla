@@ -180,8 +180,8 @@ export const tafla: Codec = {
 /** @throws {Error} If the document is in another version */
 function openDocument(bytes: Uint8Array): TableReader {
     const reader = new TableReader(bytes, DOCUMENT_LAYOUT);
-    if (reader.getVersion() !== DOCUMENT_VERSION) {
-        throw new Error(`Unsupported document version ${reader.getVersion()}`);
+    if (reader.version() !== DOCUMENT_VERSION) {
+        throw new Error(`Unsupported document version ${reader.version()}`);
     }
 
     return reader;

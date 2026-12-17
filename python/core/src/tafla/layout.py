@@ -40,7 +40,7 @@ class TableLayout:
       ``sized``, which gives it a slot for one: an integer that fits in the
       offset type, or ``None``, the default, for a header without one. Writers
       write it, and readers can check the one that a table holds, with
-      ``TableReader.get_version()``, before reading any field.
+      ``TableReader.version()``, before reading any field.
     - ``offset_type``: the offset type, the unsigned integer type of the header
       slots, field offsets, counts, lengths and item ends, which limits the
       table's length: ``"uint8"``, of offset size 1, for up to 255 bytes,
@@ -125,10 +125,11 @@ class TableLayout:
             f"offset_type={self.__offset_type!r})"
         )
 
-    def sized(self) -> bool:
+    def is_sized(self) -> bool:
+        """Whether the header starts with the table's total byte length"""
         return self.__sized
 
-    def versioned(self) -> bool:
+    def is_versioned(self) -> bool:
         """Whether the header has a slot for a version"""
         return self.__version is not None
 

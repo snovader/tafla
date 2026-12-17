@@ -24,7 +24,7 @@ class DecodeErrorKind(StrEnum):
     UNSUPPORTED_VERSION = "unsupported-version"
     """A header that carries format ``version``, which a reader of version
     ``supported`` can't read. ``TableReader`` doesn't compare versions: a
-    reader raises it when ``TableReader.get_version()`` isn't its own."""
+    reader raises it when ``TableReader.version()`` isn't its own."""
 
     VERSION_OUTSIDE_RANGE = "version-outside-range"
     """A header that carries format ``version``, which a reader of the
@@ -171,7 +171,7 @@ class DecodeError(ValueError):
     def unsupported_version(cls, *, version: int, supported: int) -> Self:
         """Returns the error of a header that carries format ``version``,
         which a reader of version ``supported`` can't read, for a reader to
-        raise when ``TableReader.get_version()`` isn't its own"""
+        raise when ``TableReader.version()`` isn't its own"""
         return cls(
             f"Unsupported format version {version}; "
             f"the reader reads version {supported}",
@@ -184,7 +184,7 @@ class DecodeError(ValueError):
     def version_outside_range(cls, *, version: int, first: int, last: int) -> Self:
         """Returns the error of a header that carries format ``version``,
         which a reader of the versions from ``first`` to ``last`` can't read,
-        for a reader to raise when ``TableReader.get_version()`` isn't one of
+        for a reader to raise when ``TableReader.version()`` isn't one of
         them"""
         return cls(
             f"Unsupported format version {version}; "

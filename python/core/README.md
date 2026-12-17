@@ -24,7 +24,7 @@ as `TableBuilder` does.
 >>> data = builder.bytes()
 
 >>> reader = TableReader(data, LAYOUT)
->>> reader.get_version()
+>>> reader.version()
 1
 >>> reader.get_string(reader.root_offset(1))
 'Europe/Stockholm'

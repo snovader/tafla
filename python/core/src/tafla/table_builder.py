@@ -112,7 +112,7 @@ class TableBuilder:
         """``fields`` is the number of fields that the table will hold, and
         ``layout`` its header and offset type, which its readers must use too,
         with the version to write to the header when it has one. Readers can
-        check it with ``TableReader.get_version()`` before reading any field.
+        check it with ``TableReader.version()`` before reading any field.
 
         Raises ``BuildError`` if the header alone is longer than the layout
         addresses.

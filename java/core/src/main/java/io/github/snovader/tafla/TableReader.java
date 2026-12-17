@@ -37,8 +37,8 @@ public final class TableReader {
         this.bytes = bytes;
         this.view = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
 
-        this.sized = layout.sized();
-        this.versioned = layout.versioned();
+        this.sized = layout.isSized();
+        this.versioned = layout.isVersioned();
         this.offsetSize = layout.offsetSize();
         this.headerSize = layout.headerSize();
     }
@@ -51,7 +51,7 @@ public final class TableReader {
      * {@return the table's byte length: the header's when the layout is sized, and otherwise that
      * of the bytes}
      */
-    public long getSize() {
+    public long size() {
         return sized ? getUnsigned(0) : bytes.length;
     }
 
@@ -61,7 +61,7 @@ public final class TableReader {
      *
      * @throws IllegalStateException if the reader's layout isn't versioned
      */
-    public long getVersion() {
+    public long version() {
         if (!versioned) {
             throw new IllegalStateException("The table has no version");
         }
@@ -543,12 +543,15 @@ public final class TableReader {
     }
 
     /**
-     * Returns a copy of each item of the vector at {@code position}.
+     * Returns a copy of the bytes of each item of the vector at {@code position}, from the item's
+     * start to its end, at once. Each item is a table of its own, which a reader of its own layout
+     * reads at position 0. {@link #getVectorOffsets} returns the items' positions instead, to read
+     * them with this reader without copying them.
      *
      * @throws DecodeException if the count or the ends aren't within the bytes, or an item ends
      *     before it starts or past the bytes
      */
-    public byte[][] getVector(int position) {
+    public byte[][] getVectorItemBytes(int position) {
         var count = getVectorLength(position);
         var vector = new byte[count][];
 
@@ -570,14 +573,27 @@ public final class TableReader {
     // decodes a string, so an end that splits a character fails the strings on both sides of it.
 
     /**
-     * Reads every string of the vector of strings at {@code position}, in order, each as
-     * {@link #getStringVectorItem} reads it on its own, reading each string's end once, as the
-     * next string's start.
+     * Views the vector of strings at {@code position}, as a {@link StringVector}, which reads each
+     * string when it's asked for. Only the count and the ends of the strings are checked here: a
+     * string that doesn't read throws when it's read, and the view holds the reader's bytes while
+     * it's held. {@link #getStrings} reads every string at once instead.
+     *
+     * @throws DecodeException if the count or the ends aren't within the bytes
+     */
+    public StringVector getStringVector(int position) {
+        return new StringVector(this, position);
+    }
+
+    /**
+     * Reads every string of the vector of strings at {@code position}, in order, at once, into a
+     * new array, each as {@link #getStringVectorItem} reads it on its own, reading each string's
+     * end once, as the next string's start. {@link #getStringVector} views the vector instead, and
+     * reads each string when it's asked for.
      *
      * @throws DecodeException if the count or the ends aren't within the bytes, a string ends
      *     before it starts or past the bytes, or one isn't valid UTF-8
      */
-    public String[] getStringVector(int position) {
+    public String[] getStrings(int position) {
         // Checking the ends bounds the count before allocating for it
         var count = getVectorLength(position);
         var strings = new String[count];

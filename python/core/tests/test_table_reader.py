@@ -145,7 +145,7 @@ class TestTableReader(unittest.TestCase):
         )
         self.assertEqual(reader.get_vector_length(vector), 3)
         self.assertEqual(
-            [bytes(item) for item in reader.get_vector(vector)],
+            [bytes(item) for item in reader.get_vector_item_bytes(vector)],
             [b"\x01", b"", b"\x02\x03"],
         )
 
@@ -184,7 +184,7 @@ class TestTableReader(unittest.TestCase):
                         expected,
                     )
                     self.assertEqual(
-                        [bytes(item) for item in reader.get_vector(vector)],
+                        [bytes(item) for item in reader.get_vector_item_bytes(vector)],
                         [b"\x01", b"\x02\x03"],
                     )
                 finally:

@@ -921,9 +921,9 @@ the JMH plugin keeps only the last `-p` of `--jmhArgs`.
 - It doesn't compare the other libraries' lists, as the TypeScript suite
   does; the strings suite compares how they write and read each string.
 - Java decodes each string with `new String(bytes, UTF_8)`, on its own, so
-  `TableReader.getStringVector()` reads every string as the view's iterator
+  `TableReader.getStrings()` reads every string as the view's iterator
   does, and there's no counterpart of the TypeScript suite's
-  `tafla [string] each`. TypeScript's `getStringVector()` decodes runs of
+  `tafla [string] each`. TypeScript's `getStrings()` decodes runs of
   ASCII at once, which saves calls of its `TextDecoder`.
 - JMH doesn't interleave the variants, as Method describes, so the A/A pair
   shows how much load moved the times of forks run minutes apart.

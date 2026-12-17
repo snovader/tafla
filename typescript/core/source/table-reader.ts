@@ -9,6 +9,7 @@ import { decode, decodeShortAscii, decodeShortUtf8 } from './encoding.ts';
 import { byteOrderSwapped } from './endianness.ts';
 import { invalidUtf8, outOfRange, DecodeError } from './errors.ts';
 import { TableLayout } from './layout.ts';
+import { StringVector } from './string-vector.ts';
 import type {
     ElementSize,
     OffsetSize,
@@ -59,8 +60,8 @@ export class TableReader {
             bytes.byteLength
         );
 
-        this._sized = layout.sized();
-        this._versioned = layout.versioned();
+        this._sized = layout.isSized();
+        this._versioned = layout.isVersioned();
         this._size = layout.offsetSize();
         this._headerSize = layout.headerSize();
     }
@@ -69,7 +70,14 @@ export class TableReader {
         return this._bytes;
     }
 
-    getSize(): number {
+    /**
+     * Returns the table's length: the one its header holds when the layout
+     * is sized, and otherwise the length of the bytes.
+     *
+     * @throws {DecodeError} If the layout is sized and the bytes are too
+     * short to hold the length.
+     */
+    size(): number {
         return this._sized ? this.#getSize(0) : this._bytes.length;
     }
 
@@ -79,7 +87,7 @@ export class TableReader {
      *
      * @throws {TypeError} If the reader's layout isn't versioned.
      */
-    getVersion(): number {
+    version(): number {
         if (!this._versioned) {
             throw new TypeError('The table has no version');
         }
@@ -583,7 +591,17 @@ export class TableReader {
         return offsets;
     }
 
-    getVector(position: number): Uint8Array[] {
+    /**
+     * Returns the bytes of every item of the vector at `position`, from each
+     * item's start to its end, as views of the reader's bytes rather than
+     * copies, at once. Each item is a table of its own, which a reader of its
+     * own layout reads at position 0. `getVectorOffsets()` returns the items'
+     * positions instead, to read them with this reader.
+     *
+     * @throws {DecodeError} If the count, the ends or the items don't lie
+     * within the bytes, or an item ends before it starts.
+     */
+    getVectorItemBytes(position: number): Uint8Array[] {
         const count = this.getVectorLength(position);
         const vector = new Array<Uint8Array>(count);
 
@@ -599,12 +617,28 @@ export class TableReader {
     }
 
     /**
-     * Reads every string of the vector of strings at `position`, in order.
+     * Views the vector of strings at `position`, as a {@link StringVector},
+     * which reads each string when it's asked for. Only the count and the
+     * ends of the strings are checked here: a string that doesn't read fails
+     * when it's read, and the view holds the reader's bytes while it's held.
+     * `getStrings()` reads every string at once instead.
+     *
+     * @throws {DecodeError} If the count or the ends after it don't lie
+     * within the bytes.
+     */
+    getStringVector(position: number): StringVector {
+        return new StringVector(this, position);
+    }
+
+    /**
+     * Reads every string of the vector of strings at `position`, in order,
+     * at once, into a new array. `getStringVector()` views the vector
+     * instead, and reads each string when it's asked for.
      *
      * A vector of strings is laid out as a vector of tables is: its count,
      * the end of each string from the vector's position, and then the
      * strings' UTF-8, one after another, so the ends are read and checked
-     * as `getVector()` reads a vector's.
+     * as `getVectorItemBytes()` reads a vector's.
      *
      * The strings lie one after another, so they're read in chunks, as
      * `#readChunk()` describes: a string of ASCII and the strings after it,
@@ -628,7 +662,7 @@ export class TableReader {
      * within the bytes, a string ends before it starts, or one isn't valid
      * UTF-8.
      */
-    getStringVector(position: number): string[] {
+    getStrings(position: number): string[] {
         // Checking the ends bounds the count before allocating for it
         const count = this.getVectorLength(position);
         const strings = new Array<string>(count);
@@ -1053,14 +1087,14 @@ export class TableReader {
 }
 
 /**
- * The fewest bytes of strings after a chunk's first that `getStringVector()`
+ * The fewest bytes of strings after a chunk's first that `getStrings()`
  * decodes as one run: decoding takes about 85 ns a call, where a short string
  * of ASCII takes 20–45 ns to read on its own
  */
 const MIN_STRING_RUN = 32;
 
 /**
- * The most bytes of a run of strings that `getStringVector()` decodes at
+ * The most bytes of a run of strings that `getStrings()` decodes at
  * once, which bounds what a string sliced from it keeps alive. In Node 26, a
  * string kept from 10,000 strings of 256 characters of ASCII kept 23 KiB
  * alive so, against 2.5 MB unbounded, and took 1.13 times as long to read

@@ -623,9 +623,9 @@ class DescriptionReader:
         which hold that table alone. Raises ``MismatchError`` if its size slot
         doesn't hold its length."""
         reader = self.__reader
-        if table["layout"]["sized"] and reader.get_size() != len(reader.bytes()):
+        if table["layout"]["sized"] and reader.size() != len(reader.bytes()):
             raise MismatchError(
-                f"The size slot holds {reader.get_size()}, "
+                f"The size slot holds {reader.size()}, "
                 f"but the table has {len(reader.bytes())} bytes"
             )
 
@@ -641,7 +641,7 @@ class DescriptionReader:
 
         read: Description = {"layout": layout}
         if layout["versioned"]:
-            read["version"] = self.__reader.get_version()
+            read["version"] = self.__reader.version()
 
         read["fields"] = [
             self.read_root_field(index, field)
@@ -750,7 +750,7 @@ class DescriptionReader:
         items"""
         reader = self.__reader
         offsets = reader.get_vector_offsets(position)
-        vector = reader.get_vector(position)
+        vector = reader.get_vector_item_bytes(position)
 
         # Finding each item from its ends alone finds the same item
         for index, offset in enumerate(offsets):
@@ -779,7 +779,7 @@ class DescriptionReader:
         ``MismatchError`` if one of those reads another string, or another
         number of them"""
         reader = self.__reader
-        strings = reader.get_string_vector(position)
+        strings = reader.get_strings(position)
         count = reader.get_vector_length(position)
         vector = StringVector(reader, position)
         if count != len(strings) or len(vector) != len(strings):

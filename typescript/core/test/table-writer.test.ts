@@ -299,7 +299,7 @@ describe('versions', () => {
             ];
 
             for (const table of tables) {
-                expect(new TableReader(table, layout).getVersion()).toBe(version);
+                expect(new TableReader(table, layout).version()).toBe(version);
             }
         }
     );

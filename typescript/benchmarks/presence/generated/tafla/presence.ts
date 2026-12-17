@@ -549,7 +549,7 @@ export class Exact {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Exact.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Exact.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -566,7 +566,7 @@ export class Exact {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Exact.#LAYOUT).getVersion();
+        return new TableReader(bytes, Exact.#LAYOUT).version();
     }
 
     /** Writes an `Exact` with every field */
@@ -741,7 +741,7 @@ export class Ranged {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Ranged.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version < Ranged.FIRST_VERSION || version > Ranged.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'version-outside-range',
@@ -760,7 +760,7 @@ export class Ranged {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Ranged.#LAYOUT).getVersion();
+        return new TableReader(bytes, Ranged.#LAYOUT).version();
     }
 
     /** Writes a `Ranged` with every field */
@@ -918,7 +918,7 @@ export class RangedV1 {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, RangedV1.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== RangedV1.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -935,7 +935,7 @@ export class RangedV1 {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, RangedV1.#LAYOUT).getVersion();
+        return new TableReader(bytes, RangedV1.#LAYOUT).version();
     }
 
     /** Writes a `RangedV1` with every field */

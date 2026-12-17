@@ -37,7 +37,7 @@ public final class Record {
     public Record(byte[] bytes) {
         this.reader = new TableReader(bytes, LAYOUT);
 
-        long version = reader.getVersion();
+        long version = reader.version();
         if (version < FIRST_VERSION || version > FORMAT_VERSION) {
             throw DecodeException.versionOutsideRange(version, FIRST_VERSION, FORMAT_VERSION);
         }
@@ -51,7 +51,7 @@ public final class Record {
      * @throws DecodeException if the header doesn't fit in {@code bytes}
      */
     public static long versionOf(byte[] bytes) {
-        return new TableReader(bytes, LAYOUT).getVersion();
+        return new TableReader(bytes, LAYOUT).version();
     }
 
     /** Writes a {@code Record} with every field */

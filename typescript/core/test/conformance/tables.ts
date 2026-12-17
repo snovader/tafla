@@ -1213,13 +1213,13 @@ export class DescriptionReader {
         const reader = this.#reader;
         const { layout } = table;
 
-        if (layout.sized && reader.getSize() !== reader.bytes().length) {
+        if (layout.sized && reader.size() !== reader.bytes().length) {
             throw new DescriptionMismatch(
-                `The size slot holds ${reader.getSize()}, but the table has ${reader.bytes().length} bytes`
+                `The size slot holds ${reader.size()}, but the table has ${reader.bytes().length} bytes`
             );
         }
 
-        const version = layout.versioned ? reader.getVersion() : undefined;
+        const version = layout.versioned ? reader.version() : undefined;
         const fields = table.fields.map((field, index) =>
             this.readRootField(index, field)
         );
@@ -1494,7 +1494,7 @@ export class DescriptionReader {
             }
         }
 
-        const vector = this.#reader.getVector(position);
+        const vector = this.#reader.getVectorItemBytes(position);
 
         return items.map((item, index) => ({
             ...item,
@@ -1514,7 +1514,7 @@ export class DescriptionReader {
      */
     #readStringVector(position: number): string[] {
         const reader = this.#reader;
-        const strings = reader.getStringVector(position);
+        const strings = reader.getStrings(position);
         const count = reader.getVectorLength(position);
         const view = new StringVector(reader, position);
         if (count !== strings.length || view.length() !== strings.length) {

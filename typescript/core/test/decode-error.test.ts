@@ -96,7 +96,7 @@ function gettersOf(reader: TableReader): Record<string, () => unknown> {
         'getVectorOffset()': () => reader.getVectorOffset(vector, 1),
         'getVectorItemOffset()': () => reader.getVectorItemOffset(vector, count, 1),
         'getVectorOffsets()': () => reader.getVectorOffsets(vector),
-        'getVector()': () => reader.getVector(vector)
+        'getVectorItemBytes()': () => reader.getVectorItemBytes(vector)
     };
 }
 

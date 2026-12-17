@@ -28,7 +28,7 @@
  * byte[] bytes = builder.bytes();
  *
  * var reader = new TableReader(bytes, layout);
- * if (reader.getVersion() != formatVersion) {
+ * if (reader.version() != formatVersion) {
  *     throw new IllegalStateException("Unsupported format version");
  * }
  *
@@ -76,9 +76,10 @@
  *     position, and then the items, one after another. {@code getVectorOffset()} finds any item
  *     from two ends, without reading the items before it.</li>
  *   <li>A vector of strings is a vector whose items are strings' UTF-8, without counts of their
- *     own. {@code getStringVector()} reads every string, and a
- *     {@link io.github.snovader.tafla.StringVector} reads each one from its two ends when it's
- *     asked for. Each string must be valid UTF-8 on its own.</li>
+ *     own. {@code getStringVector()} returns a {@link io.github.snovader.tafla.StringVector}, which
+ *     reads each string from its two ends when it's asked for, so a string throws only when it's
+ *     read, and {@code getStrings()} reads every string at once. Each string must be valid UTF-8
+ *     on its own.</li>
  *   <li>A field that the format lets be absent may have the offset 0 and no bytes, which
  *     {@code setAbsent()} writes. Its reader compares the offset from {@code rootOffset()} with 0,
  *     or the one from {@code fieldOffset()} with the nested table's position, before reading the
@@ -208,7 +209,7 @@
  *     {@code IllegalStateException} for fields that didn't fill the table. It's the target of
  *     generated code, and trusts each field's index and each item end to be its own; hand-written
  *     tables use {@code TableBuilder}.</li>
- *   <li>{@code getVersion()} throws an {@code IllegalStateException} when the layout isn't
+ *   <li>{@code version()} throws an {@code IllegalStateException} when the layout isn't
  *     versioned.</li>
  * </ul>
  *

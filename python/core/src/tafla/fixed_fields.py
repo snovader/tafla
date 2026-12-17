@@ -161,7 +161,7 @@ type Header = tuple[OffsetSize, Struct, bool, int | None]
 
 def _header(layout: TableLayout) -> Header:
     size = layout.offset_size()
-    sized, version = layout.sized(), layout.version()
+    sized, version = layout.is_sized(), layout.version()
     slots = Struct("<" + _OFFSET_CODES[size] * (sized + (version is not None)))
 
     return size, slots, sized, version

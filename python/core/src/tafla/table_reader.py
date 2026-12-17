@@ -9,6 +9,7 @@ from .elements import check_struct_size, from_little_endian, not_contiguous
 from .errors import DecodeError, describe_int
 from .fixed_fields import FixedFields
 from .layout import TableLayout
+from .string_vector import StringVector
 from .structs import OFFSET_CODES, OFFSET_STRUCTS
 from .types import FloatTypeCode, IntTypeCode, OffsetSize, TypeCode
 
@@ -75,7 +76,7 @@ class TableReader:
         self.__length = len(self.__view)
 
         # The layout itself, rather than copies of the flags that only
-        # get_size() and get_version() read. Copying those, and what its
+        # size() and version() read. Copying those, and what its
         # former setters used, took a quarter of the constructor's time:
         # 0.32 µs rather than 0.24 µs.
         self.__layout = layout
@@ -88,20 +89,26 @@ class TableReader:
     def bytes(self) -> memoryview:
         return self.__view
 
-    def get_size(self) -> int:
-        return self.__get_size(0) if self.__layout.sized() else self.__length
+    def size(self) -> int:
+        """Returns the table's length: the one its header holds when the
+        layout is sized, and otherwise the length of the buffer.
 
-    def get_version(self) -> int:
+        Raises ``DecodeError`` if the layout is sized and the buffer is too
+        short to hold the length.
+        """
+        return self.__get_size(0) if self.__layout.is_sized() else self.__length
+
+    def version(self) -> int:
         """Returns the version that the table's header carries after its
         length. It's as wide as the header's other slots.
 
         Raises ``TypeError`` if the reader's layout isn't versioned.
         """
         layout = self.__layout
-        if not layout.versioned():
+        if not layout.is_versioned():
             raise TypeError("The table has no version")
 
-        return self.__get_size(self.__size if layout.sized() else 0)
+        return self.__get_size(self.__size if layout.is_sized() else 0)
 
     # root_offset() and field_offset() read their slot as __get_size() does,
     # written out as the scalar getters below are, since every field's read
@@ -505,7 +512,7 @@ class TableReader:
 
         return self.__item_offset(position, start, end)
 
-    # get_vector_offsets() and get_vector() read the ends at once and check
+    # get_vector_offsets() and get_vector_item_bytes() read the ends at once and check
     # each item inline, which took a third of the time that a read and a call
     # for each item took: 6 µs against 16 µs for 100 items.
 
@@ -527,9 +534,16 @@ class TableReader:
 
         return offsets
 
-    def get_vector(self, position: int) -> list[memoryview[int]]:
-        """Returns the bytes of every item of the vector at ``position``, as
-        views of the buffer."""
+    def get_vector_item_bytes(self, position: int) -> list[memoryview[int]]:
+        """Returns the bytes of every item of the vector at ``position``, from
+        each item's start to its end, as views of the buffer rather than
+        copies, at once. Each item is a table of its own, which a reader of
+        its own layout reads at position 0. ``get_vector_offsets()`` returns
+        the items' positions instead, to read them with this reader.
+
+        Raises ``DecodeError`` if the count, the ends or the items don't lie
+        within the buffer, or an item ends before it starts.
+        """
         ends = self.__get_item_ends(position)
         view, length = self.__view, self.__length
 
@@ -651,15 +665,28 @@ class TableReader:
 
             yield read(offset)
 
-    def get_string_vector(self, position: int) -> list[str]:
+    def get_string_vector(self, position: int) -> StringVector:
+        """Views the vector of strings at ``position``, as a ``StringVector``,
+        which reads each string when it's asked for. Only the count and the
+        ends of the strings are checked here: a string that doesn't read
+        raises when it's read, and the view holds the reader's buffer while
+        it's held. ``get_strings()`` reads every string at once instead.
+
+        Raises ``DecodeError`` if the count or the ends after it don't lie
+        within the buffer.
+        """
+        return StringVector(self, position)
+
+    def get_strings(self, position: int) -> list[str]:
         """Reads every string of the vector of strings at ``position``, in
-        order.
+        order, at once, into a new list. ``get_string_vector()`` views the
+        vector instead, and reads each string when it's asked for.
 
         A vector of strings is laid out as a vector of tables is: its count,
         the end of each string from the vector's position, and then the
         strings' UTF-8, one after another, so the ends are read and checked
-        as ``get_vector()`` reads a vector's. Each string reads as reading it
-        on its own with ``get_string_vector_item()`` would.
+        as ``get_vector_item_bytes()`` reads a vector's. Each string reads as
+        reading it on its own with ``get_string_vector_item()`` would.
 
         Raises ``DecodeError`` if the count, the ends or the strings don't
         lie within the buffer, a string ends before it starts, or one isn't

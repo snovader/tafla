@@ -364,7 +364,7 @@ class TestVersions(unittest.TestCase):
                 written = bytes(TableWriter(0, layout).bytes())
 
                 self.assertEqual(written, bytes(TableBuilder(0, layout).bytes()))
-                self.assertEqual(TableReader(written, layout).get_version(), version)
+                self.assertEqual(TableReader(written, layout).version(), version)
 
 
 class Unconvertible:
@@ -699,7 +699,7 @@ class TestBytes(unittest.TestCase):
                 with memoryview(writer) as view:
                     exported = bytes(view)
                 self.assertEqual(exported, bytes(writer.bytes()))
-                if layout.sized():
+                if layout.is_sized():
                     self.assertEqual(exported[0], len(exported))
 
     def test_a_memoryview_of_a_writer_too_long_for_its_offsets_raises(
