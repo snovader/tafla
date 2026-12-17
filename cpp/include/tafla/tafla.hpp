@@ -5,19 +5,7 @@
 #ifndef TAFLA_TAFLA_HPP
 #define TAFLA_TAFLA_HPP
 
-#include "array_view.hpp"
-#include "bools.hpp"
-#include "bytes.hpp"
-#include "element.hpp"
-#include "errors.hpp"
-#include "float16.hpp"
-#include "layout.hpp"
-#include "string_vector.hpp"
-#include "structs.hpp"
+#include "generated.hpp"
 #include "table_builder.hpp"
-#include "table_reader.hpp"
-#include "table_vector.hpp"
-#include "table_writer.hpp"
-#include "vector.hpp"
 
 #endif

@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#include <tafla/tafla.hpp>
+#include <tafla/generated.hpp>
 
 namespace all_types {
 /**

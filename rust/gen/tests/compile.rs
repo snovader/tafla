@@ -66,7 +66,7 @@ fn imports_taflas_runtimes_by_default() {
         ),
         ("java", "import io.github.snovader.tafla.TableReader;\n"),
         ("rust", "use tafla::{"),
-        ("cpp", "\n#include <tafla/tafla.hpp>\n"),
+        ("cpp", "\n#include <tafla/generated.hpp>\n"),
         ("swift", "\nimport Tafla\n"),
         (
             "csharp",
@@ -78,6 +78,51 @@ fn imports_taflas_runtimes_by_default() {
                 file.contents.contains(import),
                 "{target}: {}",
                 file.contents
+            );
+        }
+    }
+}
+
+/// The lines of a C++ header that include the runtime, by default or as the
+/// options name it: those of a header with a `/` or `.`, which the standard
+/// headers that it includes have neither of
+fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
+    let options = Options {
+        runtime: runtime.map(str::to_owned),
+        package: None,
+    };
+    let files = generate("point.tafla", source, "cpp", &options);
+
+    files[0]
+        .contents
+        .lines()
+        .filter(|line| line.starts_with("#include <") && line.contains(['/', '.']))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_options_name() {
+    for (runtime, include) in [
+        (None, "#include <tafla/generated.hpp>"),
+        (Some("tafla/tafla.hpp"), "#include <tafla/tafla.hpp>"),
+        (Some("vendor/tables.h"), "#include <vendor/tables.h>"),
+    ] {
+        assert_eq!(
+            cpp_runtime_includes(SCHEMA, runtime),
+            [include],
+            "{runtime:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_of_a_schema_that_needs_no_runtime_includes_none_that_the_options_name() {
+    for source in ["", "enum Level: uint8 { low = 0; }"] {
+        for runtime in [None, Some("tafla/tafla.hpp"), Some("vendor/tables.h")] {
+            assert!(
+                cpp_runtime_includes(source, runtime).is_empty(),
+                "{source:?} {runtime:?}"
             );
         }
     }

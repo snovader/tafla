@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include <tafla/tafla.hpp>
+#include <tafla/generated.hpp>
 
 namespace linux_::EOF_::schema_Upper::b_c {
 /** A value of `Host`: one that it names, or any other `std::uint8_t` */

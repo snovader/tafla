@@ -1365,16 +1365,26 @@ they share.
 - `--runtime` names the module, package or crate that the generated code
   imports tafla's runtime from, by default:
 
-  | Target                               | Runtime                        |
-  | ------------------------------------ | ------------------------------ |
-  | TypeScript, JavaScript, Python, Rust | `tafla`                        |
-  | Java                                 | `io.github.snovader.tafla`     |
-  | Go                                   | `github.com/snovader/tafla/go` |
-  | C++                                  | `tafla/tafla.hpp`, a header    |
-  | Swift                                | `Tafla`, the module            |
-  | C#                                   | `Tafla`, a namespace           |
+  | Target                               | Runtime                         |
+  | ------------------------------------ | ------------------------------- |
+  | TypeScript, JavaScript, Python, Rust | `tafla`                         |
+  | Java                                 | `io.github.snovader.tafla`      |
+  | Go                                   | `github.com/snovader/tafla/go`  |
+  | C++                                  | `tafla/generated.hpp`, a header |
+  | Swift                                | `Tafla`, the module             |
+  | C#                                   | `Tafla`, a namespace            |
 
   Go imports it as `tafla`, whatever its path's last element.
+
+  C++ includes `tafla/generated.hpp`, the runtime but `TableBuilder`, which
+  the generated code doesn't call, so that a translation unit compiles
+  without it. Code that writes tables with `TableBuilder` beside the
+  generated code includes `<tafla/table_builder.hpp>` or
+  `<tafla/tafla.hpp>`, the whole runtime, itself. `--runtime` names any
+  other header, such as `tafla/tafla.hpp` for code that expects the
+  generated header to bring `TableBuilder`, or for headers of the runtime
+  older than `tafla/generated.hpp`. A schema of only enums includes
+  `<cstdint>` and no runtime.
 
 - `--package` names the package of the Java classes, which is `generated` by
   default, since they belong in a package of the project that uses them,
