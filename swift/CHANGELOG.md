@@ -217,5 +217,16 @@ The first release.
   document of 100 rows, whose columns they copy into arrays, in 0.66–0.67.
   The builder suite's smallest tables take 0.94–0.95 of their time, and the
   rest the same, within the measurement's noise.
+- `TableBuilder.bytes()` writes the table with code specialized for its
+  offset type, `UInt8`, `UInt16` or `UInt32`, so that each offset is one
+  store rather than a switch on the offset type, and each scalar with one
+  store of 8 bytes where the table has room. Its fields are recorded as
+  before. The hand-written codec of the comparison suite writes its record
+  in 0.96 of the time it took, its document of 100 rows in 0.91 and its
+  array of 100 structs in 0.96, its vector of 100 nested tables in 1.04,
+  and the rest the same, within the measurement's noise. The builder
+  suite's tables recorded in place take 0.71–0.97 of their time on 24 of
+  its 26 shapes, and the same on the rest, and from nested builders
+  0.77–0.97 on 20 shapes and 0.98–1.01 on the rest.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift
