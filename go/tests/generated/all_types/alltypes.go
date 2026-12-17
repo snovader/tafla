@@ -369,97 +369,56 @@ func (t Scalars) Fields() (ScalarsFields, error) {
 //
 //go:noinline
 func (t Scalars) checkedFields() (ScalarsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields ScalarsFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Int8, err = reader.GetInt8(position); err != nil {
+	if fields.Int8, err = t.Int8(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Uint8, err = reader.GetUint8(position); err != nil {
+	if fields.Uint8, err = t.Uint8(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Int16, err = reader.GetInt16(position); err != nil {
+	if fields.Int16, err = t.Int16(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Uint16, err = reader.GetUint16(position); err != nil {
+	if fields.Uint16, err = t.Uint16(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Int32, err = reader.GetInt32(position); err != nil {
+	if fields.Int32, err = t.Int32(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Uint32, err = reader.GetUint32(position); err != nil {
+	if fields.Uint32, err = t.Uint32(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 24); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Int64, err = reader.GetInt64(position); err != nil {
+	if fields.Int64, err = t.Int64(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 28); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Uint64, err = reader.GetUint64(position); err != nil {
+	if fields.Uint64, err = t.Uint64(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 32); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Float32, err = reader.GetFloat32(position); err != nil {
+	if fields.Float32, err = t.Float32(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 36); err != nil {
-		return ScalarsFields{}, err
-	}
-	if fields.Float64, err = reader.GetFloat64(position); err != nil {
+	if fields.Float64, err = t.Float64(); err != nil {
 		return ScalarsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 40); err != nil {
+	if fields.Bool, err = t.Bool(); err != nil {
 		return ScalarsFields{}, err
 	}
-	var boolean uint8
-	if boolean, err = reader.GetUint8(position); err != nil {
-		return ScalarsFields{}, err
-	}
-	fields.Bool = boolean != 0
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
+	if fields.Float16, err = t.Float16(); err != nil {
 		return ScalarsFields{}, err
 	}
-	bits11, err := reader.GetUint16(position)
-	if err != nil {
-		return ScalarsFields{}, err
-	}
-	fields.Float16 = tafla.Float16(bits11).Float32()
 
 	return fields, nil
 }
@@ -836,113 +795,81 @@ func (t Arrays) Fields() (ArraysFields, error) {
 //
 //go:noinline
 func (t Arrays) checkedFields() (ArraysFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields ArraysFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	value0, err := t.Int8()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	array0, err := reader.GetInt8Array(position)
+	fields.Int8 = value0.Slice()
+
+	if fields.Uint8, err = t.Uint8(); err != nil {
+		return ArraysFields{}, err
+	}
+
+	value2, err := t.Int16()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Int8 = array0.Slice()
+	fields.Int16 = value2.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return ArraysFields{}, err
-	}
-	if fields.Uint8, err = reader.GetUint8Array(position); err != nil {
-		return ArraysFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return ArraysFields{}, err
-	}
-	array2, err := reader.GetInt16Array(position)
+	value3, err := t.Uint16()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Int16 = array2.Slice()
+	fields.Uint16 = value3.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return ArraysFields{}, err
-	}
-	array3, err := reader.GetUint16Array(position)
+	value4, err := t.Int32()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Uint16 = array3.Slice()
+	fields.Int32 = value4.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return ArraysFields{}, err
-	}
-	array4, err := reader.GetInt32Array(position)
+	value5, err := t.Uint32()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Int32 = array4.Slice()
+	fields.Uint32 = value5.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
-		return ArraysFields{}, err
-	}
-	array5, err := reader.GetUint32Array(position)
+	value6, err := t.Int64()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Uint32 = array5.Slice()
+	fields.Int64 = value6.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 24); err != nil {
-		return ArraysFields{}, err
-	}
-	array6, err := reader.GetInt64Array(position)
+	value7, err := t.Uint64()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Int64 = array6.Slice()
+	fields.Uint64 = value7.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 28); err != nil {
-		return ArraysFields{}, err
-	}
-	array7, err := reader.GetUint64Array(position)
+	value8, err := t.Float32()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Uint64 = array7.Slice()
+	fields.Float32 = value8.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 32); err != nil {
-		return ArraysFields{}, err
-	}
-	array8, err := reader.GetFloat32Array(position)
+	value9, err := t.Float64()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Float32 = array8.Slice()
+	fields.Float64 = value9.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 36); err != nil {
-		return ArraysFields{}, err
-	}
-	array9, err := reader.GetFloat64Array(position)
+	value10, err := t.Bool()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Float64 = array9.Slice()
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 40); err != nil {
-		return ArraysFields{}, err
-	}
-	if fields.Bool, err = reader.GetBoolArray(position); err != nil {
-		return ArraysFields{}, err
+	fields.Bool = make([]bool, len(value10))
+	for index, value := range value10 {
+		fields.Bool[index] = value != 0
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
-		return ArraysFields{}, err
-	}
-	array11, err := reader.GetFloat16Array(position)
+	value11, err := t.Float16()
 	if err != nil {
 		return ArraysFields{}, err
 	}
-	fields.Float16 = array11.Slice()
+	fields.Float16 = value11.Slice()
 
 	return fields, nil
 }
@@ -1200,34 +1127,21 @@ func (t Outer) Fields() (OuterFields, error) {
 //go:noinline
 func (t Outer) checkedFields() (OuterFields, error) {
 	var fields OuterFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Count, err = t.Count(); err != nil {
+		return OuterFields{}, err
+	}
+
+	value1, err := t.Inner()
+	if err != nil {
+		return OuterFields{}, err
+	}
+	if fields.Inner, err = value1.checkedFields(); err != nil {
 		return OuterFields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of an [Outer] into fields, as Fields reads them,
-// which a table that holds it reads into its own.
-func (t Outer) readFields(fields *OuterFields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	if fields.Count, err = reader.GetUint32(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return err
-	}
-	if err = (Inner{bytes: t.bytes, position: position}).readFields(&fields.Inner); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // OuterFields are the fields of an [Outer], to write.
@@ -1328,36 +1242,19 @@ func (t Inner) Fields() (InnerFields, error) {
 //go:noinline
 func (t Inner) checkedFields() (InnerFields, error) {
 	var fields InnerFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Name, err = t.Name(); err != nil {
 		return InnerFields{}, err
 	}
 
+	value1, err := t.Values()
+	if err != nil {
+		return InnerFields{}, err
+	}
+	fields.Values = value1.Slice()
+
 	return fields, nil
-}
-
-// readFields reads every field of an [Inner] into fields, as Fields reads them,
-// which a table that holds it reads into its own.
-func (t Inner) readFields(fields *InnerFields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return err
-	}
-	array1, err := reader.GetFloat64Array(position)
-	if err != nil {
-		return err
-	}
-	fields.Values = array1.Slice()
-
-	return nil
 }
 
 // InnerFields are the fields of an [Inner], to write.
@@ -1613,62 +1510,33 @@ func (t Keywords) Fields() (KeywordsFields, error) {
 //go:noinline
 func (t Keywords) checkedFields() (KeywordsFields, error) {
 	var fields KeywordsFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Class, err = t.Class(); err != nil {
+		return KeywordsFields{}, err
+	}
+
+	if fields.Default, err = t.Default(); err != nil {
+		return KeywordsFields{}, err
+	}
+
+	if fields.In, err = t.In(); err != nil {
+		return KeywordsFields{}, err
+	}
+
+	if fields.Match, err = t.Match(); err != nil {
+		return KeywordsFields{}, err
+	}
+
+	if fields.Self, err = t.Self(); err != nil {
+		return KeywordsFields{}, err
+	}
+
+	if fields.Type, err = t.Type(); err != nil {
 		return KeywordsFields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [Keywords] into fields, as Fields reads
-// them, which a table that holds it reads into its own.
-func (t Keywords) readFields(fields *KeywordsFields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	if fields.Class, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return err
-	}
-	if fields.Default, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
-		return err
-	}
-	if fields.In, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+12); err != nil {
-		return err
-	}
-	if fields.Match, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+16); err != nil {
-		return err
-	}
-	if fields.Self, err = reader.GetUint8(position); err != nil {
-		return err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+20); err != nil {
-		return err
-	}
-	if fields.Type, err = reader.GetString(position); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // KeywordsFields are the fields of a [Keywords], to write.
@@ -1815,25 +1683,17 @@ func (t Reserved) Fields() (ReservedFields, error) {
 //go:noinline
 func (t Reserved) checkedFields() (ReservedFields, error) {
 	var fields ReservedFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	value0, err := t.Keywords()
+	if err != nil {
+		return ReservedFields{}, err
+	}
+	if fields.Keywords, err = value0.checkedFields(); err != nil {
 		return ReservedFields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [Reserved] into fields, as Fields reads
-// them.
-func (t Reserved) readFields(fields *ReservedFields) error {
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return err
-	}
-	if err = (Keywords{bytes: t.bytes, position: position}).readFields(&fields.Keywords); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // ReservedFields are the fields of a [Reserved], to write.
@@ -2042,31 +1902,17 @@ func (t Labels) Fields() (LabelsFields, error) {
 //go:noinline
 func (t Labels) checkedFields() (LabelsFields, error) {
 	var fields LabelsFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	value0, err := t.Values()
+	if err != nil {
+		return LabelsFields{}, err
+	}
+	if fields.Values, err = value0.Strings(); err != nil {
 		return LabelsFields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [Labels] into fields, as Fields reads them,
-// which a table that holds it reads into its own.
-func (t Labels) readFields(fields *LabelsFields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	strings0, err := reader.GetStringVector(position)
-	if err != nil {
-		return err
-	}
-	if fields.Values, err = strings0.Strings(); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // LabelsFields are the fields of a [Labels], to write.
@@ -2167,25 +2013,18 @@ func (t Entry) Fields() (EntryFields, error) {
 //
 //go:noinline
 func (t Entry) checkedFields() (EntryFields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields EntryFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return EntryFields{}, err
-	}
-	if fields.Key, err = reader.GetString(position); err != nil {
+	if fields.Key, err = t.Key(); err != nil {
 		return EntryFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return EntryFields{}, err
-	}
-	strings1, err := reader.GetStringVector(position)
+	value1, err := t.Aliases()
 	if err != nil {
 		return EntryFields{}, err
 	}
-	if fields.Aliases, err = strings1.Strings(); err != nil {
+	if fields.Aliases, err = value1.Strings(); err != nil {
 		return EntryFields{}, err
 	}
 
@@ -2294,25 +2133,18 @@ func (t NarrowStringVectors) Count() (uint8, error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t NarrowStringVectors) Fields() (NarrowStringVectorsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields NarrowStringVectorsFields
+	var err error
 
-	position, err := reader.RootOffset(0)
+	value0, err := t.Names()
 	if err != nil {
 		return NarrowStringVectorsFields{}, err
 	}
-	strings0, err := reader.GetStringVector(position)
-	if err != nil {
-		return NarrowStringVectorsFields{}, err
-	}
-	if fields.Names, err = strings0.Strings(); err != nil {
+	if fields.Names, err = value0.Strings(); err != nil {
 		return NarrowStringVectorsFields{}, err
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
-		return NarrowStringVectorsFields{}, err
-	}
-	if fields.Count, err = reader.GetUint8(position); err != nil {
+	if fields.Count, err = t.Count(); err != nil {
 		return NarrowStringVectorsFields{}, err
 	}
 
@@ -2532,63 +2364,37 @@ func (t Structs) Fields() (StructsFields, error) {
 //go:noinline
 func (t Structs) checkedFields() (StructsFields, error) {
 	var fields StructsFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Packed, err = t.Packed(); err != nil {
+		return StructsFields{}, err
+	}
+
+	value1, err := t.Documented()
+	if err != nil {
+		return StructsFields{}, err
+	}
+	fields.Documented = value1.Slice()
+
+	if fields.Segment, err = t.Segment(); err != nil {
+		return StructsFields{}, err
+	}
+
+	value3, err := t.Segments()
+	if err != nil {
+		return StructsFields{}, err
+	}
+	fields.Segments = value3.Slice()
+
+	value4, err := t.Path()
+	if err != nil {
+		return StructsFields{}, err
+	}
+	if fields.Path, err = value4.checkedFields(); err != nil {
 		return StructsFields{}, err
 	}
 
 	return fields, nil
-}
-
-// readFields reads every field of a [Structs] into fields, as Fields reads
-// them.
-func (t Structs) readFields(fields *StructsFields) error {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return err
-	}
-	struct0, err := reader.GetStruct(position, 45)
-	if err != nil {
-		return err
-	}
-	fields.Packed = readPacked(struct0)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return err
-	}
-	structs1, err := reader.GetStructArray(position, 7)
-	if err != nil {
-		return err
-	}
-	fields.Documented = DocumentedArray{bytes: structs1}.Slice()
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return err
-	}
-	struct2, err := reader.GetStruct(position, 16)
-	if err != nil {
-		return err
-	}
-	fields.Segment = readSegment(struct2)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return err
-	}
-	structs3, err := reader.GetStructArray(position, 16)
-	if err != nil {
-		return err
-	}
-	fields.Segments = SegmentArray{bytes: structs3}.Slice()
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return err
-	}
-	if err = (Path{bytes: t.bytes, position: position}).readFields(&fields.Path); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // StructsFields are the fields of a [Structs], to write.
@@ -2720,38 +2526,19 @@ func (t Path) Fields() (PathFields, error) {
 //go:noinline
 func (t Path) checkedFields() (PathFields, error) {
 	var fields PathFields
-	if err := t.readFields(&fields); err != nil {
+	var err error
+
+	if fields.Start, err = t.Start(); err != nil {
 		return PathFields{}, err
 	}
 
+	value1, err := t.Points()
+	if err != nil {
+		return PathFields{}, err
+	}
+	fields.Points = value1.Slice()
+
 	return fields, nil
-}
-
-// readFields reads every field of a [Path] into fields, as Fields reads them,
-// which a table that holds it reads into its own.
-func (t Path) readFields(fields *PathFields) error {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return err
-	}
-	struct0, err := reader.GetStruct(position, 8)
-	if err != nil {
-		return err
-	}
-	fields.Start = readPoint(struct0)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
-		return err
-	}
-	structs1, err := reader.GetStructArray(position, 8)
-	if err != nil {
-		return err
-	}
-	fields.Points = PointArray{bytes: structs1}.Slice()
-
-	return nil
 }
 
 // PathFields are the fields of a [Path], to write.
@@ -3753,192 +3540,111 @@ func (t Enums) Fields() (EnumsFields, error) {
 //
 //go:noinline
 func (t Enums) checkedFields() (EnumsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields EnumsFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	enum0, err := reader.GetUint8(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Level = Level(enum0)
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return EnumsFields{}, err
-	}
-	if fields.Levels, err = reader.GetUint8Array(position); err != nil {
+	if fields.Level, err = t.Level(); err != nil {
 		return EnumsFields{}, err
 	}
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+	if fields.Levels, err = t.Levels(); err != nil {
 		return EnumsFields{}, err
 	}
-	enum2, err := reader.GetInt8(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Direction = Direction(enum2)
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+	if fields.Direction, err = t.Direction(); err != nil {
 		return EnumsFields{}, err
 	}
-	array3, err := reader.GetInt8Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Directions = array3.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return EnumsFields{}, err
-	}
-	enum4, err := reader.GetUint16(position)
+	value3, err := t.Directions()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Unit = Unit(enum4)
+	fields.Directions = value3.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
+	if fields.Unit, err = t.Unit(); err != nil {
 		return EnumsFields{}, err
 	}
-	array5, err := reader.GetUint16Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Units = array5.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 24); err != nil {
-		return EnumsFields{}, err
-	}
-	enum6, err := reader.GetInt16(position)
+	value5, err := t.Units()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Change = Change(enum6)
+	fields.Units = value5.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 28); err != nil {
+	if fields.Change, err = t.Change(); err != nil {
 		return EnumsFields{}, err
 	}
-	array7, err := reader.GetInt16Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Changes = array7.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 32); err != nil {
-		return EnumsFields{}, err
-	}
-	enum8, err := reader.GetUint32(position)
+	value7, err := t.Changes()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Status = Status(enum8)
+	fields.Changes = value7.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 36); err != nil {
+	if fields.Status, err = t.Status(); err != nil {
 		return EnumsFields{}, err
 	}
-	array9, err := reader.GetUint32Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Statuses = array9.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 40); err != nil {
-		return EnumsFields{}, err
-	}
-	enum10, err := reader.GetInt32(position)
+	value9, err := t.Statuses()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Sign = Sign(enum10)
+	fields.Statuses = value9.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
+	if fields.Sign, err = t.Sign(); err != nil {
 		return EnumsFields{}, err
 	}
-	array11, err := reader.GetInt32Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Signs = array11.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 48); err != nil {
-		return EnumsFields{}, err
-	}
-	enum12, err := reader.GetUint64(position)
+	value11, err := t.Signs()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Mask = Mask(enum12)
+	fields.Signs = value11.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 52); err != nil {
+	if fields.Mask, err = t.Mask(); err != nil {
 		return EnumsFields{}, err
 	}
-	array13, err := reader.GetUint64Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Masks = array13.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 56); err != nil {
-		return EnumsFields{}, err
-	}
-	enum14, err := reader.GetInt64(position)
+	value13, err := t.Masks()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Extent = Extent(enum14)
+	fields.Masks = value13.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 60); err != nil {
+	if fields.Extent, err = t.Extent(); err != nil {
 		return EnumsFields{}, err
 	}
-	array15, err := reader.GetInt64Array(position)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Extents = array15.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 64); err != nil {
-		return EnumsFields{}, err
-	}
-	enum16, err := reader.GetUint8(position)
+	value15, err := t.Extents()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Word = Word(enum16)
+	fields.Extents = value15.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 68); err != nil {
+	if fields.Word, err = t.Word(); err != nil {
 		return EnumsFields{}, err
 	}
-	struct17, err := reader.GetStruct(position, 24)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Mark = readMark(struct17)
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 72); err != nil {
+	if fields.Mark, err = t.Mark(); err != nil {
 		return EnumsFields{}, err
 	}
-	structs18, err := reader.GetStructArray(position, 24)
-	if err != nil {
-		return EnumsFields{}, err
-	}
-	fields.Marks = MarkArray{bytes: structs18}.Slice()
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 76); err != nil {
-		return EnumsFields{}, err
-	}
-	vector19, err := reader.GetVector(position)
+	value18, err := t.Marks()
 	if err != nil {
 		return EnumsFields{}, err
 	}
-	fields.Steps = make([]StepFields, 0, vector19.Len())
-	for bytes, err := range vector19.ItemsInPlace() {
+	fields.Marks = value18.Slice()
+
+	value19, err := t.Steps()
+	if err != nil {
+		return EnumsFields{}, err
+	}
+	fields.Steps = make([]StepFields, 0, value19.Len())
+	for table, err := range value19.All() {
 		if err != nil {
 			return EnumsFields{}, err
 		}
-		item, err := (Step{bytes: bytes}).Fields()
+		item, err := table.Fields()
 		if err != nil {
 			return EnumsFields{}, err
 		}
@@ -4139,32 +3845,18 @@ func (t Step) Fields() (StepFields, error) {
 //
 //go:noinline
 func (t Step) checkedFields() (StepFields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields StepFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
+	if fields.Level, err = t.Level(); err != nil {
 		return StepFields{}, err
 	}
-	enum0, err := reader.GetUint8(position)
-	if err != nil {
-		return StepFields{}, err
-	}
-	fields.Level = Level(enum0)
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+	if fields.Mark, err = t.Mark(); err != nil {
 		return StepFields{}, err
 	}
-	struct1, err := reader.GetStruct(position, 24)
-	if err != nil {
-		return StepFields{}, err
-	}
-	fields.Mark = readMark(struct1)
 
-	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
-		return StepFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
+	if fields.Name, err = t.Name(); err != nil {
 		return StepFields{}, err
 	}
 

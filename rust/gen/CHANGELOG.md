@@ -257,6 +257,17 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Generated Go's `checkedFields()`, which `Fields()` calls where a read on
+  its fast path fails, reads each field through its getter, and a nested
+  table through that table's own `checkedFields()`, rather than through
+  `readFields()`, a second reader of every field, which is gone. It returns
+  the same values, and the same error, the getters' first. A message of
+  `uint8` or `uint16` offsets, which has no fast path, reads its `Fields()`
+  through its getters too, which takes longer: in Go 1.27 on an Apple M2
+  Pro, 19.1 ns rather than 15.8 for `schemas/fixed_fields.tafla`'s `Header`,
+  and 13.4 rather than 11.3 for `Pixel`. The Go comparison suite's rows are
+  within the range of an A/A pair. The generator is 126 lines shorter, and
+  the Go that it generates from the repository's schemas 875.
 - Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
   `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
   which still includes the whole runtime. A translation unit that writes
