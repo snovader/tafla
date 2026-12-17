@@ -1,0 +1,19 @@
+/// Every kind of error of a field's name in one definition, in order
+message Sample {
+    first: uint8;
+    second_value: float64;
+    first: uint16;
+    // Repeated, each is an error, and the second is also declared twice
+    Third: uint8;
+    Third: uint8;
+    // `A_1` isn't snake_case, so `a1` takes its camelCase name first
+    A_1: uint8;
+    a1: uint8;
+    a_1: uint8;
+    a1_: uint8;
+    // A repeated name is declared twice, but not compared in camelCase again
+    a_1: uint8;
+    x_1_2: uint8;
+    x12: uint8;
+    x1_2: uint8;
+}
