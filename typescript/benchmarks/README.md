@@ -1165,7 +1165,9 @@ another, each with `--json <path>` added to its arguments. The command's own
 output goes to stderr, and the tables to stdout. Use a new directory or one
 without JSON files for `--out`, so replaying `*.json` covers only this run.
 Without `--out`, the reporter prints the path of a temporary directory that
-keeps the runs. The last command reports runs that were written before.
+keeps the runs. The last command reports runs that were written before. Give it
+one file per process. It rejects the same file twice, even through different
+paths or links.
 
 A process has one placement of the code and the heap, which all of its rounds
 share, so its rounds, and its A/A copy, can't show how a ratio varies between

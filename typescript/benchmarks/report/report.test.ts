@@ -1,5 +1,5 @@
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rotation } from '@snovader/benk';
@@ -132,6 +132,16 @@ const INVALID_RUNS: Array<[reason: string, change: (run: Run) => unknown]> = [
         run => Object.assign(run.options, { rounds: 36 })
     ],
     [
+        'group "record" has 2 rounds, fewer than its 3 variants',
+        run => {
+            run.options.rounds = 2;
+            for (const variant of run.groups[0].variants) {
+                variant.samples.length = 2;
+                variant.positions.length = 2;
+            }
+        }
+    ],
+    [
         'variant "other" of group "record" has 29 samples and 30 positions, for the first variant\'s 30 rounds',
         run => run.groups[0].variants[1].samples.pop()
     ],
@@ -202,6 +212,39 @@ it('shows a variant named A/A alongside the reference copy in every table', () =
     expect(intervals).toContain('1.10–1.10');
     expect(intervals).toContain('1.00–1.00');
     expect(bytes).toContain('990 B (1)');
+});
+
+it('counts separate run files once each and rejects a repeated file even under another name', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tafla-report-'));
+    try {
+        const first = join(dir, 'first.json');
+        const second = join(dir, 'second.json');
+        const alias = join(dir, 'alias.json');
+        await writeFile(first, JSON.stringify(run(990)));
+        await writeFile(second, JSON.stringify(run(1080)));
+        await link(first, alias);
+
+        const replay = (...paths: string[]): SpawnSyncReturns<string> =>
+            spawnSync(process.execPath, [join(import.meta.dirname, 'main.ts'), ...paths], {
+                cwd: dir,
+                encoding: 'utf8'
+            });
+
+        const distinct = replay(first, second);
+        expect(distinct.status, distinct.stderr).toBe(0);
+        expect(distinct.stdout).toContain('1.10×, 1.20×');
+
+        for (const repeated of [first, './first.json', alias]) {
+            const result = replay(first, second, repeated);
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain(
+                `Same run file supplied twice: ${first} and ${repeated}`
+            );
+            expect(result.stdout).toBe('');
+        }
+    } finally {
+        await rm(dir, { recursive: true });
+    }
 });
 
 function launch(

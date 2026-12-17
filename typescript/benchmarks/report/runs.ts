@@ -235,6 +235,11 @@ function rotationProblem(
     if (rounds < minimum) {
         return `${of} has ${rounds} rounds, fewer than its options.rounds, ${minimum}`;
     }
+    // A rotation needs at least one round per variant. Check this before
+    // allocating the square of orders for a group with too few samples.
+    if (rounds < variants.length) {
+        return `${of} has ${rounds} rounds, fewer than its ${variants.length} variants`;
+    }
     const unequal = variants.find(
         variant =>
             variant.samples.length !== rounds ||

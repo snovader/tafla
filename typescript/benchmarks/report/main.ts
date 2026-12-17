@@ -49,11 +49,31 @@ if (paths.length === 0) {
     );
 }
 
+if (separator === -1 && paths.length > 1) {
+    await checkDistinctFiles(paths);
+}
+
 const runs: Run[] = [];
 for (const path of paths) {
     runs.push(await readRun(path));
 }
 console.log(reportLines(runs, lead).join('\n'));
+
+/** Each file represents one process, even through relative paths or links. */
+async function checkDistinctFiles(paths: string[]): Promise<void> {
+    const seen = new Map<string, string>();
+    for (const path of paths) {
+        const { dev, ino } = await stat(path, { bigint: true });
+        const identity = `${dev}:${ino}`;
+        const first = seen.get(identity);
+        if (first != null) {
+            throw new Error(
+                `Same run file supplied twice: ${first} and ${path}`
+            );
+        }
+        seen.set(identity, path);
+    }
+}
 
 /**
  * Runs the command in processes, one after another, and returns the paths of
