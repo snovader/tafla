@@ -138,6 +138,7 @@ pub fn generate(
     typed: bool,
 ) -> Vec<GeneratedFile> {
     let fixed = FixedSizes::new(schema, MAX_WHOLE_TABLE);
+    let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
     let generator = Generator {
         schema,
         typed,
@@ -146,8 +147,8 @@ pub fn generate(
         wholes: whole_messages(schema, &fixed),
         fixed,
         strings: NestedStrings::new(schema),
+        standard_runtime: runtime == RUNTIME,
     };
-    let runtime = options.runtime.as_deref().unwrap_or(RUNTIME);
 
     let mut writer = CodeWriter::new(STYLE.indent);
     writer.line(format!("// {header}"));
@@ -340,6 +341,10 @@ struct Generator<'a> {
     /// Which tables hold vectors of strings, which a message's `serialize()`
     /// encodes into the string scratch as its sizer adds them
     strings: NestedStrings,
+    /// Whether the code imports tafla's runtime, whose `TableLayout.DEFAULT`
+    /// and `TableLayout.create()` have no side effects, so that a message's
+    /// layout can be marked as removable
+    standard_runtime: bool,
 }
 
 /// Which structs and nested tables the generated code writes in runs, one
@@ -758,6 +763,43 @@ impl Generator<'_> {
         scalar_functions("write", &stored)
     }
 
+    /// The private static `#LAYOUT` of message `name`, which the class
+    /// creates as it's defined.
+    ///
+    /// A bundler keeps a class whose static fields may have side effects,
+    /// and with it the runtime's code that the class reads, wherever a
+    /// consumer imports any other class of the module. For all that a bundler
+    /// knows, reading `TableLayout.DEFAULT` or the class's `FORMAT_VERSION`
+    /// may have side effects, as may calling `TableLayout.create()`, and a
+    /// `@__PURE__` annotation of the call covers neither read. So the layout
+    /// is the result of an arrow function, called at once and annotated as a
+    /// whole, which a bundler leaves out with the class when nothing reads
+    /// the class, and which runs as the class is defined wherever something
+    /// does, or a build leaves the annotation out.
+    ///
+    /// Only tafla's runtime promises that its layouts have no side effects,
+    /// so another runtime's layout is created as it's written.
+    fn layout(&self, writer: &mut CodeWriter, layout: Layout, name: &str) {
+        let initializer = format!("{}#LAYOUT = ", self.static_readonly());
+        let expression = layout_expression(layout, name);
+        if !self.standard_runtime {
+            writer.statement(&STYLE, &initializer, &expression, ";");
+            return;
+        }
+
+        let annotated = format!("{initializer}/* @__PURE__ */ (() =>");
+        let flat = format!("{annotated} {})();", expression.flat());
+        if writer.fits(&STYLE, &flat) {
+            writer.line(flat);
+        } else {
+            // As oxfmt breaks it: the arrow's body on a line of its own
+            writer.line(annotated);
+            writer.indent();
+            writer.statement(&STYLE, "", &expression, ")();");
+            writer.dedent();
+        }
+    }
+
     fn message(&self, writer: &mut CodeWriter, index: usize, layout: Layout) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
@@ -788,12 +830,7 @@ impl Generator<'_> {
             writer.blank();
         }
 
-        writer.statement(
-            &STYLE,
-            &format!("{}#LAYOUT = ", self.static_readonly()),
-            &layout_expression(layout, name),
-            ";",
-        );
+        self.layout(writer, layout, name);
         writer.blank();
         self.private_field(writer, "reader", "TableReader");
         let holds_version = definition.holds_version();

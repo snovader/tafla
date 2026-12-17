@@ -149,7 +149,7 @@ export type Word = number;
  * writers round to
  */
 export class Scalars {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -359,7 +359,7 @@ export interface ScalarsFields {
  * and of float16s, which are aligned to 2
  */
 export class Arrays {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -878,7 +878,7 @@ export interface TreeFields {
 
 /** Tables nested in tables, by field and in vectors */
 export class Nested {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1160,7 +1160,7 @@ export interface KeywordsFields {
 
 /** A message that nests the table of keywords, so that it's written */
 export class Reserved {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1466,7 +1466,7 @@ export class EntryVector {
  * items of a vector
  */
 export class StringVectors {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1626,7 +1626,8 @@ export interface StringVectorsFields {
 
 /** A vector of strings in a message of `uint16` offsets, before a scalar */
 export class NarrowStringVectors {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -2689,7 +2690,7 @@ export interface PathFields {
  * to their structs' largest scalar
  */
 export class Structs {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -3404,7 +3405,7 @@ export class StepVector {
 
 /** Enums as fields and in arrays, which are stored as their integer types */
 export class Enums {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 

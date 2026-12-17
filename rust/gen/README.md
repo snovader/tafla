@@ -533,6 +533,22 @@ the view's own members, `length`, `get` or `fields`, takes a `_`. The view of
 a vector has none, since each would find the item again, which takes longer
 than finding it once for `get(i)`.
 
+A TypeScript or JavaScript message creates its layout once, as its class is
+defined, in a private static `#LAYOUT`, from an arrow function that it calls
+at once and marks with a `/* @__PURE__ */` annotation. A
+bundler then leaves the message's class out of a consumer's bundle that
+imports any other class of the module, with the runtime's code that only the
+message reads, as it couldn't with the layout created unmarked: reading
+`TableLayout.DEFAULT` or the class's `FORMAT_VERSION`, or calling
+`TableLayout.create()`, may have side effects for all that it knows. A class
+that the bundle keeps creates its layout as before, and so does every class
+where a build leaves out the annotations. With rolldown 1.5, a bundle that
+imports only `Sample` from the code generated from `schemas/shapes.tafla` is
+0.44 of the size of one that imports every export, rather than nearly all of
+it, and one that imports only `Point`, 0.66. Only tafla's runtime promises that creating
+a layout has no side effects, so the code that imports another `--runtime`
+creates its layouts unmarked.
+
 ### Enums
 
 Each enum is declared before the messages, tables and structs, with its

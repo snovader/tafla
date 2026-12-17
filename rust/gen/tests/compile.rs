@@ -55,6 +55,35 @@ fn imports_the_runtime_that_the_options_name() {
     }
 }
 
+/// A bundler may drop a layout marked as removable, with its class, so the
+/// generated code marks only tafla's, which has no side effects
+#[test]
+fn marks_a_layout_removable_only_with_taflas_runtime() {
+    let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
+    let created = "#LAYOUT = TableLayout.DEFAULT;\n";
+
+    for (target, runtime, layout) in [
+        ("typescript", None, removable),
+        ("javascript", None, removable),
+        ("typescript", Some("tafla"), removable),
+        ("typescript", Some("./tafla.ts"), created),
+        ("javascript", Some("./tafla.js"), created),
+    ] {
+        let options = Options {
+            runtime: runtime.map(str::to_owned),
+            package: None,
+        };
+
+        for file in generate("point.tafla", SCHEMA, target, &options) {
+            assert!(
+                file.contents.contains(layout),
+                "{target}, {runtime:?}: {}",
+                file.contents
+            );
+        }
+    }
+}
+
 #[test]
 fn imports_taflas_runtimes_by_default() {
     for (target, import) in [

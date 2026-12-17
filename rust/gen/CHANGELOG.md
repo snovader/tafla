@@ -257,6 +257,22 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The TypeScript and JavaScript that tafla-gen generates create a message's
+  layout in an arrow function that they call at once, marked as removable
+  with a `/* @__PURE__ */` annotation, rather than with
+  `TableLayout.DEFAULT` or `TableLayout.create()` alone, whose reads and call
+  a bundler kept for their possible side effects, and with them every
+  message's class and the runtime's code that it reads. A consumer's bundle
+  that imports one class of a module now leaves out the messages that it
+  doesn't import. With rolldown 1.5, a minified bundle of `Sample` alone from
+  the code generated from `schemas/shapes.tafla` shrank from 42,128 bytes to
+  18,636, 10,711 to 5,486 with gzip, of `Point` alone from 41,509 to 28,428,
+  and of `Document` alone from 41,506 to 32,589. A bundle of every export
+  grew by 16 bytes, and by 176 for the 16 messages of `layouts.tafla`. A
+  class that a bundle keeps creates its layout as it's defined, as before,
+  with the same layout, and the code that imports another `--runtime`
+  creates its layouts as before, since only tafla's runtime promises that
+  they have no side effects.
 - The code generated for TypeScript, JavaScript, Python and Java reads a
   message's version with the runtimes' `version()`, rather than
   `getVersion()` and `get_version()`, and the `fields()` of TypeScript and
