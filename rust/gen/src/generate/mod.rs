@@ -168,8 +168,8 @@ impl Target {
 pub struct Options {
     /// The runtime's module, package, crate or namespace, which is tafla's
     /// runtime for the target by default: `tafla` for TypeScript, JavaScript,
-    /// Python and Rust, `io.github.snovader.tafla` for Java, and `Tafla` for
-    /// Swift and C#
+    /// Python and Rust, `io.github.snovader.tafla` for Java, the header
+    /// `tafla/generated.hpp` for C++, and `Tafla` for Swift and C#
     pub runtime: Option<String>,
     /// The package of generated Java classes, which is `generated` by
     /// default, and the namespace of C++ and C#, which is named after the

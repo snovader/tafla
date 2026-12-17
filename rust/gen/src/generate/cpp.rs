@@ -60,8 +60,10 @@ use crate::model::{
     ScalarValue, Schema,
 };
 
-/// The runtime's header, unless [`Options::runtime`] names another
-const RUNTIME: &str = "tafla/tafla.hpp";
+/// The runtime's header, unless [`Options::runtime`] names another: the
+/// runtime but `TableBuilder`, which the generated code doesn't call, and
+/// which `tafla/tafla.hpp` adds
+const RUNTIME: &str = "tafla/generated.hpp";
 
 const INDENT: &str = "    ";
 

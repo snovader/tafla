@@ -44,6 +44,7 @@ type, offset size, vector, builder and decode error.
 | Header                 | Holds                                                                         |
 | ---------------------- | ----------------------------------------------------------------------------- |
 | `tafla/tafla.hpp`      | Everything below                                                              |
+| `generated.hpp`        | Everything below but `table_builder.hpp`, which tafla-gen's code includes     |
 | `layout.hpp`           | `OffsetType`, `Alignment` and `TableLayout<Versioned>`                        |
 | `errors.hpp`           | `Error`, and `DecodeError` and `BuildError`, which derive from it             |
 | `table_reader.hpp`      | `TableReader<Versioned>`, which reads a table                                  |
@@ -59,6 +60,15 @@ type, offset size, vector, builder and decode error.
 | `table_vector.hpp`     | `TableVector<T>`, a view of a vector of the tables that `T` reads             |
 | `string_vector.hpp`    | `StringVector`, a view of a vector of strings                                 |
 | `element.hpp`          | The `Element` concept, and `load_le()` and `store_le()` of records' scalars   |
+
+The code that tafla-gen generates includes `tafla/generated.hpp`, which
+leaves `TableBuilder` out, so that a translation unit that only writes and
+reads generated messages doesn't compile it. A translation unit that builds
+tables with `TableBuilder` as well includes `<tafla/tafla.hpp>` or
+`<tafla/table_builder.hpp>` itself, rather than relying on a generated
+header to bring it, and may include either before or after the generated
+header. tafla-gen's `--runtime tafla/tafla.hpp` generates code that
+includes the whole runtime instead.
 
 ## Design
 
@@ -445,8 +455,18 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   each one's name: tables nested as deep as they nest, each in three fields,
   whose code compiles in a time linear in their depth, and names that macros
   take, which the test defines before it includes the code.
+- `include_test`: the headers' contracts of inclusion. `tafla/generated.hpp`,
+  included first, declares the readers and writers without `TableBuilder`
+  or `NestedTable`, which a name of the test's own would otherwise make
+  ambiguous, and a translation unit that includes generated code and
+  `tafla/tafla.hpp`, in either order, writes with `TableBuilder` and reads
+  with the generated code. The library `tafla_first_include` compiles each
+  header that tafla-gen generated in the repository, the benchmarks' among
+  them, as the only include of a translation unit.
 - `package/`: a project that finds the installed package with
-  `find_package(tafla)`, which CI builds after `cmake --install`.
+  `find_package(tafla)`, which CI builds after `cmake --install`, and which
+  compiles the generated code of `shapes.tafla` against the installed
+  `tafla/generated.hpp` alone.
 - `tests/generated`: the C++ that tafla-gen generates from the example schemas
   in `schemas/`, in a directory of each schema, and the tests that run it: it
   writes the tables of `conformance/generated` byte for byte, writes every

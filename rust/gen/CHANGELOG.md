@@ -257,6 +257,17 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
+  `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
+  which still includes the whole runtime. A translation unit that writes
+  and reads the comparison suite's `Record` compiled in 0.75 of the time
+  with Apple Clang 21 at `-O3`, 505 rather than 671 ms, and 148 rather than
+  189 MiB, and in 0.82 of the time with GCC 16, into the same code. Code
+  that builds tables with `TableBuilder` beside generated code includes
+  `<tafla/tafla.hpp>` or `<tafla/table_builder.hpp>` itself, rather than
+  through the generated header, and `--runtime tafla/tafla.hpp` generates
+  the code as before, which C++ headers without `tafla/generated.hpp` need.
+  The code needs the C++ runtime with `tafla/generated.hpp`.
 - The TypeScript and JavaScript that tafla-gen generates create a message's
   layout in an arrow function that they call at once, marked as removable
   with a `/* @__PURE__ */` annotation, rather than with
