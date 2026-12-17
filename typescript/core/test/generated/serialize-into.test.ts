@@ -123,26 +123,26 @@ describe.each(TARGETS)('%s', target => {
 
     describe('offset types', () => {
         // 80 characters of ASCII may take 240 bytes for all that the room
-        // knows, so the room of the Uint8Offsets, 258 bytes, is more than
-        // its offsets address, while its table, of an id, the string and an
-        // array of two uint16s, is 94 bytes
+        // knows, so the room of the Uint8OffsetsVersioned, 259 bytes, is more
+        // than its offsets address, while its table, of a version, an id, the
+        // string and an array of two uint16s, is 94 bytes
         const NAME = 'a'.repeat(80);
         const FIELDS = { id: 1, name: NAME, values: [2, 3] };
 
         it('should write a table that its offsets address into bytes of more room than they address', () => {
             const bytes = new Uint8Array(1024).fill(0xa5);
 
-            const written = layouts.Uint8Offsets.serializeInto(FIELDS, bytes);
+            const written = layouts.Uint8OffsetsVersioned.serializeInto(FIELDS, bytes);
 
-            expect(written).toStrictEqual(layouts.Uint8Offsets.serialize(FIELDS));
+            expect(written).toStrictEqual(layouts.Uint8OffsetsVersioned.serialize(FIELDS));
             expect(bytes.subarray(written.length)).toStrictEqual(
                 new Uint8Array(1024 - written.length).fill(0xa5)
             );
         });
 
         it.each([
-            ['Uint8Offsets', 0xff],
-            ['Uint16Offsets', 0xffff]
+            ['Uint8OffsetsVersioned', 0xff],
+            ['Uint16OffsetsSized', 0xffff]
         ] as const)(
             'should throw the BuildError of serialize() for a %s table a byte too long for its offsets, into bytes of room for it, and write none of them',
             (name, max) => {

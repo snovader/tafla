@@ -104,36 +104,16 @@ var messages = []message{
 	unversioned[shapes.ItemList, shapes.ItemListFields]("shapes.ItemList", tafla.Uint32, false, shapes.NewItemList),
 	unversioned[shapes.Task, shapes.TaskFields]("shapes.Task", tafla.Uint32, false, shapes.NewTask),
 
-	unversioned[layouts.Uint8Offsets, layouts.Uint8OffsetsFields](
-		"layouts.Uint8Offsets", tafla.Uint8, false, layouts.NewUint8Offsets),
-	unversioned[layouts.Uint8OffsetsSized, layouts.Uint8OffsetsSizedFields](
-		"layouts.Uint8OffsetsSized", tafla.Uint8, true, layouts.NewUint8OffsetsSized),
 	versioned[layouts.Uint8OffsetsVersioned, layouts.Uint8OffsetsVersionedFields](
 		"layouts.Uint8OffsetsVersioned", tafla.Uint8, false, 255,
 		layouts.NewUint8OffsetsVersioned, layouts.Uint8OffsetsVersionedVersionOf),
-	versioned[layouts.Uint8OffsetsSizedVersioned, layouts.Uint8OffsetsSizedVersionedFields](
-		"layouts.Uint8OffsetsSizedVersioned", tafla.Uint8, true, 0,
-		layouts.NewUint8OffsetsSizedVersioned, layouts.Uint8OffsetsSizedVersionedVersionOf),
-	unversioned[layouts.Uint16Offsets, layouts.Uint16OffsetsFields](
-		"layouts.Uint16Offsets", tafla.Uint16, false, layouts.NewUint16Offsets),
 	unversioned[layouts.Uint16OffsetsSized, layouts.Uint16OffsetsSizedFields](
 		"layouts.Uint16OffsetsSized", tafla.Uint16, true, layouts.NewUint16OffsetsSized),
 	versioned[layouts.Uint16OffsetsVersioned, layouts.Uint16OffsetsVersionedFields](
 		"layouts.Uint16OffsetsVersioned", tafla.Uint16, false, 65535,
 		layouts.NewUint16OffsetsVersioned, layouts.Uint16OffsetsVersionedVersionOf),
-	versioned[layouts.Uint16OffsetsSizedVersioned, layouts.Uint16OffsetsSizedVersionedFields](
-		"layouts.Uint16OffsetsSizedVersioned", tafla.Uint16, true, 1,
-		layouts.NewUint16OffsetsSizedVersioned, layouts.Uint16OffsetsSizedVersionedVersionOf),
-	unversioned[layouts.Uint32Offsets, layouts.Uint32OffsetsFields](
-		"layouts.Uint32Offsets", tafla.Uint32, false, layouts.NewUint32Offsets),
 	unversioned[layouts.Uint32OffsetsSized, layouts.Uint32OffsetsSizedFields](
 		"layouts.Uint32OffsetsSized", tafla.Uint32, true, layouts.NewUint32OffsetsSized),
-	versioned[layouts.Uint32OffsetsVersioned, layouts.Uint32OffsetsVersionedFields](
-		"layouts.Uint32OffsetsVersioned", tafla.Uint32, false, 4294967295,
-		layouts.NewUint32OffsetsVersioned, layouts.Uint32OffsetsVersionedVersionOf),
-	versioned[layouts.Uint32OffsetsSizedVersioned, layouts.Uint32OffsetsSizedVersionedFields](
-		"layouts.Uint32OffsetsSizedVersioned", tafla.Uint32, true, 2,
-		layouts.NewUint32OffsetsSizedVersioned, layouts.Uint32OffsetsSizedVersionedVersionOf),
 
 	unversioned[alltypes.Scalars, alltypes.ScalarsFields]("all_types.Scalars", tafla.Uint32, false, alltypes.NewScalars),
 	unversioned[alltypes.Arrays, alltypes.ArraysFields]("all_types.Arrays", tafla.Uint32, false, alltypes.NewArrays),

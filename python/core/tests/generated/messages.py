@@ -57,21 +57,14 @@ _SHAPES: Kinds = {
 }
 
 _LAYOUTS: list[tuple[Any, OffsetType, bool]] = [
-    (layouts.Uint8Offsets, "uint8", False),
-    (layouts.Uint8OffsetsSized, "uint8", True),
     (layouts.Uint8OffsetsVersioned, "uint8", False),
-    (layouts.Uint8OffsetsSizedVersioned, "uint8", True),
-    (layouts.Uint16Offsets, "uint16", False),
     (layouts.Uint16OffsetsSized, "uint16", True),
     (layouts.Uint16OffsetsVersioned, "uint16", False),
-    (layouts.Uint16OffsetsSizedVersioned, "uint16", True),
-    (layouts.Uint32Offsets, "uint32", False),
     (layouts.Uint32OffsetsSized, "uint32", True),
-    (layouts.Uint32OffsetsVersioned, "uint32", False),
-    (layouts.Uint32OffsetsSizedVersioned, "uint32", True),
 ]
-"""Every message of layouts.tafla, of the same fields, with the offset type
-and the length in the header, or not, that its attributes give"""
+"""Every message of layouts.tafla, of the same fields in the layouts that the
+other schemas don't declare, with the offset type and the length in the
+header, or not, that its attributes give"""
 
 _ALL_TYPES: Kinds = {
     all_types.ScalarsFields: _OF_EVERY_TYPE,

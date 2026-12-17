@@ -10,9 +10,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The limits of the offsets of the code generated from {@code schemas/layouts.tafla}, a message of
- * the same fields in each of the twelve layouts: each offset type, uint8, uint16 and uint32, with
- * and without the table's length and a version in its header. {@link GeneratedMessagesTest} checks
- * every layout as it checks every other message.
+ * the same fields in each layout that the other example schemas don't declare: uint8 offsets after
+ * a version, uint16 offsets after the table's length or a version, and uint32 offsets after the
+ * table's length. {@link GeneratedMessagesTest} checks each as it checks every other message.
  */
 public class LayoutsTest {
     /** {@return the messages of uint8 and uint16 offsets, whose limits a test can reach} */

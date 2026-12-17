@@ -1,37 +1,12 @@
-// Messages in every layout: each offset type, uint8, uint16 and uint32, with
-// and without the table's length and a version in its header. Their versions
-// are zero or the largest that their offset type holds.
-
-/// `uint8` offsets, for tables of up to 255 bytes
-message Uint8Offsets (offset_type: uint8) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint8` offsets, after the table's length
-message Uint8OffsetsSized (sized, offset_type: uint8) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
+// Messages in the layouts that the other example schemas don't declare, so
+// that the schemas together hold a message in each of the twelve: each offset
+// type, uint8, uint16 and uint32, with and without the table's length and a
+// version in its header. The versions are the largest that their offset type
+// holds. The attributes come in any order, after a comma too, and name the
+// default offset type.
 
 /// `uint8` offsets, after the largest version they hold
-message Uint8OffsetsVersioned (offset_type: uint8, version: 255) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint8` offsets, after the table's length and version zero
-message Uint8OffsetsSizedVersioned (version: 0, sized, offset_type: uint8,) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint16` offsets, for tables of up to 65,535 bytes
-message Uint16Offsets (offset_type: uint16) {
+message Uint8OffsetsVersioned (offset_type: uint8, version: 255,) {
     id: uint32;
     name: string;
     values: [uint16];
@@ -45,42 +20,14 @@ message Uint16OffsetsSized (offset_type: uint16, sized) {
 }
 
 /// `uint16` offsets, after the largest version they hold
-message Uint16OffsetsVersioned (offset_type: uint16, version: 65535) {
+message Uint16OffsetsVersioned (version: 65535, offset_type: uint16) {
     id: uint32;
     name: string;
     values: [uint16];
 }
 
-/// `uint16` offsets, after the table's length and a version
-message Uint16OffsetsSizedVersioned (sized, version: 1, offset_type: uint16) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint32` offsets, the default, for tables of up to 4 GiB
-message Uint32Offsets {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint32` offsets, after the table's length
-message Uint32OffsetsSized (sized) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint32` offsets, after the largest version they hold
-message Uint32OffsetsVersioned (version: 4294967295) {
-    id: uint32;
-    name: string;
-    values: [uint16];
-}
-
-/// `uint32` offsets, after the table's length and a version
-message Uint32OffsetsSizedVersioned (sized, version: 2, offset_type: uint32) {
+/// `uint32` offsets, the default, after the table's length
+message Uint32OffsetsSized (sized, offset_type: uint32) {
     id: uint32;
     name: string;
     values: [uint16];
