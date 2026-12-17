@@ -143,7 +143,7 @@ inline std::vector<std::vector<std::size_t>> rotation(std::size_t count) {
 
 /// Time each variant once per round, in whole rotations so each position
 /// and each predecessor within a round occur equally often. Some suites
-/// already supply the reference's A/A loop, with its own inputs. Keep it
+/// already supply an A/A copy, sometimes with a separate buffer. Keep it
 /// and any secondary controls, such as tafla-gen A/A on the item reads.
 inline std::vector<Measurement> measure(std::vector<Variant> variants, const Options& options) {
     if (variants.empty() || options.rounds == 0 || options.sample_time.count() <= 0) {

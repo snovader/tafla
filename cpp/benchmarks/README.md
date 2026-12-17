@@ -176,13 +176,16 @@ MessagePack's codecs do for a message that they can't parse.
 `src/harness.hpp` calibrates each variant to about 10 ms and refines the
 count after 5 warm-up rounds. It then runs whole rotations of at least 30
 rounds. Each variant takes each position and follows each other variant
-equally often within rounds. Each group has an A/A copy of its reference.
-Where a suite has none, the harness adds one that reuses the reference's
-loop, the same machine code, so that its ratio shows the harness's noise
-and not the placement of the code. The suites' own copies, such as the
-comparison's tafla A/A, have loops and inputs of their own, so that their
-ratios include where their code and inputs lie as well. The item reads
-also retain their second control, `tafla-gen A/A`.
+equally often within rounds.
+
+Each group has an A/A copy of its reference. If the suite supplies none,
+the harness copies the reference's loop. In the comparison's serialize and
+deserialize rows, `tafla` and `tafla A/A` use the same compiled loop for
+each operation. Both serialize the same input object. Each deserializes
+its own buffer of identical bytes, so buffer placement can affect the
+ratio. These pairs show noise within a process while keeping the code at
+the same address. The item reads also retain their second control,
+`tafla-gen A/A`.
 
 The [shared reporter](../../typescript/benchmarks/README.md#reporting)
 launches five processes. It reports the median time per call and median
@@ -190,9 +193,8 @@ paired ratio within each process, then the median times and ratios across
 processes and each ratio's range. The published figures below used fastest
 rounds from the previous alternating harness.
 
-- Every codec is a type of its own, and each benchmark's loop is a lambda
-  compiled for its codec's call alone, so nothing is shared between their
-  loops; C++ has no JIT feedback to share.
+- Each codec is a separate type. The compiler specializes the timing loop
+  for the lambda that calls that codec.
 - Inputs pass through an empty `asm` statement, so that the compiler can't
   fold the constant record and fixed-size record into the code, and each
   call's result is kept alive by another and destroyed within the loop, as a
