@@ -70,7 +70,9 @@ internal static class Comparison
         {
             Sink.Clear();
             variant.Loop(1);
-            if (!variant.Check())
+            var right = variant.Check();
+            variant.Memory?.Release();
+            if (!right)
             {
                 throw new InvalidOperationException($"{benchmark.Name}: {variant.Name} doesn't read back what was written");
             }

@@ -17,6 +17,7 @@ message Members (version: 1) {
     serialize: uint8;
     serialize_into: uint8;
     serialize_counted: uint8;
+    serialize_to: uint8;
     equals: uint8;
     get_hash_code: uint8;
     to_string: uint8;
@@ -33,6 +34,7 @@ message Members (version: 1) {
 table Nested {
     add_to: uint8;
     write_to: uint8;
+    max_byte_length: uint8;
     nested: uint8;
 }
 

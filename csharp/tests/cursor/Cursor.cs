@@ -277,6 +277,90 @@ public readonly record struct PageFields
     }
 
     /// <summary>
+    /// Writes a <see cref="Page"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint32, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room =
+            32L
+            + global::Tafla.StringScratch.Room(Title, global::Tafla.OffsetType.UInt32)
+            + (Subtitle is null ? 0 : global::Tafla.StringScratch.Room(Subtitle, global::Tafla.OffsetType.UInt32))
+            + global::Tafla.StringScratch.VectorRoom(Tags.Span, global::Tafla.OffsetType.UInt32)
+            + (Notes is null ? 0 : global::Tafla.StringScratch.VectorRoom(Notes.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32))
+            + Body.MaxByteLength()
+            + 4L * Shelves.Length
+            + (Tree is null ? 0 : Tree.GetValueOrDefault().MaxByteLength());
+        foreach (ref readonly var item in Shelves.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var strings = default(global::Tafla.StringCursor);
+        var writer = table.CreateWriter(7, Page.TableLayout);
+        writer.SetString(0, Title);
+        if (Subtitle is null)
+        {
+            writer.SetAbsent(1);
+        }
+        else
+        {
+            writer.SetString(1, Subtitle);
+        }
+        writer.SetStringVector(2, Tags.Span);
+        if (Notes is null)
+        {
+            writer.SetAbsent(3);
+        }
+        else
+        {
+            writer.SetStringVector(3, Notes.GetValueOrDefault().Span);
+        }
+        writer.SetTable(4, alignment: 1);
+        Body.WriteTo(ref writer, ref strings);
+        var items5 = Shelves.Span;
+        var vector5 = writer.SetVector(5, items5.Length);
+        for (var item = 0; item < items5.Length; item++)
+        {
+            items5[item].WriteTo(ref writer, ref strings);
+            writer.SetItemEnd(vector5, item);
+        }
+        if (Tree is null)
+        {
+            writer.SetAbsent(6);
+        }
+        else
+        {
+            writer.SetTable(6, alignment: 1);
+            Tree.GetValueOrDefault().WriteTo(ref writer, ref strings);
+        }
+
+        return table.Finish(in writer, 7, Page.TableLayout);
+    }
+
+    /// <summary>
     /// Writes a <see cref="Page"/> as <see cref="Serialize"/> does, when its strings may take more room than a
     /// <see cref="global::Tafla.StringScratch"/> has: each string's UTF-8 is counted, for the message's length, and then encoded
     /// into its bytes.
@@ -394,6 +478,10 @@ public readonly record struct BodyFields
         strings.SetStringVector(ref writer, 1, Lines.Span);
         writer.EndTable(parent);
     }
+
+    /// <summary>Returns the most bytes that a <see cref="Body"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() =>
+        8L + global::Tafla.StringScratch.Room(Text, global::Tafla.OffsetType.UInt32) + global::Tafla.StringScratch.VectorRoom(Lines.Span, global::Tafla.OffsetType.UInt32);
 }
 
 /// <summary>
@@ -442,6 +530,10 @@ public readonly record struct ShelfFields
         Book.WriteTo(ref writer, ref strings);
         writer.EndTable(parent);
     }
+
+    /// <summary>Returns the most bytes that a <see cref="Shelf"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() =>
+        8L + global::Tafla.StringScratch.Room(Label, global::Tafla.OffsetType.UInt32) + Book.MaxByteLength();
 }
 
 /// <summary>A vector of <see cref="Shelf"/>s, which reads each item when it's asked for.</summary>
@@ -572,6 +664,10 @@ public readonly record struct BookFields
         }
         writer.EndTable(parent);
     }
+
+    /// <summary>Returns the most bytes that a <see cref="Book"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() =>
+        8L + global::Tafla.StringScratch.Room(Title, global::Tafla.OffsetType.UInt32) + (Lines is null ? 0 : global::Tafla.StringScratch.VectorRoom(Lines.GetValueOrDefault().Span, global::Tafla.OffsetType.UInt32));
 }
 
 /// <summary>
@@ -631,6 +727,18 @@ public readonly record struct TreeFields
         writer.SetTable(1, alignment: 1);
         Leaf.WriteTo(ref writer, ref strings);
         writer.EndTable(parent);
+    }
+
+    /// <summary>Returns the most bytes that a <see cref="Tree"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength()
+    {
+        var room = 12L + 4L * Children.Length + Leaf.MaxByteLength();
+        foreach (ref readonly var item in Children.Span)
+        {
+            room += item.MaxByteLength();
+        }
+
+        return room;
     }
 }
 
@@ -723,6 +831,10 @@ public readonly record struct LeafFields
         strings.SetStringVector(ref writer, 0, Words.Span);
         writer.EndTable(parent);
     }
+
+    /// <summary>Returns the most bytes that a <see cref="Leaf"/> takes in its parent, after the field or vector that holds it.</summary>
+    internal long MaxByteLength() =>
+        4L + global::Tafla.StringScratch.VectorRoom(Words.Span, global::Tafla.OffsetType.UInt32);
 }
 
 /// <summary>
@@ -804,6 +916,45 @@ public readonly record struct TinyFields
         writer.SetStringVector(1, Tags.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="Tiny"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room =
+            2L
+            + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt8)
+            + global::Tafla.StringScratch.VectorRoom(Tags.Span, global::Tafla.OffsetType.UInt8);
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(2, Tiny.TableLayout);
+        writer.SetString(0, Name);
+        writer.SetStringVector(1, Tags.Span);
+
+        return table.Finish(in writer, 2, Tiny.TableLayout);
     }
 
     /// <summary>
@@ -896,5 +1047,41 @@ public readonly record struct TinyTagsFields
         writer.SetStringVector(1, Tags.Span);
 
         return writer.ByteLength;
+    }
+
+    /// <summary>
+    /// Writes a <see cref="TinyTags"/> with every field into the memory that <paramref name="bufferWriter"/> gives,
+    /// and advances it past the message, as <see cref="Serialize"/> writes it into new bytes.
+    /// </summary>
+    /// <remarks>
+    /// It asks the buffer writer for the most bytes that the message can take, by the lengths of its
+    /// strings and arrays, 3 bytes for each UTF-16 code unit of a string, and writes the message into
+    /// them, with a <see cref="global::Tafla.BufferWriterTable"/>, without counting the strings. A message whose room is
+    /// more than <see cref="global::Tafla.BufferWriterTable.MaxRoom"/> bytes is written by <see cref="Serialize"/>, and copied.
+    /// A buffer writer that can't give the room, such as one of a fixed buffer that's nearly full,
+    /// throws as its <c>GetMemory()</c> does, even for a message that its memory would hold, which
+    /// <see cref="Serialize"/> writes. A <c>PipeWriter</c> gives a message whose room is more than
+    /// what's left of its block a block of its own, of the room rounded up to a power of 2.
+    /// The buffer writer isn't advanced when the message is too long, or its fields are invalid.
+    /// </remarks>
+    /// <returns>The message's length, by which the buffer writer advanced.</returns>
+    /// <exception cref="global::System.ArgumentNullException"><paramref name="bufferWriter"/> is null.</exception>
+    /// <exception cref="global::System.ArgumentException">The buffer writer returned memory of fewer bytes than it was asked for, which <see cref="global::System.Buffers.IBufferWriter{T}"/> doesn't allow, and isn't advanced.</exception>
+    /// <exception cref="global::Tafla.BuildException">The message is longer than its offset type, uint8, addresses.</exception>
+    public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+    {
+        var room = 3L + global::Tafla.StringScratch.VectorRoom(Tags.Span, global::Tafla.OffsetType.UInt8);
+        if (room > global::Tafla.BufferWriterTable.MaxRoom)
+        {
+            // A message whose room is more than an array's is written into new bytes, and copied
+            return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+        }
+
+        var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+        var writer = table.CreateWriter(2, TinyTags.TableLayout);
+        writer.SetUInt8(0, Id);
+        writer.SetStringVector(1, Tags.Span);
+
+        return table.Finish(in writer, 2, TinyTags.TableLayout);
     }
 }

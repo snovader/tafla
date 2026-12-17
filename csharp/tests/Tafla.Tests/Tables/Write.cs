@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 
 namespace Tafla.Tests.Tables;
@@ -87,6 +88,22 @@ public static class Write
 
         strings.Return();
         return writer.Bytes;
+    }
+
+    /// <summary>
+    /// Writes the table forward into the memory that <paramref name="bufferWriter"/> gives, without a
+    /// sizer, as the code that tafla-gen generates writes a message for its <c>SerializeTo()</c>, and
+    /// returns its length. The table is taken with <paramref name="room"/>, 64 KiB unless it's given,
+    /// so it mustn't take more.
+    /// </summary>
+    public static int WrittenInBufferWriter(this Table table, IBufferWriter<byte> bufferWriter, int room = 64 * 1024)
+    {
+        var layout = table.Layout.ToTableLayout(table.Version);
+        var target = BufferWriterTable.Get(bufferWriter, room);
+        var writer = target.CreateWriter(table.Fields.Count, layout);
+        SetFields(ref writer, table, index => index);
+
+        return target.Finish(in writer, table.Fields.Count, layout);
     }
 
     /// <summary>
