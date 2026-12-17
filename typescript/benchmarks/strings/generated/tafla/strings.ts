@@ -6,7 +6,8 @@ import {
     takeStringScratch,
     TableLayout,
     TableReader,
-    TableSizer
+    TableSizer,
+    TableWriter
 } from 'tafla';
 
 /** A table of 16 strings, so that a call spends its time on their UTF-8 */
@@ -166,63 +167,21 @@ export class Strings {
     }
 
     /**
-     * Writes a `Strings` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: StringsFields): Uint8Array {
-        const sizer = new TableSizer(16, Strings.#LAYOUT);
-        sizer.addString(fields.s0);
-        sizer.addString(fields.s1);
-        sizer.addString(fields.s2);
-        sizer.addString(fields.s3);
-        sizer.addString(fields.s4);
-        sizer.addString(fields.s5);
-        sizer.addString(fields.s6);
-        sizer.addString(fields.s7);
-        sizer.addString(fields.s8);
-        sizer.addString(fields.s9);
-        sizer.addString(fields.s10);
-        sizer.addString(fields.s11);
-        sizer.addString(fields.s12);
-        sizer.addString(fields.s13);
-        sizer.addString(fields.s14);
-        sizer.addString(fields.s15);
-
-        const writer = sizer.writer();
-        writer.setString(0, fields.s0);
-        writer.setString(1, fields.s1);
-        writer.setString(2, fields.s2);
-        writer.setString(3, fields.s3);
-        writer.setString(4, fields.s4);
-        writer.setString(5, fields.s5);
-        writer.setString(6, fields.s6);
-        writer.setString(7, fields.s7);
-        writer.setString(8, fields.s8);
-        writer.setString(9, fields.s9);
-        writer.setString(10, fields.s10);
-        writer.setString(11, fields.s11);
-        writer.setString(12, fields.s12);
-        writer.setString(13, fields.s13);
-        writer.setString(14, fields.s14);
-        writer.setString(15, fields.s15);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Strings` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `Strings` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: StringsFields, bytes: Uint8Array): Uint8Array {
+    static #serializeSized(
+        fields: StringsFields,
+        bytes?: Uint8Array
+    ): Uint8Array {
         const sizer = new TableSizer(16, Strings.#LAYOUT);
         sizer.addString(fields.s0);
         sizer.addString(fields.s1);
@@ -260,6 +219,66 @@ export class Strings {
         writer.setString(15, fields.s15);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Strings` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: StringsFields, bytes: Uint8Array): Uint8Array {
+        const room =
+            132 +
+            3 * fields.s0.length +
+            3 * fields.s1.length +
+            3 * fields.s2.length +
+            3 * fields.s3.length +
+            3 * fields.s4.length +
+            3 * fields.s5.length +
+            3 * fields.s6.length +
+            3 * fields.s7.length +
+            3 * fields.s8.length +
+            3 * fields.s9.length +
+            3 * fields.s10.length +
+            3 * fields.s11.length +
+            3 * fields.s12.length +
+            3 * fields.s13.length +
+            3 * fields.s14.length +
+            3 * fields.s15.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Strings.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 16, Strings.#LAYOUT);
+        writer.setString(0, fields.s0);
+        writer.setString(1, fields.s1);
+        writer.setString(2, fields.s2);
+        writer.setString(3, fields.s3);
+        writer.setString(4, fields.s4);
+        writer.setString(5, fields.s5);
+        writer.setString(6, fields.s6);
+        writer.setString(7, fields.s7);
+        writer.setString(8, fields.s8);
+        writer.setString(9, fields.s9);
+        writer.setString(10, fields.s10);
+        writer.setString(11, fields.s11);
+        writer.setString(12, fields.s12);
+        writer.setString(13, fields.s13);
+        writer.setString(14, fields.s14);
+        writer.setString(15, fields.s15);
+
+        return writer.finish(Strings.#LAYOUT);
     }
 
     s0(): string {

@@ -870,6 +870,42 @@ fn tables_longer_than_their_offsets_address_are_written_field_by_field() {
 }
 
 #[test]
+fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
+    // TypeScript's serializeInto() writes a message forward only into bytes
+    // with its room, so a room that a 32-bit generator wrapped, as the
+    // WebAssembly module's did, would write a message too long for its
+    // offsets: each room here is more than `uint32` offsets address
+    let pairs = |index: usize, fields: usize| vec![format!("T{index}"); fields];
+    let four = 4 * 4 + 4 * length_in_pairs(26) + 4;
+    let count = (1u64 << 32) + 4;
+    for (last, top, rooms) in [
+        (
+            28,
+            pairs(28, 1),
+            vec![
+                "const room = 8 + T28.room(fields.f0);".to_owned(),
+                format!("return {};", length_in_pairs(28)),
+            ],
+        ),
+        (26, pairs(26, 4), vec![format!("const room = {four};")]),
+        (
+            26,
+            tables_before_a_string_count(),
+            vec![format!("const room = {count} + 3 * fields.f18.length;")],
+        ),
+    ] {
+        let source = tables_in_pairs(last, &top);
+        for target in ["typescript", "javascript"] {
+            let files = generate("pairs.tafla", &source, target, &Options::default());
+            let code = &files[0].contents;
+            for room in &rooms {
+                assert!(code.contains(room.as_str()), "{room} in {target}");
+            }
+        }
+    }
+}
+
+#[test]
 fn messages_are_written_whole_up_to_the_last_byte_of_their_offset_type() {
     // A struct of `n` bytes in `uint16`s and a `uint8`
     let padding = |n: usize| {

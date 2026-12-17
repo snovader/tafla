@@ -128,7 +128,9 @@ export function invalidUtf8(position: number, cause: unknown): DecodeError {
  *   whole number of structs of `size` bytes, or whose `size` is 0.
  * - `'not-as-sized'`: a `TableWriter` whose fields differ from those that
  *   its `TableSizer` added: they wrote `written` of the table's `length`
- *   bytes.
+ *   bytes. A writer from `TableWriter.forward()`, whose fields changed
+ *   after their room was added up, wrote `written` bytes, more than the
+ *   `length` bytes that it was given.
  */
 export type BuildErrorDetail =
     | { kind: 'version-too-large'; version: number; offsetType: OffsetType }
@@ -187,7 +189,9 @@ function describeBuildError(detail: BuildErrorDetail): string {
                 ? `A struct's size must be a positive integer, not 0`
                 : `${detail.length} bytes aren't a whole number of ${detail.size}-byte structs`;
         case 'not-as-sized':
-            return `The fields wrote ${detail.written} of the table's ${detail.length} bytes`;
+            return detail.written > detail.length
+                ? `The fields wrote ${detail.written} bytes, more than the ${detail.length} bytes given`
+                : `The fields wrote ${detail.written} of the table's ${detail.length} bytes`;
     }
 }
 

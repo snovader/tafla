@@ -54,39 +54,21 @@ export class Plain {
     }
 
     /**
-     * Writes a `Plain` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: PlainFields): Uint8Array {
-        const sizer = new TableSizer(4, Plain.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Plain` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `Plain` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: PlainFields, bytes: Uint8Array): Uint8Array {
+    static #serializeSized(
+        fields: PlainFields,
+        bytes?: Uint8Array
+    ): Uint8Array {
         const sizer = new TableSizer(4, Plain.#LAYOUT);
         sizer.addFloat64();
         sizer.addUint32();
@@ -100,6 +82,37 @@ export class Plain {
         writer.setFloat64(3, fields.y);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Plain` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: PlainFields, bytes: Uint8Array): Uint8Array {
+        const room = 44 + 3 * fields.name.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Plain.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 4, Plain.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+
+        return writer.finish(Plain.#LAYOUT);
     }
 
     x(): number {
@@ -208,57 +221,20 @@ export class Optional {
     }
 
     /**
-     * Writes an `Optional` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: OptionalFields): Uint8Array {
-        const sizer = new TableSizer(6, Optional.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-        if (fields.z != null) {
-            sizer.addFloat64();
-        }
-        if (fields.label != null) {
-            sizer.addString(fields.label);
-        }
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-        if (fields.z == null) {
-            writer.setAbsent(4);
-        } else {
-            writer.setFloat64(4, fields.z);
-        }
-        if (fields.label == null) {
-            writer.setAbsent(5);
-        } else {
-            writer.setString(5, fields.label);
-        }
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes an `Optional` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes an `Optional` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(
+    static #serializeSized(
         fields: OptionalFields,
-        bytes: Uint8Array
+        bytes?: Uint8Array
     ): Uint8Array {
         const sizer = new TableSizer(6, Optional.#LAYOUT);
         sizer.addFloat64();
@@ -289,6 +265,53 @@ export class Optional {
         }
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes an `Optional` with every field into the start of `bytes`,
+     * rather than into new bytes, and returns the view of them that holds
+     * it. The view, and what's read from it, change when the bytes are
+     * written again. Reusing bytes saves allocating and zeroing new ones,
+     * which takes longest for large tables. Bytes with room for the most
+     * bytes that its fields can take are written in one pass, without
+     * counting the table first: that room counts 3 bytes of UTF-8 for each
+     * UTF-16 code unit of a string, and 4 to spare, and each string is
+     * encoded once, straight into the bytes. The getters of its fields may
+     * be read more than once, as many times as the bytes' length takes, so
+     * they're to return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: OptionalFields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const room =
+            64 +
+            3 * fields.name.length +
+            (fields.label == null ? 0 : 3 * fields.label.length);
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Optional.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, Optional.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+        if (fields.z == null) {
+            writer.setAbsent(4);
+        } else {
+            writer.setFloat64(4, fields.z);
+        }
+        if (fields.label == null) {
+            writer.setAbsent(5);
+        } else {
+            writer.setString(5, fields.label);
+        }
+
+        return writer.finish(Optional.#LAYOUT);
     }
 
     x(): number {
@@ -394,43 +417,18 @@ export class Full {
     }
 
     /**
-     * Writes a `Full` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: FullFields): Uint8Array {
-        const sizer = new TableSizer(6, Full.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-        sizer.addFloat64();
-        sizer.addString(fields.label);
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-        writer.setFloat64(4, fields.z);
-        writer.setString(5, fields.label);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Full` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `Full` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: FullFields, bytes: Uint8Array): Uint8Array {
+    static #serializeSized(fields: FullFields, bytes?: Uint8Array): Uint8Array {
         const sizer = new TableSizer(6, Full.#LAYOUT);
         sizer.addFloat64();
         sizer.addUint32();
@@ -448,6 +446,39 @@ export class Full {
         writer.setString(5, fields.label);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Full` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: FullFields, bytes: Uint8Array): Uint8Array {
+        const room = 64 + 3 * fields.name.length + 3 * fields.label.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Full.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 6, Full.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+        writer.setFloat64(4, fields.z);
+        writer.setString(5, fields.label);
+
+        return writer.finish(Full.#LAYOUT);
     }
 
     x(): number {
@@ -571,41 +602,21 @@ export class Exact {
     }
 
     /**
-     * Writes an `Exact` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: ExactFields): Uint8Array {
-        const sizer = new TableSizer(5, Exact.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-        sizer.addFloat64();
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-        writer.setFloat64(4, fields.z);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes an `Exact` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes an `Exact` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: ExactFields, bytes: Uint8Array): Uint8Array {
+    static #serializeSized(
+        fields: ExactFields,
+        bytes?: Uint8Array
+    ): Uint8Array {
         const sizer = new TableSizer(5, Exact.#LAYOUT);
         sizer.addFloat64();
         sizer.addUint32();
@@ -621,6 +632,38 @@ export class Exact {
         writer.setFloat64(4, fields.z);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes an `Exact` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: ExactFields, bytes: Uint8Array): Uint8Array {
+        const room = 60 + 3 * fields.name.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Exact.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 5, Exact.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+        writer.setFloat64(4, fields.z);
+
+        return writer.finish(Exact.#LAYOUT);
     }
 
     x(): number {
@@ -753,41 +796,21 @@ export class Ranged {
     }
 
     /**
-     * Writes a `Ranged` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: RangedFields): Uint8Array {
-        const sizer = new TableSizer(5, Ranged.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-        sizer.addFloat64();
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-        writer.setFloat64(4, fields.z);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `Ranged` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `Ranged` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(fields: RangedFields, bytes: Uint8Array): Uint8Array {
+    static #serializeSized(
+        fields: RangedFields,
+        bytes?: Uint8Array
+    ): Uint8Array {
         const sizer = new TableSizer(5, Ranged.#LAYOUT);
         sizer.addFloat64();
         sizer.addUint32();
@@ -803,6 +826,38 @@ export class Ranged {
         writer.setFloat64(4, fields.z);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `Ranged` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(fields: RangedFields, bytes: Uint8Array): Uint8Array {
+        const room = 60 + 3 * fields.name.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return Ranged.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 5, Ranged.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+        writer.setFloat64(4, fields.z);
+
+        return writer.finish(Ranged.#LAYOUT);
     }
 
     x(): number {
@@ -914,41 +969,20 @@ export class RangedV1 {
     }
 
     /**
-     * Writes a `RangedV1` with every field, as `serialize()` does when
-     * its strings may need more room than the string scratch keeps, or
-     * the scratch was taken while it sized the table: it counts each
-     * string's UTF-8, and then encodes it. It reads again the fields that
-     * `serialize()` read before it, so their getters run once more
-     */
-    static #serializeSized(fields: RangedV1Fields): Uint8Array {
-        const sizer = new TableSizer(4, RangedV1.#LAYOUT);
-        sizer.addFloat64();
-        sizer.addUint32();
-        sizer.addString(fields.name);
-        sizer.addFloat64();
-
-        const writer = sizer.writer();
-        writer.setFloat64(0, fields.x);
-        writer.setUint32(1, fields.id);
-        writer.setString(2, fields.name);
-        writer.setFloat64(3, fields.y);
-
-        return writer.bytes();
-    }
-
-    /**
-     * Writes a `RangedV1` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `RangedV1` with every field, as `serialize()` does when its
+     * strings may need more room than the string scratch keeps, or the
+     * scratch was taken while it sized the table, and as `serializeInto()`
+     * does when `bytes` may be shorter than the most bytes that its fields
+     * can take: it counts each string's UTF-8, and then encodes it. It reads
+     * again the fields that its caller read before it, so their getters run
+     * once more
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
      */
-    static serializeInto(
+    static #serializeSized(
         fields: RangedV1Fields,
-        bytes: Uint8Array
+        bytes?: Uint8Array
     ): Uint8Array {
         const sizer = new TableSizer(4, RangedV1.#LAYOUT);
         sizer.addFloat64();
@@ -963,6 +997,40 @@ export class RangedV1 {
         writer.setFloat64(3, fields.y);
 
         return writer.bytes();
+    }
+
+    /**
+     * Writes a `RangedV1` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables. Bytes with room for the most bytes
+     * that its fields can take are written in one pass, without counting the
+     * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
+     * unit of a string, and 4 to spare, and each string is encoded once,
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
+     *
+     * @throws {RangeError} If `bytes` are shorter than the table, before
+     * any of them is written.
+     */
+    static serializeInto(
+        fields: RangedV1Fields,
+        bytes: Uint8Array
+    ): Uint8Array {
+        const room = 48 + 3 * fields.name.length;
+        if (!(room <= bytes.length && room <= 4294967295)) {
+            return RangedV1.#serializeSized(fields, bytes);
+        }
+
+        const writer = TableWriter.forward(bytes, 4, RangedV1.#LAYOUT);
+        writer.setFloat64(0, fields.x);
+        writer.setUint32(1, fields.id);
+        writer.setString(2, fields.name);
+        writer.setFloat64(3, fields.y);
+
+        return writer.finish(RangedV1.#LAYOUT);
     }
 
     x(): number {
@@ -1323,11 +1391,11 @@ export class Holder {
     }
 
     /**
-     * Writes a `Holder` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `Holder` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables.
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.
@@ -1481,11 +1549,11 @@ export class HolderV1 {
     }
 
     /**
-     * Writes a `HolderV1` with every field into the start of `bytes`,
-     * rather than into new bytes, and returns the view of them that holds
-     * it. The view, and what's read from it, change when the bytes are
-     * written again. Reusing bytes saves allocating and zeroing new ones,
-     * which takes longest for large tables.
+     * Writes a `HolderV1` with every field into the start of `bytes`, rather
+     * than into new bytes, and returns the view of them that holds it. The
+     * view, and what's read from it, change when the bytes are written
+     * again. Reusing bytes saves allocating and zeroing new ones, which
+     * takes longest for large tables.
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.

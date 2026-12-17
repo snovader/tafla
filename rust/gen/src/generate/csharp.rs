@@ -37,7 +37,7 @@
 //! `Has<Field>` property tells whether the table holds the field. An optional
 //! field is nullable in its definition's fields, and left out when it's null.
 
-use super::fixed::{FixedPrefix, FixedSizes};
+use super::fixed::{FixedPrefix, FixedSizes, room_bytes};
 use super::prose::indefinite_article;
 use super::strings::NestedStrings;
 use super::writer::{CodeWriter, Style, call, text};
@@ -2851,11 +2851,6 @@ fn sum(writer: &mut CodeWriter, target: &str, terms: &[String]) {
         writer.line(format!("{sign}{term}{end}"));
     }
     writer.dedent();
-}
-
-/// Bytes of a room, which a `u64` holds on every platform
-fn room_bytes(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
 /// `count` items of `size` bytes, in a `long`, of which a byte each is

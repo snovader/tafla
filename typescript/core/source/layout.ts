@@ -247,7 +247,8 @@ export function assertCount(count: number): void {
     }
 }
 
-function isCount(count: number): boolean {
+/** Whether `count` is a non-negative integer, as {@link assertCount} checks */
+export function isCount(count: number): boolean {
     return Number.isSafeInteger(count) && count >= 0;
 }
 

@@ -52,10 +52,11 @@ of `bytes`, such as bytes that a program reuses for each table it sends, and its
 writer's `bytes()` is then the view of them that holds the table. The bytes stay
 the caller's, and the writer keeps no reference to them, so the view, and what's
 read from it, change when they're written again. The generated `serializeInto()`
-writes a message so. The table's arrays are aligned from its start, so bytes
-that start at an offset of their `ArrayBuffer` that isn't a multiple of 8 make
-readers copy the arrays that are then unaligned, as for any bytes received at
-such an offset.
+writes a message so, when the caller's bytes may be too short for the most that
+its fields may take, and otherwise writes it forward, as below, without sizing
+it first. The table's arrays are aligned from its start, so bytes that start at
+an offset of their `ArrayBuffer` that isn't a multiple of 8 make readers copy
+the arrays that are then unaligned, as for any bytes received at such an offset.
 
 `TableWriter` is the target of the generated code, whose calls follow from the
 schema, so it doesn't check them again. Its contract:
@@ -90,6 +91,17 @@ with it:
   without a sizer and a writer, with its header written, and checks its header
   and length as the sizer and its `writer()` check them. `utf8Length()` and
   `writeUtf8()` count and write a string after its fields of fixed size.
+- `TableWriter.forward(bytes, fields, layout)` makes a writer that writes a
+  table into the start of `bytes` without a sizer, as its fields are set, and
+  its `finish(layout)` writes the header and returns the view of `bytes` that
+  holds the table. The caller first works out the most bytes that the fields may
+  take, from `arrayRoom()`, `stringVectorRoom()` and 3 bytes for each UTF-16
+  code unit of a string, and writes forward only where `bytes` holds that many
+  and the layout's offset type reaches past them, so that no write falls past
+  `bytes` and the table can't be too long for its layout. The bytes past the
+  table keep their values. `arrayRoom()` returns NaN for a count that isn't a
+  non-negative integer, so that the room fails the comparison and the caller
+  sizes the fields, whose sizer rejects the count.
 - `takeStringScratch()`, `encodeScratchString()`, `encodeScratchUtf8()`,
   `holdsScratchStrings()` and `copyScratchStrings()` encode a message's strings
   once, into the string scratch, bytes that the package keeps between calls, so
