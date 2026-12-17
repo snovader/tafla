@@ -10,7 +10,7 @@
 //! straight into the caller's bytes, when they have room for the most bytes
 //! that its fields can take, and counts the table first in any other bytes.
 
-use super::fixed::{FixedPrefix, FixedSizes};
+use super::fixed::{FixedPrefix, FixedSizes, room_bytes};
 use super::prose::article;
 use super::strings::NestedStrings;
 use super::writer::{
@@ -59,7 +59,7 @@ const MAX_UNIT_BYTES: usize = 3;
 /// The most bytes of UTF-8 of a character, a surrogate pair's, which a
 /// message's room for a forward write has spare, with which Node's `Buffer`
 /// knows that it wrote the last string whole
-const MAX_CHARACTER_BYTES: usize = 4;
+const MAX_CHARACTER_BYTES: u64 = 4;
 
 /// The longest nested table that the generated code writes whole, the
 /// longest that `uint32` offsets address
@@ -1157,6 +1157,11 @@ impl Generator<'_> {
                 } else {
                     "."
                 });
+                doc.push_str(
+                    " The getters of its fields may be read more than once, as \
+                     many times as the bytes' length takes, so they're to return \
+                     the same values each time.",
+                );
             }
         }
 
@@ -1202,7 +1207,7 @@ impl Generator<'_> {
         let width = layout.offset_type.size();
         let (fixed, mut terms) =
             self.rooms(definition, layout.header_size() + fields * width, width);
-        terms.insert(0, (fixed + MAX_CHARACTER_BYTES).to_string());
+        terms.insert(0, fixed.saturating_add(MAX_CHARACTER_BYTES).to_string());
         let loops = self.has_room_loops(definition);
         sum_statement(
             writer,
@@ -1255,22 +1260,23 @@ impl Generator<'_> {
     /// terms of the fields whose sizes vary. An optional field's fixed bytes
     /// are counted whether it's present or not. The items of vectors of
     /// tables of varying sizes are added by [`Generator::room_loops`].
-    fn rooms(&self, definition: &Definition, offsets: usize, width: usize) -> (usize, Vec<String>) {
-        let mut fixed = offsets;
+    fn rooms(&self, definition: &Definition, offsets: usize, width: usize) -> (u64, Vec<String>) {
+        let mut fixed = room_bytes(offsets);
         let mut terms = Vec::new();
         for field in &definition.fields {
             let value = format!("fields.{}", identifier(&field.name));
             let term = match field.field_type {
                 FieldType::Scalar(scalar) => {
-                    fixed += usize::from(scalar.size());
+                    fixed = fixed.saturating_add(u64::from(scalar.size()));
                     None
                 }
                 FieldType::Struct(_) => {
-                    fixed += self.fixed.field(self.schema, field.field_type).unwrap_or(0);
+                    let size = self.fixed.field(self.schema, field.field_type).unwrap_or(0);
+                    fixed = fixed.saturating_add(room_bytes(size));
                     None
                 }
                 FieldType::String => {
-                    fixed += width;
+                    fixed = fixed.saturating_add(room_bytes(width));
                     Some(format!("{MAX_UNIT_BYTES} * {value}.length"))
                 }
                 FieldType::StringVector => Some(format!("stringVectorRoom({value}, {width})")),
@@ -1279,20 +1285,20 @@ impl Generator<'_> {
                 // arrayRoom() makes a NaN room unless it's a count.
                 FieldType::Array(scalar) => {
                     let size = usize::from(scalar.size());
-                    fixed += width + size - 1;
+                    fixed = fixed.saturating_add(room_bytes(width + size - 1));
                     Some(format!("arrayRoom({value}.length, {size})"))
                 }
                 FieldType::StructArray(index) => {
                     let structure = self.schema.definition(index);
                     let size = structure.struct_layout().size;
                     let alignment = usize::from(structure.struct_layout().alignment);
-                    fixed += width + alignment - 1;
-                    Some(times(size, &format!("{value}.length")))
+                    fixed = fixed.saturating_add(room_bytes(width + alignment - 1));
+                    Some(times(room_bytes(size), &format!("{value}.length")))
                 }
                 FieldType::Table(index) => {
-                    fixed += usize::from(self.schema.table_alignment(index)) - 1;
+                    fixed = fixed.saturating_add(u64::from(self.schema.table_alignment(index)) - 1);
                     if let Some(size) = self.fixed.table(index) {
-                        fixed += size;
+                        fixed = fixed.saturating_add(room_bytes(size));
                         None
                     } else {
                         let table = &self.schema.definition(index).name;
@@ -1302,8 +1308,9 @@ impl Generator<'_> {
                 // A count and the end of each item, and items of a fixed
                 // size, which aren't padded
                 FieldType::Vector(index) => {
-                    fixed += width;
-                    let size = width + self.fixed.table(index).unwrap_or(0);
+                    fixed = fixed.saturating_add(room_bytes(width));
+                    let size = room_bytes(width)
+                        .saturating_add(room_bytes(self.fixed.table(index).unwrap_or(0)));
                     Some(times(size, &format!("{value}.length")))
                 }
             };
@@ -3446,9 +3453,6 @@ impl Generator<'_> {
     }
 }
 
-/// Whether a message holds a string field of its own, which its
-/// `serialize()` encodes into the runtime's string scratch. The strings of
-/// its nested tables and vectors are counted and then encoded, as before.
 /// Encodes the string of a message written whole straight into the caller's
 /// bytes, where they have room for the most that it can take, and otherwise
 /// counts its UTF-8, and returns the local that holds its length
@@ -3460,7 +3464,7 @@ fn forward_string_length(
 ) -> String {
     let index = definition.fields.len() - 1;
     let local = format!("length{index}");
-    let room = whole.length + MAX_CHARACTER_BYTES;
+    let room = room_bytes(whole.length).saturating_add(MAX_CHARACTER_BYTES);
     writer.line(format!(
         "const room = {room} + {MAX_UNIT_BYTES} * {string}.length;"
     ));
@@ -3485,6 +3489,9 @@ fn forward_string_length(
     local
 }
 
+/// Whether a message holds a string field of its own, which its
+/// `serialize()` encodes into the runtime's string scratch. The strings of
+/// its nested tables and vectors are counted and then encoded, as before.
 fn has_strings(definition: &Definition) -> bool {
     definition
         .fields
@@ -3860,7 +3867,7 @@ fn wrap(paragraph: &str) -> Vec<String> {
 }
 
 /// `count` items of `size` bytes, as an expression
-fn times(size: usize, count: &str) -> String {
+fn times(size: u64, count: &str) -> String {
     if size == 1 {
         count.to_owned()
     } else {

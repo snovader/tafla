@@ -322,7 +322,11 @@ first commits, for code built from its source before the release.
   `BuildError`. A message written whole encodes its string straight into
   the caller's bytes when they have room, rather than counting its UTF-8
   first. The bytes, the view returned and the bytes past the table are as
-  before. In Node 24, 26 and 27, the record is written in 0.77–0.81 times
+  before. A message written field by field reads its fields' getters once
+  for the room and again to write them, and, in bytes without the room,
+  twice more, so getters are to return the same values each time; the room
+  is counted in a `u64`, so that the WebAssembly module, whose `usize` is 32
+  bits, doesn't wrap it for nested tables that are long together. In Node 24, 26 and 27, the record is written in 0.77–0.81 times
   the time, 16 strings of 8 to 256 characters in 0.55–0.84, vectors of 10
   and 100 strings in 0.55–0.71 and the document of 100 rows in 0.91–0.96,
   while bytes only as long as the table take 0.98–1.07 times the time,

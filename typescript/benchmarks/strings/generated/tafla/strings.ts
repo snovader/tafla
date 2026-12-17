@@ -230,7 +230,9 @@ export class Strings {
      * that its fields can take are written in one pass, without counting the
      * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
      * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes.
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
      *
      * @throws {RangeError} If `bytes` are shorter than the table, before
      * any of them is written.

@@ -734,11 +734,15 @@ describe('strings in tables and vectors', () => {
      * `serializeInto()` writes forward into bytes with room for the most
      * that the fields first read can take, so where the writer's fields
      * take other bytes than the sizer counted, and `serialize()` throws for
-     * them, it writes them, as long as they fit.
+     * them, it writes them, as long as they fit. What it writes is the
+     * table of the fields that the writer reads, `seen`.
      */
-    function expectAsSerializeInto(make: () => NestedFields): void {
+    function expectAsSerializeInto(make: () => NestedFields, seen: NestedFields): void {
         const written = outcomeOf(() => Nested.serialize(make()));
         const into = outcomeOf(() => Nested.serializeInto(make(), room()));
+        if (typeof into !== 'string') {
+            expect(into).toStrictEqual(Nested.serialize(seen));
+        }
         if (typeof written === 'string' && typeof into !== 'string') {
             expect(['RangeError', 'BuildError']).toContain(classOf(written));
             return;
@@ -748,43 +752,41 @@ describe('strings in tables and vectors', () => {
     }
 
     it('should write the vector that its getter returns for the writer, of more strings, or throw, as serializeInto() does', () => {
-        expectAsSerializeInto(() =>
-            changing<NestedFields, 'tags'>(
-                { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 },
-                'tags',
-                [],
-                ['aa']
-            )
-        );
+        const fields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
+
+        expectAsSerializeInto(() => changing<NestedFields, 'tags'>(fields, 'tags', [], ['aa']), {
+            ...fields,
+            tags: ['aa']
+        });
     });
 
     it('should write the vectors that getters return for the writer, of fewer strings and a longer string, or throw, as serializeInto() does', () => {
-        expectAsSerializeInto(() =>
-            changing<NestedFields, 'tags'>(
-                {
-                    title: 't',
-                    tags: [],
-                    page: changing(pageOf(''), 'heading', '', 'x'.repeat(15)),
-                    pages: [],
-                    id: 1
-                },
-                'tags',
-                ['a', 'b', 'c'],
-                []
-            )
+        const fields = { title: 't', tags: [], page: pageOf(''), pages: [], id: 1 };
+
+        expectAsSerializeInto(
+            () =>
+                changing<NestedFields, 'tags'>(
+                    { ...fields, page: changing(fields.page, 'heading', '', 'x'.repeat(15)) },
+                    'tags',
+                    ['a', 'b', 'c'],
+                    []
+                ),
+            { ...fields, page: { ...fields.page, heading: 'x'.repeat(15) } }
         );
     });
 
     it.prop([NESTED, fc.array(STRINGS, { maxLength: 4 }), fc.array(STRINGS, { maxLength: 4 })])(
         'should write the vectors that getters return for the writer, or throw, as serializeInto() does',
         (fields, tags, words) => {
-            expectAsSerializeInto(() =>
-                changing(
-                    { ...fields, page: changing(fields.page, 'words', words, ['other']) },
-                    'tags',
-                    tags,
-                    ['a', 'b']
-                )
+            expectAsSerializeInto(
+                () =>
+                    changing(
+                        { ...fields, page: changing(fields.page, 'words', words, ['other']) },
+                        'tags',
+                        tags,
+                        ['a', 'b']
+                    ),
+                { ...fields, tags: ['a', 'b'], page: { ...fields.page, words: ['other'] } }
             );
         }
     );
@@ -794,11 +796,18 @@ describe('strings in tables and vectors', () => {
     it.prop([NESTED, OPTIONAL_VECTORS, OPTIONAL_VECTORS])(
         'should write what serializeInto() writes, or throw as it does, when the getter of a vector that may be left out returns it for one pass and not the other',
         (fields, sized, written) => {
-            expectAsSerializeInto(() => ({
-                ...fields,
-                page: changing(fields.page, 'aliases', sized, written),
-                pages: [changing(pageOf('a'), 'aliases', written, sized), ...fields.pages]
-            }));
+            expectAsSerializeInto(
+                () => ({
+                    ...fields,
+                    page: changing(fields.page, 'aliases', sized, written),
+                    pages: [changing(pageOf('a'), 'aliases', written, sized), ...fields.pages]
+                }),
+                {
+                    ...fields,
+                    page: { ...fields.page, aliases: written },
+                    pages: [{ ...pageOf('a'), aliases: sized }, ...fields.pages]
+                }
+            );
         }
     );
 
@@ -821,7 +830,13 @@ describe('strings in tables and vectors', () => {
         expect(pages.get(0).aliases()?.get(0)).toBe('XXXXX');
         expect(pages.get(1).words().get(0)).toBe('WORDS');
         expect(pages.get(1).aliases()).toBeUndefined();
-        expectAsSerializeInto(make);
+        expectAsSerializeInto(make, {
+            ...make(),
+            pages: [
+                { ...pageOfWords(['W1']), aliases: ['XXXXX'] },
+                { ...pageOfWords(['WORDS']), aliases: undefined }
+            ]
+        });
     });
 
     const VECTOR_GETTERS = ['tags', 'page', 'pages'] as const;

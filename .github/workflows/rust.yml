@@ -440,6 +440,14 @@ jobs:
       - name: Check that the module has no imports and generates the golden files
         run: node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
 
+      # A debug build traps where arithmetic in a 32-bit usize overflows,
+      # which the module that hosts load wraps without a sign
+      - name: Build the generator's module with overflow checks
+        run: cargo build -p tafla-gen --lib --target wasm32-unknown-unknown
+
+      - name: Check the module with overflow checks
+        run: node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/debug/tafla_gen.wasm
+
   # The generator's distribution on PyPI, as it'd be published: the source
   # distribution, and a wheel that maturin builds from it, as pip does where
   # no published wheel fits, whose command generates the golden Python

@@ -461,7 +461,9 @@ export class Arrays {
      * again. Reusing bytes saves allocating and zeroing new ones, which
      * takes longest for large tables. Bytes with room for the most bytes
      * that its fields can take are written in one pass, without counting the
-     * table first.
+     * table first. The getters of its fields may be read more than once, as
+     * many times as the bytes' length takes, so they're to return the same
+     * values each time.
      *
      * @param {ArraysFields} fields
      * @param {Uint8Array} bytes
@@ -1122,7 +1124,9 @@ export class Nested {
      * that its fields can take are written in one pass, without counting the
      * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
      * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes.
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
      *
      * @param {NestedFields} fields
      * @param {Uint8Array} bytes
@@ -1375,7 +1379,9 @@ export class Reserved {
      * that its fields can take are written in one pass, without counting the
      * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
      * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes.
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
      *
      * @param {ReservedFields} fields
      * @param {Uint8Array} bytes
@@ -1757,7 +1763,9 @@ export class StringVectors {
      * bytes that its fields can take are written in one pass, without
      * counting the table first: that room counts 3 bytes of UTF-8 for each
      * UTF-16 code unit of a string, and 4 to spare, and each string is
-     * encoded once, straight into the bytes.
+     * encoded once, straight into the bytes. The getters of its fields may
+     * be read more than once, as many times as the bytes' length takes, so
+     * they're to return the same values each time.
      *
      * @param {StringVectorsFields} fields
      * @param {Uint8Array} bytes
@@ -1909,7 +1917,9 @@ export class NarrowStringVectors {
      * bytes that its fields can take are written in one pass, without
      * counting the table first: that room counts 3 bytes of UTF-8 for each
      * UTF-16 code unit of a string, and 4 to spare, and each string is
-     * encoded once, straight into the bytes.
+     * encoded once, straight into the bytes. The getters of its fields may
+     * be read more than once, as many times as the bytes' length takes, so
+     * they're to return the same values each time.
      *
      * @param {NarrowStringVectorsFields} fields
      * @param {Uint8Array} bytes
@@ -3154,7 +3164,9 @@ export class Structs {
      * again. Reusing bytes saves allocating and zeroing new ones, which
      * takes longest for large tables. Bytes with room for the most bytes
      * that its fields can take are written in one pass, without counting the
-     * table first.
+     * table first. The getters of its fields may be read more than once, as
+     * many times as the bytes' length takes, so they're to return the same
+     * values each time.
      *
      * @param {StructsFields} fields
      * @param {Uint8Array} bytes
@@ -4007,7 +4019,9 @@ export class Enums {
      * that its fields can take are written in one pass, without counting the
      * table first: that room counts 3 bytes of UTF-8 for each UTF-16 code
      * unit of a string, and 4 to spare, and each string is encoded once,
-     * straight into the bytes.
+     * straight into the bytes. The getters of its fields may be read more
+     * than once, as many times as the bytes' length takes, so they're to
+     * return the same values each time.
      *
      * @param {EnumsFields} fields
      * @param {Uint8Array} bytes

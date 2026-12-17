@@ -462,6 +462,45 @@ function checkBufferWriterRooms(what, code) {
     }
 }
 
+/**
+ * Checks that generated TypeScript's and JavaScript's `serializeInto()` of a
+ * `Top` of `tablesInPairs()` counts its room for a forward write in full, as
+ * native generation does, rather than in a 32-bit `usize` that wrapped, which
+ * would write a message too long for its offsets: the fixed bytes that start
+ * `Top`'s room are its offsets, its nested tables of fixed size, a string's
+ * count and the 4 bytes that a forward write keeps spare, and each nested
+ * table's `room()` returns its length, as
+ * `forward_rooms_count_tables_longer_than_a_32_bit_usize()` in
+ * tests/compile.rs checks natively
+ *
+ * @param {string} what
+ * @param {string} code
+ * @param {string[]} top
+ */
+function checkForwardRooms(what, code, top) {
+    const lengthOf = fieldType => 20 * 2 ** Number(fieldType.slice(1)) - 8;
+    let fixed = 4 * top.length + 4;
+    for (const fieldType of top) {
+        if (fieldType === 'string') {
+            fixed += 4;
+        } else if (lengthOf(fieldType) <= 0xffffffff) {
+            fixed += lengthOf(fieldType);
+        }
+    }
+
+    const room = /(?:const|let) room = (\d+)/.exec(code);
+    if (room === null || Number(room[1]) !== fixed) {
+        fail(`${what}: a room of ${room?.[1]} rather than ${fixed}`);
+    }
+    for (const [, table, length] of code.matchAll(
+        /The most bytes that an? `(T\d+)` takes[^]*?return (\d+);/g
+    )) {
+        if (Number(length) !== lengthOf(table)) {
+            fail(`${what}: ${table}.room() returns ${length}`);
+        }
+    }
+}
+
 // T28 is longer than `uint32` offsets address, and four T26 are too, though
 // each isn't, and other tables fit with a string's offset, but not with its
 // count
@@ -502,6 +541,9 @@ for (const [last, top] of [
         const code = [...response.files.values()][0];
         if (target === 'csharp') {
             checkBufferWriterRooms(what, code);
+        }
+        if (target === 'typescript' || target === 'javascript') {
+            checkForwardRooms(what, code, top);
         }
         if (layingOut.whole(code, fields)) {
             fail(`${what}: Top is written whole`);
