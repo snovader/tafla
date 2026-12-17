@@ -1,6 +1,6 @@
 // The code that tafla-gen generates from tables that each hold the next three
-// times, as deep as tables nest, which compiles in a time that grows linearly
-// with their depth, writes and reads them.
+// times, 32 deep, which compiles in a time that grows linearly with their
+// depth, writes and reads them.
 
 #include <gtest/gtest.h>
 
@@ -32,7 +32,7 @@ auto innermost(const Table& table) {
     }
 }
 
-TEST(Nesting, WritesAndReadsTablesNestedAsDeepAsTheyNest) {
+TEST(Nesting, WritesAndReadsTablesNested32Deep) {
     nesting::RootFields fields;
     innermost_fields(fields).value = 7;
     const std::array<nesting::Level2Fields, 2> items{};

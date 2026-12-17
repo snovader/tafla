@@ -219,7 +219,8 @@ pub fn generate(
 /// those of the tables nested in it that they inline, for them to be inlined
 /// into their parent's in turn, as [`inlined_tables()`] describes. Fewer than
 /// C++'s, since a field takes some 50 to 90 instructions with the writer's
-/// checks: Swift 6.4 compiled the code of `cpp/tests/nesting.tafla` in 174 s
+/// checks: Swift 6.4 compiled the code of `cpp/tests/nesting.tafla`, when it
+/// nested tables 64 deep, in 174 s
 /// with C++'s 64, in 82 s with 16 and in 45 s with 8, against 32 s with no
 /// table forced inline.
 const INLINE_FIELDS: usize = 8;

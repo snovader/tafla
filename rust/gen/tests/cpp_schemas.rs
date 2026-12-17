@@ -1,8 +1,8 @@
 //! The C++ generated from the C++ tests' own schemas matches the files that
 //! they compile and run, in a directory of each schema's name beside it:
 //! `cpp/tests/nesting.tafla`, of tables that each hold the next three times,
-//! as deep as tables nest, which would compile for ever if the generated code
-//! inlined a table into each field that holds it, and
+//! 32 deep, which would compile for ever if the generated code inlined a
+//! table into each field that holds it, and
 //! `cpp/tests/macros.tafla`, whose names are macros' in a namespace of
 //! macros' and reserved names. `TAFLA_GEN_UPDATE=1` rewrites them.
 

@@ -452,9 +452,11 @@ and a failure prints the `RC_PARAMS` that reproduces it.
   budget for that table rather than a bound of the builder's.
 - `nesting_test` and `macros_test`: the C++ that tafla-gen generates from the
   tests' own schemas, `nesting.tafla` and `macros.tafla`, into a directory of
-  each one's name: tables nested as deep as they nest, each in three fields,
-  whose code compiles in a time linear in their depth, and names that macros
-  take, which the test defines before it includes the code.
+  each one's name: tables nested 32 deep, each in three fields, whose code
+  compiles in a time linear in their depth, and names that macros take,
+  which the test defines before it includes the code. 32 levels are half as
+  deep as tables nest, and deep enough that code whose compile time doubled
+  with each level would outlast CI.
 - `include_test`: the headers' contracts of inclusion. `tafla/generated.hpp`,
   included first, declares the readers and writers without `TableBuilder`
   or `NestedTable`, which a name of the test's own would otherwise make
