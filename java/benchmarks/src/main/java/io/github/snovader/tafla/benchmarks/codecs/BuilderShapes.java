@@ -7,25 +7,22 @@ import java.util.function.*;
 
 /**
  * Tables nested in one another by {@link TableBuilder}, which the builder benchmarks time: chains
- * and trees of nested tables, vectors of many small tables, and chains of padded tables around a
- * large one, and then the tables of arrays, strings, scalars and small tables of
+ * and trees of nested tables, vectors of many small tables, and then the vectors of tables of
  * {@code TableShapes}. Each shape is written in two ways, from a builder of each nested table and
  * in place, with {@link TableBuilder#setTable(int, Consumer)} and
  * {@link TableBuilder#setVector(int, int, ObjIntConsumer)}, which write the same bytes.
  *
- * <p>The shapes and their values are those of every language's builder benchmarks. Each variant
- * captures its shape's lengths, depths, fanouts and counts, its strings and the innermost table's
- * arrays, rather than reading constants, so that the JIT can't fold them into the code. The
- * leaves' uint32 and float64, the string items' uint32, the levels' uint8 and the tables' numbers
- * of fields are literals.</p>
+ * <p>The shapes and their values are the chains, trees and vectors of TypeScript's and Python's
+ * suites of nested builders. Each variant captures its shape's lengths, depths, fanouts and counts
+ * and its strings, rather than reading constants, so that the JIT can't fold them into the code.
+ * The leaves' uint32 and float64, the string items' uint32 and the tables' numbers of fields are
+ * literals.</p>
  */
 public final class BuilderShapes {
     /** The number of strings in the vector of builders of a string */
     private static final int STRING_ITEMS = 5000;
     /** The number of tables in the vector of builders of a uint32 */
     private static final int UINT32_ITEMS = 100_000;
-    /** The number of arrays of bytes of the innermost table of each padded nesting */
-    private static final int PADDED_ARRAYS = 500;
 
     private static final int OFFSET_SIZE = TableLayout.DEFAULT.offsetSize();
 
@@ -79,11 +76,7 @@ public final class BuilderShapes {
         tree("deep", 12, 2),
         tree("wide", 4, 10),
         uint32Vector(),
-        stringVector(),
-        paddedNesting(1),
-        paddedNesting(10),
-        paddedNesting(100),
-        paddedNesting(400)
+        stringVector()
     );
 
     private BuilderShapes() {}
@@ -375,101 +368,6 @@ public final class BuilderShapes {
         for (var item : items) {
             expectEqual(1, reader.getUint32(reader.fieldOffset(item, 0)), "an item's uint32");
             expectString(reader, reader.fieldOffset(item, 1), string);
-        }
-    }
-
-    // Padded nestings: a root of one table of level `depth`, where the table of level k holds the
-    // uint8 1 and the table of level k - 1, and the table of level 0 holds the innermost table: a
-    // float64 array, which makes every table around it need 8-byte alignment, and 500 arrays of
-    // 200 bytes. So every table is padded after its uint8, and the innermost is about 100 KB.
-
-    /** The values of the innermost table of a padded nesting */
-    // The arrays are what the builder writes, and the record is never compared
-    @SuppressWarnings("ArrayRecordComponent")
-    private record Innermost(double[] float64s, short[] bytes) {
-        static Innermost create() {
-            var float64s = new double[4];
-            Arrays.fill(float64s, 1.5);
-            var bytes = new short[200];
-            Arrays.fill(bytes, (short) 7);
-
-            return new Innermost(float64s, bytes);
-        }
-    }
-
-    private static Shape paddedNesting(int depth) {
-        var innermost = Innermost.create();
-        var name = "padded nesting of depth " + depth;
-        Consumer<byte[]> check = bytes -> checkPaddedNesting(bytes, depth, innermost);
-
-        return new Shape(
-            new Variant(name + " from builders", () -> paddedNestingFromBuilders(depth, innermost), check),
-            new Variant(name + " in place", () -> paddedNestingInPlace(depth, innermost), check)
-        );
-    }
-
-    private static byte[] paddedNestingFromBuilders(int depth, Innermost innermost) {
-        var table = new TableBuilder(1 + PADDED_ARRAYS);
-        table.setFloat64Array(innermost.float64s());
-        for (int i = 0; i < PADDED_ARRAYS; i++) {
-            table.setUint8Array(innermost.bytes());
-        }
-
-        for (int level = 0; level <= depth; level++) {
-            var parent = new TableBuilder(2);
-            parent.setUint8((short) 1);
-            parent.setTable(table);
-            table = parent;
-        }
-
-        var builder = new TableBuilder(1);
-        builder.setTable(table);
-
-        return builder.bytes();
-    }
-
-    private static byte[] paddedNestingInPlace(int depth, Innermost innermost) {
-        var builder = new TableBuilder(1);
-        builder.setTable(2, table -> paddedLevelInPlace(table, depth, innermost));
-
-        return builder.bytes();
-    }
-
-    /** Sets the fields of the padded nesting's table of level {@code level} */
-    private static void paddedLevelInPlace(TableBuilder.Item table, int level, Innermost innermost) {
-        table.setUint8((short) 1);
-        if (level > 0) {
-            table.setTable(2, nested -> paddedLevelInPlace(nested, level - 1, innermost));
-            return;
-        }
-
-        table.setTable(1 + PADDED_ARRAYS, nested -> {
-            nested.setFloat64Array(innermost.float64s());
-            for (int i = 0; i < PADDED_ARRAYS; i++) {
-                nested.setUint8Array(innermost.bytes());
-            }
-        });
-    }
-
-    private static void checkPaddedNesting(byte[] bytes, int depth, Innermost innermost) {
-        var reader = new TableReader(bytes);
-
-        var table = reader.rootOffset(0);
-        for (int level = depth; level >= 0; level--) {
-            expectEqual(0, table % Double.BYTES, "the alignment of the table of level " + level);
-            expectFields(table, 2, reader.fieldOffset(table, 0));
-            expectEqual(1, reader.getUint8(reader.fieldOffset(table, 0)), "the uint8 of level " + level);
-            table = reader.fieldOffset(table, 1);
-        }
-
-        expectEqual(0, table % Double.BYTES, "the alignment of the innermost table");
-        if (!Arrays.equals(innermost.float64s(), reader.getFloat64Array(reader.fieldOffset(table, 0)))) {
-            throw new IllegalStateException("The innermost table's float64 array isn't the one written");
-        }
-        for (int i = 1; i <= PADDED_ARRAYS; i++) {
-            if (!Arrays.equals(innermost.bytes(), reader.getUint8Array(reader.fieldOffset(table, i)))) {
-                throw new IllegalStateException("The innermost table's array " + i + " isn't the one written");
-            }
         }
     }
 
