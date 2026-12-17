@@ -345,8 +345,8 @@ public class StringVectorTests
 
     /// <summary>
     /// An end that splits a character leaves both of its strings invalid, the first cut short and the
-    /// second starting with the rest of the character, at a few bytes and either side of the limits
-    /// of each decode. Each fails at its own position however it's read.
+    /// second starting with the rest of the character. The first, as cut, is of a few bytes or either
+    /// side of the limits of each decode. Each fails at its own position however it's read.
     /// </summary>
     [Fact]
     public void AnEndThatSplitsACharacterLeavesBothStringsInvalid()
@@ -356,9 +356,10 @@ public class StringVectorTests
             var width = Encoding.UTF8.GetByteCount(character);
             foreach (var byteLength in (int[])[4, 8, 16, 127, 128, 129, 1023, 1024, 1025])
             {
-                var first = new string('a', byteLength - width) + character;
                 for (var cut = 1; cut < width; cut++)
                 {
+                    // byteLength bytes once the end moves back by cut
+                    var first = new string('a', byteLength + cut - width) + character;
                     var bytes = TableOf([first, "b"]);
 
                     // The vector starts after the table's offset; its first end follows its count
@@ -366,10 +367,11 @@ public class StringVectorTests
                     BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), end);
 
                     var view = ViewOf(bytes);
-                    var errors = Each(view).Select(text => (text.Value, text.Error?.Kind, text.Error?.Position));
+                    var each = Each(view);
+                    var errors = each.Select(text => (text.Value, text.Error?.Kind, text.Error?.Position));
                     Assert.Equal([(null, DecodeErrorKind.InvalidUtf8, 16L), (null, DecodeErrorKind.InvalidUtf8, 4L + end)], errors);
-                    Assert.Equal(Each(view)[0].Error, Attempt(view, static view => view.ToArray()).Error);
-                    Assert.Equal(Each(view), InOrder(view));
+                    Assert.Equal(each[0].Error, Attempt(view, static view => view.ToArray()).Error);
+                    Assert.Equal(each, InOrder(view));
                 }
             }
         }
