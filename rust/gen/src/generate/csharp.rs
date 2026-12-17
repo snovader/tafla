@@ -1161,9 +1161,7 @@ impl Generator<'_> {
                 VaryingRoom::StringVector => Some(format!(
                     "{scratch}.VectorRoom({value}.Span, {runtime_offset_type})"
                 )),
-                VaryingRoom::Elements { size: stride }
-                | VaryingRoom::Items { stride }
-                | VaryingRoom::Vector { end: stride, .. } => {
+                VaryingRoom::Elements { size: stride } | VaryingRoom::Items { stride } => {
                     Some(times(stride, &format!("{value}.Length")))
                 }
                 VaryingRoom::Table(_) => Some(format!("{value}.MaxByteLength()")),

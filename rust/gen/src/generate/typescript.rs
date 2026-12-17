@@ -1282,9 +1282,7 @@ impl Generator<'_> {
                 VaryingRoom::Elements { size } => {
                     Some(format!("arrayRoom({value}.length, {size})"))
                 }
-                VaryingRoom::Items { stride } | VaryingRoom::Vector { end: stride, .. } => {
-                    Some(times(stride, &format!("{value}.length")))
-                }
+                VaryingRoom::Items { stride } => Some(times(stride, &format!("{value}.length"))),
                 VaryingRoom::Table(index) => {
                     let table = &self.schema.definition(index).name;
                     Some(format!("{table}.room({value})"))

@@ -74,15 +74,14 @@ pub enum VaryingRoom {
     /// An array's scalars, of `size` bytes each
     Elements { size: u64 },
     /// Items of `stride` bytes each: an array's structs, or a vector's ends
-    /// and its tables of fixed size, which aren't padded
+    /// and its tables of fixed size, which aren't padded. A vector of tables
+    /// whose sizes aren't fixed has a stride of its ends alone, and each
+    /// item's own room, of the table that [`varying_items()`] gives, which a
+    /// target adds in a loop.
     Items { stride: u64 },
     /// A nested table whose size isn't fixed, by its definition's index,
     /// whose own room counts its fields
     Table(usize),
-    /// A vector of tables whose sizes aren't fixed: an end of `end` bytes
-    /// for each item, and each item's own room, of the table at `table`,
-    /// which [`varying_items()`] gives too
-    Vector { end: u64, table: usize },
 }
 
 impl FieldRoom {
@@ -122,20 +121,15 @@ impl FieldRoom {
                 }
             }
             // A count and the end of each item, and items of a fixed size,
-            // which aren't padded
-            FieldType::Vector(index) => match fixed.table(index) {
-                Some(size) => {
-                    let stride = width.saturating_add(room_bytes(size));
-                    Self::new(width, VaryingRoom::Items { stride })
-                }
-                None => Self::new(
-                    width,
-                    VaryingRoom::Vector {
-                        end: width,
-                        table: index,
-                    },
-                ),
-            },
+            // which aren't padded, or whose rooms a loop adds
+            FieldType::Vector(index) => {
+                let stride = match fixed.table(index) {
+                    Some(size) => width.saturating_add(room_bytes(size)),
+                    // The ends alone, where varying_items() gives the table
+                    None => width,
+                };
+                Self::new(width, VaryingRoom::Items { stride })
+            }
         }
     }
 
@@ -228,13 +222,8 @@ mod tests {
                 room(7, VaryingRoom::Table(index_of(&schema, "Aligned"))),
                 room(0, VaryingRoom::Table(varying)),
                 room(4, VaryingRoom::Items { stride: 4 + 21 }),
-                room(
-                    4,
-                    VaryingRoom::Vector {
-                        end: 4,
-                        table: varying
-                    }
-                ),
+                // Its ends, and each item's room in a loop
+                room(4, VaryingRoom::Items { stride: 4 }),
                 room(21, VaryingRoom::None),
             ]
         );
@@ -281,7 +270,9 @@ mod tests {
         let rooms = rooms(&schema, &fixed, "M32", 4);
         assert_eq!(rooms[0].varying, VaryingRoom::Table(table));
         assert_eq!(rooms[0].fixed, 0);
-        assert_eq!(rooms[3].varying, VaryingRoom::Vector { end: 4, table });
+        assert_eq!(rooms[3].varying, VaryingRoom::Items { stride: 4 });
+        let vector = schema.definition(index_of(&schema, "M32")).fields[3].field_type;
+        assert_eq!(varying_items(&fixed, vector), Some(table));
     }
 
     #[test]
