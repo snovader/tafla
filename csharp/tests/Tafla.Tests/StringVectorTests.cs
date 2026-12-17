@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using CsCheck;
 using Tafla.Tests.Tables;
@@ -137,16 +138,15 @@ public class StringVectorTests
     }
 
     /// <summary>
-    /// Strings of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, of two
-    /// of the 1,024-byte chunks that it checks for ASCII, and of one byte more, read back however
-    /// they're read: of characters of each width in UTF-8, with ASCII before or after them where their
-    /// width doesn't divide the length
+    /// Strings of no bytes, of a few, and of a byte fewer than, exactly as many as and one more than
+    /// the reader decodes in each of its ways, 128 and 1,024, or two of the 1,024-byte chunks that it
+    /// checks for ASCII: of characters of each width in UTF-8, with ASCII before or after them where
+    /// their width doesn't divide the length
     /// </summary>
-    [Fact]
-    public void ReadsStringsAtTheLimitsOfEachDecode()
+    private static List<string> StringsAtTheLimitsOfEachDecode()
     {
         var strings = new List<string>();
-        foreach (var byteLength in (int[])[128, 129, 1024, 1025, 2048, 2049])
+        foreach (var byteLength in (int[])[0, 1, 8, 16, 127, 128, 129, 1023, 1024, 1025, 2048, 2049])
         {
             foreach (var character in (string[])["a", "é", "€", "😀"])
             {
@@ -159,6 +159,14 @@ public class StringVectorTests
             }
         }
 
+        return strings;
+    }
+
+    /// <summary>The <see cref="StringsAtTheLimitsOfEachDecode"/> read back however they're read</summary>
+    [Fact]
+    public void ReadsStringsAtTheLimitsOfEachDecode()
+    {
+        var strings = StringsAtTheLimitsOfEachDecode();
         var bytes = TableOf([.. strings]);
         var texts = strings.Select(value => new Text(value, null));
 
@@ -238,13 +246,15 @@ public class StringVectorTests
 
     /// <summary>
     /// A string whose first or last byte isn't valid UTF-8 fails with its position, however it's read:
-    /// of exactly as many bytes as the reader decodes in each of its ways, 128 and 1,024, or of two of
-    /// the 1,024-byte chunks that it checks for ASCII, or of one byte more. The conformance suite
-    /// reads shorter strings.
+    /// of a byte fewer than, exactly as many as or one more than the reader decodes in each of its
+    /// ways, 128 and 1,024, or two of the 1,024-byte chunks that it checks for ASCII. The conformance
+    /// suite reads shorter strings.
     /// </summary>
     [Theory]
+    [InlineData(127)]
     [InlineData(128)]
     [InlineData(129)]
+    [InlineData(1023)]
     [InlineData(1024)]
     [InlineData(1025)]
     [InlineData(2048)]
@@ -331,6 +341,71 @@ public class StringVectorTests
         Assert.Equal(18, sizer.GetByteLength());
         var writer = sizer.CreateWriter();
         Assert.Throws<ArgumentNullException>(() => writer.SetStringVector(0, ["a", null!]));
+    }
+
+    /// <summary>
+    /// An end that splits a character leaves both of its strings invalid, the first cut short and the
+    /// second starting with the rest of the character, at a few bytes and either side of the limits
+    /// of each decode. Each fails at its own position however it's read.
+    /// </summary>
+    [Fact]
+    public void AnEndThatSplitsACharacterLeavesBothStringsInvalid()
+    {
+        foreach (var character in (string[])["é", "東", "😀"])
+        {
+            var width = Encoding.UTF8.GetByteCount(character);
+            foreach (var byteLength in (int[])[4, 8, 16, 127, 128, 129, 1023, 1024, 1025])
+            {
+                var first = new string('a', byteLength - width) + character;
+                for (var cut = 1; cut < width; cut++)
+                {
+                    var bytes = TableOf([first, "b"]);
+
+                    // The vector starts after the table's offset; its first end follows its count
+                    var end = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) - (uint)cut;
+                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), end);
+
+                    var view = ViewOf(bytes);
+                    var errors = Each(view).Select(text => (text.Value, text.Error?.Kind, text.Error?.Position));
+                    Assert.Equal([(null, DecodeErrorKind.InvalidUtf8, 16L), (null, DecodeErrorKind.InvalidUtf8, 4L + end)], errors);
+                    Assert.Equal(Each(view)[0].Error, Attempt(view, static view => view.ToArray()).Error);
+                    Assert.Equal(Each(view), InOrder(view));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reading any of <see cref="StringsAtTheLimitsOfEachDecode"/>, as a field or from a vector,
+    /// allocates the string and nothing else, once the thread has read one of its length
+    /// </summary>
+    [Fact]
+    public void ReadingAStringAllocatesOnlyTheString()
+    {
+        foreach (var value in StringsAtTheLimitsOfEachDecode())
+        {
+            var builder = new TableBuilder(1);
+            builder.SetString(value);
+            var field = builder.ToArray();
+            var vector = TableOf([value]);
+
+            var expected = Allocation(() => new string(value.AsSpan()));
+            Assert.Equal(expected, Allocation(() => new TableReader(field).GetString(4)));
+            Assert.Equal(expected, Allocation(() => ViewOf(vector)[0]));
+        }
+    }
+
+    /// <summary>The bytes that the second of two calls of <paramref name="read"/> allocates on this thread</summary>
+    private static long Allocation(Func<string> read)
+    {
+        read();
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var value = read();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        GC.KeepAlive(value);
+        return allocated;
     }
 
     /// <summary>A string of a vector of strings, or the error of reading it, which compares by value</summary>

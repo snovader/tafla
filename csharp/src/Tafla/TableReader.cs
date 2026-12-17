@@ -548,7 +548,9 @@ public readonly ref struct TableReader
     /// </summary>
     // Not inlined, so that each string's chars on the stack are freed when it returns, rather than
     // kept in the frame of StringVector's loops. GetString keeps its own copy of the short path:
-    // calling this from it took tables of ASCII strings of 8 to 256 bytes 1.01 to 1.04 times as long.
+    // calling this from it costs a call for each string, which took the comparison's record 1.02 to
+    // 1.04 times as long to read, and tables of strings of up to 129 bytes 1.02 to 1.12 times, with
+    // tiered compilation and without it, on .NET 10.0.16 on arm64 macOS in December 2026.
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static string DecodeString(ReadOnlySpan<byte> bytes, int position)
     {
