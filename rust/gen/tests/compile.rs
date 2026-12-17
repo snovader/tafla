@@ -86,6 +86,7 @@ fn imports_taflas_runtimes_by_default() {
 /// The lines of a C++ header that include the runtime, by default or as the
 /// options name it: those of a header with a `/` or `.`, which the standard
 /// headers that it includes have neither of
+#[cfg(feature = "cpp")]
 fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
     let options = Options {
         runtime: runtime.map(str::to_owned),
@@ -101,6 +102,7 @@ fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "cpp")]
 #[test]
 fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_options_name() {
     for (runtime, include) in [
@@ -116,6 +118,7 @@ fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_opti
     }
 }
 
+#[cfg(feature = "cpp")]
 #[test]
 fn cpp_of_a_schema_that_needs_no_runtime_includes_none_that_the_options_name() {
     for source in ["", "enum Level: uint8 { low = 0; }"] {
