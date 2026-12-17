@@ -257,6 +257,15 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The crate `tafla-gen` has no Cargo feature for each target: every build
+  generates every target, as the WebAssembly module and every package of
+  tafla-gen already did. A build of one target's generator alone, which a
+  crate generating one language from its build script could depend on,
+  was a third to a half of the size, 270 to 344 KB of WebAssembly rather
+  than 816 KB, and its release build took about a third of the time, but
+  every test and lint had to hold in each of the eight builds. An unknown
+  target's error now reads "the targets are" rather than "this build
+  generates" before the list of targets.
 - Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
   `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
   which still includes the whole runtime. A translation unit that writes

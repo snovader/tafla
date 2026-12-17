@@ -1,11 +1,8 @@
 //! The library's `compile()`: where generated files go, what they import, and
 //! targets by name.
 
-mod common;
-
 use std::fmt::Write;
 
-use common::generates;
 use tafla_gen::{GeneratedFile, JavaPackage, Options, Target, compile};
 
 const SCHEMA: &str = "message Point { x: float64; pair: Pair; }\ntable Pair { a: uint8; }\n";
@@ -43,9 +40,6 @@ fn imports_the_runtime_that_the_options_name() {
             " _reader = new global::Vendor.Tafla.TableReader(bytes, TableLayout);\n",
         ),
     ] {
-        if !generates(target) {
-            continue;
-        }
         let options = Options {
             runtime: Some(runtime.to_owned()),
             package: None,
@@ -63,7 +57,6 @@ fn imports_the_runtime_that_the_options_name() {
 
 /// A bundler may drop a layout marked as removable, with its class, so the
 /// generated code marks only tafla's, which has no side effects
-#[cfg(feature = "typescript")]
 #[test]
 fn marks_a_layout_removable_only_with_taflas_runtime() {
     let removable = "#LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();\n";
@@ -109,9 +102,6 @@ fn imports_taflas_runtimes_by_default() {
             " _reader = new global::Tafla.TableReader(bytes, TableLayout);\n",
         ),
     ] {
-        if !generates(target) {
-            continue;
-        }
         for file in generate("point.tafla", SCHEMA, target, &Options::default()) {
             assert!(
                 file.contents.contains(import),
@@ -125,7 +115,6 @@ fn imports_taflas_runtimes_by_default() {
 /// The lines of a C++ header that include the runtime, by default or as the
 /// options name it: those of a header with a `/` or `.`, which the standard
 /// headers that it includes have neither of
-#[cfg(feature = "cpp")]
 fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
     let options = Options {
         runtime: runtime.map(str::to_owned),
@@ -141,7 +130,6 @@ fn cpp_runtime_includes(source: &str, runtime: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-#[cfg(feature = "cpp")]
 #[test]
 fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_options_name() {
     for (runtime, include) in [
@@ -157,7 +145,6 @@ fn cpp_includes_the_runtime_without_its_builder_or_only_the_header_that_the_opti
     }
 }
 
-#[cfg(feature = "cpp")]
 #[test]
 fn cpp_of_a_schema_that_needs_no_runtime_includes_none_that_the_options_name() {
     for source in ["", "enum Level: uint8 { low = 0; }"] {
@@ -171,7 +158,6 @@ fn cpp_of_a_schema_that_needs_no_runtime_includes_none_that_the_options_name() {
 }
 
 /// The Rust module's `use` statement of the runtime
-#[cfg(feature = "rust")]
 fn rust_import(runtime: &str) -> String {
     let options = Options {
         runtime: Some(runtime.to_owned()),
@@ -185,7 +171,6 @@ fn rust_import(runtime: &str) -> String {
     contents[start..=end].to_owned()
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_imports_break_where_rustfmt_breaks_them() {
     // rustfmt keeps a `use` statement with a list on one line up to 98
@@ -199,7 +184,6 @@ fn rust_imports_break_where_rustfmt_breaks_them() {
     }
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_imports_fill_lines_as_rustfmt_fills_them() {
     // Every name that the module imports. rustfmt fills a line to 99 columns,
@@ -225,7 +209,6 @@ message Vectors { nested: Nested; items: [Nested]; }
     );
 }
 
-#[cfg(feature = "java")]
 #[test]
 fn java_classes_are_in_the_generated_package_by_default() {
     let files = generate("point.tafla", SCHEMA, "java", &Options::default());
@@ -239,7 +222,6 @@ fn java_classes_are_in_the_generated_package_by_default() {
     }
 }
 
-#[cfg(feature = "java")]
 #[test]
 fn java_classes_are_in_the_package_that_the_options_name() {
     let options = Options {
@@ -269,16 +251,12 @@ fn other_targets_ignore_the_package() {
     };
 
     for target in ["typescript", "javascript", "python", "rust"] {
-        if !generates(target) {
-            continue;
-        }
         let with_package = generate("point.tafla", SCHEMA, target, &options);
         let without = generate("point.tafla", SCHEMA, target, &Options::default());
         assert_eq!(with_package, without, "{target}");
     }
 }
 
-#[cfg(feature = "cpp")]
 #[test]
 fn the_cpp_namespace_is_the_package_or_the_schemas_name() {
     let namespace = |file_name: &str, package: Option<&str>| {
@@ -327,7 +305,6 @@ fn the_cpp_namespace_is_the_package_or_the_schemas_name() {
     }
 }
 
-#[cfg(feature = "csharp")]
 #[test]
 fn the_csharp_namespace_is_the_package_or_the_schemas_name() {
     let namespace = |file_name: &str, package: Option<&str>| {
@@ -416,9 +393,6 @@ fn files_are_named_after_the_schema_and_name_it() {
         ("swift", "point_cloud.swift"),
         ("csharp", "PointCloud.cs"),
     ] {
-        if !generates(target) {
-            continue;
-        }
         let files = generate(file_name, SCHEMA, target, &Options::default());
 
         assert_eq!(paths(&files), [path]);
@@ -430,7 +404,6 @@ fn files_are_named_after_the_schema_and_name_it() {
     }
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn typescript_and_javascript_modules_take_a_hyphen_for_each_underscore() {
     for (file_name, module) in [
@@ -450,7 +423,6 @@ fn typescript_and_javascript_modules_take_a_hyphen_for_each_underscore() {
     }
 }
 
-#[cfg(feature = "go")]
 #[test]
 fn go_files_are_named_after_their_package_which_no_suffix_constrains() {
     // Go takes a file name's suffix of an operating system or architecture
@@ -499,9 +471,6 @@ fn files_are_named_after_the_schema_without_its_windows_directory() {
             ("swift", "point_cloud.swift"),
             ("csharp", "PointCloud.cs"),
         ] {
-            if !generates(target) {
-                continue;
-            }
             let files = generate(file_name, SCHEMA, target, &Options::default());
             assert_eq!(paths(&files), [path], "{file_name}");
         }
@@ -526,9 +495,6 @@ fn a_header_names_any_path_in_one_comment() {
         ("swift", "//", shown.to_owned()),
         ("csharp", "//", shown.to_owned()),
     ] {
-        if !generates(target) {
-            continue;
-        }
         for file in generate(file_name, SCHEMA, target, &Options::default()) {
             // C#'s tools take a comment that starts with `<auto-generated>` as
             // marking generated code, which this one is within
@@ -563,20 +529,14 @@ fn a_schema_without_definitions_generates_modules_without_imports() {
             format!("// <auto-generated>\n// {header}\n// </auto-generated>\n"),
         ),
     ] {
-        if !generates(target) {
-            continue;
-        }
         let files = generate("empty.tafla", source, target, &Options::default());
         assert_eq!(files[0].contents, contents, "{target}");
     }
-    if generates("java") {
-        // Java has a file per definition, so none for an empty schema
-        let files = generate("empty.tafla", source, "java", &Options::default());
-        assert_eq!(files, Vec::new());
-    }
+    // Java has a file per definition, so none for an empty schema
+    let files = generate("empty.tafla", source, "java", &Options::default());
+    assert_eq!(files, Vec::new());
 }
 
-#[cfg(feature = "go")]
 #[test]
 fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
     // Go writes a message's fields of fixed size itself, with
@@ -631,29 +591,21 @@ fn tables_nested_in_many_fields_of_each_other_generate() {
 
 #[test]
 fn targets_are_found_by_name_or_abbreviation() {
-    // The targets whose features the build has, in their order
-    let expected: &[&str] = &[
-        #[cfg(feature = "typescript")]
-        "typescript",
-        #[cfg(feature = "typescript")]
-        "javascript",
-        #[cfg(feature = "python")]
-        "python",
-        #[cfg(feature = "java")]
-        "java",
-        #[cfg(feature = "rust")]
-        "rust",
-        #[cfg(feature = "go")]
-        "go",
-        #[cfg(feature = "cpp")]
-        "cpp",
-        #[cfg(feature = "swift")]
-        "swift",
-        #[cfg(feature = "csharp")]
-        "csharp",
-    ];
     let names: Vec<&str> = Target::names().collect();
-    assert_eq!(names, expected);
+    assert_eq!(
+        names,
+        [
+            "typescript",
+            "javascript",
+            "python",
+            "java",
+            "rust",
+            "go",
+            "cpp",
+            "swift",
+            "csharp"
+        ]
+    );
 
     for (abbreviation, name) in [
         ("ts", "typescript"),
@@ -682,7 +634,6 @@ fn empty_attributes_give_the_default_layout() {
     }
 }
 
-#[cfg(feature = "csharp")]
 #[test]
 fn csharp_declares_the_enums_of_a_schema_without_definitions() {
     let source = "enum Level: int8 { low = -1; }\n";
@@ -697,7 +648,6 @@ fn csharp_declares_the_enums_of_a_schema_without_definitions() {
     );
 }
 
-#[cfg(feature = "cpp")]
 #[test]
 fn cpp_declares_the_enums_of_a_schema_without_definitions_with_only_cstdint() {
     let files = generate(
@@ -728,7 +678,6 @@ fn cpp_declares_the_enums_of_a_schema_without_definitions_with_only_cstdint() {
 /// The Rust generated from a message and a struct with a field of an enum
 /// of `uint8`, whose names are as long as given: the field's all `x`, and the
 /// enum's `E` and then `x`
-#[cfg(feature = "rust")]
 fn rust_of_enum(field_length: usize, enum_length: usize) -> String {
     let field = "x".repeat(field_length);
     let name = format!("E{}", "x".repeat(enum_length - 1));
@@ -742,7 +691,6 @@ fn rust_of_enum(field_length: usize, enum_length: usize) -> String {
     files[0].contents.clone()
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_getters_of_enums_break_where_rustfmt_breaks_them() {
     // rustfmt keeps a chain of calls on one line up to 60 columns, which the
@@ -759,7 +707,6 @@ fn rust_getters_of_enums_break_where_rustfmt_breaks_them() {
     assert!(wider.contains(broken), "{wider}");
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_structs_break_the_reads_of_enums_where_rustfmt_breaks_them() {
     // rustfmt breaks the argument of the integer's `from_le_bytes()` while
@@ -787,7 +734,6 @@ fn rust_structs_break_the_reads_of_enums_where_rustfmt_breaks_them() {
     assert!(wider.contains(&outer), "{wider}");
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_writes_the_integers_of_enums_in_tables_and_messages_that_it_writes_whole() {
     // A message and a nested table of fields of fixed sizes, which the
@@ -823,9 +769,6 @@ enum T: uint8 { low = 0; }
             "template <class U = std::span<const Pair>>\nstruct PairsFields {",
         ),
     ] {
-        if !generates(target) {
-            continue;
-        }
         let files = generate("pairs.tafla", source, target, &Options::default());
         assert!(
             files[0].contents.contains(declaration),
@@ -835,7 +778,6 @@ enum T: uint8 { low = 0; }
     }
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn enums_freeze_with_the_global_object_in_javascript_and_typescript() {
     // `Object.freeze()` in an enum named `Object` would read the enum before
@@ -1001,7 +943,6 @@ fn tables_longer_than_their_offsets_address_are_written_field_by_field() {
     }
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn forward_rooms_count_tables_longer_than_a_32_bit_usize() {
     // TypeScript's serializeInto() writes a message forward only into bytes
@@ -1058,28 +999,21 @@ fn rooms_of_tables_and_vectors_add_up_past_32_bits() {
         4 + length_in_pairs(26),
     );
     for target in ["typescript", "javascript"] {
-        if !generates(target) {
-            continue;
-        }
         let files = generate("pairs.tafla", &source, target, &Options::default());
         // As one line, though it's broken at each term
         let code = files[0].contents.split_whitespace().collect::<Vec<_>>();
         assert!(code.join(" ").contains(&room), "{room} in {target}");
     }
 
-    if generates("csharp") {
-        let files = generate("pairs.tafla", &source, "csharp", &Options::default());
-        let code = &files[0].contents;
-        let serialize_to = &code[code.find("public int SerializeTo(").unwrap()..];
-        let body = &serialize_to[..serialize_to.find("\n    }").unwrap()];
-        assert!(
-            body.contains(
-                "return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());"
-            ),
-            "{body}"
-        );
-        assert!(!body.contains("BufferWriterTable.Get("), "{body}");
-    }
+    let files = generate("pairs.tafla", &source, "csharp", &Options::default());
+    let code = &files[0].contents;
+    let serialize_to = &code[code.find("public int SerializeTo(").unwrap()..];
+    let body = &serialize_to[..serialize_to.find("\n    }").unwrap()];
+    assert!(
+        body.contains("return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());"),
+        "{body}"
+    );
+    assert!(!body.contains("BufferWriterTable.Get("), "{body}");
 }
 
 #[test]
@@ -1133,9 +1067,6 @@ fn messages_are_written_whole_up_to_the_last_byte_of_their_offset_type() {
         let count = fields.matches(';').count();
 
         for target in LAYING_OUT {
-            if !generates(target) {
-                continue;
-            }
             let files = generate("bounds.tafla", &source, target, &Options::default());
             let code = &files[0].contents;
             assert_eq!(
@@ -1163,9 +1094,6 @@ message OptionalString { a: uint8; b: uint16; s: string?; }
 message OptionalAdded (version: 2, since: 1) { a: uint32; b: uint16 (since: 2); c: uint8? (since: 2); }
 ";
     for target in LAYING_OUT {
-        if !generates(target) {
-            continue;
-        }
         let files = generate("presence.tafla", source, target, &Options::default());
         let code = &files[0].contents;
 
@@ -1184,19 +1112,17 @@ message OptionalAdded (version: 2, since: 1) { a: uint32; b: uint16 (since: 2); 
         }
     }
 
-    if generates("go") {
-        // A is 17 bytes, B 48 and C 125. Nested's string's count follows its
-        // offsets and fields at 16 + 2 × 125 + 48 = 314, and Versioned's the
-        // version, its offsets and its fields, at 4 + 12 + 6 = 22.
-        let go = &generate("presence.tafla", source, "go", &Options::default())[0].contents;
-        for whole in [
-            "tafla.AppendTable(bytes, 4, Nested{}.layout(), 318+uint64(len(f.S)))",
-            "tafla.AppendTable(bytes, 3, Versioned{}.layout(), 26+uint64(len(f.S)))",
-        ] {
-            assert!(go.contains(whole), "{go}");
-        }
-        // Go lays out the fields before an optional one together
-        assert_eq!(go.matches("sizer.AddFields(2, 3)").count(), 2, "{go}");
-        assert!(go.contains("sizer.AddFields(2, 6)"), "{go}");
+    // A is 17 bytes, B 48 and C 125. Nested's string's count follows its
+    // offsets and fields at 16 + 2 × 125 + 48 = 314, and Versioned's the
+    // version, its offsets and its fields, at 4 + 12 + 6 = 22.
+    let go = &generate("presence.tafla", source, "go", &Options::default())[0].contents;
+    for whole in [
+        "tafla.AppendTable(bytes, 4, Nested{}.layout(), 318+uint64(len(f.S)))",
+        "tafla.AppendTable(bytes, 3, Versioned{}.layout(), 26+uint64(len(f.S)))",
+    ] {
+        assert!(go.contains(whole), "{go}");
     }
+    // Go lays out the fields before an optional one together
+    assert_eq!(go.matches("sizer.AddFields(2, 3)").count(), 2, "{go}");
+    assert!(go.contains("sizer.AddFields(2, 6)"), "{go}");
 }

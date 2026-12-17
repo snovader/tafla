@@ -48,7 +48,7 @@ describe('compile()', () => {
         const compileCobol = (): unknown => compile('point.tafla', '', 'cobol');
 
         expect(compileCobol).toThrow(CompileError);
-        expect(compileCobol).toThrow('unknown target `cobol`: this build generates');
+        expect(compileCobol).toThrow('unknown target `cobol`: the targets are');
     });
 
     it("should throw a CompileError of a package that isn't a Java package", () => {

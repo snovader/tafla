@@ -6,8 +6,6 @@
 //! `cpp/tests/macros.tafla`, whose names are macros' in a namespace of
 //! macros' and reserved names. `TAFLA_GEN_UPDATE=1` rewrites them.
 
-#![cfg(feature = "cpp")]
-
 mod common;
 
 use std::fs;
