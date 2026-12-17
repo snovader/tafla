@@ -26,7 +26,7 @@ import {
 
 /** A small table: two float64s, an int64 and a 16-byte string */
 export class Record {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -309,10 +309,11 @@ export class Document {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Document.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Document.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -806,7 +807,7 @@ export class ItemVector {
 
 /** A table holding a vector of item tables */
 export class ItemList {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1142,7 +1143,7 @@ export class TripleArray {
 
 /** A table holding the items as an array of structs */
 export class Triples {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 

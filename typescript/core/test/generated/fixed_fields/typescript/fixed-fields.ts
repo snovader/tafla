@@ -708,10 +708,8 @@ export interface FrameFields {
  * whole
  */
 export class Tiny {
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -791,11 +789,12 @@ export class Tagged {
      */
     static readonly FORMAT_VERSION = 3;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Tagged.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Tagged.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -949,7 +948,8 @@ export interface TaggedFields {
 
 /** `uint8` offsets: two fixed fields together, and then an array */
 export class Header {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1070,11 +1070,12 @@ export class Pixel {
      */
     static readonly FORMAT_VERSION = 2;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Pixel.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Pixel.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1170,7 +1171,8 @@ export interface PixelFields {
 
 /** `uint16` offsets: fixed fields with a struct together, and then an array */
 export class Strip {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1288,9 +1290,8 @@ export class Box {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Box.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Box.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1403,7 +1404,7 @@ export interface BoxFields {
  * fields
  */
 export class Track {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1564,7 +1565,7 @@ export interface TrackFields {
 
 /** Only a string, written whole */
 export class Label {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1683,7 +1684,7 @@ export interface LabelFields {
 
 /** Fixed tables after other fields, alone and in a vector */
 export class Span {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1857,7 +1858,8 @@ export interface SpanFields {
  * generated code writes field by field, and fails to write as too long
  */
 export class Overflow {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 

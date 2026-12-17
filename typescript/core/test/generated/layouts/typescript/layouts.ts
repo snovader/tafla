@@ -15,7 +15,8 @@ import {
 
 /** `uint8` offsets, for tables of up to 255 bytes */
 export class Uint8Offsets {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint8' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -149,10 +150,8 @@ export interface Uint8OffsetsFields {
 
 /** `uint8` offsets, after the table's length */
 export class Uint8OffsetsSized {
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint8' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -292,10 +291,11 @@ export class Uint8OffsetsVersioned {
      */
     static readonly FORMAT_VERSION = 255;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Uint8OffsetsVersioned.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint8OffsetsVersioned.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -459,11 +459,12 @@ export class Uint8OffsetsSizedVersioned {
      */
     static readonly FORMAT_VERSION = 0;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint8OffsetsSizedVersioned.FORMAT_VERSION,
-        offsetType: 'uint8'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint8OffsetsSizedVersioned.FORMAT_VERSION,
+            offsetType: 'uint8'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -627,7 +628,8 @@ export interface Uint8OffsetsSizedVersionedFields {
 
 /** `uint16` offsets, for tables of up to 65,535 bytes */
 export class Uint16Offsets {
-    static readonly #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -762,10 +764,8 @@ export interface Uint16OffsetsFields {
 
 /** `uint16` offsets, after the table's length */
 export class Uint16OffsetsSized {
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        offsetType: 'uint16'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, offsetType: 'uint16' }))();
 
     declare private readonly _reader: TableReader;
 
@@ -910,10 +910,11 @@ export class Uint16OffsetsVersioned {
      */
     static readonly FORMAT_VERSION = 65535;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Uint16OffsetsVersioned.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint16OffsetsVersioned.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1078,11 +1079,12 @@ export class Uint16OffsetsSizedVersioned {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint16OffsetsSizedVersioned.FORMAT_VERSION,
-        offsetType: 'uint16'
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint16OffsetsSizedVersioned.FORMAT_VERSION,
+            offsetType: 'uint16'
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1247,7 +1249,7 @@ export interface Uint16OffsetsSizedVersionedFields {
 
 /** `uint32` offsets, the default, for tables of up to 4 GiB */
 export class Uint32Offsets {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1384,7 +1386,8 @@ export interface Uint32OffsetsFields {
 
 /** `uint32` offsets, after the table's length */
 export class Uint32OffsetsSized {
-    static readonly #LAYOUT = TableLayout.create({ sized: true });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1531,9 +1534,10 @@ export class Uint32OffsetsVersioned {
      */
     static readonly FORMAT_VERSION = 4294967295;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Uint32OffsetsVersioned.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            version: Uint32OffsetsVersioned.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1700,10 +1704,11 @@ export class Uint32OffsetsSizedVersioned {
      */
     static readonly FORMAT_VERSION = 2;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Uint32OffsetsSizedVersioned.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Uint32OffsetsSizedVersioned.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 

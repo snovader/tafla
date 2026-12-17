@@ -15,7 +15,7 @@ import {
 
 /** Four required fields, as every table has them today */
 export class Plain {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -155,7 +155,7 @@ export interface PlainFields {
 
 /** The same fields, and two optional ones after them */
 export class Optional {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -367,7 +367,7 @@ export interface OptionalFields {
 
 /** The same fields as `Optional`, all required */
 export class Full {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -539,9 +539,8 @@ export class Exact {
      */
     static readonly FORMAT_VERSION = 2;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Exact.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Exact.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 
@@ -727,9 +726,8 @@ export class Ranged {
      */
     static readonly FIRST_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: Ranged.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Ranged.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
     declare private readonly _version: number;
@@ -908,9 +906,8 @@ export class RangedV1 {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        version: RangedV1.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: RangedV1.FORMAT_VERSION }))();
 
     declare private readonly _reader: TableReader;
 
@@ -1190,7 +1187,7 @@ export interface PointExactFields {
 
 /** A table of three required fields, nested */
 export class HolderExact {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1371,7 +1368,7 @@ export interface PointFields {
 
 /** A nested table whose second revision appended `z` */
 export class Holder {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1529,7 +1526,7 @@ export interface PointV1Fields {
 
 /** The first revision of `Holder` */
 export class HolderV1 {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 

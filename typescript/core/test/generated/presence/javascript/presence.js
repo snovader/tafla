@@ -483,10 +483,8 @@ export class Record {
      */
     static FIRST_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Record.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ sized: true, version: Record.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1202,10 +1200,11 @@ export class RecordV1 {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: RecordV1.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: RecordV1.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -1591,7 +1590,7 @@ export class RecordV1 {
 
 /** A message without a version, whose second revision appends `count` */
 export class Sample {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1693,7 +1692,7 @@ export class Sample {
  */
 
 export class SampleV1 {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1773,7 +1772,7 @@ export class SampleV1 {
  * where the message lacks it
  */
 export class Graded {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -2167,10 +2166,11 @@ export class Measured {
      */
     static FIRST_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Measured.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Measured.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -2648,10 +2648,11 @@ export class MeasuredV1 {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({
-        sized: true,
-        version: MeasuredV1.FORMAT_VERSION
-    });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: MeasuredV1.FORMAT_VERSION
+        }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -2976,7 +2977,8 @@ export class Wide {
      */
     static FIRST_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({ version: Wide.FORMAT_VERSION });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Wide.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -3160,7 +3162,8 @@ export class WideV1 {
      */
     static FORMAT_VERSION = 2147483647;
 
-    static #LAYOUT = TableLayout.create({ version: WideV1.FORMAT_VERSION });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: WideV1.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -3276,7 +3279,8 @@ export class Interval {
      */
     static FIRST_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({ version: Interval.FORMAT_VERSION });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: Interval.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes
@@ -3401,7 +3405,8 @@ export class IntervalV1 {
      */
     static FORMAT_VERSION = 1;
 
-    static #LAYOUT = TableLayout.create({ version: IntervalV1.FORMAT_VERSION });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ version: IntervalV1.FORMAT_VERSION }))();
 
     /**
      * @param {Uint8Array} bytes

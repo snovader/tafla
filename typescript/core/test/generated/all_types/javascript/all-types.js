@@ -176,7 +176,7 @@ export const Word = globalThis.Object.freeze({
  * writers round to
  */
 export class Scalars {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -409,7 +409,7 @@ export class Scalars {
  * and of float16s, which are aligned to 2
  */
 export class Arrays {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1023,7 +1023,7 @@ export class Tree {
 
 /** Tables nested in tables, by field and in vectors */
 export class Nested {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1345,7 +1345,7 @@ export class Keywords {
 
 /** A message that nests the table of keywords, so that it's written */
 export class Reserved {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1709,7 +1709,7 @@ export class EntryVector {
  * items of a vector
  */
 export class StringVectors {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -1876,7 +1876,8 @@ export class StringVectors {
 
 /** A vector of strings in a message of `uint16` offsets, before a scalar */
 export class NarrowStringVectors {
-    static #LAYOUT = TableLayout.create({ offsetType: 'uint16' });
+    static #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({ offsetType: 'uint16' }))();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -3104,7 +3105,7 @@ export class Path {
  * to their structs' largest scalar
  */
 export class Structs {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {
@@ -3936,7 +3937,7 @@ export class StepVector {
 
 /** Enums as fields and in arrays, which are stored as their integer types */
 export class Enums {
-    static #LAYOUT = TableLayout.DEFAULT;
+    static #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     /** @param {Uint8Array} bytes */
     constructor(bytes) {

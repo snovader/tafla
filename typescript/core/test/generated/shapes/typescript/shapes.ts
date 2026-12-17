@@ -51,7 +51,7 @@ export type State = number;
 
 /** A small table of two coordinates, an identifier and a name */
 export class Point {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -336,10 +336,11 @@ export class Document {
      */
     static readonly FORMAT_VERSION = 1;
 
-    static readonly #LAYOUT = TableLayout.create({
-        sized: true,
-        version: Document.FORMAT_VERSION
-    });
+    static readonly #LAYOUT = /* @__PURE__ */ (() =>
+        TableLayout.create({
+            sized: true,
+            version: Document.FORMAT_VERSION
+        }))();
 
     declare private readonly _reader: TableReader;
 
@@ -833,7 +834,7 @@ export class ItemVector {
 
 /** A list of items, each a table of its own */
 export class ItemList {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
@@ -1144,7 +1145,7 @@ export interface StepFields {
 
 /** A task, whose fields are enums, alone, in an array and in a struct */
 export class Task {
-    static readonly #LAYOUT = TableLayout.DEFAULT;
+    static readonly #LAYOUT = /* @__PURE__ */ (() => TableLayout.DEFAULT)();
 
     declare private readonly _reader: TableReader;
 
