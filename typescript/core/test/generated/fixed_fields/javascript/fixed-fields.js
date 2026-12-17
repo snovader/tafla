@@ -1250,10 +1250,11 @@ export class Header {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      *
      * @param {TableScratch} scratch
      * @param {HeaderFields} fields
@@ -1547,10 +1548,11 @@ export class Strip {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      *
      * @param {TableScratch} scratch
      * @param {StripFields} fields
@@ -1923,10 +1925,11 @@ export class Track {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      *
      * @param {TableScratch} scratch
      * @param {TrackFields} fields

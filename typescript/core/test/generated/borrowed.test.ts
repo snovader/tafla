@@ -17,7 +17,6 @@ function changing<T>(first: T, then: T, reads = 1): () => T {
     return () => (count++ < reads ? first : then);
 }
 
-/** The error that `action` throws, by its class and its message, or `undefined` */
 /** `values` behind a `Proxy` whose length reads as `length()` returns it */
 function withLength<T>(values: T[], length: () => number): T[] {
     return new Proxy(values, {
@@ -28,6 +27,7 @@ function withLength<T>(values: T[], length: () => number): T[] {
     });
 }
 
+/** The error that `action` throws, by its class and its message, or `undefined` */
 function errorOf(action: () => unknown): string | undefined {
     try {
         action();

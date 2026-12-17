@@ -1293,7 +1293,8 @@ impl Generator<'_> {
                 " An array's length must read the same each time it's read: a \
                  typed array whose own length differs throws a `RangeError`, \
                  and any other array-like is read once to the length that it \
-                 gave first, with NaN or 0 for a value that it no longer holds.",
+                 gave first, with NaN or 0 for a value that it no longer holds, \
+                 or a `TypeError` for one of 64-bit integers.",
             );
         }
         if whole.is_none_or(WholeMessage::has_string) {

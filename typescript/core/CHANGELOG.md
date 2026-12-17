@@ -167,9 +167,15 @@ repository's first commits, for code built from its source before the release.
   count, rather than with `set()`, which reads its length again: a `Proxy` whose
   length shrank between the reads left the scratch's bytes in the elements that
   it didn't write. It writes a value that the array-like doesn't hold as `set()`
-  does, as NaN or 0. Other writers keep `set()`, whose elements left out are the
-  bytes' own, zero in new bytes: an array's length must read the same throughout
-  a write.
+  does, as NaN or 0, or throws a `TypeError` for one of 64-bit integers. Other
+  writers keep `set()`, whose elements left out are the bytes' own, zero in new
+  bytes: an array's length must read the same throughout a write. Every writer
+  tells a typed array from other array-likes, and finds its elements, by its
+  type's own getters: an array that isn't aligned to its element size, or any
+  array on a big-endian host, was copied by its `buffer`, `byteOffset` and
+  `byteLength` properties, which a typed array's own could misstate. A `Proxy`
+  of a typed array, or a `DataView` that holds values as an array-like, is
+  written as any other array-like, wherever it lies.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit reads and stores also share

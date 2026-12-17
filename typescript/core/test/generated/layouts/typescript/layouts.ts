@@ -116,10 +116,11 @@ export class Uint8Offsets {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -280,10 +281,11 @@ export class Uint8OffsetsSized {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -473,10 +475,11 @@ export class Uint8OffsetsVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -676,10 +679,11 @@ export class Uint8OffsetsSizedVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -842,10 +846,11 @@ export class Uint16Offsets {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1007,10 +1012,11 @@ export class Uint16OffsetsSized {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1205,10 +1211,11 @@ export class Uint16OffsetsVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1409,10 +1416,11 @@ export class Uint16OffsetsSizedVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1577,10 +1585,11 @@ export class Uint32Offsets {
      * length must read the same each time it's read: a typed array whose own
      * length differs throws a `RangeError`, and any other array-like is read
      * once to the length that it gave first, with NaN or 0 for a value that
-     * it no longer holds. A message that may take more than 64 KiB is
-     * written into new bytes, as `serialize()` writes it. It reads the
-     * fields whose lengths vary for their lengths before it or `serialize()`
-     * writes them, so their getters run more than once.
+     * it no longer holds, or a `TypeError` for one of 64-bit integers. A
+     * message that may take more than 64 KiB is written into new bytes, as
+     * `serialize()` writes it. It reads the fields whose lengths vary for
+     * their lengths before it or `serialize()` writes them, so their getters
+     * run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1741,10 +1750,11 @@ export class Uint32OffsetsSized {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -1940,10 +1950,11 @@ export class Uint32OffsetsVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,
@@ -2145,10 +2156,11 @@ export class Uint32OffsetsSizedVersioned {
      * field. An array's length must read the same each time it's read: a
      * typed array whose own length differs throws a `RangeError`, and any
      * other array-like is read once to the length that it gave first, with
-     * NaN or 0 for a value that it no longer holds. A message that may take
-     * more than 64 KiB is written into new bytes, as `serialize()` writes
-     * it. It reads the fields whose lengths vary for their lengths before it
-     * or `serialize()` writes them, so their getters run more than once.
+     * NaN or 0 for a value that it no longer holds, or a `TypeError` for one
+     * of 64-bit integers. A message that may take more than 64 KiB is
+     * written into new bytes, as `serialize()` writes it. It reads the
+     * fields whose lengths vary for their lengths before it or `serialize()`
+     * writes them, so their getters run more than once.
      */
     static serializeBorrowed(
         scratch: TableScratch,

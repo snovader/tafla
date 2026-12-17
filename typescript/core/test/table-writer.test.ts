@@ -13,7 +13,7 @@ import {
     TableSizer,
     TableWriter
 } from 'tafla';
-import { growing } from './array-likes.ts';
+import { dataViewOf, growing, misdescribed, proxied, typedArrayOf } from './array-likes.ts';
 import {
     fitsItsLayout,
     sliceOf,
@@ -631,6 +631,67 @@ describe('arrays that grow after they are counted', () => {
         expect(() => writer.setUint8Array(0, values)).toThrow(RangeError);
         expect(buffer.subarray(4)).toStrictEqual(new Uint8Array(20).fill(99));
     });
+});
+
+// An array is copied as a typed array by what its type's own getters give,
+// and its other properties don't change that: a typed array's own `buffer`,
+// `byteOffset` and `byteLength` aren't read, and a `Proxy` of a typed array
+// or a `DataView` is read as any other array-like is
+describe('arrays that their own properties misdescribe', () => {
+    const WRITERS = {
+        sized: (bytes: Uint8Array, field: ArrayField, values: ArrayLike<number | bigint>): void => {
+            setArray(new TableWriter(bytes, 1), field, values);
+        },
+        forward: (
+            bytes: Uint8Array,
+            field: ArrayField,
+            values: ArrayLike<number | bigint>
+        ): void => {
+            setArray(TableWriter.forward(bytes, 1, TableLayout.DEFAULT), field, values);
+        }
+    };
+    const DISGUISES = { misdescribed, proxied, dataViewOf };
+
+    // Bytes whose offset in their buffer covers aligned and unaligned arrays
+    it.prop([
+        ARRAY_FIELDS,
+        fc.constantFrom('sized' as const, 'forward' as const),
+        fc.constantFrom('misdescribed' as const, 'proxied' as const, 'dataViewOf' as const),
+        SLICES
+    ])(
+        'should write an array as its values, whatever its own properties say',
+        (field, writer, disguise, slice) => {
+            const room = writeTable({
+                layout: { sized: false, versioned: false, offsetType: 'uint32' },
+                fields: [field]
+            }).length;
+            const typed = (): ArrayLike<number | bigint> =>
+                typedArrayOf(elementTypeOf(field.type), valuesOf(field));
+            const written = (values: ArrayLike<number | bigint>): Uint8Array => {
+                const bytes = sliceOf(new Uint8Array(room), slice);
+                WRITERS[writer](bytes, field, values);
+                return new Uint8Array(bytes.buffer);
+            };
+
+            // A typed array is copied, and any other array-like converted
+            const expected = written(disguise === 'misdescribed' ? typed() : Array.from(typed()));
+
+            expect(written(DISGUISES[disguise](typed()))).toStrictEqual(expected);
+        }
+    );
+
+    it.each(['sized' as const, 'forward' as const])(
+        'should throw TypeError for a value missing from an array of 64-bit integers, in a %s writer',
+        writer => {
+            const values = new Proxy([7n], {
+                get: (target, key): unknown => (key === 'length' ? 2 : Reflect.get(target, key))
+            });
+
+            expect(() =>
+                WRITERS[writer](new Uint8Array(32), { type: 'int64[]', value: [7, 0] }, values)
+            ).toThrow(TypeError);
+        }
+    );
 });
 
 describe('fields that differ from those sized', () => {

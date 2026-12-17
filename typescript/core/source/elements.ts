@@ -4,42 +4,53 @@ import {
     SIZEOF_32,
     SIZEOF_64
 } from './constants.ts';
-import { toUint8Array } from './converters.ts';
 import { byteOrderSwap } from './endianness.ts';
 import type { ElementSize, TypedArray } from './types.ts';
 
 // Writes `count` elements of an array, little-endian, at `position` in
-// `bytes`: TableWriter writes every array with these, once it has checked
-// that `count` elements fit, and then writes its count. A typed array of the
-// element type is copied as bytes, and any other array-like converted as the
-// typed array's constructor would.
+// `bytes`: TableWriter writes every array with these, once it has checked that
+// `count` elements fit, and then writes its count. They're written in place by
+// a typed array's `set()` where a view of the elements can start at
+// `position`. Elsewhere, on a big-endian host or at a position that isn't a
+// multiple of their size, a typed array of the element type is copied as its
+// bytes, and any other array is written by `set()` into new elements, whose
+// bytes are copied, so that each is written as it's written in place.
 //
 // The count is the length that the caller checked, rather than read again: the
 // view that an aligned array is written through starts at `position` in the
 // bytes' buffer, so a length that grew in between would reach past bytes that
 // are part of a larger buffer.
 //
-// The values are copied by `set()`, which copies a typed array's own elements,
-// and reads any other array-like's length again. A longer array-like throws a
-// RangeError before any element is written, as `set()` throws for a longer
-// source. A shorter one, such as a `Proxy` whose length changes between the
-// reads, or a typed array whose `length` property says it holds more than it
-// does, leaves the elements after it as the bytes were: zero in new bytes, or
-// the caller's own in theirs.
+// A typed array is told from other array-likes by `%TypedArray%.prototype`'s
+// getters, which give its name, length, buffer and offset whatever properties
+// it has of its own, and give no typed array's name for a `Proxy` of one or a
+// `DataView`, which are written as other array-likes. `set()` copies a typed
+// array to its own length, and reads any other array-like's length again. One
+// that reads longer than `count` throws a RangeError before any element is
+// written. One that reads shorter, as a `Proxy` whose length changes between
+// the reads or a typed array whose `length` property says it holds more than
+// it does, leaves the elements after it as the bytes were where they're
+// written in place, zero in new bytes or the caller's own in theirs, and zero
+// elsewhere. A value missing from an array of 64-bit integers throws a
+// TypeError, as `set()` throws converting undefined to a BigInt.  Telling a
+// typed array by those getters, rather than by `ArrayBuffer.isView()` and its
+// properties, took 1.03–1.05 times the time to lend the document of 100 rows,
+// and 1.09–1.16 times the time to write it into bytes that start at an odd
+// offset, where its arrays are copied, and no more elsewhere.
 //
 // A writer into a scratch's bytes, which may hold another caller's message,
 // passes `once`. A typed array must then hold `count` elements by its own
-// length, which `%TypedArray%`'s getter reads, or the functions throw a
-// RangeError before any is written, and any other array-like is read once,
-// value by value, to `count`, with a value that it doesn't hold written as
-// `set()` writes a missing one, as NaN or 0. The check took 1.06–1.09 times
-// the time to lend the document of 100 rows, and the loop 1.01–1.04 times with
-// `number[]` columns. Reading every array-like that way took 1.43–1.53 times
-// the time of a document of 100,000 rows of `number[]` columns, and checking
-// every typed array 1.02–1.06 times the time to write the document of 100
-// rows; a table in a scratch is 64 KiB at most, and its loop sees no typed
-// arrays, so it shares no type feedback with them, as below. Neither copy
-// writes the bytes before it, which may be of the same buffer as the values.
+// length, or the functions throw a RangeError before any is written, and any
+// other array-like is read once, value by value, to `count`, with a value that
+// it doesn't hold written as `set()` writes a missing one, as NaN or 0, or for
+// 64-bit integers a TypeError. The check took 1.06–1.09 times the time to lend
+// the document of 100 rows, and the loop 1.01–1.04 times with `number[]`
+// columns. Reading every array-like that way took 1.43–1.53 times the time of
+// a document of 100,000 rows of `number[]` columns, and checking every typed
+// array 1.02–1.06 times the time to write the document of 100 rows; a table in
+// a scratch is 64 KiB at most, and its loop sees no typed arrays, so it shares
+// no type feedback with them, as below. Neither copy writes the bytes before
+// it, which may be of the same buffer as the values.
 //
 // The bundle inlines setElements into each of its callers so that each
 // conversion and typed array construction sees one type, whatever other
@@ -59,7 +70,7 @@ export function setInt8Elements(
     const target = new Int8Array(bytes.buffer, byteOffset, count);
     if (!once) {
         target.set(values);
-    } else if (ArrayBuffer.isView(values)) {
+    } else if (isTypedArray(values)) {
         assertHolds(values, count);
         target.set(values);
     } else {
@@ -80,7 +91,7 @@ export function setUint8Elements(
     const target = new Uint8Array(bytes.buffer, byteOffset, count);
     if (!once) {
         target.set(values);
-    } else if (ArrayBuffer.isView(values)) {
+    } else if (isTypedArray(values)) {
         assertHolds(values, count);
         target.set(values);
     } else {
@@ -172,13 +183,21 @@ export function setFloat16Elements(
     once: boolean
 ): void {
     const byteOffset = bytes.byteOffset + position;
-    const converted = !(values instanceof Float16Array);
+    const aligned = IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0;
+    const float16s = typedArrayName.call(values) === 'Float16Array';
 
-    if (IS_LITTLE_ENDIAN && byteOffset % SIZEOF_16 === 0) {
-        const target = new Float16Array(bytes.buffer, byteOffset, count);
+    if (!aligned && float16s) {
+        if (once) {
+            assertHolds(values, count);
+        }
+        copyElements(bytes, position, count, SIZEOF_16, values);
+    } else {
+        const target = aligned
+            ? new Float16Array(bytes.buffer, byteOffset, count)
+            : new Float16Array(count);
         if (!once) {
             target.set(values);
-        } else if (ArrayBuffer.isView(values)) {
+        } else if (isTypedArray(values)) {
             assertHolds(values, count);
             target.set(values);
         } else {
@@ -187,18 +206,12 @@ export function setFloat16Elements(
             }
         }
 
-        if (converted) {
-            quietNaNs(bytes.buffer, byteOffset, count);
+        if (!float16s) {
+            quietNaNs(target.buffer, target.byteOffset, count);
         }
-    } else {
-        const elements = converted ? new Float16Array(values) : values;
-        assertHolds(elements, count);
-
-        if (converted) {
-            quietNaNs(elements.buffer, 0, count);
+        if (!aligned) {
+            copyElements(bytes, position, count, SIZEOF_16, target);
         }
-
-        copyElements(bytes, position, elements);
     }
 }
 
@@ -279,7 +292,7 @@ export function setFloat64Elements(
 }
 
 interface ElementArrayConstructor<T extends number | bigint> {
-    new (values: ArrayLike<T>): TypedArray;
+    new (length: number): TypedArray & { set(values: ArrayLike<T>): void };
     new (
         buffer: ArrayBufferLike,
         byteOffset: number,
@@ -300,12 +313,22 @@ function setElements<T extends number | bigint>(
     elementSize: ElementSize
 ): void {
     const byteOffset = bytes.byteOffset + position;
+    const aligned = IS_LITTLE_ENDIAN && byteOffset % elementSize === 0;
 
-    if (IS_LITTLE_ENDIAN && byteOffset % elementSize === 0) {
-        const target = new ArrayType(bytes.buffer, byteOffset, count);
+    if (!aligned && typedArrayName.call(values) === ArrayType.name) {
+        if (once) {
+            assertHolds(values, count);
+        }
+        copyElements(bytes, position, count, elementSize, values);
+    } else {
+        // Written in place where a view can start at the elements, and
+        // otherwise into new ones, whose bytes are copied after
+        const target = aligned
+            ? new ArrayType(bytes.buffer, byteOffset, count)
+            : new ArrayType(count);
         if (!once) {
             target.set(values);
-        } else if (ArrayBuffer.isView(values)) {
+        } else if (isTypedArray(values)) {
             assertHolds(values, count);
             target.set(values);
         } else {
@@ -313,30 +336,60 @@ function setElements<T extends number | bigint>(
                 target[i] = values[i];
             }
         }
-    } else {
-        const elements =
-            values instanceof ArrayType ? values : new ArrayType(values);
-        assertHolds(elements, count);
-        copyElements(bytes, position, elements);
+
+        if (!aligned) {
+            copyElements(bytes, position, count, elementSize, target);
+        }
     }
 }
 
-/** `%TypedArray%.prototype`'s `length`, whose getter gives the length that `set()` copies */
-const TYPED_ARRAY_LENGTH = Object.getOwnPropertyDescriptor(
-    Object.getPrototypeOf(Int8Array.prototype) as object,
-    'length'
-);
-
-// oxlint-disable-next-line typescript/unbound-method -- it's called on a typed array with call()
-const typedArrayLength = TYPED_ARRAY_LENGTH!.get as (this: object) => number;
+const TYPED_ARRAY_PROTOTYPE = Object.getPrototypeOf(
+    Int8Array.prototype
+) as object;
 
 /**
- * Throws unless `elements` hold `count`, by their own length, which a
- * `length` property of theirs doesn't hide
+ * A getter of `%TypedArray%.prototype`, called on a value with `call()`:
+ * properties of a typed array's own, or of a `Proxy` of one, don't change
+ * what it gives
+ */
+function typedArrayGetter(key: PropertyKey): (this: unknown) => unknown {
+    const descriptor = Object.getOwnPropertyDescriptor(
+        TYPED_ARRAY_PROTOTYPE,
+        key
+    );
+    // oxlint-disable-next-line typescript/unbound-method -- it's called on a value with call()
+    return descriptor!.get!;
+}
+
+/**
+ * The name of a typed array's type, such as `Float64Array`, and undefined
+ * for any other value, a `Proxy` of a typed array and a `DataView` included
+ */
+const typedArrayName = typedArrayGetter(Symbol.toStringTag) as (
+    this: unknown
+) => string | undefined;
+/** The length that a typed array's `set()` copies */
+const typedArrayLength = typedArrayGetter('length') as (
+    this: unknown
+) => number;
+const typedArrayBuffer = typedArrayGetter('buffer') as (
+    this: unknown
+) => ArrayBufferLike;
+const typedArrayByteOffset = typedArrayGetter('byteOffset') as (
+    this: unknown
+) => number;
+
+function isTypedArray(values: unknown): boolean {
+    return typedArrayName.call(values) !== undefined;
+}
+
+/**
+ * Throws unless `elements`, a typed array, hold `count`, by their own
+ * length
  *
  * @throws {RangeError} If they hold other than `count`.
  */
-function assertHolds(elements: object, count: number): void {
+function assertHolds(elements: unknown, count: number): void {
     const length = typedArrayLength.call(elements);
     if (length !== count) {
         throw heldError(count, length);
@@ -350,23 +403,37 @@ function heldError(count: number, length: number): RangeError {
 }
 
 /**
- * Copies the elements' bytes in little-endian order, for a destination that a
- * view can't start at or a big-endian host
+ * Copies the bytes of `elements`, a typed array of the element type, in
+ * little-endian order, for a destination that a view can't start at or a
+ * big-endian host. Their buffer, offset and length are those that a typed
+ * array's own getters give, so the copy ends where theirs does, and leaves
+ * any elements that they don't hold, up to `count`, as the bytes were, as
+ * `set()` leaves them.
+ *
+ * @throws {RangeError} If they hold more than `count`, writing nothing.
  */
 function copyElements(
     bytes: Uint8Array,
     position: number,
-    values: TypedArray
+    count: number,
+    elementSize: ElementSize,
+    elements: unknown
 ): void {
-    const destination = bytes.subarray(position, position + values.byteLength);
+    const length = typedArrayLength.call(elements);
+    if (length > count) {
+        throw heldError(count, length);
+    }
+
+    const source = new Uint8Array(
+        typedArrayBuffer.call(elements),
+        typedArrayByteOffset.call(elements),
+        length * elementSize
+    );
+    const destination = bytes.subarray(position, position + source.length);
 
     if (IS_LITTLE_ENDIAN) {
-        destination.set(toUint8Array(values));
+        destination.set(source);
     } else {
-        byteOrderSwap(
-            toUint8Array(values),
-            destination,
-            values.BYTES_PER_ELEMENT
-        );
+        byteOrderSwap(source, destination, elementSize);
     }
 }

@@ -1,9 +1,9 @@
 import { expect, vi } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
-import { TableWriter } from 'tafla';
-import { growing } from './array-likes.ts';
+import { TableLayout, TableWriter } from 'tafla';
+import { dataViewOf, growing, misdescribed, proxied, typedArrayOf } from './array-likes.ts';
 import { fitsItsLayout, sliceOf, tables, ARRAY_FIELDS, SLICES } from './conformance/arbitraries.ts';
-import { elementTypeOf, type TableDescription } from './conformance/description.ts';
+import { elementTypeOf, fromJsonNumber, type TableDescription } from './conformance/description.ts';
 import { readScalar, readUnsigned } from './conformance/format.ts';
 import {
     buildTable,
@@ -76,6 +76,43 @@ it.prop([ARRAY_FIELDS])(
         );
 
         expect(values).toStrictEqual(field.value);
+    }
+);
+
+const DISGUISES = { misdescribed, proxied, dataViewOf };
+
+it.prop([
+    ARRAY_FIELDS,
+    fc.boolean(),
+    fc.constantFrom('misdescribed' as const, 'proxied' as const, 'dataViewOf' as const)
+])(
+    'should byte-swap an array as its values on a big-endian host, whatever its own properties say',
+    (field, forward, disguise) => {
+        const type = elementTypeOf(field.type);
+        const setter = `set${type[0].toUpperCase()}${type.slice(1)}Array` as const;
+        const typed = (): ArrayLike<number | bigint> =>
+            typedArrayOf(
+                type,
+                field.value.map(value =>
+                    type === 'int64' || type === 'uint64' ? BigInt(value) : fromJsonNumber(value)
+                )
+            );
+        const written = (values: ArrayLike<number | bigint>): Uint8Array => {
+            const bytes = new Uint8Array(ELEMENTS + field.value.length * 8);
+            const writer = forward
+                ? TableWriter.forward(bytes, 1, TableLayout.DEFAULT)
+                : new TableWriter(bytes, 1);
+            (writer[setter as keyof TableWriter] as (index: number, values: unknown) => void).call(
+                writer,
+                0,
+                values
+            );
+            return bytes;
+        };
+
+        const expected = written(disguise === 'misdescribed' ? typed() : Array.from(typed()));
+
+        expect(written(DISGUISES[disguise](typed()))).toStrictEqual(expected);
     }
 );
 

@@ -1026,21 +1026,22 @@ of an item shortens while it's written, throws a `TypeError`, as the second does
 in `serialize()`. An array of scalars' count, which an `ArrayLike` gives, is
 checked as `serialize()` checks it. A typed array whose own length isn't that
 count throws a `RangeError`, and any other array-like is read once, value by
-value, to its count, with NaN or 0 for a value that it no longer holds, rather
-than leaving the scratch's bytes. An array's length must still read the same
-each time: `serialize()` and `serializeInto()` copy an array with `set()`, which
-leaves the values that it no longer holds as the bytes were, zero in
-`serialize()`'s new bytes. A message written into the same scratch by a getter
-of another's fields, while the other is written, takes bytes of its own, and the
-table scratch is separate from the string scratch, so `serialize()`,
-`serializeInto()` and a write into another scratch leave the bytes lent as they
-were. The next `serializeBorrowed()` given the same scratch, though, writes its
-message over the bytes lent before it reads its fields, so a caller copies them,
-or writes into another scratch, before they, or an array that a reader of them
-returns, are a field of the next. A call that throws before it gives the
-scratch's bytes back, such as for a getter that throws, leaves them to the
-collector, and the scratch's next write allocates others. A static method
-doesn't clash with a field's getter, so no field name takes a `_` for it.
+value, to its count, with NaN or 0 for a value that it no longer holds, or a
+`TypeError` for one of 64-bit integers, rather than leaving the scratch's bytes.
+An array's length must still read the same each time: `serialize()` and
+`serializeInto()` copy an array with `set()`, which leaves the values that it no
+longer holds as the bytes were, zero in `serialize()`'s new bytes. A message
+written into the same scratch by a getter of another's fields, while the other
+is written, takes bytes of its own, and the table scratch is separate from the
+string scratch, so `serialize()`, `serializeInto()` and a write into another
+scratch leave the bytes lent as they were. The next `serializeBorrowed()` given
+the same scratch, though, writes its message over the bytes lent before it reads
+its fields, so a caller copies them, or writes into another scratch, before
+they, or an array that a reader of them returns, are a field of the next. A call
+that throws before it gives the scratch's bytes back, such as for a getter that
+throws, leaves them to the collector, and the scratch's next write allocates
+others. A static method doesn't clash with a field's getter, so no field name
+takes a `_` for it.
 
 On TypeScript's comparison and strings suites, on an Apple M2 Pro with Node
 24, 26 and 27, `serializeBorrowed()` lent the document of 100 rows in 0.56 to
