@@ -726,6 +726,13 @@ first commits, for code built from its source before the release.
   compile or overflowing its stack. It checks for cycles in linear time, keeps
   generated files within `--out`, and lines up the carets of its errors under
   tabs.
+- tafla-gen finds which Python messages and tables hold a field that may be
+  missing, in themselves or in a table nested in them or a vector's item, in
+  one pass over the schema, rather than by a search from each table, which
+  took time quadratic in the length of a chain or cycle of vectors of tables.
+  On an Apple M2 Pro, the command generates Python for 2,048 tables that each
+  hold a vector of the next in 49 ms rather than 323 ms, and for a cycle of
+  them in 49 ms rather than 662 ms. The generated code is unchanged.
 - tafla-gen skips a byte-order mark at the start of a schema, points at the
   first bytes of a schema that aren't UTF-8, and rejects doc comments that
   hold control characters, rather than generating Rust that doesn't compile.
