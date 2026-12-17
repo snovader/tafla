@@ -1,15 +1,13 @@
-// The suite of nested builders: chains of tables, trees, vectors of many small
-// tables, and tables nested in one another, each padded, written by
-// `TableBuilder` from a builder of each table, nested in its parent moved or
-// by `const` reference, and in place. Every language's suite writes the same
-// shapes with the same values. Before anything is timed, each shape's
-// variants must write the same bytes, which read back as the shape.
-// README.md describes the suite.
+// The suite of nested builders: chains of tables, trees, and vectors of many
+// small tables, written by `TableBuilder` from a builder of each table,
+// nested in its parent moved or by `const` reference, and in place. It times
+// the chains, trees and vectors of TypeScript's and Python's suites, with the
+// same values. Before anything is timed, each shape's variants must write the
+// same bytes, which read back as the shape. README.md describes the suite.
 
 #ifndef TAFLA_BENCHMARKS_NESTED_BUILDERS_HPP
 #define TAFLA_BENCHMARKS_NESTED_BUILDERS_HPP
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -58,21 +56,6 @@ struct StringItems {
     std::string value = std::string(300, 'e');
 };
 
-/// The number of byte arrays of the innermost table of a padded nesting
-inline constexpr std::size_t kPaddedArrays = 500;
-
-/// A root of a table of level `depth`, nested in it. A table of level k holds
-/// a uint8 of 1 and the table of level k - 1, and that of level 0 the
-/// innermost table: an array of four float64 and 500 arrays of 200 bytes.
-/// The float64 array makes every table around it start at a multiple of 8,
-/// so each is padded.
-struct PaddedNesting {
-    std::string name;
-    std::size_t depth;
-    std::vector<double> column = std::vector<double>(4, 1.5);
-    std::vector<std::uint8_t> small = std::vector<std::uint8_t>(200, 7);
-};
-
 /// Every shape. The long one, which every language's suite leaves out of a
 /// default run, is made only when it's asked for.
 struct NestedBuilderShapes {
@@ -80,7 +63,6 @@ struct NestedBuilderShapes {
     std::vector<Tree> trees;
     std::vector<Uint32Items> uint32_items;
     std::vector<StringItems> string_items;
-    std::vector<PaddedNesting> nestings;
 };
 
 inline NestedBuilderShapes nested_builder_shapes(bool long_rows) {
@@ -89,10 +71,6 @@ inline NestedBuilderShapes nested_builder_shapes(bool long_rows) {
         .trees = {{"deep tree (depth 12, fanout 2)", 12, 2}, {"wide tree (depth 4, fanout 10)", 4, 10}},
         .uint32_items = {},
         .string_items = {{"vector of 5,000 tables of a string", 5'000}},
-        .nestings = {{"padded nesting of depth 1", 1},
-                     {"padded nesting of depth 10", 10},
-                     {"padded nesting of depth 100", 100},
-                     {"padded nesting of depth 400", 400}},
     };
     if (long_rows) {
         shapes.uint32_items.push_back({"vector of 100,000 tables of a uint32", 100'000});
@@ -266,50 +244,6 @@ inline Bytes string_items_in_place(const StringItems& input) {
     return root.to_bytes();
 }
 
-// Padded nesting
-
-template <class Table>
-void set_innermost(Table& table, const PaddedNesting& input) {
-    table.set_float64_array(std::span<const double>(input.column));
-    for (std::size_t array = 0; array < kPaddedArrays; ++array) {
-        table.set_uint8_array(std::span<const std::uint8_t>(input.small));
-    }
-}
-
-/// Each table from a builder of its own, moved into the builder of the table
-/// around it
-inline Bytes padded_nesting_of_builders(const PaddedNesting& input) {
-    TableBuilder inner(1 + kPaddedArrays, TableLayout());
-    set_innermost(inner, input);
-
-    for (std::size_t level = 0; level <= input.depth; ++level) {
-        TableBuilder outer(2, TableLayout());
-        outer.set_uint8(1);
-        outer.set_table(std::move(inner));
-        inner = std::move(outer);
-    }
-
-    TableBuilder root(1, TableLayout());
-    root.set_table(std::move(inner));
-    return root.to_bytes();
-}
-
-/// Sets the fields of the table of `level`, and of the tables in it, in place
-inline void set_padded_level(TableBuilder::Item& table, const PaddedNesting& input, std::size_t level) {
-    table.set_uint8(1);
-    if (level > 0) {
-        table.set_table(2, [&](TableBuilder::Item& inner) { set_padded_level(inner, input, level - 1); });
-    } else {
-        table.set_table(1 + kPaddedArrays, [&](TableBuilder::Item& inner) { set_innermost(inner, input); });
-    }
-}
-
-inline Bytes padded_nesting_in_place(const PaddedNesting& input) {
-    TableBuilder root(1, TableLayout());
-    root.set_table(2, [&](TableBuilder::Item& table) { set_padded_level(table, input, input.depth); });
-    return root.to_bytes();
-}
-
 // Reading the shapes back
 
 /// Throws, naming the shape, unless `holds`
@@ -395,31 +329,6 @@ inline void read_back(const StringItems& input, std::span<const std::uint8_t> by
     }
 }
 
-/// Reads the levels down to the innermost table, and checks its arrays, and
-/// that its float64 array starts at a multiple of 8 from the root's start,
-/// which the padding of every table around it makes it
-inline void read_back(const PaddedNesting& input, std::span<const std::uint8_t> bytes) {
-    const TableReader reader(bytes, TableLayout());
-    auto table = reader.root_offset(0);
-    for (std::size_t level = 0; level <= input.depth; ++level) {
-        expect(reader.get_uint8(reader.field_offset(table, 0)) == 1, input.name, "a level's uint8");
-        table = reader.field_offset(table, 1);
-    }
-
-    const auto column = reader.get_float64_array(reader.field_offset(table, 0));
-    expect(column.size() == input.column.size(), input.name, "the float64 array");
-    for (std::size_t index = 0; index < column.size(); ++index) {
-        expect(column[index] == input.column[index], input.name, "the float64 array");
-    }
-    expect((reader.field_offset(table, 0) + sizeof(std::uint32_t)) % sizeof(double) == 0, input.name,
-           "the float64 array aligned");
-
-    for (std::size_t array = 0; array < kPaddedArrays; ++array) {
-        const auto small = reader.get_uint8_array(reader.field_offset(table, 1 + array));
-        expect(std::ranges::equal(small, input.small), input.name, "a byte array");
-    }
-}
-
 /// The benchmark of a shape, whose variants each write the bytes of the first,
 /// which read back as the shape. The shape must outlive it.
 template <class Input>
@@ -495,12 +404,6 @@ inline std::vector<Benchmark> nested_builder_benchmarks(const NestedBuilderShape
                           .add<string_builders<Nesting::moved>>(kFromBuilders)
                           .add<string_builders<Nesting::by_reference>>(kByReference)
                           .add<string_items_in_place>(kInPlace)
-                          .benchmark());
-    }
-    for (const auto& nesting : shapes.nestings) {
-        all.push_back(ShapeBenchmark(nesting)
-                          .add<padded_nesting_of_builders>(kFromBuilders)
-                          .add<padded_nesting_in_place>(kInPlace)
                           .benchmark());
     }
     return all;
