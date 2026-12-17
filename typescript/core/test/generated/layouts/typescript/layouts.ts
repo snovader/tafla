@@ -303,7 +303,7 @@ export class Uint8OffsetsVersioned {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Uint8OffsetsVersioned.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint8OffsetsVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -320,10 +320,7 @@ export class Uint8OffsetsVersioned {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(
-            bytes,
-            Uint8OffsetsVersioned.#LAYOUT
-        ).getVersion();
+        return new TableReader(bytes, Uint8OffsetsVersioned.#LAYOUT).version();
     }
 
     /** Writes a `Uint8OffsetsVersioned` with every field */
@@ -477,7 +474,7 @@ export class Uint8OffsetsSizedVersioned {
             Uint8OffsetsSizedVersioned.#LAYOUT
         );
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint8OffsetsSizedVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -497,7 +494,7 @@ export class Uint8OffsetsSizedVersioned {
         return new TableReader(
             bytes,
             Uint8OffsetsSizedVersioned.#LAYOUT
-        ).getVersion();
+        ).version();
     }
 
     /** Writes a `Uint8OffsetsSizedVersioned` with every field */
@@ -924,7 +921,7 @@ export class Uint16OffsetsVersioned {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Uint16OffsetsVersioned.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint16OffsetsVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -941,10 +938,7 @@ export class Uint16OffsetsVersioned {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(
-            bytes,
-            Uint16OffsetsVersioned.#LAYOUT
-        ).getVersion();
+        return new TableReader(bytes, Uint16OffsetsVersioned.#LAYOUT).version();
     }
 
     /** Writes a `Uint16OffsetsVersioned` with every field */
@@ -1099,7 +1093,7 @@ export class Uint16OffsetsSizedVersioned {
             Uint16OffsetsSizedVersioned.#LAYOUT
         );
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint16OffsetsSizedVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1119,7 +1113,7 @@ export class Uint16OffsetsSizedVersioned {
         return new TableReader(
             bytes,
             Uint16OffsetsSizedVersioned.#LAYOUT
-        ).getVersion();
+        ).version();
     }
 
     /** Writes a `Uint16OffsetsSizedVersioned` with every field */
@@ -1547,7 +1541,7 @@ export class Uint32OffsetsVersioned {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Uint32OffsetsVersioned.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint32OffsetsVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1564,10 +1558,7 @@ export class Uint32OffsetsVersioned {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(
-            bytes,
-            Uint32OffsetsVersioned.#LAYOUT
-        ).getVersion();
+        return new TableReader(bytes, Uint32OffsetsVersioned.#LAYOUT).version();
     }
 
     /** Writes a `Uint32OffsetsVersioned` with every field */
@@ -1723,7 +1714,7 @@ export class Uint32OffsetsSizedVersioned {
             Uint32OffsetsSizedVersioned.#LAYOUT
         );
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Uint32OffsetsSizedVersioned.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1743,7 +1734,7 @@ export class Uint32OffsetsSizedVersioned {
         return new TableReader(
             bytes,
             Uint32OffsetsSizedVersioned.#LAYOUT
-        ).getVersion();
+        ).version();
     }
 
     /** Writes a `Uint32OffsetsSizedVersioned` with every field */

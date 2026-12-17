@@ -59,7 +59,7 @@ impl Shape {
 ///   ``sized``, which gives it a slot for one: an integer that fits in the
 ///   offset type, or ``None``, the default, for a header without one. Writers
 ///   write it, and readers can check the one that a table holds, with
-///   ``TableReader.get_version()``, before reading any field.
+///   ``TableReader.version()``, before reading any field.
 /// - ``offset_type``: the offset type, the unsigned integer type of the header
 ///   slots, field offsets, counts, lengths and item ends, which limits the
 ///   table's length: ``"uint8"``, of offset size 1, for up to 255 bytes,
@@ -114,7 +114,7 @@ impl Layout {
         let flag = |name: &str| layout.call_method0(name)?.is_truthy();
         let offset_type: OffsetTypeName = layout.call_method0("offset_type")?.extract()?;
         Ok(Self(Shape {
-            sized: flag("sized")?,
+            sized: flag("is_sized")?,
             version: layout.call_method0("version")?.extract()?,
             offset_type: offset_type.0,
         }))
@@ -233,12 +233,13 @@ impl TableLayout {
         )
     }
 
-    const fn sized(&self) -> bool {
+    /// Whether the header starts with the table's total byte length
+    const fn is_sized(&self) -> bool {
         self.shape.sized
     }
 
     /// Whether the header has a slot for a version
-    const fn versioned(&self) -> bool {
+    const fn is_versioned(&self) -> bool {
         self.shape.versioned()
     }
 

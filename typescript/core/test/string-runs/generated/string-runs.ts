@@ -434,7 +434,7 @@ export class ShortRuns {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, ShortRuns.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== ShortRuns.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -451,7 +451,7 @@ export class ShortRuns {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, ShortRuns.#LAYOUT).getVersion();
+        return new TableReader(bytes, ShortRuns.#LAYOUT).version();
     }
 
     /** Writes a `ShortRuns` with every field */
@@ -1782,7 +1782,7 @@ export class ShortTags {
      */
     fields(): ShortTagsFields {
         return {
-            tags: this._reader.getStringVector(this._reader.rootOffset(0)),
+            tags: this._reader.getStrings(this._reader.rootOffset(0)),
             id: this._reader.getUint32(this._reader.rootOffset(1))
         };
     }
@@ -1889,7 +1889,7 @@ export class NarrowTags {
      */
     fields(): NarrowTagsFields {
         return {
-            tags: this._reader.getStringVector(this._reader.rootOffset(0))
+            tags: this._reader.getStrings(this._reader.rootOffset(0))
         };
     }
 }

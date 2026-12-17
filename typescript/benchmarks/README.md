@@ -643,11 +643,11 @@ the code that tafla-gen generates from `strings/lists/lists.tafla` into
   or counts and encodes a vector that may need more than the scratch's 64 KiB,
   as the lists of 10,000 strings do. `TableBuilder` and tafla-gen's code write
   the same bytes, which the suite checks. tafla reads every string with
-  `getStringVector()`, tafla-gen with its getter's `StringVector` and
-  `toArray()`, which calls it, and **tafla [string] each** reads them a string
-  at a time with `StringVector.get(i)`. `getStringVector()` decodes the strings
-  after two of ASCII in a row in runs of at most 16 KiB, and slices them from
-  each run, so **each** shows what that saves.
+  `getStrings()`, tafla-gen with its getter's `StringVector` and `toArray()`,
+  which calls it, and **tafla [string] each** reads them a string at a time with
+  `StringVector.get(i)`. `getStrings()` decodes the strings after two of ASCII
+  in a row in runs of at most 16 KiB, and slices them from each run, so **each**
+  shows what that saves.
 - **`[Name]`**, how a schema holds a list of strings without one: a vector of
   tables of one string each. tafla records each table in place with
   `setVectorInPlace()` and reads each string with `getString()`, and tafla-gen's
@@ -685,7 +685,7 @@ each string**, as a string field holds it; and a **table of one string each**, a
 vector of tables. The ends are read all at once three ways: a string at a time,
 by decoding the strings as **one run** and slicing it when it's ASCII, and by
 doing so only **if the first string is ASCII**. These two compare what a layout
-whose strings lie in one run allows; `getStringVector()` reads runs as the lists
+whose strings lie in one run allows; `getStrings()` reads runs as the lists
 suite describes.
 
 ```sh
@@ -907,9 +907,9 @@ Layouts, read the last string:
   ASCII, and then each string, takes 1.06–1.73 times as long, and doing so after
   a first string of ASCII 1.00–1.14 times from 100 strings, and 1.12–1.34
   for 10. Lists with a string outside ASCII in every tenth take 1.20–1.74 times
-  as long either way, which is why `getStringVector()` slices the strings of
-  ASCII from a run that isn't all ASCII, and starts a run after two strings of
-  ASCII in a row.
+  as long either way, which is why `getStrings()` slices the strings of ASCII
+  from a run that isn't all ASCII, and starts a run after two strings of ASCII
+  in a row.
 
 ### Limitations
 

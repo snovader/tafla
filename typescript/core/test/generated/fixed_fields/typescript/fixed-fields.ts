@@ -803,7 +803,7 @@ export class Tagged {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Tagged.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Tagged.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -820,7 +820,7 @@ export class Tagged {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Tagged.#LAYOUT).getVersion();
+        return new TableReader(bytes, Tagged.#LAYOUT).version();
     }
 
     /** Writes a `Tagged` with every field */
@@ -1082,7 +1082,7 @@ export class Pixel {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Pixel.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Pixel.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1099,7 +1099,7 @@ export class Pixel {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Pixel.#LAYOUT).getVersion();
+        return new TableReader(bytes, Pixel.#LAYOUT).version();
     }
 
     /** Writes a `Pixel` with every field */
@@ -1298,7 +1298,7 @@ export class Box {
     constructor(bytes: Uint8Array) {
         this._reader = new TableReader(bytes, Box.#LAYOUT);
 
-        const version = this._reader.getVersion();
+        const version = this._reader.version();
         if (version !== Box.FORMAT_VERSION) {
             throw new DecodeError({
                 kind: 'unsupported-version',
@@ -1315,7 +1315,7 @@ export class Box {
      * @throws {DecodeError} If the header doesn't fit in `bytes`.
      */
     static versionOf(bytes: Uint8Array): number {
-        return new TableReader(bytes, Box.#LAYOUT).getVersion();
+        return new TableReader(bytes, Box.#LAYOUT).version();
     }
 
     /** Writes a `Box` with every field */

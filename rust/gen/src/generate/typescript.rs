@@ -868,7 +868,7 @@ impl Generator<'_> {
         );
         if layout.since.is_some() {
             writer.blank();
-            writer.line("const version = this._reader.getVersion();");
+            writer.line("const version = this._reader.version();");
             let first = format!("version < {name}.FIRST_VERSION");
             let last = format!("version > {name}.FORMAT_VERSION");
             let condition = format!("if ({first} || {last}) {{");
@@ -902,7 +902,7 @@ impl Generator<'_> {
             }
         } else if layout.version.is_some() {
             writer.blank();
-            writer.line("const version = this._reader.getVersion();");
+            writer.line("const version = this._reader.version();");
             writer.open(format!("if (version !== {name}.FORMAT_VERSION) {{"));
             let detail = Expr::Object(vec![
                 ("kind".to_owned(), "'unsupported-version'".to_owned()),
@@ -1818,9 +1818,7 @@ impl Generator<'_> {
                     FieldType::Array(Scalar::Bool) => {
                         call(format!("{reader}.getBoolArray"), vec![offset])
                     }
-                    FieldType::StringVector => {
-                        call(format!("{reader}.getStringVector"), vec![offset])
-                    }
+                    FieldType::StringVector => call(format!("{reader}.getStrings"), vec![offset]),
                     FieldType::Array(scalar) => call(
                         format!("{reader}.get{}Array", scalar_method(scalar)),
                         vec![offset],
@@ -3367,7 +3365,7 @@ impl Generator<'_> {
                 "new TableReader",
                 vec![text("bytes"), text(format!("{name}.#LAYOUT"))],
             ),
-            ".getVersion();",
+            ".version();",
         );
         writer.close("}");
     }

@@ -307,7 +307,7 @@ const GETTERS = {
     getString: (reader, position) => reader.getString(position),
     getStruct: (reader, position) => reader.getStruct(position, 9),
     getStructArray: (reader, position) => reader.getStructArray(position, 3),
-    getVector: (reader, position) => reader.getVector(position),
+    getVectorItemBytes: (reader, position) => reader.getVectorItemBytes(position),
     getVectorOffsets: (reader, position) => reader.getVectorOffsets(position),
     // The last item, which reads the ends before and after it
     getVectorOffset: (reader, position) => {
@@ -318,7 +318,7 @@ const GETTERS = {
         const length = reader.getVectorLength(position);
         return length === 0 ? null : reader.getVectorItemOffset(position, length, length - 1);
     },
-    getStringVector: (reader, position) => reader.getStringVector(position),
+    getStrings: (reader, position) => reader.getStrings(position),
     // The last string, which reads the ends before and after it
     getStringVectorItem: (reader, position) => {
         const length = reader.getVectorLength(position);
@@ -398,8 +398,8 @@ function readFields(bytes: Uint8Array, table: TableDescription): unknown[] {
     const descriptionReader = new DescriptionReader(bytes, layout);
 
     return [
-        valueOrDecodeError(() => reader.getSize()),
-        valueOrDecodeError(() => (layout.versioned ? reader.getVersion() : null)),
+        valueOrDecodeError(() => reader.size()),
+        valueOrDecodeError(() => (layout.versioned ? reader.version() : null)),
         ...fields.map((field, index) =>
             valueOrDecodeError(() => readRootField(descriptionReader, index, field))
         )
@@ -437,8 +437,8 @@ function readPath(
     const reader = new TableReader(bytes, layoutOf(layout));
 
     return [
-        valueOrDecodeError(() => reader.getSize()),
-        valueOrDecodeError(() => (layout.versioned ? reader.getVersion() : null)),
+        valueOrDecodeError(() => reader.size()),
+        valueOrDecodeError(() => (layout.versioned ? reader.version() : null)),
         valueOrDecodeError(() => {
             let position = reader.rootOffset(root);
             for (const index of path) {

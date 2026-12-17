@@ -440,7 +440,7 @@ public class TableBuilderTest {
         parent.setTable(builder);
         parent.setVector(List.of(builder));
         var reader = new TableReader(parent.bytes());
-        assertArrayEquals(new byte[][] {builder.bytes()}, reader.getVector(reader.rootOffset(1)));
+        assertArrayEquals(new byte[][] {builder.bytes()}, reader.getVectorItemBytes(reader.rootOffset(1)));
     }
 
     /**
@@ -913,7 +913,7 @@ public class TableBuilderTest {
         var nested = reader.rootOffset(1);
         assertEquals(0, nested % 8);
         assertArrayEquals(bytes, Arrays.copyOfRange(fromBytes, nested, nested + bytes.length));
-        assertArrayEquals(new byte[][] {bytes, bytes}, reader.getVector(reader.rootOffset(2)));
+        assertArrayEquals(new byte[][] {bytes, bytes}, reader.getVectorItemBytes(reader.rootOffset(2)));
     }
 
     @Provide
@@ -968,7 +968,7 @@ public class TableBuilderTest {
 
         // A reader reads a table of any version, whatever its layout's
         var reader = new TableReader(new TableBuilder(0, layout.withVersion(max)).bytes(), layout);
-        assertEquals(max, reader.getVersion());
+        assertEquals(max, reader.version());
 
         var exception = assertThrows(BuildException.class, () -> layout.withVersion(max + 1));
         assertEquals(String.format("Version %d doesn't fit in a %s slot", max + 1, offsetType), exception.getMessage());
@@ -1121,7 +1121,7 @@ public class TableBuilderTest {
 
         builder.setVector(new byte[][] {{1}});
         var reader = new TableReader(builder.bytes());
-        assertArrayEquals(new byte[][] {{1}}, reader.getVector(reader.rootOffset(0)));
+        assertArrayEquals(new byte[][] {{1}}, reader.getVectorItemBytes(reader.rootOffset(0)));
     }
 
     @Example
@@ -1153,7 +1153,7 @@ public class TableBuilderTest {
         var reader = new TableReader(parent.bytes());
         var table = reader.rootOffset(0);
         assertEquals(2, reader.getUint8(reader.fieldOffset(table, 1)));
-        assertArrayEquals(new byte[][] {nested.bytes()}, reader.getVector(reader.rootOffset(1)));
+        assertArrayEquals(new byte[][] {nested.bytes()}, reader.getVectorItemBytes(reader.rootOffset(1)));
     }
 
     @Example

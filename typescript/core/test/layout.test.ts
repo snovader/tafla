@@ -7,8 +7,8 @@ import { headerSizeOf, OFFSET_SIZES } from './conformance/format.ts';
 describe('TableLayout', () => {
     it('should default to no header slots and uint32 offsets', () => {
         for (const layout of [TableLayout.DEFAULT, TableLayout.create()]) {
-            expect(layout.sized()).toBe(false);
-            expect(layout.versioned()).toBe(false);
+            expect(layout.isSized()).toBe(false);
+            expect(layout.isVersioned()).toBe(false);
             expect(layout.version()).toBeUndefined();
             expect(layout.offsetType()).toBe('uint32');
             expect(layout.offsetSize()).toBe(4);
@@ -23,8 +23,8 @@ describe('TableLayout', () => {
             const version = versioned ? 1 : undefined;
             const layout = TableLayout.create({ sized, version, offsetType });
 
-            expect(layout.sized()).toBe(sized);
-            expect(layout.versioned()).toBe(versioned);
+            expect(layout.isSized()).toBe(sized);
+            expect(layout.isVersioned()).toBe(versioned);
             expect(layout.version()).toBe(version);
             expect(layout.offsetType()).toBe(offsetType);
             expect(layout.offsetSize()).toBe(OFFSET_SIZES[offsetType]);
@@ -67,7 +67,7 @@ describe('TableLayout', () => {
     it('should take a null version, as JavaScript may give, as a missing one', () => {
         const layout = TableLayout.create({ sized: true, version: null as unknown as undefined });
 
-        expect(layout.versioned()).toBe(false);
+        expect(layout.isVersioned()).toBe(false);
         expect(layout.version()).toBeUndefined();
         expect(layout.headerSize()).toBe(4);
     });
@@ -76,7 +76,7 @@ describe('TableLayout', () => {
         const layout = TableLayout.create({ sized: true, offsetType: 'uint16' });
         const versioned = layout.withVersion(1);
 
-        expect(layout.versioned()).toBe(false);
+        expect(layout.isVersioned()).toBe(false);
         expect(versioned.version()).toBe(1);
         expect(versioned.headerSize()).toBe(layout.headerSize() + 2);
         // The length, and then the version

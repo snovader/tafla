@@ -80,7 +80,7 @@ function vectorItem(
     index: number
 ): number[] {
     const [item] = agree([
-        () => Array.from(reader.getVector(position)[index]),
+        () => Array.from(reader.getVectorItemBytes(position)[index]),
         () => reader.getVectorOffset(position, index),
         () =>
             reader.getVectorItemOffset(

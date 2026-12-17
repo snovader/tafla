@@ -231,7 +231,7 @@ class Uint8OffsetsVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -244,7 +244,7 @@ class Uint8OffsetsVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[Uint8OffsetsVersionedFields]) -> memoryview:
@@ -319,7 +319,7 @@ class Uint8OffsetsVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION
@@ -363,7 +363,7 @@ class Uint8OffsetsSizedVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -376,7 +376,7 @@ class Uint8OffsetsSizedVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(
@@ -453,7 +453,7 @@ class Uint8OffsetsSizedVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION
@@ -701,7 +701,7 @@ class Uint16OffsetsVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -714,7 +714,7 @@ class Uint16OffsetsVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[Uint16OffsetsVersionedFields]) -> memoryview:
@@ -789,7 +789,7 @@ class Uint16OffsetsVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION
@@ -833,7 +833,7 @@ class Uint16OffsetsSizedVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -846,7 +846,7 @@ class Uint16OffsetsSizedVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(
@@ -923,7 +923,7 @@ class Uint16OffsetsSizedVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION
@@ -1171,7 +1171,7 @@ class Uint32OffsetsVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1184,7 +1184,7 @@ class Uint32OffsetsVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(cls, **fields: Unpack[Uint32OffsetsVersionedFields]) -> memoryview:
@@ -1259,7 +1259,7 @@ class Uint32OffsetsVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION
@@ -1301,7 +1301,7 @@ class Uint32OffsetsSizedVersioned:
         """
         self._reader = TableReader(data, self._LAYOUT)
 
-        version = self._reader.get_version()
+        version = self._reader.version()
         if version != self.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=self.FORMAT_VERSION
@@ -1314,7 +1314,7 @@ class Uint32OffsetsSizedVersioned:
         Raises ``TypeError`` if ``data`` isn't C-contiguous, and ``DecodeError`` if
         the header doesn't fit in it.
         """
-        return TableReader(data, cls._LAYOUT).get_version()
+        return TableReader(data, cls._LAYOUT).version()
 
     @classmethod
     def serialize(
@@ -1391,7 +1391,7 @@ class Uint32OffsetsSizedVersioned:
         bytes that the getters can't read or of another format version.
         """
         reader = TableReader(data, cls._LAYOUT)
-        version = reader.get_version()
+        version = reader.version()
         if version != cls.FORMAT_VERSION:
             raise DecodeError.unsupported_version(
                 version=version, supported=cls.FORMAT_VERSION

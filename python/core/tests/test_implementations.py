@@ -466,7 +466,7 @@ class TestImplementations(unittest.TestCase):
             data = bytes(writer.bytes())
 
             reader = self.native.TableReader(data, table_layout)
-            self.assertEqual(reader.get_version(), 3)
+            self.assertEqual(reader.version(), 3)
             self.assertEqual(reader.get_fields(0, fields), (-2,))
             tables.append(data)
 
@@ -882,13 +882,20 @@ def view_strings(
     length, its strings at ``indices`` and every string, each read's outcome
     on its own"""
     reader = implementation.TableReader(content, layout_from(implementation, arguments))
-    vector = implementation.StringVector(reader, position)
-    reads: list[Callable[[], object]] = [
-        partial(len, vector),
-        vector.tolist,
-        partial(list, vector),
-        *(partial(vector.__getitem__, index) for index in indices),
-    ]
+    reads: list[Callable[[], object]] = []
+    # The view that the constructor makes, and the one that the reader's
+    # get_string_vector() returns, which is of the same class
+    for vector in (
+        implementation.StringVector(reader, position),
+        reader.get_string_vector(position),
+    ):
+        reads += [
+            partial(isinstance, vector, implementation.StringVector),
+            partial(len, vector),
+            vector.tolist,
+            partial(list, vector),
+            *(partial(vector.__getitem__, index) for index in indices),
+        ]
     return [outcome(read) for read in reads]
 
 
@@ -1122,14 +1129,14 @@ READS = [
     "get_vector_offset",
     "get_vector_item_offset",
     "get_vector_offsets",
-    "get_vector",
+    "get_vector_item_bytes",
     "get_fields",
     "get_vector_fields",
     "iter_vector_fields",
-    "get_string_vector",
+    "get_strings",
     "get_string_vector_item",
-    "get_size",
-    "get_version",
+    "size",
+    "version",
     "bytes",
 ]
 
@@ -1147,15 +1154,15 @@ READ_ARGUMENTS: dict[str, SearchStrategy[tuple[Any, ...]]] = {
     "get_vector_offset": tuples(POSITIONS, ITEMS),
     # The item, of the vector's count, which read() reads first
     "get_vector_item_offset": tuples(POSITIONS, ITEMS),
-    "get_string_vector": tuples(POSITIONS),
+    "get_strings": tuples(POSITIONS),
     "get_string_vector_item": tuples(POSITIONS, ITEMS),
     "get_vector_offsets": tuples(POSITIONS),
-    "get_vector": tuples(POSITIONS),
+    "get_vector_item_bytes": tuples(POSITIONS),
     "get_fields": tuples(POSITIONS),
     "get_vector_fields": tuples(POSITIONS),
     "iter_vector_fields": tuples(POSITIONS),
-    "get_size": just(()),
-    "get_version": just(()),
+    "size": just(()),
+    "version": just(()),
     "bytes": just(()),
 }
 

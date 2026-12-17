@@ -101,7 +101,7 @@ public final class TableBuilder {
      * @param fields the number of fields that the table will hold
      * @param layout the table's header and offset type, which its readers must use too, with the
      *     version to write to the header when it has one. Readers can check it with
-     *     {@link TableReader#getVersion()} before reading any field.
+     *     {@link TableReader#version()} before reading any field.
      * @throws BuildException if the header alone is longer than the layout addresses
      * @throws IllegalArgumentException if the number of fields is negative
      */
@@ -283,7 +283,7 @@ public final class TableBuilder {
      * Writes a vector of strings, each as UTF-8 with lone surrogates replaced by U+FFFD, after the
      * end of each, which lets readers find any string without reading the others. It takes no
      * more bytes for each string than its end, where a vector of tables of one string takes each
-     * table's offset and the string's count too. {@link TableReader#getStringVector} and
+     * table's offset and the string's count too. {@link TableReader#getStrings} and
      * {@link StringVector} read it back.
      *
      * <p>The list is copied, so later changes to it don't change the table.</p>

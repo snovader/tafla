@@ -12,6 +12,7 @@ use crate::python::{
     contiguous_error, core_error, invalid_utf8, item_ends_before_start, objects, out_of_range,
     with_buffer,
 };
+use crate::string_vector::StringVector;
 use crate::values;
 
 /// The index of a vector's item, which callers give as any int, as they
@@ -97,7 +98,7 @@ impl TableReader {
     }
 
     #[inline]
-    pub(crate) const fn size(&self) -> usize {
+    pub(crate) const fn offset_size(&self) -> usize {
         self.shape.size()
     }
 
@@ -105,7 +106,7 @@ impl TableReader {
     #[inline]
     fn read_size(&self, py: Python<'_>, position: usize) -> PyResult<usize> {
         let core = self.core();
-        let read = match self.size() {
+        let read = match self.offset_size() {
             1 => core.get_u8(position).map(usize::from),
             2 => core.get_u16(position).map(usize::from),
             _ => core.get_u32(position).map(|size| size as usize),
@@ -226,7 +227,7 @@ impl TableReader {
     }
 
     /// Reads every string of the vector of strings at `at`, as
-    /// `get_string_vector()` reads them
+    /// `get_strings()` reads them
     pub(crate) fn strings_at<'py>(
         &self,
         py: Python<'py>,
@@ -480,7 +481,12 @@ impl TableReader {
         self.view(py).cloned()
     }
 
-    fn get_size(&self, py: Python<'_>) -> PyResult<usize> {
+    /// Returns the table's length: the one its header holds when the
+    /// layout is sized, and otherwise the length of the buffer.
+    ///
+    /// Raises ``DecodeError`` if the layout is sized and the buffer is too
+    /// short to hold the length.
+    fn size(&self, py: Python<'_>) -> PyResult<usize> {
         self.core().size().map_err(|error| core_error(py, &error))
     }
 
@@ -488,7 +494,7 @@ impl TableReader {
     /// length. It's as wide as the header's other slots.
     ///
     /// Raises ``TypeError`` if the reader's layout isn't versioned.
-    fn get_version(&self, py: Python<'_>) -> PyResult<u32> {
+    fn version(&self, py: Python<'_>) -> PyResult<u32> {
         if !self.shape.versioned() {
             return Err(PyTypeError::new_err("The table has no version"));
         }
@@ -501,7 +507,7 @@ impl TableReader {
     fn root_offset(&self, py: Python<'_>, index: usize) -> PyResult<usize> {
         // Rust's layout here has no version, whose slot the header holds
         let slot = index
-            .saturating_mul(self.size())
+            .saturating_mul(self.offset_size())
             .saturating_add(self.shape.header_size());
         self.read_size(py, slot)
     }
@@ -664,7 +670,7 @@ impl TableReader {
         position: usize,
         fields: &Bound<'_, FixedFields>,
     ) -> PyResult<Option<Bound<'py, PyTuple>>> {
-        let plan = fields.get().plan(self.size())?;
+        let plan = fields.get().plan(self.offset_size())?;
         self.fields_at(py, plan, position)
     }
 
@@ -773,7 +779,7 @@ impl TableReader {
             })
             .map_err(|error| core_error(py, &error))?;
 
-        let plan = fields.get().plan(self.size())?;
+        let plan = fields.get().plan(self.offset_size())?;
         let mut items = Vec::with_capacity(offsets.len());
         for offset in offsets {
             match self.fields_at(py, plan, offset)? {
@@ -809,7 +815,7 @@ impl TableReader {
     ) -> PyResult<VectorFields> {
         let reader = slf.get();
         let count = reader.get_vector_length(slf.py(), position)?;
-        fields.get().plan(reader.size())?;
+        fields.get().plan(reader.offset_size())?;
 
         Ok(VectorFields {
             reader: slf.clone().unbind(),
@@ -818,13 +824,23 @@ impl TableReader {
             position,
             count,
             index: 0,
-            start: (count + 1) * reader.size(),
+            start: (count + 1) * reader.offset_size(),
         })
     }
 
-    /// Returns the bytes of every item of the vector at ``position``, as
-    /// views of the buffer.
-    fn get_vector<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyList>> {
+    /// Returns the bytes of every item of the vector at ``position``, from
+    /// each item's start to its end, as views of the buffer rather than
+    /// copies, at once. Each item is a table of its own, which a reader of
+    /// its own layout reads at position 0. ``get_vector_offsets()`` returns
+    /// the items' positions instead, to read them with this reader.
+    ///
+    /// Raises ``DecodeError`` if the count, the ends or the items don't lie
+    /// within the buffer, or an item ends before it starts.
+    fn get_vector_item_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        position: usize,
+    ) -> PyResult<Bound<'py, PyList>> {
         let vector = self
             .core()
             .get_vector(position)
@@ -842,24 +858,33 @@ impl TableReader {
         Ok(list)
     }
 
+    /// Views the vector of strings at ``position``, as a ``StringVector``,
+    /// which reads each string when it's asked for. Only the count and the
+    /// ends of the strings are checked here: a string that doesn't read
+    /// raises when it's read, and the view holds the reader's buffer while
+    /// it's held. ``get_strings()`` reads every string at once instead.
+    ///
+    /// Raises ``DecodeError`` if the count or the ends after it don't lie
+    /// within the buffer.
+    fn get_string_vector(slf: &Bound<'_, Self>, position: usize) -> PyResult<StringVector> {
+        StringVector::view(slf, position)
+    }
+
     /// Reads every string of the vector of strings at ``position``, in
-    /// order.
+    /// order, at once, into a new list. ``get_string_vector()`` views the
+    /// vector instead, and reads each string when it's asked for.
     ///
     /// A vector of strings is laid out as a vector of tables is: its count,
     /// the end of each string from the vector's position, and then the
     /// strings' UTF-8, one after another, so the ends are read and checked
-    /// as ``get_vector()`` reads a vector's. Each string reads as reading it
+    /// as ``get_vector_item_bytes()`` reads a vector's. Each string reads as reading it
     /// on its own with ``get_string_vector_item()`` would.
     ///
     /// Raises ``DecodeError`` if the count, the ends or the strings don't
     /// lie within the buffer, a string ends before it starts, or one isn't
     /// valid UTF-8: the error that reading the strings one after another
     /// with ``get_string_vector_item()`` raises first.
-    fn get_string_vector<'py>(
-        &self,
-        py: Python<'py>,
-        position: usize,
-    ) -> PyResult<Bound<'py, PyList>> {
+    fn get_strings<'py>(&self, py: Python<'py>, position: usize) -> PyResult<Bound<'py, PyList>> {
         self.strings_at(py, position)
     }
 
@@ -1022,7 +1047,7 @@ impl VectorFields {
     /// The values of the next item, after reading its end
     fn next_item<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let reader = self.reader.get();
-        let size = reader.size();
+        let size = reader.offset_size();
         let available = reader.available();
 
         // The ends lie within the bytes, which the iterator checked first

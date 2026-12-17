@@ -132,8 +132,8 @@ public final class TaflaCodec {
         /** @throws IllegalStateException if the document is in another version */
         private static TableReader openDocument(byte[] bytes) {
             var reader = new TableReader(bytes, DOCUMENT_LAYOUT);
-            if (reader.getVersion() != DOCUMENT_VERSION) {
-                throw new IllegalStateException("Unsupported document version " + reader.getVersion());
+            if (reader.version() != DOCUMENT_VERSION) {
+                throw new IllegalStateException("Unsupported document version " + reader.version());
             }
 
             return reader;

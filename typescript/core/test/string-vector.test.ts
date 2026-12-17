@@ -92,7 +92,7 @@ describe('a vector of strings', () => {
     });
 });
 
-/** Strings of ASCII, which getStringVector() reads as one run */
+/** Strings of ASCII, which getStrings() reads as one run */
 const ASCII_VECTORS = fc.array(fc.string({ maxLength: 40 }), { minLength: 1, maxLength: 12 });
 
 /** Strings of ASCII among others, which a run holds and reads on their own */
@@ -103,7 +103,7 @@ const MIXED_VECTORS = fc.array(fc.oneof(fc.string({ maxLength: 40 }), STRINGS), 
 
 /**
  * Lists of many strings, mostly ASCII, whose bytes span several of the runs
- * that getStringVector() decodes, of at most 16 KiB
+ * that getStrings() decodes, of at most 16 KiB
  */
 const LONG_VECTORS = fc
     .tuple(
@@ -390,6 +390,45 @@ describe('reading every string at once', () => {
         expect(() => viewOf(bytes).toArray()).toThrow(
             new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 20 })
         );
+    });
+});
+
+describe('a vector of strings viewed and read at once', () => {
+    it('should view the vector with getStringVector(), as the view’s constructor does', () => {
+        const bytes = tableOf(['north', 'Ö', '東']);
+        const reader = new TableReader(bytes);
+        const view = reader.getStringVector(reader.rootOffset(0));
+
+        expect(view).toBeInstanceOf(StringVector);
+        expect(view.length()).toBe(3);
+        expect(view.get(2)).toBe('東');
+        expect(view.toArray()).toStrictEqual(reader.getStrings(reader.rootOffset(0)));
+    });
+
+    it('should read an earlier string through the view, where getStrings() throws for a later one', () => {
+        const bytes = tableOf(['first', 'second', 'third']);
+        bytes[bytes.length - 1] = 0xff;
+        const reader = new TableReader(bytes);
+        const position = reader.rootOffset(0);
+        const error = new DecodeError({ kind: 'invalid-utf8', position: bytes.length - 5 });
+
+        const view = reader.getStringVector(position);
+
+        expect(view.get(0)).toBe('first');
+        expect(view.get(1)).toBe('second');
+        expect(() => view.get(2)).toThrow(error);
+        expect(() => reader.getStrings(position)).toThrow(error);
+    });
+
+    it('should throw from getStringVector() for ends that lie outside the bytes, as getStrings() does', () => {
+        const bytes = tableOf(['a', 'b']);
+        const reader = new TableReader(bytes);
+        const position = reader.rootOffset(0);
+        // A count of 1,000 strings, whose ends the bytes can't hold
+        new DataView(bytes.buffer).setUint32(position, 1000, true);
+
+        expect(() => reader.getStringVector(position)).toThrow(DecodeError);
+        expect(() => reader.getStrings(position)).toThrow(DecodeError);
     });
 });
 

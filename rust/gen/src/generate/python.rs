@@ -433,7 +433,7 @@ fn constructor(writer: &mut CodeWriter, layout: Layout, holds_version: bool) {
     writer.line("self._reader = TableReader(data, self._LAYOUT)");
     if layout.version.is_some() {
         writer.blank();
-        writer.line("version = self._reader.get_version()");
+        writer.line("version = self._reader.version()");
         version_check(writer, layout, "self");
         if holds_version {
             writer.line("self._version = version");
@@ -505,7 +505,7 @@ fn read_values_by_reader(writer: &mut CodeWriter, schema: &Schema, index: usize,
     docstring(writer, &docs);
     writer.line("reader = TableReader(data, cls._LAYOUT)");
     if layout.version.is_some() {
-        writer.line("version = reader.get_version()");
+        writer.line("version = reader.version()");
         version_check(writer, layout, "cls");
     }
     if fixed > 0 {
@@ -652,7 +652,7 @@ fn version_of(writer: &mut CodeWriter) {
             "the header doesn't fit in it.".to_owned(),
         ],
     );
-    writer.line("return TableReader(data, cls._LAYOUT).get_version()");
+    writer.line("return TableReader(data, cls._LAYOUT).version()");
     writer.dedent();
 }
 
@@ -2069,7 +2069,7 @@ impl<'a> Reads<'a> {
                 }
                 FieldType::String => call("reader.get_string", vec![offset]),
                 // Every string, in a list, rather than the getter's view
-                FieldType::StringVector => call("reader.get_string_vector", vec![offset]),
+                FieldType::StringVector => call("reader.get_strings", vec![offset]),
                 FieldType::Struct(index) => {
                     let structure = &schema.definition(index).name;
                     let bytes = call(

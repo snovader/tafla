@@ -23,7 +23,7 @@ builder.setTable(series); // written straight into the table
 const bytes = builder.bytes();
 
 const reader = new TableReader(bytes, LAYOUT);
-if (reader.getVersion() !== FORMAT_VERSION) {
+if (reader.version() !== FORMAT_VERSION) {
     throw new Error('Unsupported format version');
 }
 
@@ -175,9 +175,11 @@ then the fields in the order they were set:
   `getUint8Array()` reads its bytes in place.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, without a count of its own. `setStringVector()`
-  writes one from an array of strings, `getStringVector()` reads every string,
-  and a `StringVector` reads one string from its ends with `get(i)` and every
-  string with `toArray()`.
+  writes one from an array of strings. `getStringVector()` returns a
+  `StringVector`, which reads one string from its ends with `get(i)`, so a
+  string fails only when it's read, and every string with `toArray()`.
+  `getStrings()` reads every string at once, and fails for the first that
+  doesn't read.
 
 The repository's `conformance` directory holds golden tables of every part of
 the format, which every implementation of tafla reads and rebuilds byte for
@@ -353,7 +355,7 @@ Using the API wrongly throws other errors, whatever the bytes:
   an alignment other than 1, 2, 4 or 8 throw a `RangeError`, and a struct size
   of 0 for an array of structs a `BuildError`, since no bytes are a whole number
   of such structs.
-- `getVersion()` throws a `TypeError` when the layout has no version.
+- `version()` throws a `TypeError` when the layout has no version.
 - `getVectorOffset()` throws a `RangeError` for an index outside the vector,
   once its count has been checked against the bytes, and `getVectorItemOffset()`
   for an index outside the count it's given.

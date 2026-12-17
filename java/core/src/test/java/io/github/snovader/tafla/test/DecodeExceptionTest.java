@@ -68,9 +68,9 @@ public class DecodeExceptionTest {
     ) {
         var reader = new TableReader(bytes, layout.tableLayout());
 
-        assertValuesOrDecodeException(reader::getSize);
+        assertValuesOrDecodeException(reader::size);
         if (layout.versioned()) {
-            assertValuesOrDecodeException(reader::getVersion);
+            assertValuesOrDecodeException(reader::version);
         }
 
         assertValuesOrDecodeException(() -> getter.read().at(reader, position.of(reader)));
@@ -184,13 +184,13 @@ public class DecodeExceptionTest {
             expected = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString();
         } catch (CharacterCodingException ex) {
             assertThrowsForInvalidUtf8(() -> reader.getString(0));
-            assertThrowsForInvalidUtf8(() -> vectorReader.getStringVector(0));
+            assertThrowsForInvalidUtf8(() -> vectorReader.getStrings(0));
             assertThrowsForInvalidUtf8(() -> vectorReader.getStringVectorItem(0, 1, 0));
             return;
         }
 
         assertEquals(expected, reader.getString(0));
-        assertArrayEquals(new String[] {expected}, vectorReader.getStringVector(0));
+        assertArrayEquals(new String[] {expected}, vectorReader.getStrings(0));
         assertEquals(expected, vectorReader.getStringVectorItem(0, 1, 0));
     }
 
@@ -294,7 +294,7 @@ public class DecodeExceptionTest {
         // A count of 2 puts the first item after the ends, at 12, but it ends at 11
         var reader = new TableReader(new byte[] {2, 0, 0, 0, 11, 0, 0, 0, 12, 0, 0, 0});
 
-        var exception = assertThrows(DecodeException.class, () -> reader.getVector(0));
+        var exception = assertThrows(DecodeException.class, () -> reader.getVectorItemBytes(0));
         assertEquals("The vector item at 12 ends before it starts, at 11", exception.getMessage());
 
         // The offsets of its items, which the suite's reads don't ask for, fail as the vector does
@@ -334,7 +334,7 @@ public class DecodeExceptionTest {
         assertEquals(8, exception.available());
         assertThrows(DecodeException.class, () -> new TableReader(bytes).fieldOffset(0, 0));
         assertThrows(DecodeException.class, () -> new TableReader(bytes).getInt8Array(0));
-        assertEquals(4294967295L, new TableReader(bytes, TableLayout.builder().sized(true).build()).getSize());
+        assertEquals(4294967295L, new TableReader(bytes, TableLayout.builder().sized(true).build()).size());
     }
 
     /** An exception created from a message alone has no kind */
@@ -378,12 +378,12 @@ public class DecodeExceptionTest {
         getters.add(new Getter("string", TableReader::getString));
         getters.add(new Getter("struct of 9 bytes", (reader, position) -> reader.getStruct(position, 9)));
         getters.add(new Getter("structs of 3 bytes", (reader, position) -> reader.getStructArray(position, 3)));
-        getters.add(new Getter("vector", TableReader::getVector));
+        getters.add(new Getter("vector", TableReader::getVectorItemBytes));
         getters.add(new Getter("vector length", TableReader::getVectorLength));
         getters.add(new Getter("vector offsets", TableReader::getVectorOffsets));
         getters.add(new Getter("last vector offset", DecodeExceptionTest::getLastVectorOffset));
         getters.add(new Getter("vector offsets from the count", DecodeExceptionTest::getEachVectorItemOffset));
-        getters.add(new Getter("vector of strings", TableReader::getStringVector));
+        getters.add(new Getter("vector of strings", TableReader::getStrings));
         getters.add(new Getter("last string of a vector", DecodeExceptionTest::getLastStringVectorItem));
         getters.add(new Getter("strings of a vector from the count", DecodeExceptionTest::getEachStringVectorItem));
         getters.add(new Getter("strings of a vector in order", DecodeExceptionTest::iterateStringVector));

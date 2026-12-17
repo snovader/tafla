@@ -257,6 +257,13 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The code generated for TypeScript, JavaScript, Python and Java reads a
+  message's version with the runtimes' `version()`, rather than
+  `getVersion()` and `get_version()`, and the `fields()` of TypeScript and
+  the values of Python read every string of a `[string]` field with
+  `getStrings()` and `get_strings()`, which the runtimes' `getStringVector()`
+  and `get_string_vector()` were renamed to. Its getters of a `[string]`
+  field still return a `StringVector`, and `fields()` an array or a list.
 - The decode errors that the code generated for TypeScript, JavaScript,
   Python and Java builds carry their kinds and numbers, from the runtimes'
   factories, rather than a message alone. A message's reader of another

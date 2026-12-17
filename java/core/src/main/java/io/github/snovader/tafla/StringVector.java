@@ -5,12 +5,13 @@ import java.util.*;
 /**
  * A vector of strings in a table, which reads each string when it's asked for, from its end and
  * the end of the string before it, so that a reader of some strings doesn't decode the others, and
- * a string whose bytes are corrupt throws a {@link DecodeException} when it's read. The code that
- * tafla-gen generates returns one from the getter of a {@code [string]} field.
+ * a string whose bytes are corrupt throws a {@link DecodeException} when it's read.
+ * {@link TableReader#getStringVector} returns one, and so does the getter of a {@code [string]}
+ * field in the code that tafla-gen generates.
  *
  * <p>It's a random-access, unmodifiable {@link List}, as the generated views of vectors of tables
  * are. Its iterator reads each string's end once, as the next string's start, so a loop over it
- * reads every string as {@link TableReader#getStringVector} does, and so do
+ * reads every string as {@link TableReader#getStrings} does, and so do
  * {@code List.copyOf()} and {@code toArray(String[]::new)}. Like the reader, it holds the bytes,
  * and reads what they hold when a string is read.</p>
  */

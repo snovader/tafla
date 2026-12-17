@@ -117,9 +117,9 @@ repository's first commits, for code built from its source before the release.
 - A vector of strings, which `SPEC.md` adds to the format:
   `TableBuilder.setStringVector()`, `TableSizer.addStringVector()` and
   `TableWriter.setStringVector()` write one from an array of strings,
-  `TableReader.getStringVector()` reads every string,
-  `TableReader.getStringVectorItem()` one from its ends, and `StringVector`
-  views one.
+  `TableReader.getStringVector()` returns a `StringVector` that views one,
+  `TableReader.getStrings()` reads every string at once, and
+  `TableReader.getStringVectorItem()` reads one from its ends.
 - API for the code that tafla-gen generates, which lays out the fields whose
   sizes the schema fixes itself, and may change with it:
   `TableSizer.addTableBytes()`, which adds a nested table or a vector's items of
@@ -143,6 +143,16 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader`'s names follow the other runtimes', which `API.md` lists:
+  `getSize()` and `getVersion()` are `size()` and `version()`, and
+  `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.
+  `getStringVector()` returns a `StringVector`, which reads each string when
+  it's asked for, as the other runtimes' readers do, rather than every string at
+  once: a string that doesn't read fails when it's read, rather than when the
+  vector is. `getStrings()` reads every string at once, as `getStringVector()`
+  did. `TableLayout`'s `sized()` and `versioned()` are `isSized()` and
+  `isVersioned()`, as in Rust, Go and C++, whose `sized()` returns a sized
+  layout.
 - The numeric setters in `TableBuilder` and `TableWriter`, scalar and multibyte
   array getters in `TableReader`, array element writers and standalone scalar
   writes share helpers within each group. The 64-bit reads and stores also share
@@ -353,13 +363,13 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
-- `StringVector.toArray()` and `TableReader.getStringVector()` now take time
-  linear in the number of strings plus their UTF-8 bytes. Long lists of empty
-  strings and lists with an invalid string near the end could take quadratic
-  time, as the reader repeatedly scanned the same ends. Lists that alternate
-  pairs of strings of ASCII with pairs outside it took linear time, but many
-  times as long, since the reader left each run of up to 16 KiB after two
-  strings and then scanned and decoded the rest of it again.
+- `StringVector.toArray()` and `TableReader.getStrings()` now take time linear
+  in the number of strings plus their UTF-8 bytes. Long lists of empty strings
+  and lists with an invalid string near the end could take quadratic time, as
+  the reader repeatedly scanned the same ends. Lists that alternate pairs of
+  strings of ASCII with pairs outside it took linear time, but many times as
+  long, since the reader left each run of up to 16 KiB after two strings and
+  then scanned and decoded the rest of it again.
 - A struct writer whose write threw no longer breaks later writes.
 - `TableWriter` writes padding as zeros and never writes past its bytes.
 - `TableReader` fails with `DecodeError` on a detached or shrunk buffer.

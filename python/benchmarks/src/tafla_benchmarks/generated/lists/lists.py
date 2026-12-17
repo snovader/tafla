@@ -45,7 +45,7 @@ class StringList:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return {"items": reader.get_string_vector(reader.root_offset(0))}
+        return {"items": reader.get_strings(reader.root_offset(0))}
 
     def field_values(self) -> StringListFieldValues:
         """Reads every field's value at once into a tuple, in the fields' order, as
@@ -54,7 +54,7 @@ class StringList:
         It raises ``DecodeError`` for bytes that the getters can't read, as they do.
         """
         reader = self._reader
-        return (reader.get_string_vector(reader.root_offset(0)),)
+        return (reader.get_strings(reader.root_offset(0)),)
 
     @classmethod
     def read_values(cls, data: Buffer) -> StringListFieldValues:
@@ -65,7 +65,7 @@ class StringList:
         bytes that the getters can't read.
         """
         reader = TableReader(data, cls._LAYOUT)
-        return (reader.get_string_vector(reader.root_offset(0)),)
+        return (reader.get_strings(reader.root_offset(0)),)
 
 
 class StringListFields(TypedDict):

@@ -260,7 +260,7 @@ def _vector_item(
     test.assertEqual(from_count, found)
     test.assertEqual(among_every, found)
 
-    item = _outcome(lambda: list(reader.get_vector(position)[index]))
+    item = _outcome(lambda: list(reader.get_vector_item_bytes(position)[index]))
     if found[0] == "error":
         test.assertEqual(item, found)
     return item
@@ -273,7 +273,7 @@ def _string_vector(
     ``StringVector`` must both read, or string ``index``, which the view and
     finding it from the count and its ends must both read"""
     if index is None:
-        every = _outcome(lambda: reader.get_string_vector(position))
+        every = _outcome(lambda: reader.get_strings(position))
         test.assertEqual(
             _outcome(lambda: StringVector(reader, position).tolist()), every
         )

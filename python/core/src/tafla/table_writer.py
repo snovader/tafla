@@ -132,7 +132,7 @@ class TableWriter:
         self.__size = size
         self.__length = OFFSET_STRUCTS[size]
         self.__max_length = MAX_LENGTHS[size]
-        self.__sized = layout.sized()
+        self.__sized = layout.is_sized()
         self.__header_size = layout.header_size()
         self.__data = data
         # The start of the table being written, which its offsets count from,
@@ -155,7 +155,7 @@ class TableWriter:
         # its record 4% faster.
         writer = cls.__new__(cls)
         size = layout.offset_size()
-        sized = layout.sized()
+        sized = layout.is_sized()
         header_size = layout.header_size()
         data = bytearray(header_size + fields * size)
 

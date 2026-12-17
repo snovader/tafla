@@ -212,5 +212,5 @@ describe('the vector of strings', () => {
 function itemsOf(bytes: Uint8Array): Uint8Array[] {
     const reader = new TableReader(bytes);
 
-    return reader.getVector(reader.rootOffset(0)).map(item => item.slice());
+    return reader.getVectorItemBytes(reader.rootOffset(0)).map(item => item.slice());
 }

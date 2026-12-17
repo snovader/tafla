@@ -38,7 +38,7 @@ public class DecodeException extends RuntimeException {
         /**
          * A header that carries format {@link #version()}, which a reader of version
          * {@link #supported()} can't read. {@link TableReader} doesn't compare versions: a reader
-         * throws it when {@link TableReader#getVersion()} isn't its own.
+         * throws it when {@link TableReader#version()} isn't its own.
          */
         UNSUPPORTED_VERSION,
         /**
@@ -112,7 +112,7 @@ public class DecodeException extends RuntimeException {
 
     /**
      * {@return the error of a header that carries format {@code version}, which a reader of version
-     * {@code supported} can't read}, for a reader to throw when {@link TableReader#getVersion()}
+     * {@code supported} can't read}, for a reader to throw when {@link TableReader#version()}
      * isn't its own
      */
     public static DecodeException unsupportedVersion(long version, long supported) {
@@ -129,7 +129,7 @@ public class DecodeException extends RuntimeException {
     /**
      * {@return the error of a header that carries format {@code version}, which a reader of the
      * versions from {@code first} to {@code last} can't read}, for a reader to throw when
-     * {@link TableReader#getVersion()} isn't one of them
+     * {@link TableReader#version()} isn't one of them
      */
     public static DecodeException versionOutsideRange(long version, long first, long last) {
         return new DecodeException(

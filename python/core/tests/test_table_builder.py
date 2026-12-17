@@ -63,7 +63,9 @@ def _field_as_bytes(field: Description) -> Description:
 
 def root_vector(reader: TableReader, index: int) -> list[bytes]:
     """Reads the items of the vector of a root field"""
-    return [bytes(item) for item in reader.get_vector(reader.root_offset(index))]
+    return [
+        bytes(item) for item in reader.get_vector_item_bytes(reader.root_offset(index))
+    ]
 
 
 def parent_of(nested: Callable[[], TableBuilder | Buffer], length: int) -> bytes:
@@ -519,16 +521,16 @@ class TestVersions(unittest.TestCase):
         table = TableBuilder(0, second).bytes()
 
         self.assertEqual(second.version(), 2)
-        self.assertTrue(second.sized())
-        self.assertEqual(TableReader(table, first).get_version(), 2)
-        self.assertEqual(TableReader(table, second).get_version(), 2)
+        self.assertTrue(second.is_sized())
+        self.assertEqual(TableReader(table, first).version(), 2)
+        self.assertEqual(TableReader(table, second).version(), 2)
 
     def test_rejects_reading_the_version_of_an_unversioned_table(self) -> None:
         layout = TableLayout(sized=True)
         reader = TableReader(TableBuilder(0, layout).bytes(), layout)
 
         with self.assertRaises(TypeError):
-            reader.get_version()
+            reader.version()
 
 
 class TestNestedBuilders(unittest.TestCase):

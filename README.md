@@ -11,7 +11,9 @@ can come from untrusted sources.
 
 tafla hasn't been released yet.
 
-[SPEC.md](SPEC.md) describes the format.
+[SPEC.md](SPEC.md) describes the format, and [API.md](API.md) the runtimes'
+APIs: what each runtime names its reads of vectors, strings and headers, and
+which of their differences are intended.
 
 Each package has a changelog of the changes that each of its releases brings,
 which [RELEASING.md](RELEASING.md) lists, and describes how to release the

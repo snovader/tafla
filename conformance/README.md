@@ -124,8 +124,8 @@ Each field has a `type`:
 - A `bool[]` is the uint8 array of its bools' bytes, 1 and 0, which
   `setBoolArray()` writes as `setUint8Array()` would write those bytes, and
   `getBoolArray()` reads each byte as true when it isn't 0.
-- A `string[]` is a vector of strings, read with `getStringVector()`. Each of
-  its strings is also found from its ends alone, with
+- A `string[]` is a vector of strings, read at once with `getStrings()`. Each
+  of its strings is also found from its ends alone, with
   `getStringVectorItem()`, and compared with the string that reading every
   string finds, as a vector's items are.
 - 64-bit integers are strings, since JSON numbers lose precision past 2^53 in
@@ -155,7 +155,7 @@ in place. A nested table that has no header and its parent's offset type is
 read in place, within its parent's bytes, as `SPEC.md` describes: a vector
 item from its position, from `getVectorOffsets()`. Any other is read as a
 table of its own, with a reader of its own layout: a vector item from its
-bytes, from `getVector()`, and a table field from its position to the end of
+bytes, from `getVectorItemBytes()`, and a table field from its position to the end of
 its parent, since its length isn't written. The suite only nests tables
 without a header with `setTable()`.
 
@@ -462,8 +462,10 @@ The tests follow each implementation's API where it differs:
   test parses `cases.json` with Foundation's `JSONDecoder`, rather than
   `JSONSerialization`, which drops a leading U+FEFF from a string, as the
   `strings` case holds.
-- Go's, C++'s, Swift's and C#'s readers return a `StringVector` of a
-  `string[]`, which holds the count as their `Vector` does, so their tests
+- Every reader's `getStringVector()`, or its language's form of the name,
+  returns a `StringVector` of a `string[]`, which holds the count. Go's,
+  C++'s, Swift's and C#'s `StringVector` holds it as their `Vector` does, and
+  those readers have no getter of one string that takes the count, so their tests
   find each string from its ends with the view's `Get(i)`, `get(i)`,
   subscript or indexer, rather than with a getter that takes the count.
   Java's `getStringVectorItem()`, Python's `get_string_vector_item()` and

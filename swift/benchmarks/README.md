@@ -548,7 +548,7 @@ What differs from the TypeScript suite:
 - A `String` owns its bytes, so every string that a list reads is a copy,
   validated as UTF-8 as it's copied, and each of the strings here, of more
   than the 15 bytes that a `String` holds within itself, is an allocation.
-  TypeScript's `getStringVector()` decodes runs of ASCII strings at once
+  TypeScript's `getStrings()` decodes runs of ASCII strings at once
   and slices them; Swift's `Array(_:)` reads each string from its ends, as
   the subscript does.
 

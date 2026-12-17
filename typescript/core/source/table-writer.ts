@@ -1442,7 +1442,7 @@ function writeHeader(bytes: Uint8Array, layout: TableLayout): void {
     const version = layout.version();
 
     let slot = 0;
-    if (layout.sized()) {
+    if (layout.isSized()) {
         setSlot(bytes, slot, size, bytes.length);
         slot += size;
     }

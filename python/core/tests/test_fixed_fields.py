@@ -430,7 +430,7 @@ class TestMessages(unittest.TestCase):
                 expected,
             )
             # And None for a version other than the one that it was written in
-            if version is not None and outcome_of(reader.get_version) != version:
+            if version is not None and outcome_of(reader.version) != version:
                 expected = [None]
             self.assertEqual(
                 read_outcome(lambda data=data: [read_message(data, fields, version)]),
@@ -448,7 +448,7 @@ class TestMessages(unittest.TestCase):
         reader = TableReader(data, layout)
 
         expected = outcome_of(partial(reader.get_fields, 0, fields))
-        if expected is not None and outcome_of(reader.get_version) != version:
+        if expected is not None and outcome_of(reader.version) != version:
             expected = None
         self.assertEqual(
             outcome_of(partial(TableReader.read_fields, data, fields, version)),

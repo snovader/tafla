@@ -24,7 +24,7 @@ A format's header, shared by its writer and its readers:
 >>> data = builder.bytes()
 
 >>> reader = TableReader(data, LAYOUT)
->>> reader.get_version() == FORMAT_VERSION
+>>> reader.version() == FORMAT_VERSION
 True
 >>> reader.get_float64(reader.root_offset(0))
 59.3293
@@ -120,9 +120,11 @@ then the fields in the order they were set:
   it ends, so ``get_vector_offset()`` finds any item from two ends.
 - A vector of strings lays out its count and ends as a vector of tables does,
   and then each string's UTF-8, one after another, without a count of its
-  own. ``get_string_vector()`` reads every string, and
-  ``get_string_vector_item()`` one from its two ends, as a ``StringVector``
-  reads it.
+  own. ``get_string_vector()`` returns a ``StringVector``, which reads each
+  string when it's asked for, from its two ends, as
+  ``get_string_vector_item()`` does, so a string raises only when it's read.
+  ``get_strings()`` reads every string at once, and raises for the first that
+  doesn't read.
 
 Implementations
 ---------------
@@ -346,7 +348,7 @@ Using the API wrongly raises other errors, whatever the bytes:
   it.
 - ``set_string_vector()`` raises ``TypeError`` for a ``str``, which is a
   sequence of its characters.
-- ``get_version()`` raises ``TypeError`` when the layout has no version.
+- ``version()`` raises ``TypeError`` when the layout has no version.
 
 TableWriter's contract
 ----------------------

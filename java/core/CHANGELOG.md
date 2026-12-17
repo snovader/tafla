@@ -96,7 +96,8 @@ repository's first commits, for code built from its source before the release.
   generated code's structs.
 - Vectors of strings, which the format now has: a count, the end of each
   string and the strings' UTF-8, one after another.
-  `TableReader.getStringVector()` reads every string into a `String[]`, and
+  `TableReader.getStrings()` reads every string into a `String[]`,
+  `getStringVector()` returns a `StringVector` that views them, and
   `getStringVectorItem()` reads one from its ends and the count that
   `getVectorLength()` read, without reading the others. `StringVector`
   views the strings as a random-access, unmodifiable `List`, whose `get()`
@@ -111,6 +112,17 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- `TableReader`'s names follow the other runtimes', which `API.md` lists:
+  `getSize()` and `getVersion()` are `size()` and `version()`, and
+  `getVector()`, which returns a copy of each item's bytes, is
+  `getVectorItemBytes()`. `getStringVector()` returns a `StringVector`, which
+  reads each string when it's asked for, as the other runtimes' readers do,
+  rather than every string at once into a `String[]`: a string that doesn't
+  read throws when it's read, rather than when the vector is. `getStrings()`
+  reads every string at once, as `getStringVector()` did. `TableLayout`'s
+  `sized()` and `versioned()` are `isSized()` and `isVersioned()`, as in
+  Rust, Go and C++, whose `sized()` returns a sized layout;
+  `TableLayout.Builder.sized(boolean)` keeps its name.
 - `TableBuilder` throws a `BuildException`, an `IllegalArgumentException`, for
   a field past the table's count and for writing a table with fields left to
   set, rather than an `IllegalStateException`, since the table is one that it

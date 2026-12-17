@@ -123,9 +123,9 @@ def read_corrupted(data: bytes, table: Description) -> None:
     reader = TableReader(data, layout_of(layout))
     description_reader = DescriptionReader(data, layout)
 
-    reads: list[Callable[[], object]] = [reader.get_size]
+    reads: list[Callable[[], object]] = [reader.size]
     if layout["versioned"]:
-        reads.append(reader.get_version)
+        reads.append(reader.version)
 
     for index, field in enumerate(table["fields"]):
         reads.append(partial(description_reader.read_root_field, index, field))
@@ -345,14 +345,14 @@ _GETTERS: dict[str, _Getter] = {
             *(f"get_{kind}_array" for kind in FORMATS),
             "get_bool_array",
             "get_string",
-            "get_vector",
+            "get_vector_item_bytes",
             "get_vector_offsets",
         ]
     },
     "get_struct": lambda reader, position: reader.get_struct(position, 9),
     "get_struct_array": lambda reader, position: reader.get_struct_array(position, 3),
     "get_vector_offset": _last_vector_item,
-    "get_string_vector": TableReader.get_string_vector,
+    "get_strings": TableReader.get_strings,
     "get_string_vector_item": _last_string,
 }
 
@@ -384,11 +384,11 @@ class TestUntrustedBytes(unittest.TestCase):
 
         if layout["sized"]:
             with suppress(DecodeError):
-                self.assertEqual(reader.get_size(), len(serialized))
+                self.assertEqual(reader.size(), len(serialized))
 
         if layout["versioned"]:
             with suppress(DecodeError):
-                self.assertEqual(reader.get_version(), table["version"])
+                self.assertEqual(reader.version(), table["version"])
 
         for index, field in enumerate(table["fields"]):
             with suppress(DecodeError):
@@ -436,9 +436,9 @@ class TestUntrustedBytes(unittest.TestCase):
 
             return _GETTERS[getter](reader, position)
 
-        reads: list[Callable[[], object]] = [reader.get_size, read_value]
+        reads: list[Callable[[], object]] = [reader.size, read_value]
         if layout["versioned"]:
-            reads.append(reader.get_version)
+            reads.append(reader.version)
 
         for read in reads:
             with suppress(DecodeError):

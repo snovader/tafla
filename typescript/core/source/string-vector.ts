@@ -2,8 +2,9 @@ import type { TableReader } from './table-reader.ts';
 
 /**
  * A vector of strings in a table, which reads each string when it's asked
- * for, from its end and the end of the string before it. The code that
- * tafla-gen generates returns one from the getter of a `[string]` field.
+ * for, from its end and the end of the string before it.
+ * `TableReader.getStringVector()` returns one, and so does the getter of a
+ * `[string]` field in the code that tafla-gen generates.
  */
 export class StringVector {
     declare private readonly _reader: TableReader;
@@ -52,6 +53,6 @@ export class StringVector {
      * valid UTF-8: the error that `get()` throws for the first such string.
      */
     toArray(): string[] {
-        return this._reader.getStringVector(this._position);
+        return this._reader.getStrings(this._position);
     }
 }

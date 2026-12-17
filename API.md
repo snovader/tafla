@@ -1,0 +1,218 @@
+# The runtimes' API
+
+tafla's eight runtimes read and write one format, which [SPEC.md](SPEC.md)
+describes, with APIs that share their domain names: table, field, layout, offset
+type, offset size, vector, builder, reader and decode error. Each spells them as
+its language does. This file lists where the runtimes' readers and builders
+differ beyond spelling, which of those differences are intended, and why, so
+that a difference that isn't listed here is a bug to fix rather than a choice to
+keep.
+
+The tables give each runtime's name for a method. Where a name differs only in
+case, as `getStrings()` and `get_strings()` do, it's the same method.
+
+## Header reads
+
+A table's header holds its length when its layout is sized, and its version when
+it's versioned, as `SPEC.md` describes.
+
+| Runtime    | Length                           | Version                       | Layout's flags                   |
+| ---------- | -------------------------------- | ----------------------------- | -------------------------------- |
+| TypeScript | `size(): number`                 | `version(): number`           | `isSized()`, `isVersioned()`     |
+| Python     | `size() -> int`                  | `version() -> int`            | `is_sized()`, `is_versioned()`   |
+| Java       | `size(): long`                   | `version(): long`             | `isSized()`, `isVersioned()`     |
+| Rust       | `size() -> Result<usize, _>`     | `version() -> Result<u32, _>` | `is_sized()`, `is_versioned()`   |
+| Go         | `Size() (int, error)`            | `Version() (uint32, error)`   | `IsSized()`, `IsVersioned()`     |
+| C++        | `size() -> std::size_t`          | `version() -> std::uint32_t`  | `is_sized()`, `is_versioned()`   |
+| Swift      | `size: Int`, a throwing property | `version: UInt32`, likewise   | `isSized`, `isVersioned`         |
+| C#         | `GetSize(): uint`                | `GetVersion(): uint`          | `Sized`, `Versioned`, properties |
+
+The length of a table whose layout isn't sized is the length of the bytes that
+the reader was given. Reading the length of a sized table fails with the decode
+error when the bytes can't hold it. Reading the version of a layout without one
+is a mistake of the caller's, rather than of the bytes: it fails with
+`TypeError` in TypeScript and Python, `IllegalStateException` in Java,
+`InvalidOperationException` in C#, a panic in Go, and a precondition in Swift.
+Rust and C++ offer `version()` only on a reader of a versioned layout.
+
+A layout's flags say what a layout is. A layout's `version()` is the version
+that writers write, which `TableReader`'s `version()` reads back from a table.
+The options that make a layout, such as TypeScript's
+`TableLayout.create({ sized })`, Python's `TableLayout(sized=...)` and Java's
+`TableLayout.builder().sized(boolean)`, name what they set, as do Rust's, Go's
+and C++'s `sized()`, which return a sized layout.
+
+- C# reads the length and the version with `GetSize()` and `GetVersion()`,
+  methods, since .NET's design guidelines keep properties from throwing, and its
+  layout's flags, which can't fail, are properties. Swift's `size` and `version`
+  are properties whose getters throw.
+
+## Vectors of tables
+
+A vector's items are tables, and each is read either in place, with the reader
+of its parent, or from its own bytes, with a reader of its own layout, as
+`SPEC.md` describes.
+
+| Runtime    | Count                         | One item                                                                       | Every item                                                                                 | A view                             |
+| ---------- | ----------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ | ---------------------------------- |
+| TypeScript | `getVectorLength(position)`   | `getVectorOffset(position, i)`, `getVectorItemOffset(position, count, i)`      | `getVectorOffsets()`: `number[]`; `getVectorItemBytes()`: `Uint8Array[]`, views            | Generated `<Item>Vector`           |
+| Python     | `get_vector_length(position)` | `get_vector_offset(position, i)`, `get_vector_item_offset(position, count, i)` | `get_vector_offsets()`: `array[int]`; `get_vector_item_bytes()`: `list[memoryview]`, views | Generated `<Item>Vector`           |
+| Java       | `getVectorLength(position)`   | `getVectorOffset(position, i)`, `getVectorItemOffset(position, count, i)`      | `getVectorOffsets()`: `int[]`; `getVectorItemBytes()`: `byte[][]`, copies                  | Generated `<Item>Vector`, a `List` |
+| Rust       | `Vector::len()`               | `Vector::get(i)`, `get_in_place(i)`: `&[u8]`                                   | `iter()`, `iter_in_place()`, lazy                                                          | `get_vector(position)`: `Vector`   |
+| Go         | `Vector.Len()`                | `Get(i)`, `GetInPlace(i)`: `[]byte`                                            | `Items()`, `ItemsInPlace()`, lazy                                                          | `GetVector(position)`: `Vector`    |
+| C++        | `Vector::size()`              | `get(i)`, `get_in_place(i)`: `std::span`                                       | `items()`, `items_in_place()`, lazy                                                        | `get_vector(position)`: `Vector`   |
+| Swift      | `Vector.count`                | `item(at:)`, `itemInPlace(at:)`: `RawSpan`                                     | `indices`, lazy                                                                            | `vector(at:)`: `Vector`            |
+| C#         | `Vector.Count`                | `Get(i)`, `GetInPlace(i)`: `ReadOnlySpan<byte>`                                | `Items()`, `ItemsInPlace()`, lazy                                                          | `GetVector(position)`: `Vector`    |
+
+Reading the count checks that the count, and the slots that hold the items'
+ends, lie within the bytes, so a count that the bytes can't hold fails before
+anything is allocated for it. The ends' values are checked when the items that
+they bound are read: a view, or a lazy iteration, fails at the first item that
+ends before it starts or past the bytes, and a read of every item at once fails
+before it returns any. In Python, iterating a generated view checks every item's
+end before it returns the first item. For a table of fixed size without structs,
+the view's `iter_field_values()` instead checks each item's end as it reaches
+the item; for any other table, it iterates the view, and so checks every end
+first.
+
+- **Items as positions or as bytes.** In TypeScript, Python and Java, an item is
+  a position, which the reader of the whole buffer reads, and in the other
+  runtimes it's the item's bytes. Each language allows both. A slice of bytes is
+  a value without an allocation in Rust, Go, C++, Swift and C#, and a reader of
+  a slice is too; in TypeScript and Python, a view of the item's bytes and a
+  reader of them are objects, and Java has no slice of a `byte[]`. Reading a
+  vector of 100 nested tables in Node 26.13, the comparison suite's workload,
+  took 1.27 µs through the generated view of positions, and 8.69 µs reading each
+  item's bytes with a reader of its own. That measures one way of reading the
+  bytes, which creates a view and a reader for each item, rather than every way;
+  it's the reason to keep positions while no faster way to read bytes is
+  measured.
+- **No runtime view of positions in TypeScript, Python and Java.** The code that
+  tafla-gen generates holds each vector's count in a view of its own, whose
+  `get(i)` passes the count to `getVectorItemOffset()`, so that the count is
+  read and checked once. A runtime `Vector` of positions, wrapped by the
+  generated view, read the same vector in 1.61–1.64 µs against 1.27, as one
+  prototype in Node 26.13. It measures that prototype rather than every design
+  of one, and a runtime view can be added as `getVector()` if a design measures
+  as fast.
+- The methods that take a vector's `count` exist for the views that hold it:
+  `getVectorItemOffset()` for the generated views, `getStringVectorItem()` for
+  `StringVector`, and Java's `getVectorItemsStart()` and `getVectorItemEnd()`
+  for its views' iterators, which read one end for each item. Python's
+  `get_vector_fields()` and `iter_vector_fields()` read each item's values in
+  one call, for its generated code.
+
+## Vectors of strings
+
+A vector of strings lays out its count and ends as a vector of tables does, and
+then each string's UTF-8. In every runtime, the reader's `getStringVector()`, in
+its language's form of the name, returns a `StringVector`, which reads each
+string when it's asked for, from its two ends, without reading the others.
+
+| Runtime    | The view                                                      | One string                      | Every string, at once                                         |
+| ---------- | ------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------- |
+| TypeScript | `getStringVector(position)`: `StringVector`                   | `get(i)`                        | `getStrings(position)`, `toArray()`: `string[]`               |
+| Python     | `get_string_vector(position)`: `StringVector`                 | `view[i]`                       | `get_strings(position)`, `tolist()`: `list[str]`              |
+| Java       | `getStringVector(position)`: `StringVector`, a `List<String>` | `get(i)`                        | `getStrings(position)`: `String[]`; the view's iterator, lazy |
+| Rust       | `get_str_vector(position)`: `StringVector`                    | `get(i)`: `&str`, borrowed      | `to_vec()`: `Vec<&str>`, borrowed                             |
+| Go         | `GetStringVector(position)`: `StringVector`                   | `Get(i)`, borrowed              | `Strings()`: `[]string`, borrowed                             |
+| C++        | `get_string_vector(position)`: `StringVector`                 | `get(i)`: `std::string_view`    | `to_vector()`: `std::vector<std::string_view>`                |
+| Swift      | `stringVector(at:)`: `StringVector`                           | `view[i]`, a throwing subscript | `[String](view)`                                              |
+| C#         | `GetStringVector(position)`: `StringVector`                   | `view[i]`                       | `ToArray()`: `string[]`                                       |
+
+Viewing the vector checks that its count, and the slots that hold its strings'
+ends, lie within the bytes, and fails with the decode error otherwise. The ends'
+values are checked when the strings that they bound are read, and so is each
+string's UTF-8: through the view's index, a string that ends before it starts or
+past the bytes, or isn't valid UTF-8, fails when it's read, and the strings
+before it read. Reading every string at once fails with the error of the first
+string that fails, before it returns any. Python's `iter(view)` reads every
+string at once, as `tolist()` does, and then iterates over them, so it fails
+before it returns any string; its index reads one string. Java's iterator, and
+Rust's, C++'s and C#'s iteration, read each string as it's reached.
+
+A view reads the bytes that its reader was given, and how long they stay
+readable follows each language's rules for memory:
+
+- In TypeScript, Python and Java, a view holds its reader, which holds the
+  bytes, so they stay alive while the view is held.
+- In Go, a view holds a slice of the bytes, which keeps them alive, and the
+  strings that it returns share them, so the bytes must not change while the
+  strings are in use.
+- In Rust, a view and its strings borrow the bytes, and the borrow checker keeps
+  them from outliving the bytes.
+- In Swift, a view is nonescapable, and in C#, a `ref struct` over the reader's
+  span, so neither can outlive the bytes. The strings that they return are new
+  strings, the caller's to keep.
+- In C++, a view and its `std::string_view`s borrow the bytes, and the caller
+  must keep the bytes alive, and unchanged, while they're used.
+
+Reading every string at once can take less time than reading each, since the
+strings lie one after another: TypeScript decodes runs of strings of ASCII at
+once, and the other runtimes but Swift read each end once, as the next string's
+start. It isn't faster for every workload: `yarn bench:lists`, which
+`typescript/benchmarks/README.md` describes, measures some where TypeScript's
+reads at once take longer than its reads of each. Swift's `[String](view)` reads
+each string through the view's subscript, from its two ends, since a Swift
+`String` validates its UTF-8 as it's copied, which leaves no saving in reading
+the strings as one run. Rust's, Go's and C++'s strings are views of the bytes,
+and the other runtimes' are new strings.
+
+`getStringVectorItem(position, count, index)`, in TypeScript, Python and Java,
+and Rust's `get_str_vector_item()`, read one string with the count that a caller
+has read, as `StringVector` does in TypeScript, Python and Java, and as a
+binding of Rust's reader to another language does.
+
+## Building tables in place
+
+Each builder can record a nested table, or each item of a vector, among its
+parent's fields, through a function that sets its fields, rather than from a
+builder of its own.
+
+| Runtime    | A table                                    | A vector                                     | The function's argument |
+| ---------- | ------------------------------------------ | -------------------------------------------- | ----------------------- |
+| TypeScript | `setTableInPlace(fields, fill)`            | `setVectorInPlace(count, fields, fill)`      | `TableItem`             |
+| Python     | `set_table_in_place(fill, *args, fields=)` | `set_vector_in_place(values, fill, fields=)` | The builder             |
+| Java       | `setTable(fields, fill)`                   | `setVector(count, fields, fill)`             | `Item`                  |
+| Rust       | `set_table_with(fields, fill)`             | `set_vector_with(count, fields, fill)`       | `InPlaceTable`          |
+| Go         | `SetTableFunc(fields, fill)`               | `SetVectorFunc(count, fields, fill)`         | `Item`                  |
+| C++        | `set_table(fields, fill)`                  | `set_vector(count, fields, fill)`            | `Item`                  |
+| Swift      | `setTable(fields:_:)`                      | `setVector(count:fields:_:)`                 | `Item`                  |
+| C#         | `SetTable(fields, fill)`                   | `SetVector(count, fields, fill)`             | `Item`                  |
+
+Java, C++, Swift and C# overload `setTable()` and `setVector()`, whose arguments
+tell a nested builder from a function, and the other runtimes give the in-place
+calls names of their own. TypeScript could declare overloads, and Python could
+dispatch on its arguments' types, but each would then check its arguments' types
+at run time, on a builder's hot path, and document two contracts under one name.
+Rust's `_with` and Go's `Func` are their languages' usual suffixes for a call
+that takes a function. Python's `set_vector_in_place()` takes the values to
+write, and calls the function with the builder and each value, where the others
+take a count and call it with each index.
+
+## Writing for generated code
+
+Every runtime's `TableWriter` shares the calls that write fields, in each
+language's case: `startTable()` and `endTable()` around a nested table, a setter
+of each type that takes the field's index, and `setVector()` and `setItemEnd()`
+around a vector's items. Its `TableSizer`, which counts a table's length before
+the writer is made, has an adder for each setter, such as `addString()` for
+`setString()` and `addVector()` for `setVector()`, and its own `startTable()`
+and `endTable()`. Python has no `TableSizer`: its writer appends each field as
+it's set.
+
+Each runtime's writer has paths of its own for the code that tafla-gen
+generates, such as Go's `ReserveFields()`, C#'s `SetEncodedStrings()` and
+TypeScript's `reserveStringRun()`, which write a table's fields or strings in
+bulk where that runtime measured them faster. Their documentation says that
+they're for generated code and may change with the generator. They're part of no
+runtime's stable API, and don't need to match.
+
+## Accepted differences of spelling
+
+These differ in name or shape without differing in meaning, and are left as they
+are: the names of the bytes that a builder returns, such as `bytes()`,
+`to_bytes()`, `Bytes()` and `ToArray()`; TypeScript's `addStringRun()` and C#'s
+`AddEncodedStrings()`, which size the strings that generated code encoded once;
+and the type of an item built in place, which is `TableItem` in TypeScript, the
+builder itself in Python, `InPlaceTable` in Rust and `Item` in the others.
