@@ -426,6 +426,42 @@ const LAYING_OUT = {
     }
 };
 
+/** The most room that C#'s `BufferWriterTable` asks a buffer writer for, its `MaxRoom` */
+const BUFFER_WRITER_MAX_ROOM = 0x7fffffc7;
+
+/**
+ * Checks that generated C#'s `SerializeTo()` of a `Top` of `tablesInPairs()`
+ * writes it into new bytes when its room is more than an array's, as native
+ * generation does, rather than asking a buffer writer for a room that a
+ * 32-bit `usize` wrapped: `Top` falls back to `Serialize()`, no room is a
+ * constant that `BufferWriterTable.Get()` takes, and each table's
+ * `MaxByteLength()` starts with at most one byte past `MaxRoom`
+ *
+ * @param {string} what
+ * @param {string} code
+ */
+function checkBufferWriterRooms(what, code) {
+    // Only a message has a SerializeTo()
+    const serializeTo = code.slice(code.indexOf('public int SerializeTo('));
+    if (
+        !serializeTo.includes(
+            'return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());'
+        )
+    ) {
+        fail(`${what}: SerializeTo() doesn't write Top into new bytes`);
+    }
+    if (/BufferWriterTable\.Get\(bufferWriter, \d/.test(code)) {
+        fail(`${what}: SerializeTo() asks for a constant room`);
+    }
+    for (const [, room] of code.matchAll(
+        /long MaxByteLength\(\) => (\d+)L/g
+    )) {
+        if (Number(room) > BUFFER_WRITER_MAX_ROOM + 1) {
+            fail(`${what}: a MaxByteLength() of ${room}`);
+        }
+    }
+}
+
 // T28 is longer than `uint32` offsets address, and four T26 are too, though
 // each isn't, and other tables fit with a string's offset, but not with its
 // count
@@ -464,6 +500,9 @@ for (const [last, top] of [
         }
 
         const code = [...response.files.values()][0];
+        if (target === 'csharp') {
+            checkBufferWriterRooms(what, code);
+        }
         if (layingOut.whole(code, fields)) {
             fail(`${what}: Top is written whole`);
         }

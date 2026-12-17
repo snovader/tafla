@@ -102,6 +102,25 @@ public readonly struct StringScratch
     }
 
     /// <summary>
+    /// Returns the room that a vector of strings of <paramref name="values"/> takes in a table of
+    /// <paramref name="offsetType"/>, from their lengths alone: its count, the end of each string, and
+    /// the most bytes that their UTF-8 can take, 3 for each UTF-16 code unit, as a
+    /// <see cref="BufferWriterTable"/> is taken with it.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">A string is null.</exception>
+    public static long VectorRoom(ReadOnlySpan<string> values, OffsetType offsetType)
+    {
+        var room = (values.Length + 1L) * offsetType.Size;
+        foreach (var value in values)
+        {
+            ArgumentNullException.ThrowIfNull(value, nameof(values));
+            room += 3L * value.Length;
+        }
+
+        return room;
+    }
+
+    /// <summary>
     /// Takes the thread's scratch, or a new one where it has none or one of less than
     /// <paramref name="room"/> bytes, for strings whose <see cref="Room"/> is <paramref name="room"/>
     /// in all. Its bytes aren't zero.

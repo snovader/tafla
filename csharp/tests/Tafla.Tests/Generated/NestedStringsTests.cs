@@ -78,6 +78,22 @@ public class NestedStringsTests
             Assert.Equal(expected, SerializedInto(fields.SerializeInto));
         });
 
+    /// <summary>
+    /// <c>SerializeTo()</c> writes the vectors of strings of the message, its nested tables and its
+    /// vectors' items straight into the buffer writer's memory, without a scratch, at any depth, as
+    /// <c>SerializeInto()</c> writes them
+    /// </summary>
+    [Fact]
+    public void VectorsOfStringsAtAnyDepthAreWrittenIntoABufferWriterAsIntoBytes() =>
+        Gen.Select(StringVectors, Pages)
+            .Check(sample =>
+            {
+                var (vectors, page) = sample;
+
+                Assert.Equal(SerializedInto(vectors.SerializeInto), SerializedTo(vectors.SerializeTo));
+                Assert.Equal(SerializedInto(page.SerializeInto), SerializedTo(page.SerializeTo));
+            });
+
     /// <summary>A vector of strings in a message of uint16 offsets, whose count and ends are of 2 bytes</summary>
     [Fact]
     public void AVectorOfStringsOfUInt16OffsetsIsWrittenAsTableBuilderWritesIt() =>
@@ -444,6 +460,16 @@ public class NestedStringsTests
 
         error?.Throw();
         return written!;
+    }
+
+    /// <summary>Returns what <paramref name="serializeTo"/> writes into a new buffer writer, which it advanced by its length</summary>
+    private static byte[] SerializedTo(Func<IBufferWriter<byte>, int> serializeTo)
+    {
+        var bufferWriter = new ArrayBufferWriter<byte>();
+        var length = serializeTo(bufferWriter);
+        Assert.Equal(length, bufferWriter.WrittenCount);
+
+        return bufferWriter.WrittenSpan.ToArray();
     }
 
     /// <summary>

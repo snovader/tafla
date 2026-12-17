@@ -249,9 +249,11 @@ or read its tables, or a target couldn't generate its code:
   which a type of the same name can't, such as a struct's `Size` and
   `Write()`, a record's `ToString()` and the `ToArray()` of the view of an
   array of `To`s, `FirstVersion`, which a message that reads earlier
-  versions declares, and `Enumerator`, which its views nest; C++ and C#
-  name everything else in full, and Swift names
-  `Swift.Range`, so that a schema can declare `Range`.
+  versions declares, `Enumerator`, which its views nest, and the
+  `SerializeInto()`, `SerializeTo()` and `SerializeCounted()` of a
+  message's fields, which name its reader; C++ and C# name everything else
+  in full, and Swift names `Swift.Range`, so that a schema can declare
+  `Range`.
   `src/generate/reserved.rs` lists them.
 - A definition's fields have distinct names in `camelCase` too, which
   TypeScript, JavaScript, Java and Swift name them in. It drops the
@@ -1051,6 +1053,81 @@ longer than encoding it into the table. `SerializeInto()` and
 vector, so no method is generated twice. A message that's written while
 another is, on the same thread, such as by the `MemoryManager<T>` of a
 field's memory, rents a scratch of its own.
+
+### C# buffer writers
+
+A C# message's fields also declare `SerializeTo(IBufferWriter<byte>)`, which
+writes the message into the memory of a caller's buffer writer, such as an
+`ArrayBufferWriter<byte>` or a `PipeWriter`, advances the buffer writer past
+it, and returns its length. It asks the buffer writer for the most bytes
+that the message can take, its room, and writes the message forward into
+them through the runtime's `BufferWriterTable`, each string encoded once,
+straight into the buffer writer's memory, with no `TableSizer` and no
+`StringScratch`:
+
+```csharp
+public int SerializeTo(global::System.Buffers.IBufferWriter<byte> bufferWriter)
+{
+    var room =
+        19L
+        + global::Tafla.StringScratch.Room(Key, global::Tafla.OffsetType.UInt32)
+        + global::Tafla.StringScratch.Room(Name, global::Tafla.OffsetType.UInt32)
+        + 4L * Values.Length;
+    if (room > global::Tafla.BufferWriterTable.MaxRoom)
+    {
+        // A message whose room is more than an array's is written into new bytes, and copied
+        return global::Tafla.BufferWriterTable.Write(bufferWriter, Serialize());
+    }
+
+    var table = global::Tafla.BufferWriterTable.Get(bufferWriter, room);
+    var writer = table.CreateWriter(3, Entry.TableLayout);
+    writer.SetString(0, Key);
+    writer.SetString(1, Name);
+    writer.SetUInt32Array(2, Values.Span);
+
+    return table.Finish(in writer, 3, Entry.TableLayout);
+}
+```
+
+The room adds up the header and offsets, each fixed field's size, each
+array's length times its items' size and the padding before it, and each
+string's `StringScratch.Room()`, 3 bytes for each UTF-16 code unit and its
+count, from the fields' lengths without reading the strings. A vector of
+strings takes `StringScratch.VectorRoom()`, its ends among it, and a nested
+table, or each table of a vector, its internal `MaxByteLength()`, which
+adds up its own fields so and its padding. A message that's written whole,
+of fixed fields and a string after them, is written as `Serialize()` lays
+it out, with `table.Bytes` and `table.Encode()`, and one of fixed fields
+alone asks for its length. A message whose room is more than an array
+holds, `BufferWriterTable.MaxRoom`, is written into new bytes by
+`Serialize()` and copied, with `BufferWriterTable.Write()`, which asks for
+its length alone.
+
+The bytes and the errors are those of `Serialize()`, for fields that don't
+change while they're written; fields that do may be written otherwise, but
+never past the room, as a field that would end past it throws a
+`BuildException` of kind `NotAsSized`. A message that's rejected, as too
+long for its offset type or for an invalid field, leaves the buffer writer
+as it was. The room counts 3 bytes for each code unit, so a message of
+ASCII strings asks for about 3 times its length, which a buffer writer that
+grows, as an `ArrayBufferWriter<byte>` or a `PipeWriter` does, gives at
+once. A buffer writer that can't give it, such as one of a fixed buffer
+that's nearly full, throws an `ArgumentException`, even for a message that
+its memory would hold, and is left as it was: copy `Serialize()`'s bytes
+into it instead, with `BufferWriterTable.Write()`. Fields named
+`serialize_to` or `max_byte_length` are the properties `SerializeTo_` and
+`MaxByteLength_`.
+
+On an Apple M2 Pro with .NET 10, C#'s buffer writers suite wrote the record
+into a kept `ArrayBufferWriter<byte>` in 0.76 of the time that `Serialize()`
+took, the document of 100 rows in 0.60, the document of 100,000 rows in
+0.20, and tables of 16 strings in 0.55 to 0.88, without allocating, and into
+a kept `PipeWriter` in 0.21 to 1.20 of the time, where copying
+`Serialize()`'s bytes into it took 1.15 to 1.73, as
+`csharp/benchmarks/README.md` describes. Counting the strings first, to ask
+for the message's exact length, took 1.34 to 1.56 times as long as asking
+for the room, but for the document of 100,000 rows, whose one string is
+short.
 
 ### Items of the caller's types
 
