@@ -6,12 +6,12 @@ mod common;
 
 use std::path::Path;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use common::{
     DIAGNOSTICS, assert_no_differences, compare_file, example_schemas, files_with_extension,
-    targets, update,
+    generates, targets, update,
 };
 use tafla_gen::{Diagnostic, Options, compile, parse};
 
@@ -170,9 +170,9 @@ fn structs_whose_paths_to_scalars_take_1024_fields_generate_code_for_every_targe
 
 #[test]
 fn declarations_cant_take_a_name_that_the_generated_code_imports() {
-    let mut names = BTreeSet::new();
+    let mut names_of_targets: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for schema in example_schemas() {
-        for (_, target) in targets() {
+        for (name, target) in targets() {
             let files = compile(
                 &schema.file_name,
                 &schema.source,
@@ -180,15 +180,27 @@ fn declarations_cant_take_a_name_that_the_generated_code_imports() {
                 &Options::default(),
             )
             .unwrap();
+            let names = names_of_targets.entry(name).or_default();
             for file in &files {
                 names.extend(imported_names(&file.contents));
             }
         }
     }
-    // Some of each target's
-    for name in ["TableLayout", "Unpack", "List", "Vector"] {
-        assert!(names.contains(name), "{name} in {names:?}");
+    // One of each target's that imports names, by its own syntax
+    for (target, name) in [
+        ("typescript", "TableLayout"),
+        ("javascript", "TableLayout"),
+        ("python", "Unpack"),
+        ("java", "List"),
+        ("rust", "Vector"),
+    ] {
+        if !generates(target) {
+            continue;
+        }
+        let names = &names_of_targets[target];
+        assert!(names.contains(name), "{name} in {target}'s {names:?}");
     }
+    let names: BTreeSet<String> = names_of_targets.into_values().flatten().collect();
 
     for name in names {
         let source = format!("table {name} {{ x: uint8; }}");

@@ -37,6 +37,17 @@ cargo build -p tafla-gen --lib --target wasm32-unknown-unknown --profile wasm
 node gen/tests/wasm/check.mjs target/wasm32-unknown-unknown/wasm/tafla_gen.wasm
 ```
 
+Each of the generator's targets has a Cargo feature, so that a crate can
+build only the one that it generates. CI lints and tests the generator with
+each feature alone, `typescript`, `python`, `java`, `rust`, `go`, `cpp`,
+`swift` or `csharp`, where a test of a target that the build doesn't generate
+isn't compiled, and a test of several checks those that it does:
+
+```sh
+cargo clippy -p tafla-gen --all-targets --no-default-features --features cpp -- -D warnings
+cargo test -p tafla-gen --no-default-features --features cpp
+```
+
 `cargo test` runs the benchmarks' check that every codec reads back what it
 wrote. The benchmarks themselves run with
 `cargo bench -p tafla-benchmarks`, and take about 3 minutes for the

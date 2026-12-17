@@ -394,6 +394,17 @@ pub fn targets() -> Vec<(&'static str, Target)> {
         .collect()
 }
 
+/// Whether this build generates the target of the full name `name`, so that
+/// a test of several targets checks each that the build has. A name that no
+/// build has, such as a misspelled one, fails.
+pub fn generates(name: &str) -> bool {
+    assert!(
+        GOLDEN_ROOTS.iter().any(|root| root.target == name),
+        "tafla-gen has no target `{name}`"
+    );
+    Target::from_name(name).is_some()
+}
+
 /// The files with `extension` in `directory`, by name without the extension
 pub fn files_with_extension(directory: &Path, extension: &str) -> Vec<(String, PathBuf)> {
     let mut files: Vec<(String, PathBuf)> = fs::read_dir(directory)

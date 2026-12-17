@@ -7,7 +7,8 @@ mod common;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use common::{DIAGNOSTICS, Golden, REPOSITORY, read_tree, targets};
+use common::{DIAGNOSTICS, Golden, REPOSITORY, generates, read_tree, targets};
+use tafla_gen::Target;
 
 fn tafla_gen(directory: &str, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tafla-gen"))
@@ -15,6 +16,11 @@ fn tafla_gen(directory: &str, arguments: &[&str]) -> Output {
         .args(arguments)
         .output()
         .unwrap()
+}
+
+/// A target that this build generates, for arguments that any target takes
+fn any_target() -> &'static str {
+    Target::names().next().unwrap()
 }
 
 fn stderr(output: &Output) -> String {
@@ -60,6 +66,7 @@ fn writes_the_golden_files_of_an_example_schema() {
     }
 }
 
+#[cfg(feature = "python")]
 #[test]
 fn writes_every_schema_it_is_given() {
     let out = tempfile::tempdir().unwrap();
@@ -87,7 +94,11 @@ fn accepts_abbreviated_targets() {
         ("js", "javascript"),
         ("py", "python"),
         ("rs", "rust"),
+        ("cs", "csharp"),
     ] {
+        if !generates(name) {
+            continue;
+        }
         let out = tempfile::tempdir().unwrap();
         let output = tafla_gen(
             REPOSITORY,
@@ -116,7 +127,7 @@ fn prints_the_errors_of_an_invalid_schema_and_fails() {
     let output = tafla_gen(
         DIAGNOSTICS,
         &[
-            "rust",
+            any_target(),
             "unknown_types.tafla",
             "--out",
             out.path().to_str().unwrap(),
@@ -129,6 +140,7 @@ fn prints_the_errors_of_an_invalid_schema_and_fails() {
     assert!(read_tree(out.path()).is_empty());
 }
 
+#[cfg(feature = "rust")]
 #[test]
 fn writes_the_valid_schemas_and_prints_the_errors_of_the_others() {
     let out = tempfile::tempdir().unwrap();
@@ -155,6 +167,7 @@ fn writes_the_valid_schemas_and_prints_the_errors_of_the_others() {
     assert_eq!(files, ["shapes.rs"]);
 }
 
+#[cfg(feature = "python")]
 #[test]
 fn writes_neither_of_two_schemas_that_write_the_same_file() {
     let point = "message Point { x: uint8; }\n";
@@ -189,6 +202,7 @@ fn writes_neither_of_two_schemas_that_write_the_same_file() {
     assert_eq!(files, ["pair.py"]);
 }
 
+#[cfg(feature = "java")]
 #[test]
 fn writes_neither_of_two_schemas_that_declare_the_same_java_class() {
     let directory = write_schemas(&[
@@ -235,7 +249,7 @@ fn writes_no_files_whose_paths_differ_only_in_case() {
 
     for (schemas, expected) in [
         (
-            &["py", "a/Point.tafla", "b/point.tafla"][..],
+            &["python", "a/Point.tafla", "b/point.tafla"][..],
             "a/Point.tafla writes Point.py and b/point.tafla writes point.py, \
              which are one file where file names ignore case\n",
         ),
@@ -246,6 +260,9 @@ fn writes_no_files_whose_paths_differ_only_in_case() {
              generated/POINT.java, which are one file where file names ignore case\n",
         ),
     ] {
+        if !generates(schemas[0]) {
+            continue;
+        }
         let out = tempfile::tempdir().unwrap();
         let mut arguments = schemas.to_vec();
         arguments.extend(["--out", out.path().to_str().unwrap()]);
@@ -258,6 +275,7 @@ fn writes_no_files_whose_paths_differ_only_in_case() {
     }
 }
 
+#[cfg(feature = "python")]
 #[test]
 fn generates_a_schema_given_twice_once() {
     let out = tempfile::tempdir().unwrap();
@@ -283,7 +301,7 @@ fn prints_its_help_to_stdout() {
     for arguments in [
         &["--help"][..],
         &["-h"],
-        &["rust", "schema.tafla", "--help"],
+        &[any_target(), "schema.tafla", "--help"],
     ] {
         let output = tafla_gen(REPOSITORY, arguments);
 
@@ -295,9 +313,11 @@ fn prints_its_help_to_stdout() {
             help.starts_with(&format!("tafla-gen {version}\n")),
             "{help}"
         );
-        assert!(help.contains(&format!("\n{USAGE}\n")), "{help}");
-        assert!(help.contains("\n  rust, rs\n"), "{help}");
-        assert!(help.contains("\n  csharp, cs\n"), "{help}");
+        assert!(help.contains(&format!("\n{}\n", usage())), "{help}");
+        for names in Target::names_and_abbreviations() {
+            let line = format!("\n  {}\n", names.join(", "));
+            assert!(help.contains(&line), "{help}");
+        }
         assert!(help.contains("\n  2  The arguments are wrong\n"), "{help}");
     }
 }
@@ -314,8 +334,14 @@ fn prints_its_version_to_stdout() {
     }
 }
 
-const USAGE: &str = "usage: tafla-gen <typescript|javascript|python|java|rust|go|cpp|swift|csharp> <schema>... \
-                     [--out <dir>] [--runtime <module>] [--package <package>]";
+/// The usage, which lists the targets that this build generates
+fn usage() -> String {
+    let targets: Vec<&str> = Target::names().collect();
+    format!(
+        "usage: tafla-gen <{}> <schema>... [--out <dir>] [--runtime <module>] [--package <package>]",
+        targets.join("|")
+    )
+}
 
 /// Fails as wrong arguments do: with the error, the usage and exit code 2,
 /// without writing a file
@@ -332,7 +358,10 @@ fn assert_usage_error(directory: &str, arguments: &[&str], error: &str) {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         stderr(&output),
-        format!("error: {error}\n{USAGE}\nRun `tafla-gen --help` for more.\n"),
+        format!(
+            "error: {error}\n{}\nRun `tafla-gen --help` for more.\n",
+            usage()
+        ),
         "{arguments:?}"
     );
     assert!(read_tree(out.path()).is_empty());
@@ -340,28 +369,32 @@ fn assert_usage_error(directory: &str, arguments: &[&str], error: &str) {
 
 #[test]
 fn rejects_wrong_arguments() {
+    let target = any_target();
+    let targets: Vec<&str> = Target::names().collect();
+    let unknown = format!(
+        "unknown target `cobol`: this build generates {}",
+        targets.join(", ")
+    );
+
     for (arguments, error) in [
         (&[][..], "no target is given"),
-        (&["rust"], "no schema is given"),
+        (&[target], "no schema is given"),
+        (&["cobol", "schemas/shapes.tafla"], unknown.as_str()),
         (
-            &["cobol", "schemas/shapes.tafla"],
-            "unknown target `cobol`: this build generates typescript, javascript, python, java, rust, go, cpp, swift, csharp",
-        ),
-        (
-            &["rust", "schemas/shapes.tafla", "--outdir", "out"],
+            &[target, "schemas/shapes.tafla", "--outdir", "out"],
             "unknown option `--outdir`",
         ),
         (
-            &["rust", "-o", "schemas/shapes.tafla"],
+            &[target, "-o", "schemas/shapes.tafla"],
             "unknown option `-o`",
         ),
         (
-            &["rust", "schemas/shapes.tafla", "--out"],
+            &[target, "schemas/shapes.tafla", "--out"],
             "`--out` needs a value",
         ),
         (
             &[
-                "rust",
+                target,
                 "schemas/shapes.tafla",
                 "--runtime",
                 "a",
@@ -375,6 +408,7 @@ fn rejects_wrong_arguments() {
     }
 }
 
+#[cfg(feature = "java")]
 #[test]
 fn rejects_a_package_that_isnt_a_java_package() {
     assert_usage_error(
@@ -385,6 +419,7 @@ fn rejects_a_package_that_isnt_a_java_package() {
     );
 }
 
+#[cfg(feature = "go")]
 #[test]
 fn rejects_two_schemas_for_go_whose_packages_would_share_a_directory() {
     assert_usage_error(
@@ -395,6 +430,7 @@ fn rejects_two_schemas_for_go_whose_packages_would_share_a_directory() {
     );
 }
 
+#[cfg(feature = "go")]
 #[test]
 fn generates_one_schema_given_twice_for_go() {
     let out = tempfile::tempdir().unwrap();
@@ -423,7 +459,7 @@ fn rejects_an_argument_that_isnt_utf8() {
     let out = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_tafla-gen"))
         .current_dir(REPOSITORY)
-        .args(["rust", "--out", out.path().to_str().unwrap()])
+        .args([any_target(), "--out", out.path().to_str().unwrap()])
         .arg(std::ffi::OsStr::from_bytes(b"caf\xe9.tafla"))
         .output()
         .unwrap();
@@ -433,6 +469,7 @@ fn rejects_an_argument_that_isnt_utf8() {
     assert!(read_tree(out.path()).is_empty());
 }
 
+#[cfg(feature = "python")]
 #[test]
 fn takes_options_before_the_target_and_schemas_after_a_double_dash() {
     let directory = write_schemas(&[("-point.tafla", "message Point { x: uint8; }\n")]);
@@ -494,7 +531,12 @@ fn rejects_a_schema_that_isnt_utf8() {
 
     let output = tafla_gen(
         directory.path().to_str().unwrap(),
-        &["rust", "point.tafla", "--out", out.path().to_str().unwrap()],
+        &[
+            any_target(),
+            "point.tafla",
+            "--out",
+            out.path().to_str().unwrap(),
+        ],
     );
 
     assert_eq!(output.status.code(), Some(1));
@@ -509,6 +551,7 @@ fn rejects_a_schema_that_isnt_utf8() {
     assert!(read_tree(out.path()).is_empty());
 }
 
+#[cfg(feature = "rust")]
 #[test]
 fn reports_a_schema_it_cannot_read_and_writes_the_others() {
     let out = tempfile::tempdir().unwrap();

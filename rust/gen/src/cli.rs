@@ -7,6 +7,7 @@
 //! README.md's "Command" describes.
 //!
 //! ```
+//! # #[cfg(feature = "python")] {
 //! use tafla_gen::cli::Command;
 //!
 //! let arguments = ["python", "point.tafla", "--out", "generated"];
@@ -19,6 +20,7 @@
 //! let generated = generation.generate(|_schema| Ok(b"message Point { x: float64; }".to_vec()));
 //! assert!(generated.errors.is_empty());
 //! assert_eq!(generated.file_sets[0][0].path, "point.py");
+//! # }
 //! ```
 
 use std::collections::hash_map::Entry;
