@@ -300,6 +300,14 @@ mod tests {
         }
 
         assert_eq!(offsets_room(0, 3, NESTED_OFFSET_SIZE), 12);
+        // Widened before it's multiplied and added, so that a 32-bit
+        // `usize` doesn't wrap, and saturated where a 64-bit one overflows
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(
+            offsets_room(usize::MAX, usize::MAX, 4),
+            5 * u64::from(u32::MAX)
+        );
+        #[cfg(target_pointer_width = "64")]
         assert_eq!(offsets_room(usize::MAX, usize::MAX, 4), u64::MAX);
     }
 
