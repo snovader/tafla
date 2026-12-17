@@ -729,6 +729,39 @@ export class TableWriter {
     }
 
     /**
+     * Returns a writer of a table of `fields` fields in `layout` that writes
+     * forward into the start of `bytes`, without a sizer: each string is
+     * encoded once, straight into the table. `finish()` then writes the
+     * header, once the table's length is known, and returns the table.
+     *
+     * The caller makes sure that the table fits, before it writes any byte:
+     * `bytes` must have room for the most bytes that its fields can take,
+     * and that room must be no longer than the layout addresses, so that
+     * the writer never runs out of bytes, and the table's offsets never out
+     * of range. The bytes past the table are left as they were.
+     *
+     * It's for the code that tafla-gen generates, whose `serializeInto()`
+     * adds up that room from the fields' lengths. It may change with the
+     * generator.
+     *
+     * @throws {RangeError} As `TableSizer`'s constructor throws: if `fields`
+     * isn't a non-negative integer.
+     * @throws {BuildError} As it throws too: if the header alone is longer
+     * than the layout addresses.
+     */
+    static forward(
+        bytes: Uint8Array,
+        fields: number,
+        layout: TableLayout
+    ): TableWriter {
+        headerLength(fields, layout);
+
+        // The header that the constructor writes, of the bytes' length, is
+        // written again by finish()
+        return newTableWriter(bytes, fields, layout);
+    }
+
+    /**
      * Writes the header of a table of `fields` fields into `bytes`, which
      * must be as long as the table, as `TableSizer.writer()` makes them. They
      * needn't be zero: the writer writes every byte of the table, padding
@@ -773,6 +806,35 @@ export class TableWriter {
         }
 
         return this._bytes;
+    }
+
+    /**
+     * Ends a table that a writer from `forward()` wrote: writes the header of
+     * `layout`, the layout that the writer was created with, for the
+     * table's length, which is where its last field ended, and returns the
+     * view of the bytes that holds the table.
+     *
+     * @throws {BuildError} Of kind `'not-as-sized'` if the fields ended past
+     * the bytes, as when they changed after their room was added up: a
+     * nested table's offsets and padding are written without a check, so
+     * that their writes past the end are dropped, and the table's view
+     * would be cut short at the end of the bytes. And as
+     * `TableSizer.writer()` throws: if the table is too long for the
+     * layout's offset type.
+     */
+    finish(layout: TableLayout): Uint8Array {
+        const length = this._position;
+        if (!(length <= this._bytes.length)) {
+            throw notAsSized(length, this._bytes.length);
+        }
+        assertAddressable(length, layout);
+
+        const table = this._bytes.subarray(0, length);
+        if (this._headerSize !== 0) {
+            writeHeader(table, layout);
+        }
+
+        return table;
     }
 
     /**

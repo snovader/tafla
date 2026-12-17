@@ -730,12 +730,21 @@ describe('strings in tables and vectors', () => {
     /**
      * Expects `serialize()` to write what `serializeInto()` writes, or throw
      * as it does, given the fields that `make()` returns for each, whose
-     * getters may return other values for the writer than for the sizer
+     * getters may return other values for the writer than for the sizer.
+     * `serializeInto()` writes forward into bytes with room for the most
+     * that the fields first read can take, so where the writer's fields
+     * take other bytes than the sizer counted, and `serialize()` throws for
+     * them, it writes them, as long as they fit.
      */
     function expectAsSerializeInto(make: () => NestedFields): void {
-        expect(outcomeOf(() => Nested.serialize(make()))).toStrictEqual(
-            outcomeOf(() => Nested.serializeInto(make(), room()))
-        );
+        const written = outcomeOf(() => Nested.serialize(make()));
+        const into = outcomeOf(() => Nested.serializeInto(make(), room()));
+        if (typeof written === 'string' && typeof into !== 'string') {
+            expect(['RangeError', 'BuildError']).toContain(classOf(written));
+            return;
+        }
+
+        expect(written).toStrictEqual(into);
     }
 
     it('should write the vector that its getter returns for the writer, of more strings, or throw, as serializeInto() does', () => {

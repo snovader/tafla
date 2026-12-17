@@ -284,6 +284,27 @@ first commits, for code built from its source before the release.
   copies of 0.96–1.01. It needs the runtime that
   has `withStringScratch()`. Messages without vectors of strings make their
   sizer and writer as before.
+- The `serializeInto()` that tafla-gen generates for a TypeScript or
+  JavaScript message writes the message forward into the caller's bytes,
+  without sizing it first, when they hold the most bytes that its fields may
+  take: 3 bytes for each UTF-16 code unit of its strings, and each array's
+  elements with the most padding before them, worked out from the fields'
+  lengths and the nested tables' own `room()`. The offset type must reach
+  past that room too, so that the table can't be too long for its layout.
+  Other bytes, such as bytes only as long as the table, are written as
+  before, by the private `#serializeSized()` of a message with strings,
+  which now takes the caller's bytes too, or by `#serializeIntoSized()`, so
+  bytes shorter than the table still throw the `RangeError` before any of
+  them is written, and a table too long for its offset type the
+  `BuildError`. A message written whole encodes its string straight into
+  the caller's bytes when they have room, rather than counting its UTF-8
+  first. The bytes, the view returned and the bytes past the table are as
+  before. In Node 24, 26 and 27, the record is written in 0.77–0.81 times
+  the time, 16 strings of 8 to 256 characters in 0.55–0.84, vectors of 10
+  and 100 strings in 0.55–0.71 and the document of 100 rows in 0.91–0.96,
+  while bytes only as long as the table take 0.98–1.07 times the time,
+  against A/A copies of 0.99–1.03. It needs the runtime with
+  `TableWriter.forward()`, `arrayRoom()` and `stringVectorRoom()`.
 - `@tafla/gen`'s `runCommand()` takes a `string[]` rather than a
   `readonly string[]`, and the members of `CompileOptions` and
   `GeneratedFile` are no longer `readonly`.

@@ -14,6 +14,14 @@ repository's first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter.forward(bytes, fields, layout)`, a writer that writes a table
+  into the start of bytes that hold the most that its fields may take, without a
+  sizer, and its `finish(layout)`, which writes the header and returns the view
+  of the bytes that holds the table, with `arrayRoom()` and
+  `stringVectorRoom()`, which work out the most that an array and a vector of
+  strings may take. They're for the code that tafla-gen generates, whose
+  `serializeInto()` writes forward when the caller's bytes have room, and may
+  change with the generator.
 - The string scratch, bytes that the runtime keeps between calls, into which the
   code that tafla-gen generates encodes a message's strings once, so that a
   table's length follows from its strings as they're encoded, rather than from a

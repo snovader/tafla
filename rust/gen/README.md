@@ -451,7 +451,7 @@ still holds them. The scratch has room for 3 bytes for each UTF-16 code unit,
 and keeps up to 64 KiB: a message whose strings may need more, or whose
 strings the scratch no longer holds, is written by its private
 `#serializeSized()`, which counts each string with the sizer and then encodes
-it, as `serializeInto()` does. A message's vectors of strings, its own and
+it, as `serializeInto()` does into bytes that may be too short for it. A message's vectors of strings, its own and
 those of its nested tables and vectors' items, are encoded into the scratch
 too, after its own strings, by its sizer, which `serialize()` makes with the
 scratch with `TableSizer.withStringScratch()`, taking it for no strings of its
@@ -891,7 +891,25 @@ Reusing bytes saves allocating and zeroing new ones: in Node 27, about
 0.2 µs for a table of a few KB, a third of the write of a document of 100
 rows, and 12 µs for one of 1.2 MB, but nothing for a table of up to 64
 bytes. Bytes shorter than the table throw a `RangeError` before any of them
-is written. Bytes that start at an offset of their `ArrayBuffer` that isn't a
+is written.
+
+When the bytes hold the most that the message's fields may take, and its
+offset type reaches past that, `serializeInto()` writes the message forward
+into them, through `TableWriter.forward()`, without sizing it first: the
+most is 3 bytes for each UTF-16 code unit of its strings, the arrays'
+elements with the most padding before each, and the same of its nested
+tables, which their `room()` works out. So bytes of a few KiB, or of
+64 KiB, that a program keeps for its messages skip the count of each
+string's UTF-8 and the sizer's pass over the fields. In Node 24, 26 and
+27, that wrote the comparison's record in 0.77–0.81 times the time, 16
+strings of 8 to 256 characters in 0.55–0.84, vectors of 10 and 100
+strings in 0.55–0.71, and the document of 100 rows in 0.91–0.96, against
+A/A copies of 0.99–1.03. Shorter bytes, such as bytes only as long as the
+table, are written as before, by the message's `#serializeSized()`, the
+sizer and its writer, which with the count of the room took 0.98–1.07
+times the time.
+The bytes written are the same either way, and those past the table keep
+their values. Bytes that start at an offset of their `ArrayBuffer` that isn't a
 multiple of 8 make readers copy the arrays that are then unaligned, as for
 any bytes received at such an offset.
 
