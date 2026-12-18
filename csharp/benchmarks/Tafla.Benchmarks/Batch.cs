@@ -34,9 +34,8 @@ internal static class Batch
     /// <summary>
     /// Times the variants of every benchmark of <paramref name="batch"/>, interleaved in the same
     /// rounds, and returns them as one group: a benchmark's own, or for a batch of several, the batch's,
-    /// whose rows' variants have names of their own, such as <see cref="Builders.InPlace"/>, so that
-    /// each row's compares with the first's. Only the first row's A/A copy counts as the group's, and
-    /// the others' are variants of their own.
+    /// whose rows' variants have names of their own, so that each row's compares with the first's.
+    /// Only the first row's A/A copy counts as the group's, and the others' are variants of their own.
     /// </summary>
     public static Result Measure(IReadOnlyList<Benchmark> batch, HarnessOptions options)
     {

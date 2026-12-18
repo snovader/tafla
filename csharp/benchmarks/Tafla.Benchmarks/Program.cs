@@ -12,11 +12,10 @@ using Tafla.Benchmarks;
 // which typescript/benchmarks/report compares in tables of each call's time, its ratio to tafla's and
 // what a call allocates. With encoding, it prints each codec's encoded sizes instead. With strings, it
 // times the strings suite's tables of 16 strings instead, and prints their encoded sizes, with lists,
-// the lists suite's lists of strings, with builders, the builders suite's nested tables, of which
-// --long adds the long rows, and with buffer-writers, tafla-gen's writes into buffer writers.
+// the lists suite's lists of strings, and with buffer-writers, tafla-gen's writes into buffer writers.
 // ../README.md describes the method.
 //
-//   dotnet run -c Release -- [strings | lists | builders [--long] | buffer-writers] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--json path]
+//   dotnet run -c Release -- [strings | lists | buffer-writers] [--run regex] [--rounds n] [--warmup n] [--sample ms] [--tiering n] [--quick] [--json path]
 //   dotnet run -c Release -- encoding
 
 var arguments = Arguments.Parse(args);
@@ -47,7 +46,6 @@ var selected = new Regex(arguments.Run, RegexOptions.CultureInvariant);
 var suite =
     arguments.Strings ? StringTables.All()
     : arguments.Lists ? StringLists.All()
-    : arguments.Builders ? Builders.All(arguments.Long)
     : arguments.BufferWriters ? BufferWriters.All()
     : Comparison.All();
 var benchmarks = suite.Where(benchmark => selected.IsMatch(benchmark.Name)).ToList();
@@ -66,7 +64,6 @@ var started = Stopwatch.GetTimestamp();
 var suiteName =
     arguments.Strings ? "strings"
     : arguments.Lists ? "lists"
-    : arguments.Builders ? "builders"
     : arguments.BufferWriters ? BufferWriters.Group
     : "comparison";
 var run = Run.Start(suiteName, options);
@@ -96,8 +93,6 @@ internal sealed record Arguments(
     bool Encoding,
     bool Strings,
     bool Lists,
-    bool Builders,
-    bool Long,
     bool BufferWriters,
     string Run,
     int Rounds,
@@ -114,8 +109,6 @@ internal sealed record Arguments(
             Encoding: false,
             Strings: false,
             Lists: false,
-            Builders: false,
-            Long: false,
             BufferWriters: false,
             Run: "",
             Rounds: 30,
@@ -132,8 +125,6 @@ internal sealed record Arguments(
                 "encoding" when index == 0 => parsed with { Encoding = true },
                 "strings" when index == 0 => parsed with { Strings = true },
                 "lists" when index == 0 => parsed with { Lists = true },
-                "builders" when index == 0 => parsed with { Builders = true },
-                "--long" when parsed.Builders => parsed with { Long = true },
                 "buffer-writers" when index == 0 => parsed with { BufferWriters = true },
                 "--run" => parsed with { Run = args[++index] },
                 "--rounds" => parsed with { Rounds = int.Parse(args[++index], CultureInfo.InvariantCulture) },
