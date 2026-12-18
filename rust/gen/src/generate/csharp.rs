@@ -928,18 +928,10 @@ impl Generator<'_> {
         writer.line(format!("AddTo(ref sizer{strings});"));
         writer.blank();
 
-        writer.line(if into {
-            "var writer = sizer.CreateWriter(bytes);"
-        } else {
-            "var writer = sizer.CreateWriter();"
-        });
+        create_writer(writer, into);
         writer.line(format!("WriteTo(ref writer{strings});"));
         writer.blank();
-        writer.line(if into {
-            "return writer.ByteLength;"
-        } else {
-            "return writer.Bytes;"
-        });
+        return_written(writer, into);
     }
 
     /// The private `AddTo()` and `WriteTo()` of a message that
@@ -1661,11 +1653,7 @@ impl Generator<'_> {
         self.sizes(writer, definition, strings, cursor);
         writer.blank();
 
-        writer.line(if into {
-            "var writer = sizer.CreateWriter(bytes);"
-        } else {
-            "var writer = sizer.CreateWriter();"
-        });
+        create_writer(writer, into);
         if encodes && cursor.is_some() {
             writer.line("strings.Rewind();");
         }
@@ -1674,11 +1662,7 @@ impl Generator<'_> {
             writer.line("strings.Return();");
         }
         writer.blank();
-        writer.line(if into {
-            "return writer.ByteLength;"
-        } else {
-            "return writer.Bytes;"
-        });
+        return_written(writer, into);
     }
 
     /// The local `sizer` of a message's table
@@ -2872,6 +2856,26 @@ fn struct_array_enumerator(writer: &mut CodeWriter, structure: &str, name: &str,
     writer.line("return true;");
     writer.close("}");
     writer.close("}");
+}
+
+/// The local `writer` of a message's sized body, made by its `sizer`, which
+/// writes `into` the caller's `bytes` or into new bytes
+fn create_writer(writer: &mut CodeWriter, into: bool) {
+    writer.line(if into {
+        "var writer = sizer.CreateWriter(bytes);"
+    } else {
+        "var writer = sizer.CreateWriter();"
+    });
+}
+
+/// What a message's sized body returns: the length of the table written
+/// `into` the caller's bytes, as `SerializeInto()` returns, or the new bytes
+fn return_written(writer: &mut CodeWriter, into: bool) {
+    writer.line(if into {
+        "return writer.ByteLength;"
+    } else {
+        "return writer.Bytes;"
+    });
 }
 
 /// A line that declares a type, and the `{` of its block on a line of its
