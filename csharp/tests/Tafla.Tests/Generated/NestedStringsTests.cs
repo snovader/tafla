@@ -403,37 +403,8 @@ public class NestedStringsTests
             },
         ];
         var expected = fields.Select(value => StringVectorsTests.Describe(value).Bytes()).ToArray();
-        var differing = new int[fields.Length];
 
-        using var start = new Barrier(fields.Length);
-        var threads = fields
-            .Select(
-                (value, index) =>
-                    new Thread(() =>
-                    {
-                        start.SignalAndWait();
-                        for (var round = 0; round < Rounds; round++)
-                        {
-                            if (!value.Serialize().AsSpan().SequenceEqual(expected[index]))
-                            {
-                                differing[index]++;
-                            }
-                        }
-                    })
-            )
-            .ToArray();
-
-        foreach (var thread in threads)
-        {
-            thread.Start();
-        }
-
-        foreach (var thread in threads)
-        {
-            thread.Join();
-        }
-
-        Assert.All(differing, count => Assert.Equal(0, count));
+        AssertConcurrentWrites(fields, expected, Rounds, static value => value.Serialize());
     }
 
     /// <summary>
