@@ -233,6 +233,10 @@ first commits, for code built from its source before the release.
   still builds. tafla-gen's code wrote tables of 16 strings in 0.77 to 0.94
   of the time, and the document of 100 rows in 0.94, and the comparison's
   other tables in the same time, within the measurement's noise.
+- The benchmark that compared the getters' errors with a `bool` and with an
+  error recorded in the reader, which decided the getters' API, is retired.
+  The README keeps its results and links to it at the revision that added
+  it. The getters are unchanged.
 
 ### Fixed
 

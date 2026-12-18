@@ -201,9 +201,15 @@ can't make a later read return a value of the wrong field. Returning an
 error costs a register and a branch that the processor predicts, and
 `GetFloat64()` and the other getters of fixed size inline into their
 callers, which then make no call to read the value.
-`getter_errors_bench_test.go` measures it: four `float64` reads took 3.95 ns
-with errors, 3.67 ns with a `bool` in their place, and 3.92 ns recording the
-first error in the reader, on an Apple M2 Pro.
+When the getters were chosen, in
+[#129](https://github.com/snovader/tafla/pull/129), a benchmark compared four
+successful `float64` reads: they took 3.95 ns with errors, 3.67 ns with a
+`bool` in their place, and 3.92 ns recording the first error in the reader,
+on an Apple M2 Pro. The benchmark has since been retired.
+[The original](https://github.com/snovader/tafla/blob/dd79b93fe12d22b46b3044934e055bf2c6b88e1c/go/getter_errors_bench_test.go)
+reads with `ByteBuffer`, `TableReader`'s name at the time, and runs from that
+revision's `go/` directory with
+`go test -run '^$' -bench GetterErrors -count 10 .`.
 
 `TableBuilder` returns a `*BuildError`, whatever the values, when it can't
 write a table, and leaves the builder as it was:
