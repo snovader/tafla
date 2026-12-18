@@ -89,6 +89,12 @@ jobs:
               - "csharp/tests/names/**"
               - "csharp/tests/cursor.tafla"
               - "csharp/tests/cursor/**"
+              # The C++ tests' own schemas and their generated code, which
+              # tests/cpp_schemas.rs checks
+              - "cpp/tests/macros.tafla"
+              - "cpp/tests/macros/**"
+              - "cpp/tests/nesting.tafla"
+              - "cpp/tests/nesting/**"
               # The TypeScript tests' schema of runs of strings and its
               # generated code, which tests/benchmarks.rs checks
               - "typescript/core/test/string-runs/string-runs.tafla"
@@ -136,6 +142,10 @@ jobs:
               - "swift/benchmarks/Sources/GeneratedLists/**"
               - "typescript/benchmarks/strings/lists/lists.tafla"
               - "typescript/benchmarks/strings/lists/generated/**"
+              # The TypeScript suite of optional fields' schema and generated
+              # code, which only TypeScript has
+              - "typescript/benchmarks/presence/presence.tafla"
+              - "typescript/benchmarks/presence/generated/tafla/**"
             # The runtime and what its tests read, which the jobs that test only
             # the runtime, under Miri and on a 32-bit target, run for
             runtime:
