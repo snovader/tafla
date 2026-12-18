@@ -299,11 +299,12 @@ first commits, for code built from its source before the release.
   returns `BuildError::NotWholeStructs` whether or not the table is too
   long. The message of `TooLong`, which `TableBuilder` returns too, gives
   the table's length at the field, rather than saying that the field makes
-  the table that long. Its adders are `const fn`, and it is 40 bytes on a
-  64-bit platform, rather than 72, since it keeps only whether an array of
-  0-byte structs was added. tafla-gen's code wrote tables of 16 strings in
-  0.92 to 0.97 of the time, and the comparison's other tables in the same
-  time, within the measurement's noise.
+  the table that long. Its adders are `const fn`, except `add_str_vector()`,
+  which takes strings through `AsRef<str>`, and it is 40 bytes on a 64-bit
+  platform, rather than 72, since it keeps only whether an array of 0-byte
+  structs was added. tafla-gen's code wrote tables of 16 strings in 0.92 to
+  0.97 of the time, and the comparison's other tables in the same time,
+  within the measurement's noise.
 
 ### Fixed
 
