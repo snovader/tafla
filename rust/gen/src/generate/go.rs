@@ -484,7 +484,8 @@ impl<'a> Generator<'a> {
                 (&definition.fields[..count], width)
             };
 
-            wide_offsets |= !fields.is_empty() && width > 1;
+            wide_offsets |=
+                !fields.is_empty() && width > 1 && !uses_offset_literal(definition, fields.len());
             scalars.extend(fields.iter().filter_map(|field| match field.field_type {
                 FieldType::Scalar(scalar) => Some(scalar),
                 _ => None,
@@ -1677,15 +1678,24 @@ impl<'a> Generator<'a> {
         let last = if string.is_some() { end + width } else { end };
         writer.line(format!("_ = {bytes}[{}]", last - 1));
 
-        // The fields follow the header and the offsets
-        for (index, &position) in positions.iter().enumerate() {
-            put_slot(
-                writer,
-                bytes,
-                width,
-                prefix.slot(index),
-                &position.to_string(),
-            );
+        if uses_offset_literal(definition, positions.len()) {
+            // Assign the whole array. Go 1.23 on arm64 calls memmove for
+            // copy from a string even with a known length above 8 bytes.
+            let length = positions.len() * width;
+            writer.line(format!(
+                "*(*[{length}]byte)({bytes}) = [{length}]byte{{{}}}",
+                offset_literal(positions)
+            ));
+        } else {
+            for (index, &position) in positions.iter().enumerate() {
+                put_slot(
+                    writer,
+                    bytes,
+                    width,
+                    prefix.slot(index),
+                    &position.to_string(),
+                );
+            }
         }
         if string.is_some() {
             put_slot(
@@ -3082,6 +3092,37 @@ fn put_scalar(
         Scalar::Float32 => writer.line(put(4, format!("math.Float32bits({member})"))),
         Scalar::Float64 => writer.line(put(8, format!("math.Float64bits({member})"))),
     }
+}
+
+/// A nested table written whole starts with its uint32 offsets. From three
+/// fields on, assigning them together keeps more put methods small enough for
+/// Go to inline.
+fn uses_offset_literal(definition: &Definition, fields: usize) -> bool {
+    matches!(definition.kind, Kind::Table) && fields >= 3 && fields == definition.fields.len()
+}
+
+/// The nonzero bytes of the little-endian offsets, keyed by their position
+/// in a Go array literal. The assignment zeros every other byte, even when
+/// the caller reuses storage.
+fn offset_literal(positions: &[usize]) -> String {
+    use std::fmt::Write as _;
+
+    let mut offsets = String::new();
+    for (index, &position) in positions.iter().enumerate() {
+        let offset = u32::try_from(position).expect("a fixed table fits in its offsets");
+        for (byte_index, byte) in offset.to_le_bytes().into_iter().enumerate() {
+            if byte == 0 {
+                continue;
+            }
+
+            if !offsets.is_empty() {
+                offsets.push_str(", ");
+            }
+            let at = index * NESTED_OFFSET_SIZE + byte_index;
+            write!(offsets, "{at}: {byte}").expect("writing to a string");
+        }
+    }
+    offsets
 }
 
 /// The lines that write an offset, a count or a length, `value`, in `width`

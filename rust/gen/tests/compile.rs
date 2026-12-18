@@ -582,6 +582,14 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
         ("message M (offset_type: uint8) { a: float32; }", true, true),
         ("message M { a: float32; s: [uint8]; }", true, true),
         ("message M { s: [uint8]; }", true, false),
+        // A later revision reads through the runtime. Only a table with
+        // fewer than three offsets still needs binary to write these bytes.
+        ("table T { a: bool; b: uint8 (since: 2); }", true, false),
+        (
+            "table T { a: bool; b: uint8; c: uint8 (since: 2); }",
+            false,
+            false,
+        ),
         (
             "message M { a: [uint8]; }\ntable T { a: float64; }",
             true,

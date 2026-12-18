@@ -483,9 +483,7 @@ type FrameFields struct {
 // them
 func (f *FrameFields) put(bytes []byte) {
 	_ = bytes[37]
-	binary.LittleEndian.PutUint32(bytes, 12)
-	binary.LittleEndian.PutUint32(bytes[4:], 20)
-	binary.LittleEndian.PutUint32(bytes[8:], 36)
+	*(*[12]byte)(bytes) = [12]byte{0: 12, 4: 20, 8: 36}
 	f.Origin.put(bytes[12:])
 	f.Range.put(bytes[20:])
 	binary.LittleEndian.PutUint16(bytes[36:], f.Flags)
