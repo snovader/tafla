@@ -13,6 +13,7 @@
 #include <bit>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -33,7 +34,7 @@ namespace {
 TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
     const Inputs inputs;
     const auto all = benchmarks(inputs);
-    EXPECT_EQ(all.size(), 19U);
+    EXPECT_EQ(all.size(), 22U);
 
     for (const auto& benchmark : all) {
         EXPECT_GE(benchmark.variants.size(), 2U) << benchmark.name;
@@ -41,6 +42,70 @@ TEST(Benchmarks, EveryCodecReadsBackWhatItWroteAndEveryBenchmarkRuns) {
             variant.loop(1);
         }
     }
+}
+
+/// The nested writes come last, each group with tafla's writer in place
+/// first, which the others' ratios compare with, and its A/A pair last
+TEST(NestedWrites, ComeLastWithTheWriterInPlaceFirst) {
+    const Inputs inputs;
+    const auto all = benchmarks(inputs);
+    ASSERT_GE(all.size(), 3U);
+
+    const std::vector<std::string> groups{all[all.size() - 3].name, all[all.size() - 2].name, all.back().name};
+    EXPECT_EQ(groups, (std::vector<std::string>{"nested writes: document of 100 rows",
+                                                "nested writes: document of 100,000 rows",
+                                                "nested writes: vector of 100 nested tables"}));
+    for (std::size_t index = all.size() - 3; index < all.size(); ++index) {
+        std::vector<std::string> variants;
+        for (const auto& variant : all[index].variants) {
+            variants.push_back(variant.name);
+        }
+        EXPECT_EQ(variants,
+                  (std::vector<std::string>{"in place", "separate builders", "borrowed builders", "in place A/A"}))
+            << all[index].name;
+    }
+}
+
+/// Each way of nesting builders writes the bytes that tafla writes in place,
+/// which read back as the input, with floats compared by their bits
+template <class Shape>
+void expect_nested_writes(const typename Shape::Value& input) {
+    using enum Tafla::Nesting;
+
+    const auto expected = Tafla().serialize(Shape{}, input);
+    EXPECT_TRUE(same(Tafla().deserialize(Shape{}, expected.span()), input));
+    EXPECT_EQ(Tafla().serialize_from_builders<moved>(Shape{}, input), expected);
+    EXPECT_EQ(Tafla().serialize_from_builders<borrowed>(Shape{}, input), expected);
+}
+
+TEST(NestedWrites, BuildersWriteTheBytesWrittenInPlace) {
+    const Inputs inputs;
+    expect_nested_writes<DocumentShape>(inputs.documents[0]);
+    expect_nested_writes<DocumentShape>(inputs.documents[1]);
+    expect_nested_writes<ListShape>(inputs.list);
+}
+
+/// Signed zeros, infinities and a NaN's payload keep their bits through
+/// every nested table, and an empty vector and columns are written alike
+TEST(NestedWrites, BuildersKeepTheBitsOfEveryFloat) {
+    const auto nan = std::bit_cast<float>(0x7fc0'1234U);
+    const auto infinity = std::numeric_limits<float>::infinity();
+    const std::vector<float> a{-0.0F, nan};
+    const std::vector<float> b{0.0F, -infinity};
+    const std::vector<std::uint32_t> keys{0, 0xffff'ffffU};
+
+    const Document document{-0.0,
+                            std::bit_cast<double>(0x7ff8'0000'0000'5678ULL),
+                            Text::borrowed("n"),
+                            -1,
+                            Column<std::uint32_t>::borrowed(keys),
+                            Column<float>::borrowed(a),
+                            Column<float>::borrowed(b)};
+    expect_nested_writes<DocumentShape>(document);
+    expect_nested_writes<DocumentShape>(Document{});
+
+    expect_nested_writes<ListShape>(List{{{-0.0F, nan, infinity}, {0.0F, -0.0F, -infinity}}});
+    expect_nested_writes<ListShape>(List{});
 }
 
 std::uint64_t sum(std::span<const std::uint32_t> keys) {
