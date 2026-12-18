@@ -50,13 +50,22 @@ def report_failure(name: str, message: str) -> None:
         print(f"::error title={name}::{message}")
 
 
+def run_check(name: str, repository: Repository, fixtures: dict[str, Any]) -> list[str]:
+    """A check's failures, of which an exception that it raises is one, so
+    that a check that a change breaks fails, and the others still run."""
+    try:
+        return CHECKS[name](repository, fixtures)
+    except Exception as error:  # noqa: BLE001
+        return [f"{name} raised {type(error).__name__}: {error}"]
+
+
 def run_checks(
     names: list[str], repository: Repository, fixtures: dict[str, Any]
 ) -> bool:
     passed = True
     for name in names:
         start = time.monotonic()
-        failures = CHECKS[name](repository, fixtures)
+        failures = run_check(name, repository, fixtures)
         elapsed = time.monotonic() - start
         print(f"{'ok  ' if not failures else 'FAIL'} {name} ({elapsed:.1f} s)")
         for message in failures:
@@ -87,7 +96,7 @@ def run_mutants(names: list[str], fixtures: dict[str, Any]) -> bool:
         mutated = Repository(
             ROOT, {mutant["file"]: text.replace(mutant["replace"], mutant["with"])}
         )
-        failures = CHECKS[mutant["check"]](mutated, fixtures)
+        failures = run_check(mutant["check"], mutated, fixtures)
         print(
             f"{'ok  ' if failures else 'FAIL'} mutant: {mutant['name']} fails {mutant['check']}"
         )
