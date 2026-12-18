@@ -58,8 +58,9 @@ pub struct TableSizer {
     /// The start of the table being sized, which arrays are aligned from: 0
     /// for the root, and past its header for the tables nested in it
     table: u64,
-    /// The error of an array of 0-byte structs
-    error: Option<BuildError>,
+    /// Whether an array of 0-byte structs was added, the one error that the
+    /// adders find
+    not_whole_structs: bool,
 }
 
 macro_rules! scalar_adders {
@@ -114,7 +115,7 @@ impl TableSizer {
             offset_type: layout.offset_type(),
             position: u64::from(header),
             table: 0,
-            error: None,
+            not_whole_structs: false,
         }
     }
 
@@ -131,8 +132,8 @@ impl TableSizer {
     /// [`BuildError::NotWholeStructs`] if an array of 0-byte structs was
     /// added, whether or not the table is too long.
     pub fn byte_length(&self) -> Result<usize, BuildError> {
-        if let Some(error) = self.error {
-            return Err(error);
+        if self.not_whole_structs {
+            return Err(BuildError::NotWholeStructs { length: 0, size: 0 });
         }
 
         u32::try_from(self.position)
@@ -256,11 +257,8 @@ impl TableSizer {
     /// [`TableSizer::writer()`] returns [`BuildError::NotWholeStructs`] if
     /// `size` is 0, as `TableBuilder::set_struct_array()` does.
     #[inline]
-    pub fn add_struct_array(&mut self, count: usize, size: usize, alignment: Alignment) {
-        if size == 0 {
-            self.error
-                .get_or_insert(BuildError::NotWholeStructs { length: 0, size });
-        }
+    pub const fn add_struct_array(&mut self, count: usize, size: usize, alignment: Alignment) {
+        self.not_whole_structs |= size == 0;
 
         let byte_length = (count as u64).saturating_mul(size as u64);
         self.add_array(byte_length, alignment);
