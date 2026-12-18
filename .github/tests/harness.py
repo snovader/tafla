@@ -9,8 +9,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -128,8 +129,10 @@ class Stubs:
             rules_path = directory / f"{command}.rules.json"
             rules_path.write_text(json.dumps(rules))
             executable = directory / command
+            # The interpreter by its path, so that a stub can stand in for
+            # python3 itself
             executable.write_text(
-                f'#!/bin/sh\nexec python3 "{STUB}" "{command}" "{rules_path}" "$@"\n'
+                f'#!/bin/sh\nexec "{sys.executable}" "{STUB}" "{command}" "{rules_path}" "$@"\n'
             )
             executable.chmod(0o755)
 
@@ -390,3 +393,66 @@ def matrix_entries(job: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not extended:
             entries.append(dict(inclusion))
     return entries
+
+
+def needs_of(job: Mapping[str, Any]) -> list[str]:
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def topological_order(jobs: Mapping[str, Any]) -> list[str]:
+    order: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(job_id: str) -> None:
+        if job_id in order:
+            return
+        if job_id in visiting:
+            raise ValueError(f"the jobs' needs cycle through {job_id}")
+        visiting.add(job_id)
+        for need in needs_of(jobs[job_id]):
+            visit(need)
+        visiting.discard(job_id)
+        order.append(job_id)
+
+    for job_id in jobs:
+        visit(job_id)
+    return order
+
+
+def simulate_workflow(
+    workflow: Mapping[str, Any],
+    *,
+    github: Mapping[str, Any],
+    inputs: Mapping[str, Any],
+    outputs: Mapping[str, Mapping[str, str]],
+    results: Mapping[str, str] | None = None,
+    fails: Collection[str] = (),
+) -> dict[str, str]:
+    """Each job's result in a run in which the jobs that `results` names end
+    so without their `if:` being evaluated, as a planner whose outputs
+    `outputs` gives, those that `fails` names fail if they run, and every
+    other job that runs succeeds. A job whose `if:` calls no status function
+    runs only when all its needs succeeded, as GitHub runs it."""
+    jobs = workflow["jobs"]
+    decided = dict(results or {})
+    final: dict[str, str] = {}
+    for job_id in topological_order(jobs):
+        if job_id in decided:
+            final[job_id] = decided[job_id]
+            continue
+        needs = {
+            need: {"result": final[need], "outputs": dict(outputs.get(need, {}))}
+            for need in needs_of(jobs[job_id])
+        }
+        contexts = {"github": github, "inputs": inputs, "needs": needs, "vars": {}}
+        status = {
+            "success": all(need["result"] == "success" for need in needs.values()),
+            "failure": any(need["result"] == "failure" for need in needs.values()),
+            "cancelled": False,
+        }
+        if evaluate_condition(jobs[job_id].get("if"), contexts, status):
+            final[job_id] = "failure" if job_id in fails else "success"
+        else:
+            final[job_id] = "skipped"
+    return final

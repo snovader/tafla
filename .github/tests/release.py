@@ -5,17 +5,22 @@ tarball the npm publish action chooses."""
 from __future__ import annotations
 
 import json
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from checks import check
-from expressions import ExpressionError, evaluate_condition, interpolate
+from expressions import ExpressionError, interpolate
 from harness import (
     Repository,
+    StepResult,
     Stubs,
     git,
     matrix_entries,
+    needs_of,
     run_step,
+    simulate_workflow,
     step_by,
     steps_using,
     temporary_directory,
@@ -26,70 +31,135 @@ _DOWNLOAD = "actions/download-artifact@"
 _UPLOAD = "actions/upload-artifact@"
 
 
-def needs_of(job: dict[str, Any]) -> list[str]:
-    needs = job.get("needs", [])
-    return [needs] if isinstance(needs, str) else list(needs)
+def own_version(repository: Repository, package: str) -> str:
+    """A package's version, as its manifests record it. The Go module and the
+    Swift package record none, and a release names any version for them."""
+    if package in ("go", "swift"):
+        return "1.0.0"
+    process = subprocess.run(
+        ["scripts/version.sh", package],
+        cwd=repository.root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return process.stdout.strip()
 
 
-def topological_order(jobs: dict[str, Any]) -> list[str]:
-    order: list[str] = []
-    visiting: set[str] = set()
-
-    def visit(job_id: str) -> None:
-        if job_id in order:
-            return
-        if job_id in visiting:
-            raise ValueError(f"the jobs' needs cycle through {job_id}")
-        visiting.add(job_id)
-        for need in needs_of(jobs[job_id]):
-            visit(need)
-        visiting.discard(job_id)
-        order.append(job_id)
-
-    for job_id in jobs:
-        visit(job_id)
-    return order
-
-
-def simulate_jobs(workflow: dict[str, Any], scenario: dict[str, Any]) -> dict[str, str]:
-    """Each job's result in a run in which the plan job gives the scenario's
-    outputs, the jobs that it names in `fails` fail, and every other job that
-    runs succeeds. A job whose `if:` calls no status function runs only when
-    all its needs succeeded, as GitHub runs it."""
-    jobs = workflow["jobs"]
-    github = {
-        "event_name": scenario["event"],
-        "ref": scenario.get("ref", "refs/heads/main"),
+def run_dispatch_plan(
+    repository: Repository,
+    inputs: dict[str, Any],
+    ref: str,
+    temp: Path,
+) -> StepResult:
+    """The release's plan of a manual run, its own step run in the checkout,
+    whose version script it reads, with the run's inputs and ref."""
+    release = repository.workflow("release.yml")
+    step = step_by(release["jobs"]["plan"], id="dispatch")
+    contexts = {
+        "inputs": {key: _input(value) for key, value in inputs.items()},
+        "github": {"ref": ref, "event_name": "workflow_dispatch"},
     }
-    plan_outputs = {key: _output(value) for key, value in scenario["plan"].items()}
+    return run_step(step, contexts=contexts, cwd=repository.root, temp=temp)
+
+
+def _input(value: Any) -> Any:
+    # A boolean input renders as true or false, as GitHub renders it
+    return str(value).lower() if isinstance(value, bool) else value
+
+
+def dispatch_inputs(repository: Repository, inputs: dict[str, Any]) -> dict[str, Any]:
+    """A fixture's inputs of a manual run, its version `own` resolved."""
+    if inputs.get("version") == "own":
+        return {**inputs, "version": own_version(repository, inputs["package"])}
+    return dict(inputs)
+
+
+@check("dispatch-plan")
+def dispatch_plan(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
+    """The release's plan of a manual run, run for each package and case,
+    publishes only from main without a dry run, builds otherwise, and rejects
+    a version that isn't MAJOR.MINOR.PATCH or isn't the package's own."""
+    fixture = fixtures["dispatch-plan"]
+    failures = []
+    with temporary_directory("dispatch") as temp:
+        for package in fixture["packages"]:
+            for case in fixture["cases"]:
+                if package in case.get("except", []):
+                    continue
+                failures += _check_dispatch_case(repository, package, case, temp)
+    return failures
+
+
+def _check_dispatch_case(
+    repository: Repository, package: str, case: dict[str, Any], temp: Path
+) -> list[str]:
+    inputs = dispatch_inputs(
+        repository,
+        {"package": package, "version": case["version"], "dry_run": case["dry_run"]},
+    )
+    step_temp = Path(tempfile.mkdtemp(dir=temp))
+    result = run_dispatch_plan(repository, inputs, case["ref"], step_temp)
+    where = (
+        f"dispatch plan, {package} {inputs['version']} dry_run={case['dry_run']} "
+        f"on {case['ref']}"
+    )
+    if case["expect"] == "reject":
+        return (
+            []
+            if result.exit_code != 0
+            else [f"{where}: accepted, rather than rejected"]
+        )
+    if result.exit_code != 0:
+        return [f"{where}: exited {result.exit_code}: {result.output.strip()}"]
+
+    expected = {
+        "packages": json.dumps([package], separators=(",", ":")),
+        "publish": "true" if case["expect"] == "publish" else "false",
+        "go_version": inputs["version"],
+        "swift_version": inputs["version"],
+    }
+    differences = {
+        key: result.outputs.get(key)
+        for key, value in expected.items()
+        if result.outputs.get(key) != value
+    }
+    if differences:
+        return [f"{where}: outputs {differences}, rather than {expected}"]
+    return []
+
+
+def simulate_release(
+    repository: Repository,
+    workflow: dict[str, Any],
+    scenario: dict[str, Any],
+    temp: Path,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Each release job's result in a scenario, and the plan's outputs. A
+    pull request's plan is the fixture's, which the release-plan check
+    derives from changes; a manual run's is its own plan step's, run."""
+    inputs = scenario.get("inputs", {})
+    ref = scenario.get("ref", "refs/heads/main")
     results: dict[str, str] = {}
-    for job_id in topological_order(jobs):
-        job = jobs[job_id]
-        needs = {
-            need: {
-                "result": results[need],
-                "outputs": plan_outputs if need == "plan" else {},
-            }
-            for need in needs_of(job)
-        }
-        contexts = {
-            "github": github,
-            "inputs": scenario.get("inputs", {}),
-            "needs": needs,
-            "vars": {},
-        }
-        status = {
-            "success": all(need["result"] == "success" for need in needs.values()),
-            "failure": any(need["result"] == "failure" for need in needs.values()),
-            "cancelled": False,
-        }
-        if evaluate_condition(job.get("if"), contexts, status):
-            results[job_id] = (
-                "failure" if job_id in scenario.get("fails", []) else "success"
-            )
-        else:
-            results[job_id] = "skipped"
-    return results
+    if scenario["event"] == "workflow_dispatch":
+        inputs = dispatch_inputs(repository, inputs)
+        plan = run_dispatch_plan(
+            repository, inputs, ref, Path(tempfile.mkdtemp(dir=temp))
+        )
+        outputs = plan.outputs
+        if plan.exit_code != 0:
+            results["plan"] = "failure"
+    else:
+        outputs = {key: _output(value) for key, value in scenario["plan"].items()}
+    simulated = simulate_workflow(
+        workflow,
+        github={"event_name": scenario["event"], "ref": ref},
+        inputs=inputs,
+        outputs={"plan": outputs},
+        results=results,
+        fails=scenario.get("fails", []),
+    )
+    return simulated, outputs
 
 
 def _output(value: Any) -> str:
@@ -109,32 +179,49 @@ def writes(job: dict[str, Any]) -> bool:
 
 @check("release-jobs")
 def release_jobs(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
-    """Each scenario's plan runs exactly the jobs that the fixture expects, and
-    no job that can publish or push runs unless the plan publishes."""
+    """Each scenario runs exactly the jobs that the fixture expects, a manual
+    run with the outputs that its plan step gives, and no job that can
+    publish or push runs unless the plan publishes."""
     workflow = repository.workflow("release.yml")
     failures = []
-    for scenario in fixtures["release-jobs"]["scenarios"]:
-        try:
-            results = simulate_jobs(workflow, scenario)
-        except (ExpressionError, ValueError) as error:
-            return [f"release jobs: {error}"]
-        ran = {job_id for job_id, result in results.items() if result != "skipped"}
-        expected = set(scenario["runs"])
-        for job_id in sorted(ran - expected):
-            failures.append(
-                f"release, {scenario['name']}: runs {job_id}, which the fixture doesn't expect"
-            )
-        for job_id in sorted(expected - ran):
-            failures.append(
-                f"release, {scenario['name']}: skips {job_id}, which the fixture expects to run"
-            )
+    with temporary_directory("release-jobs") as temp:
+        for scenario in fixtures["release-jobs"]["scenarios"]:
+            try:
+                results, outputs = simulate_release(
+                    repository, workflow, scenario, temp
+                )
+            except (ExpressionError, ValueError) as error:
+                return [f"release jobs: {error}"]
+            failures += _compare_jobs(workflow, scenario, results, outputs)
+    return failures
 
-        if scenario["plan"].get("publish") != "true":
-            for job_id in sorted(ran):
-                if writes(workflow["jobs"][job_id]):
-                    failures.append(
-                        f"release, {scenario['name']}: runs {job_id}, which can publish, without publishing"
-                    )
+
+def _compare_jobs(
+    workflow: dict[str, Any],
+    scenario: dict[str, Any],
+    results: dict[str, str],
+    outputs: dict[str, str],
+) -> list[str]:
+    where = f"release, {scenario['name']}"
+    ran = {job_id for job_id, result in results.items() if result != "skipped"}
+    expected = set(scenario["runs"])
+    failures = [
+        f"{where}: runs {job_id}, which the fixture doesn't expect"
+        for job_id in sorted(ran - expected)
+    ]
+    failures += [
+        f"{where}: skips {job_id}, which the fixture expects to run"
+        for job_id in sorted(expected - ran)
+    ]
+    publishes = outputs.get("publish") == "true"
+    if "publishes" in scenario and publishes != scenario["publishes"]:
+        failures.append(f"{where}: the plan's publish is {outputs.get('publish')!r}")
+    if not publishes:
+        failures += [
+            f"{where}: runs {job_id}, which can publish, without publishing"
+            for job_id in sorted(ran)
+            if writes(workflow["jobs"][job_id])
+        ]
     return failures
 
 

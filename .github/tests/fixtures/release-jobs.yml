@@ -1,6 +1,9 @@
-# Plans of the release, by the event that runs it and the outputs of its
-# plan job, and the jobs that each must run, every other job being skipped.
-# Each job that runs succeeds, but those that `fails` names. No job that can
+# Runs of the release, and the jobs that each must run, every other job being
+# skipped. A pull request's plan gives the outputs in `plan`, which the
+# release-plan check derives from changes. A manual run's plan is its own
+# step, run with the run's `inputs` and `ref`, main by default, whose version
+# `own` is the package's own. `publishes` is whether its plan publishes. Each
+# job that runs succeeds, but those that `fails` names. No job that can
 # publish or push may run unless the plan publishes.
 scenarios:
   - name: a pull request that releases nothing
@@ -39,8 +42,8 @@ scenarios:
 
   - name: a dry run of the Python package
     event: workflow_dispatch
-    inputs: {package: python, version: 1.2.3, dry_run: true}
-    plan: {packages: [python], publish: "false"}
+    inputs: {package: python, version: own, dry_run: true}
+    publishes: false
     runs:
       - plan
       - checks-python
@@ -49,8 +52,8 @@ scenarios:
 
   - name: a dry run of the Go module
     event: workflow_dispatch
-    inputs: {package: go, version: 1.2.3, dry_run: true}
-    plan: {packages: [go], publish: "false"}
+    inputs: {package: go, version: own, dry_run: true}
+    publishes: false
     runs:
       - plan
       - checks-go
@@ -58,8 +61,8 @@ scenarios:
 
   - name: a release of the TypeScript package
     event: workflow_dispatch
-    inputs: {package: typescript, version: 1.2.3, dry_run: false}
-    plan: {packages: [typescript], publish: "true"}
+    inputs: {package: typescript, version: own, dry_run: false}
+    publishes: true
     runs:
       - plan
       - checks-typescript
@@ -69,8 +72,8 @@ scenarios:
 
   - name: a release of tafla-gen
     event: workflow_dispatch
-    inputs: {package: tafla-gen, version: 1.2.3, dry_run: false}
-    plan: {packages: [tafla-gen], publish: "true"}
+    inputs: {package: tafla-gen, version: own, dry_run: false}
+    publishes: true
     runs:
       - plan
       - checks-typescript
@@ -95,8 +98,8 @@ scenarios:
 
   - name: a release of tafla-gen whose NuGet publish fails
     event: workflow_dispatch
-    inputs: {package: tafla-gen, version: 1.2.3, dry_run: false}
-    plan: {packages: [tafla-gen], publish: "true"}
+    inputs: {package: tafla-gen, version: own, dry_run: false}
+    publishes: true
     fails: [nuget-gen-publish]
     runs:
       - plan
@@ -121,10 +124,27 @@ scenarios:
 
   - name: a release of the Swift package
     event: workflow_dispatch
-    inputs: {package: swift, version: 1.2.3, dry_run: false}
-    plan: {packages: [swift], publish: "true"}
+    inputs: {package: swift, version: own, dry_run: false}
+    publishes: true
     runs:
       - plan
       - checks-swift
       - swift-build
       - swift-publish
+
+  - name: a manual run of the Python package on another branch
+    event: workflow_dispatch
+    ref: refs/heads/test-branch
+    inputs: {package: python, version: own, dry_run: false}
+    publishes: false
+    runs:
+      - plan
+      - checks-python
+      - pypi-build
+      - pypi-wheels
+
+  - name: a manual run whose version isn't the package's
+    event: workflow_dispatch
+    inputs: {package: python, version: 98.0.0, dry_run: false}
+    runs:
+      - plan

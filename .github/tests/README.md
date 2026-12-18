@@ -21,7 +21,8 @@ uv run --script .github/tests/run.py --no-mutants
 ```
 
 It needs actionlint 1.7.12 and ShellCheck, which the workflow installs, and
-bash, git, jq and perl.
+bash, git, jq and perl. `uv` installs PyYAML, which the scripts' tests use
+too.
 
 ## Checks
 
@@ -35,14 +36,17 @@ bash, git, jq and perl.
 | `fuzz-commands` | the weekly fuzzing's commands, rendered for each matrix entry | `fuzz-commands.yml` |
 | `dependabot-merge` | who the auto-merge runs for, and its `gh` commands | `dependabot-merge.yml` |
 | `planning` | each workflow's paths filter, on one path at a time | `planning.yml` |
-| `changes-outputs` | each changes job's outputs, with and without a call's `all_paths` | |
-| `aggregate` | each required result, with its jobs' results set | `aggregate.yml` |
+| `changes-outputs` | each changes job's outputs, with each filter set alone, and with a call's `all_paths` | |
+| `job-selection` | which jobs a change runs, through the filter, the outputs and each job's `if` | `job-selection.yml` |
+| `aggregate` | each required result, found by name, with its jobs' results set, and any observer beside it | `aggregate.yml` |
 | `workflow-run-names` | each `workflow_run` trigger's names, as GitHub's filter patterns, such as `C\+\+` | |
 | `release-plan` | the release's plan of a pull request, on a commit of each change | `release-plan.yml` |
-| `release-jobs` | which release jobs a plan runs, and that none that can publish runs on a dry run | `release-jobs.yml` |
+| `dispatch-plan` | the release's plan of a manual run, for each package, ref, dry run and version | `dispatch-plan.yml` |
+| `release-jobs` | which release jobs a run executes, a manual run's with its plan step's outputs, and that none that can publish runs unless it publishes | `release-jobs.yml` |
 | `artifacts` | each artifact that a release job downloads comes from a job that it waits on | `artifacts.yml` |
 | `release-tag` | the release-tag action, against a local origin | `release-tag.yml` |
 | `npm-artifact` | which tarball the npm publish action publishes, with `npm` stubbed | `npm-artifact.yml` |
+| `script-tests` | the unit tests of the CI's scripts in `.github/scripts`, with PyYAML, none skipped | |
 
 A change that means to change what the CI does changes the fixture that
 records it, in the same commit, so that review sees both.
