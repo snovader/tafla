@@ -293,21 +293,21 @@ first commits, for code built from its source before the release.
 
 ### Fixed
 
-- `TableBuilder` rejects a nested table, or a vector of them, that would
-  nest tables more than `TableBuilder::MAX_DEPTH`, 512, levels below its
-  own, with `BuildError::TooDeep`, and leaves the builder as it was. Writing
-  a table recurses into each nested table, and dropping a builder into each
+- `TableBuilder` writes and drops builders nested at any depth. Writing a
+  table recurses into each nested table, and dropping a builder into each
   builder that it owns, so a chain of builders nested about 8,000 deep
   overflowed a 2 MiB thread's stack in `to_bytes()` in a release build, and
-  about 26,000 deep when it was dropped, which aborts the process. Tables
-  nested 512 deep are written and dropped on 2 MiB in a debug build. A
-  table recorded in place is rejected before its fill runs, so a fill that
-  recurses stops at the limit. Each builder keeps its depth in its padding,
-  so it's 48 bytes as before, and `InPlaceTable` its level, and only the
-  setters of nested tables check them: with functions aligned to 64 bytes,
-  the builder benchmarks' chains, trees and nestings took 0.98 to 1.04 of
-  the time, with an A/A pair at 0.97 to 1.02, and the comparison's tafla
-  writes 0.99 to 1.01.
+  about 26,000 deep when it was dropped, which aborts the process. A
+  builder that would nest tables more than
+  `TableBuilder::MAX_IN_PLACE_DEPTH`, 512, levels below its parent's own is
+  now written into its bytes when it's set, so writing and dropping recurse
+  at most 513 levels, which a debug build does on 2 MiB. Tables recorded in
+  place, whose depth is the caller's own recursion, nest at most 512 levels
+  deep: `set_table_with()` and `set_vector_with()` return the new
+  `BuildError::TooDeep` for one deeper, before its fill runs, and leave the
+  builder as it was. Each builder keeps its depth in its padding, so it's
+  48 bytes as before, and `InPlaceTable` its level, and only the setters of
+  nested tables check them.
 - `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
   strings or items whose bytes sum past `u64::MAX`, such as strings that
   share their bytes, with `BuildError::TooLong`, and leave the builder as it
