@@ -134,9 +134,9 @@ pub enum BuildError {
     /// The table was written, or nested, with `set` of its `fields` fields
     /// set
     Incomplete { set: usize, fields: usize },
-    /// The field at `index` would record a table in place more than
-    /// [`TableBuilder::MAX_IN_PLACE_DEPTH`], 512, levels below the builder's
-    /// own table
+    /// The field at `index` would record a table in place that nests more
+    /// than [`TableBuilder::MAX_IN_PLACE_DEPTH`], 512, tables one within
+    /// another, the builder's own included
     TooDeep { index: usize },
     /// The `length` bytes of an array of structs aren't a whole number of
     /// `size`-byte structs, or `size` is 0
@@ -178,7 +178,7 @@ impl fmt::Display for BuildError {
             }
             Self::TooDeep { index } => write!(
                 f,
-                "Field {} records a table in place more than {} levels deep",
+                "Field {} records a table in place more than {} tables deep",
                 index + 1,
                 TableBuilder::MAX_IN_PLACE_DEPTH
             ),

@@ -312,13 +312,14 @@ than panicking, since WebAssembly builds abort on panic:
 - Writing a table, and dropping a builder that owns those nested in it,
   takes the thread's stack for each level that tables nest, and a stack
   overflow aborts the process. Builders nest in one another at any depth: a
-  builder that would nest tables more than
-  `TableBuilder::MAX_IN_PLACE_DEPTH`, 512, levels below its parent's own is
-  written into its bytes when it's set, so writing and dropping recurse at
-  most 513 levels. Tables recorded in place, whose depth is the caller's own
-  recursion, nest at most 512 levels deep: `set_table_with()` and
+  builder that would make more than `TableBuilder::MAX_IN_PLACE_DEPTH`, 512,
+  tables one within another, its parent's own included, is written into its
+  bytes when it's set, so writing and dropping recurse into at most 512
+  tables. Tables recorded in place, whose depth is the caller's own
+  recursion, nest at most 512 deep, the builder's own table included, as
+  tafla-gen counts tables nested in place: `set_table_with()` and
   `set_vector_with()` return `BuildError::TooDeep` for one deeper, before
-  its `fill` runs, so a fill that recurses stops there. 512 levels are
+  its `fill` runs, so a fill that recurses stops there. 512 tables are
   written on 2 MiB of stack, Rust's default for a spawned thread, in a debug
   build.
 - The compiler offers a layout's `version()` and `TableReader::version()`
