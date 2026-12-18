@@ -34,20 +34,29 @@ runs:
       shell: bash
       env:
         NAME: ${{ inputs.name }}
+        SAVE: ${{ inputs.save }}
       run: |
+        staging=.fuzz-corpus/$NAME
         {
           echo "FUZZ_CORPUS_ARTIFACT=fuzz-corpus-v1-$NAME"
           echo "FUZZ_CORPUS_MAX_BYTES=$((32 * 1024 * 1024))"
+          echo "FUZZ_CORPUS_STAGING=$staging"
         } >> "$GITHUB_ENV"
+
+        if [[ "$SAVE" != true ]]; then
+          rm -rf "${GITHUB_WORKSPACE:?}/$staging"
+        fi
 
     # From a run of this workflow on this branch, started by its schedule or
     # by hand, by someone who can write to the repository, so that a scheduled
     # run on main restores only what main's own runs grew, and a run by hand
     # on another branch only what that branch's runs did. The newest one
     # within the bound whose target found nothing, since a target saves its
-    # corpus only then.
-    # A failure to find one falls back to the seeds too, with a warning,
-    # rather than give up the campaign.
+    # corpus only then, and the one before it, in case the newest fails to
+    # download. A first run, with none to find, starts from the seeds; so does
+    # a run that fails to look, with a warning, rather than give up the
+    # campaign, but it doesn't save its corpus, so that the next run restores
+    # the last one that was saved.
     - name: Find the latest corpus
       id: find
       if: inputs.save != 'true'
@@ -65,7 +74,7 @@ runs:
                   && run.head_repository?.id === run.repository.id && run.status === 'completed';
           }
 
-          async function findCorpus() {
+          async function findCorpora(count) {
               const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -77,6 +86,7 @@ runs:
                   .filter((artifact) => !artifact.expired && artifact.workflow_run?.head_branch === branch)
                   .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 
+              const found = [];
               for (const artifact of candidates) {
                   const { data: run } = await github.rest.actions.getWorkflowRun({
                       owner: context.repo.owner,
@@ -92,46 +102,108 @@ runs:
                       continue;
                   }
 
-                  core.info(`Restoring ${name}, ${artifact.size_in_bytes} bytes, from run ${run.id} at ${run.head_sha}: ${run.html_url}`);
-                  core.setOutput('artifact-id', String(artifact.id));
-                  core.setOutput('run-id', String(run.id));
-                  return;
+                  found.push({ artifact, run });
+                  if (found.length === count) {
+                      break;
+                  }
               }
-
-              core.warning(`No ${name} from a run of ${workflow} on ${branch} in the last 28 days: starting from the seeds`);
+              return found;
           }
 
+          function setCorpusOutputs(which, { artifact, run }) {
+              core.info(`The ${which} ${name}, ${artifact.size_in_bytes} bytes, of run ${run.id} at ${run.head_sha}: ${run.html_url}`);
+              core.setOutput(`${which}-artifact-id`, String(artifact.id));
+              core.setOutput(`${which}-run-id`, String(run.id));
+          }
+
+          let found;
           try {
-              await findCorpus();
+              found = await findCorpora(2);
           } catch (error) {
-              core.warning(`Couldn't look for ${name}, starting from the seeds: ${error.message}`);
+              core.warning(`Couldn't look for ${name}: ${error.message}. Starting from the seeds, and not saving the corpus, so that the next run restores the last one saved.`);
+              core.setOutput('status', 'error');
+              return;
           }
 
-    - name: Download the corpus
-      id: download
-      if: inputs.save != 'true' && steps.find.outputs.artifact-id
+          if (found.length === 0) {
+              core.warning(`No ${name} from a run of ${workflow} on ${branch} in the last 28 days: starting from the seeds`);
+              core.setOutput('status', 'none');
+              return;
+          }
+
+          core.setOutput('status', 'found');
+          setCorpusOutputs('newest', found[0]);
+          if (found.length > 1) {
+              setCorpusOutputs('older', found[1]);
+          }
+
+    # Into a directory of its own, which download-artifact may leave partly
+    # extracted when it fails, as on a digest that doesn't match, rather than
+    # into the corpus
+    - name: Download the newest corpus
+      id: newest
+      if: inputs.save != 'true' && steps.find.outputs.status == 'found'
       continue-on-error: true
       uses: actions/download-artifact@v8
       with:
-        artifact-ids: ${{ steps.find.outputs.artifact-id }}
-        run-id: ${{ steps.find.outputs.run-id }}
+        artifact-ids: ${{ steps.find.outputs.newest-artifact-id }}
+        run-id: ${{ steps.find.outputs.newest-run-id }}
         github-token: ${{ github.token }}
-        path: ${{ inputs.path }}
+        path: ${{ env.FUZZ_CORPUS_STAGING }}/newest
 
-    - name: Count the restored inputs
+    - name: Download the older corpus
+      id: older
+      if: >-
+        inputs.save != 'true' && steps.newest.outcome == 'failure'
+        && steps.find.outputs.older-artifact-id
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ steps.find.outputs.older-artifact-id }}
+        run-id: ${{ steps.find.outputs.older-run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ env.FUZZ_CORPUS_STAGING }}/older
+
+    # Only a whole download, and nothing of one that failed. A run that found
+    # a corpus but restored none doesn't save its own, which, grown from the
+    # seeds alone, would hide the last one saved.
+    - name: Restore the corpus
       if: inputs.save != 'true'
       shell: bash
       env:
         CORPUS: ${{ inputs.path }}
-        DOWNLOAD: ${{ steps.download.outcome }}
+        STATUS: ${{ steps.find.outputs.status }}
+        NEWEST: ${{ steps.newest.outcome }}
+        NEWEST_RUN: ${{ steps.find.outputs.newest-run-id }}
+        OLDER: ${{ steps.older.outcome }}
+        OLDER_RUN: ${{ steps.find.outputs.older-run-id }}
       run: |
-        cd "$GITHUB_WORKSPACE"
-        if [[ "$DOWNLOAD" == failure ]]; then
-          echo "::warning::Couldn't download $FUZZ_CORPUS_ARTIFACT, starting from what it extracted and the seeds"
+        cd "$GITHUB_WORKSPACE" || exit
+
+        restored=$STATUS
+        source=
+        if [[ "$STATUS" == found ]]; then
+          if [[ "$NEWEST" == success ]]; then
+            restored=newest
+            source=$FUZZ_CORPUS_STAGING/newest
+          elif [[ "$OLDER" == success ]]; then
+            restored=older
+            source=$FUZZ_CORPUS_STAGING/older
+            echo "::warning::Couldn't download $FUZZ_CORPUS_ARTIFACT of run $NEWEST_RUN, so restored the one of run $OLDER_RUN"
+          else
+            restored=error
+            echo "::warning::Couldn't download $FUZZ_CORPUS_ARTIFACT of run $NEWEST_RUN${OLDER_RUN:+ or of run $OLDER_RUN}. Starting from the seeds, and not saving the corpus, so that the next run restores the last one saved."
+          fi
         fi
 
         mkdir -p "$CORPUS"
-        echo "$(find "$CORPUS" -type f | wc -l) inputs in $CORPUS"
+        if [[ -n "$source" ]]; then
+          cp -R "$source/." "$CORPUS/"
+        fi
+        rm -rf "$FUZZ_CORPUS_STAGING"
+
+        echo "FUZZ_CORPUS_RESTORED=$restored" >> "$GITHUB_ENV"
+        echo "$(find "$CORPUS" -type f | wc -l) inputs in $CORPUS, restored: $restored"
 
     - name: Measure the corpus
       id: measure
@@ -140,14 +212,17 @@ runs:
       env:
         CORPUS: ${{ inputs.path }}
       run: |
-        cd "$GITHUB_WORKSPACE"
+        cd "$GITHUB_WORKSPACE" || exit
+
         # Go makes its targets' corpora itself, and may not have made this one
         mkdir -p "$CORPUS"
         files=$(find "$CORPUS" -type f | wc -l)
         bytes=$(find "$CORPUS" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }')
         echo "$files inputs, $bytes bytes, in $CORPUS"
 
-        if (( files == 0 )); then
+        if [[ "${FUZZ_CORPUS_RESTORED:-}" == error ]]; then
+          echo "::warning::$FUZZ_CORPUS_ARTIFACT couldn't be restored, so this run's isn't saved, and the next run restores the last one saved"
+        elif (( files == 0 )); then
           echo "::warning::$CORPUS holds no inputs, so $FUZZ_CORPUS_ARTIFACT isn't saved"
         elif (( bytes > FUZZ_CORPUS_MAX_BYTES )); then
           echo "::warning::$CORPUS takes $bytes bytes, more than $FUZZ_CORPUS_MAX_BYTES, so $FUZZ_CORPUS_ARTIFACT isn't saved"
