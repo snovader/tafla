@@ -388,7 +388,7 @@ class _Parser:
         if self.skipping:
             try:
                 return _FUNCTIONS[key](*arguments)
-            except ExpressionError, TypeError, ValueError:
+            except (ExpressionError, TypeError, ValueError):
                 return None
         return _FUNCTIONS[key](*arguments)
 

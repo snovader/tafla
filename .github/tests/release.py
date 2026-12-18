@@ -135,22 +135,29 @@ def simulate_release(
     scenario: dict[str, Any],
     temp: Path,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Each release job's result in a scenario, and the plan's outputs. A
-    pull request's plan is the fixture's, which the release-plan check
-    derives from changes; a manual run's is its own plan step's, run."""
+    """Each release job's result in a scenario, and the plan job's outputs.
+    A pull request's plan step gives the fixture's outputs, which the
+    release-plan check derives from changes; a manual run's plan step is run.
+    The plan job exports them as its `outputs` map them, the other step's
+    being empty."""
     inputs = scenario.get("inputs", {})
     ref = scenario.get("ref", "refs/heads/main")
     results: dict[str, str] = {}
+    steps = {"dispatch": {"outputs": {}}, "pull_request": {"outputs": {}}}
     if scenario["event"] == "workflow_dispatch":
         inputs = dispatch_inputs(repository, inputs)
         plan = run_dispatch_plan(
             repository, inputs, ref, Path(tempfile.mkdtemp(dir=temp))
         )
-        outputs = plan.outputs
+        steps["dispatch"]["outputs"] = plan.outputs
         if plan.exit_code != 0:
             results["plan"] = "failure"
     else:
-        outputs = {key: _output(value) for key, value in scenario["plan"].items()}
+        steps["pull_request"]["outputs"] = {
+            key: _output(value) for key, value in scenario["plan"].items()
+        }
+
+    outputs = plan_outputs(workflow, steps)
     simulated = simulate_workflow(
         workflow,
         github={"event_name": scenario["event"], "ref": ref},
@@ -160,6 +167,18 @@ def simulate_release(
         fails=scenario.get("fails", []),
     )
     return simulated, outputs
+
+
+def plan_outputs(
+    workflow: dict[str, Any], steps: dict[str, dict[str, Any]]
+) -> dict[str, str]:
+    """The plan job's outputs, given its steps' outputs: each a string, as
+    GitHub gives a job's outputs to the jobs that need it."""
+    mapping = workflow["jobs"]["plan"]["outputs"]
+    return {
+        name: interpolate(str(value), {"steps": steps})
+        for name, value in mapping.items()
+    }
 
 
 def _output(value: Any) -> str:

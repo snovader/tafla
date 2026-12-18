@@ -163,6 +163,18 @@
   with: 'if [[ "$REF" == refs/heads/main ]]; then'
   check: dispatch-plan
 
+- name: the plan job exporting a dry run's publish of false as true
+  file: .github/workflows/release.yml
+  replace: "publish: ${{ steps.dispatch.outputs.publish || 'false' }}"
+  with: "publish: ${{ steps.dispatch.outputs.publish && 'true' || 'false' }}"
+  check: release-jobs
+
+- name: the plan job exporting no packages from a pull request's plan
+  file: .github/workflows/release.yml
+  replace: "packages: ${{ steps.dispatch.outputs.packages || steps.pull_request.outputs.packages }}"
+  with: "packages: ${{ steps.dispatch.outputs.packages }}"
+  check: release-jobs
+
 - name: a manual dry run that runs the publish jobs
   file: .github/workflows/release.yml
   replace: 'if [[ "$REF" == refs/heads/main && "$DRY_RUN" == false ]]; then'
