@@ -13,7 +13,6 @@ import {
     type JsonNumber,
     type LayoutDescription,
     type NestedTable,
-    type OffsetSize,
     type OffsetType,
     type Read,
     type ReadType,
@@ -27,7 +26,7 @@ import {
     type TableField,
     type ValidCase
 } from './description.ts';
-import { OFFSET_SIZES } from './format.ts';
+import { littleEndian, OFFSET_SIZES } from './format.ts';
 import { buildTable, layoutOf } from './tables.ts';
 
 // The cases of the conformance suite, which `generate.ts` writes to
@@ -2028,13 +2027,6 @@ function truncate(length: number): Corruption {
 
 function overwrite(at: number, bytes: number[]): Corruption {
     return { kind: 'overwrite', at, bytes };
-}
-
-function littleEndian(value: number, size: OffsetSize): number[] {
-    return Array.from(
-        { length: size },
-        (_, index) => Math.floor(value / 256 ** index) % 256
-    );
 }
 
 function validCase(

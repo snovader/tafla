@@ -24,9 +24,7 @@ import {
 } from './table-length.ts';
 import { TableReader } from './table-reader.ts';
 import {
-    copyTable,
     newTableWriter,
-    reserveScalar,
     structCount,
     FLOAT32,
     FLOAT64,
@@ -34,11 +32,11 @@ import {
     INT16,
     INT32,
     INT64,
+    TableWriter,
     UINT8,
     UINT16,
     UINT32,
-    UINT64,
-    type TableWriter
+    UINT64
 } from './table-writer.ts';
 import type { ElementSize, OffsetSize, OffsetType } from './types.ts';
 
@@ -914,7 +912,11 @@ export class TableBuilder {
                 // 460 bytes of bytecode, as `yarn package:check` checks, so
                 // that V8 doesn't inline it into #writeInPlace(), where the
                 // scalars would take the budget of the nested tables' calls
-                const position = reserveScalar(writer, index, SIZES[kind]);
+                const position = TableWriter.reserveScalar(
+                    writer,
+                    index,
+                    SIZES[kind]
+                );
                 const bytes = writer.target();
                 switch (kind) {
                     case INT8:
@@ -1007,7 +1009,7 @@ export class TableBuilder {
     #writeTable(writer: TableWriter, table: TableBuilder | Uint8Array): void {
         /* oxlint-disable eslint/no-underscore-dangle -- another builder's own field, which the rule allows only after `this` */
         if (!(table instanceof TableBuilder)) {
-            copyTable(writer, table);
+            TableWriter.copyTable(writer, table);
         } else if (
             table._written === undefined &&
             table._size === this._size &&
@@ -1017,7 +1019,7 @@ export class TableBuilder {
             table.#writeFields(writer, 0, table._fields);
             writer.endTable(parent);
         } else {
-            copyTable(writer, table.bytes());
+            TableWriter.copyTable(writer, table.bytes());
         }
         /* oxlint-enable eslint/no-underscore-dangle */
     }

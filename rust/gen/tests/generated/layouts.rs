@@ -1,18 +1,14 @@
-//! `schemas/layouts.tafla`, which has a message of the same fields in every
-//! layout: its entries in the table of messages, and the limits of short
-//! offsets.
+//! `schemas/layouts.tafla`, which has a message of the same fields in each
+//! layout that the other example schemas don't use: their entries in the
+//! table of messages, and the limits of short offsets.
 
 #[path = "../golden/layouts/rust/layouts.rs"]
 mod generated;
 
 use generated::{
-    Uint8Offsets, Uint8OffsetsFields, Uint8OffsetsSized, Uint8OffsetsSizedFields,
-    Uint8OffsetsSizedVersioned, Uint8OffsetsSizedVersionedFields, Uint8OffsetsVersioned,
-    Uint8OffsetsVersionedFields, Uint16Offsets, Uint16OffsetsFields, Uint16OffsetsSized,
-    Uint16OffsetsSizedFields, Uint16OffsetsSizedVersioned, Uint16OffsetsSizedVersionedFields,
-    Uint16OffsetsVersioned, Uint16OffsetsVersionedFields, Uint32Offsets, Uint32OffsetsFields,
-    Uint32OffsetsSized, Uint32OffsetsSizedFields, Uint32OffsetsSizedVersioned,
-    Uint32OffsetsSizedVersionedFields, Uint32OffsetsVersioned, Uint32OffsetsVersionedFields,
+    Uint8OffsetsVersioned, Uint8OffsetsVersionedFields, Uint16OffsetsSized,
+    Uint16OffsetsSizedFields, Uint16OffsetsVersioned, Uint16OffsetsVersionedFields,
+    Uint32OffsetsSized, Uint32OffsetsSizedFields,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -88,22 +84,12 @@ const UINT8: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uin
 const UINT16: TableLayout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
 const UINT32: TableLayout = TableLayout::DEFAULT;
 
-pub const UINT8_OFFSETS: Message<Owned> = layout!(Uint8Offsets, Uint8OffsetsFields, UINT8);
-pub const UINT8_OFFSETS_SIZED: Message<Owned> =
-    layout!(Uint8OffsetsSized, Uint8OffsetsSizedFields, UINT8.sized());
 pub const UINT8_OFFSETS_VERSIONED: Message<Owned> = layout!(
     Uint8OffsetsVersioned,
     Uint8OffsetsVersionedFields,
     UINT8,
     version: 255
 );
-pub const UINT8_OFFSETS_SIZED_VERSIONED: Message<Owned> = layout!(
-    Uint8OffsetsSizedVersioned,
-    Uint8OffsetsSizedVersionedFields,
-    UINT8.sized(),
-    version: 0
-);
-pub const UINT16_OFFSETS: Message<Owned> = layout!(Uint16Offsets, Uint16OffsetsFields, UINT16);
 pub const UINT16_OFFSETS_SIZED: Message<Owned> =
     layout!(Uint16OffsetsSized, Uint16OffsetsSizedFields, UINT16.sized());
 pub const UINT16_OFFSETS_VERSIONED: Message<Owned> = layout!(
@@ -112,38 +98,14 @@ pub const UINT16_OFFSETS_VERSIONED: Message<Owned> = layout!(
     UINT16,
     version: 65_535
 );
-pub const UINT16_OFFSETS_SIZED_VERSIONED: Message<Owned> = layout!(
-    Uint16OffsetsSizedVersioned,
-    Uint16OffsetsSizedVersionedFields,
-    UINT16.sized(),
-    version: 1
-);
-pub const UINT32_OFFSETS: Message<Owned> = layout!(Uint32Offsets, Uint32OffsetsFields, UINT32);
 pub const UINT32_OFFSETS_SIZED: Message<Owned> =
     layout!(Uint32OffsetsSized, Uint32OffsetsSizedFields, UINT32.sized());
-pub const UINT32_OFFSETS_VERSIONED: Message<Owned> = layout!(
-    Uint32OffsetsVersioned,
-    Uint32OffsetsVersionedFields,
-    UINT32,
-    version: 4_294_967_295
-);
-pub const UINT32_OFFSETS_SIZED_VERSIONED: Message<Owned> = layout!(
-    Uint32OffsetsSizedVersioned,
-    Uint32OffsetsSizedVersionedFields,
-    UINT32.sized(),
-    version: 2
-);
 
 /// The messages of short offsets
-const SHORT_OFFSETS: [Message<Owned>; 8] = [
-    UINT8_OFFSETS,
-    UINT8_OFFSETS_SIZED,
+const SHORT_OFFSETS: [Message<Owned>; 3] = [
     UINT8_OFFSETS_VERSIONED,
-    UINT8_OFFSETS_SIZED_VERSIONED,
-    UINT16_OFFSETS,
     UINT16_OFFSETS_SIZED,
     UINT16_OFFSETS_VERSIONED,
-    UINT16_OFFSETS_SIZED_VERSIONED,
 ];
 
 fn describe(owned: &Owned) -> Vec<Value> {

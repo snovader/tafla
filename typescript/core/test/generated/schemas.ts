@@ -6,7 +6,6 @@ import type {
 import * as allTypesJavaScript from './all_types/javascript/all-types.js';
 import * as allTypesTypeScript from './all_types/typescript/all-types.ts';
 import * as descriptions from './descriptions.ts';
-import * as fixedFieldsJavaScript from './fixed_fields/javascript/fixed-fields.js';
 import * as fixedFieldsTypeScript from './fixed_fields/typescript/fixed-fields.ts';
 import {
     describeFields,
@@ -15,7 +14,6 @@ import {
     type StructShape,
     type TableShape
 } from './kinds.ts';
-import * as layoutsJavaScript from './layouts/javascript/layouts.js';
 import * as layoutsTypeScript from './layouts/typescript/layouts.ts';
 import * as presenceJavaScript from './presence/javascript/presence.js';
 import * as presenceTypeScript from './presence/typescript/presence.ts';
@@ -23,25 +21,26 @@ import * as shapesJavaScript from './shapes/javascript/shapes.js';
 import * as shapesTypeScript from './shapes/typescript/shapes.ts';
 
 // The code that tafla-gen generates from each example schema, in TypeScript
-// and in JavaScript, and the entries of the tables of its messages, structs
-// and enums, which name the kinds of their fields
+// and, for some, in JavaScript, and the entries of the tables of its
+// messages, structs and enums, which name the kinds of their fields
 
 /** The languages of the generated code that the tests run, alike */
 export type Target = 'TypeScript' | 'JavaScript';
 
 export const TARGETS: Target[] = ['TypeScript', 'JavaScript'];
 
-/** The generated code of each example schema, by the schema's name */
+/**
+ * The generated code of each example schema, by the schema's name. The
+ * JavaScript of fixed_fields and layouts isn't kept: it's their TypeScript
+ * without the types, as typescript/gen/test/javascript.test.ts checks.
+ */
 export const SCHEMAS = {
     all_types: {
         TypeScript: allTypesTypeScript,
         JavaScript: allTypesJavaScript
     },
-    fixed_fields: {
-        TypeScript: fixedFieldsTypeScript,
-        JavaScript: fixedFieldsJavaScript
-    },
-    layouts: { TypeScript: layoutsTypeScript, JavaScript: layoutsJavaScript },
+    fixed_fields: { TypeScript: fixedFieldsTypeScript },
+    layouts: { TypeScript: layoutsTypeScript },
     presence: {
         TypeScript: presenceTypeScript,
         JavaScript: presenceJavaScript
@@ -70,9 +69,36 @@ type FieldsOf<
     ? F
     : never;
 
+/** A schema's generated code in a target, if the tests hold it */
+export function moduleOf(
+    schema: SchemaName,
+    target: Target
+): Record<string, unknown> | undefined {
+    const modules: Partial<Record<Target, Record<string, unknown>>> =
+        SCHEMAS[schema];
+    return modules[target];
+}
+
+/** The targets in which the tests hold a schema's generated code */
+function targetsOf(schema: SchemaName): Target[] {
+    return TARGETS.filter(target => moduleOf(schema, target) != null);
+}
+
+/** The messages, structs or enums whose generated code the tests hold in `target` */
+export function heldIn<T extends { targets: Target[] }>(
+    items: T[],
+    target: Target
+): T[] {
+    return items.filter(item => item.targets.includes(target));
+}
+
 /** An export of a schema's generated code in a target */
 function exportOf(schema: SchemaName, target: Target, name: string): unknown {
-    return (SCHEMAS[schema][target] as Record<string, unknown>)[name];
+    const module = moduleOf(schema, target);
+    if (module == null) {
+        throw new Error(`The tests hold no ${target} of ${schema}`);
+    }
+    return module[name];
 }
 
 /** A message's generated class, as the tests call it */
@@ -107,6 +133,8 @@ export interface StructClass {
 export interface Message {
     /** The schema's name and the message's, such as `shapes.Point` */
     name: string;
+    /** The targets in which the tests hold its generated code */
+    targets: Target[];
     shape: TableShape<object>;
     layout: LayoutDescription;
     /** The version that it writes, when it's versioned, from the schema */
@@ -129,6 +157,8 @@ export interface VersionedMessage extends Message {
 export interface Struct {
     /** The schema's name and the struct's, such as `shapes.Sample` */
     name: string;
+    /** The targets in which the tests hold its generated code */
+    targets: Target[];
     shape: StructShape<object>;
     classIn(target: Target): StructClass;
 }
@@ -137,6 +167,8 @@ export interface Struct {
 export interface Enum {
     /** The schema's name and the enum's, such as `shapes.State` */
     name: string;
+    /** The targets in which the tests hold its generated code */
+    targets: Target[];
     values: Record<string, number | bigint>;
     in(target: Target): unknown;
 }
@@ -182,6 +214,7 @@ export function messageOf<
 ): Message {
     return {
         name: `${schema}.${name}`,
+        targets: targetsOf(schema),
         shape: table(kinds, { whole }) as TableShape<object>,
         layout: { sized, versioned: version != null, offsetType },
         version,
@@ -197,6 +230,7 @@ export function structOf<
 >(schema: S, name: Name, shape: StructShape<FieldsOf<S, Name>>): Struct {
     return {
         name: `${schema}.${name}`,
+        targets: targetsOf(schema),
         shape: shape as StructShape<object>,
         classIn: target => exportOf(schema, target, name) as StructClass
     };
@@ -210,6 +244,7 @@ export function enumOf<S extends SchemaName>(
 ): Enum {
     return {
         name: `${schema}.${name}`,
+        targets: targetsOf(schema),
         values,
         in: target => exportOf(schema, target, name)
     };

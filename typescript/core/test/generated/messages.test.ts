@@ -12,7 +12,7 @@ import {
     type AnyCorruption
 } from '../conformance/arbitraries.ts';
 import { corrupt } from '../conformance/description.ts';
-import { headerSizeOf } from '../conformance/format.ts';
+import { headerSizeOf, littleEndian, OFFSET_SIZES } from '../conformance/format.ts';
 import { buildTable } from '../conformance/tables.ts';
 import {
     fieldsOf,
@@ -23,10 +23,18 @@ import {
     wholeReadsIn,
     IN_ORDER,
     LONG,
-    SHORT
+    SHORT,
+    type Order
 } from './kinds.ts';
 import { messageNamed, MESSAGES, VERSIONED } from './messages.ts';
-import { describeMessage, TARGETS, type Message, type VersionedMessage } from './schemas.ts';
+import {
+    describeMessage,
+    heldIn,
+    TARGETS,
+    type Message,
+    type Target,
+    type VersionedMessage
+} from './schemas.ts';
 import type { View } from './views.ts';
 
 // Every message of the example schemas, which messages.ts lists, in the
@@ -36,8 +44,8 @@ import type { View } from './views.ts';
 // wherever they lie, through its views in order and from the last item,
 // reads them in one call as its getters do where the generator reads them
 // whole, reads corrupted and arbitrary bytes as values or DecodeError in
-// each way, writes into the caller's bytes, and reads its version and
-// rejects others.
+// each way, those after a header of a version that it reads included,
+// writes into the caller's bytes, and reads its version and rejects others.
 
 /**
  * Fields of a message of any values, whose table fits its offsets. Only
@@ -69,6 +77,53 @@ function readOrDecodeError<T>(read: () => T): T | DecodeError {
         expect(error).toBeInstanceOf(DecodeError);
         return error as DecodeError;
     }
+}
+
+/**
+ * The orders in which to read a message's views: in order, and from the last
+ * item where it has views, since a message without them reads the same in
+ * either
+ */
+function ordersOf(message: Message, byteLength: number): Order[] {
+    return holdsViews(message.shape) ? [IN_ORDER, fromLast(byteLength)] : [IN_ORDER];
+}
+
+/**
+ * Reads every field of a message's bytes in each way: through its getters
+ * in each of its orders, and with every fields(). Each way runs whatever
+ * the others read, and gives its values or its DecodeError, and any other
+ * error fails the test.
+ */
+function readAll(message: Message, target: Target, bytes: Uint8Array): unknown {
+    const reader = readOrDecodeError(() => new (message.classIn(target))(bytes));
+    if (reader instanceof DecodeError) {
+        return reader;
+    }
+
+    const readInOrder = (order: Order): unknown =>
+        readOrDecodeError(() => readFields(message.shape, reader, order));
+
+    return {
+        getters: ordersOf(message, bytes.length).map(readInOrder),
+        whole: readOrDecodeError(() => wholeReadsIn(message.shape, reader))
+    };
+}
+
+/**
+ * Reads bytes as `readAll()` does from slices of two buffers that hold
+ * different bytes around them, and expects the same values or DecodeErrors
+ * from both, which a read outside the bytes would make differ
+ */
+function expectReadWithin(
+    message: Message,
+    target: Target,
+    bytes: Uint8Array,
+    byteOffset: number
+): void {
+    const zeros = sliceOf(bytes, { byteOffset, fill: 0x00 });
+    const ones = sliceOf(bytes, { byteOffset, fill: 0xff });
+
+    expect(readAll(message, target, zeros)).toStrictEqual(readAll(message, target, ones));
 }
 
 /** Bytes cut by 1 to 3 corruptions */
@@ -193,43 +248,9 @@ function itemsOf<T>(length: number, item: (index: number) => T): T[] {
 }
 
 describe.each(TARGETS)('%s', target => {
-    describe.each(MESSAGES)('$name', message => {
+    describe.each(heldIn(MESSAGES, target))('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
-
-        /**
-         * Reads every field of a message's bytes in each way: through its
-         * getters in order and from the last item, and with every fields().
-         * Each way runs whatever the others read, and gives its values or its
-         * DecodeError, and any other error fails the test.
-         */
-        function readAll(bytes: Uint8Array): unknown {
-            const reader = readOrDecodeError(() => new Message(bytes));
-            if (reader instanceof DecodeError) {
-                return reader;
-            }
-
-            return {
-                inOrder: readOrDecodeError(() => readFields(message.shape, reader, IN_ORDER)),
-                fromLast: readOrDecodeError(() =>
-                    readFields(message.shape, reader, fromLast(bytes.length))
-                ),
-                whole: readOrDecodeError(() => wholeReadsIn(message.shape, reader))
-            };
-        }
-
-        /**
-         * Reads bytes as `readAll()` does from slices of two buffers that hold
-         * different bytes around them, and expects the same values or
-         * DecodeErrors from both, which a read outside the bytes would make
-         * differ
-         */
-        function expectReadWithin(bytes: Uint8Array, byteOffset: number): void {
-            const zeros = sliceOf(bytes, { byteOffset, fill: 0x00 });
-            const ones = sliceOf(bytes, { byteOffset, fill: 0xff });
-
-            expect(readAll(zeros)).toStrictEqual(readAll(ones));
-        }
 
         example(
             'should write and read the versions of its schema, and none where it has none',
@@ -262,8 +283,9 @@ describe.each(TARGETS)('%s', target => {
                 const bytes = sliceOf(Message.serialize(values), slice);
                 const reader = new Message(bytes);
 
-                expect(readFields(message.shape, reader, IN_ORDER)).toEqual(values);
-                expect(readFields(message.shape, reader, fromLast(bytes.length))).toEqual(values);
+                for (const order of ordersOf(message, bytes.length)) {
+                    expect(readFields(message.shape, reader, order)).toEqual(values);
+                }
             }
         );
 
@@ -289,14 +311,14 @@ describe.each(TARGETS)('%s', target => {
                     bytes = corrupt(bytes, corruptionOf(corruption, bytes.length));
                 }
 
-                expectReadWithin(bytes, byteOffset);
+                expectReadWithin(message, target, bytes, byteOffset);
             }
         );
 
         it.prop([fc.uint8Array({ maxLength: 64 }), BYTE_OFFSETS])(
             'should read arbitrary bytes as values or throw DecodeError, the same wherever they lie',
             (bytes, byteOffset) => {
-                expectReadWithin(bytes, byteOffset);
+                expectReadWithin(message, target, bytes, byteOffset);
             }
         );
 
@@ -332,7 +354,9 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(RUNS)('$name of $field', run => {
+    const runs = RUNS.filter(run => messageNamed(run.name).targets.includes(target));
+
+    describe.each(runs)('$name of $field', run => {
         const message = messageNamed(run.name);
         const Message = message.classIn(target);
 
@@ -391,7 +415,7 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(VERSIONED)('$name', message => {
+    describe.each(heldIn(VERSIONED, target))('$name', message => {
         const Message = message.classIn(target);
         const fields = fieldsThatFit(message);
 
@@ -416,6 +440,17 @@ describe.each(TARGETS)('%s', target => {
             }
         );
 
+        it.prop([
+            fc.uint8Array({ minLength: headerSizeOf(message.layout), maxLength: 64 }),
+            versionsReadBy(message),
+            BYTE_OFFSETS
+        ])(
+            'should read arbitrary bytes after a header of a version that it reads as values or throw DecodeError, the same wherever they lie',
+            (bytes, version, byteOffset) => {
+                expectReadWithin(message, target, withVersion(bytes, message, version), byteOffset);
+            }
+        );
+
         it.prop([fields, fc.nat()])(
             'should throw DecodeError for the version of bytes without a whole header',
             (values, cut) => {
@@ -427,7 +462,9 @@ describe.each(TARGETS)('%s', target => {
         );
     });
 
-    describe.each(MESSAGES.filter(({ shape }) => holdsViews(shape)))('$name', message => {
+    const withViews = heldIn(MESSAGES, target).filter(({ shape }) => holdsViews(shape));
+
+    describe.each(withViews)('$name', message => {
         const Message = message.classIn(target);
 
         it.prop([fieldsThatFit(message), OUTSIDE_INDICES, OUTSIDE_STRUCT_INDICES])(
@@ -464,6 +501,22 @@ function versionsOf({ layout, version, firstVersion }: VersionedMessage): fc.Arb
         fc.integer({ min: 0, max }),
         fc.constantFrom(...edges.filter(edge => edge >= 0 && edge <= max))
     );
+}
+
+/** Versions that a message reads, from the first to the one that it writes */
+function versionsReadBy({ version, firstVersion }: VersionedMessage): fc.Arbitrary<number> {
+    return fc.integer({ min: firstVersion ?? version, max: version });
+}
+
+/**
+ * A copy of bytes of at least a message's header with `version` in its
+ * version slot, which follows the length slot of a sized layout
+ */
+function withVersion(bytes: Uint8Array, { layout }: Message, version: number): Uint8Array {
+    const size = OFFSET_SIZES[layout.offsetType];
+    const at = layout.sized ? size : 0;
+
+    return corrupt(bytes, { kind: 'overwrite', at, bytes: littleEndian(version, size) });
 }
 
 function readsVersion({ version, firstVersion }: VersionedMessage, other: number): boolean {

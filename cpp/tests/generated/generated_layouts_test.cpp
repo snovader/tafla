@@ -1,7 +1,8 @@
 // The code generated from `schemas/layouts.tafla`, which has a message in
-// each layout, takes the properties of every message, which
-// `message_properties.hpp` checks, and writes tables of `uint8` and `uint16`
-// offsets up to the longest that they address, and fails past it
+// each layout that the other example schemas don't declare, takes the
+// properties of every message, which `message_properties.hpp` checks, and
+// writes tables of `uint8` and `uint16` offsets up to the longest that they
+// address, and fails past it
 
 #include <gtest/gtest.h>
 
