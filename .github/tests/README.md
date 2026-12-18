@@ -22,7 +22,7 @@ uv run --script .github/tests/run.py --no-mutants
 
 It needs actionlint 1.7.12 and ShellCheck, which the workflow installs, and
 bash, git, jq and perl. `uv` installs PyYAML, which the scripts' tests use
-too.
+too. CI runs it on Python 3.12, the oldest that it supports.
 
 ## Checks
 

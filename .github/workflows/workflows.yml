@@ -105,8 +105,10 @@ jobs:
         with:
           enable-cache: false
 
+      # On the oldest Python that the harness declares, so that it can't come
+      # to need a newer one unnoticed
       - name: Run the checks
-        run: uv run --script .github/tests/run.py
+        run: uv run --python 3.12 --script .github/tests/run.py
 
   # The check for the main branch's ruleset to require, if it's made one. It
   # passes when every job passed, or was skipped because the change doesn't

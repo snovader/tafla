@@ -1,0 +1,5 @@
+# The Python package's settings, for the oldest Python that the harness
+# supports, which run.py declares and the Workflows workflow runs it on, so
+# that the formatter doesn't write syntax that only a newer one parses
+extend = "../../python/pyproject.toml"
+target-version = "py312"
