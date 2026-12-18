@@ -56,6 +56,25 @@ public struct TaflaCodec: SuiteCodec {
         return try builder.bytes()
     }
 
+    /// Writes the bytes of `serializeDocument(_:)` from a builder of the
+    /// columns' table of its own, nested in the root's, as the comparison's
+    /// nested writes time it
+    public func serializeDocumentWithSeparateBuilders(_ document: Document) throws -> [UInt8] {
+        var columns = try TableBuilder(fields: 4)
+        try columns.setInt64(document.base)
+        try columns.setUInt32Array(document.keys)
+        try columns.setFloat32Array(document.a)
+        try columns.setFloat32Array(document.b)
+
+        var builder = try TableBuilder(fields: 4, layout: Self.documentLayout)
+        try builder.setFloat64(document.x)
+        try builder.setFloat64(document.y)
+        try builder.setString(document.name)
+        try builder.setTable(.builder(columns))
+
+        return try builder.bytes()
+    }
+
     public func deserializeDocument(_ bytes: [UInt8]) throws -> Document {
         let reader = TableReader(bytes.span.bytes, layout: Self.documentLayout)
         try checkVersion(reader)
@@ -103,6 +122,29 @@ public struct TaflaCodec: SuiteCodec {
             try pair.setFloat32(value.first)
             try pair.setFloat32(value.second)
         }
+    }
+
+    /// Writes the bytes of `serializeList(_:)` from a builder of each item
+    /// and of its pair, as the comparison's nested writes time it: 201
+    /// builders, with the root's
+    public func serializeListWithSeparateBuilders(_ list: List) throws -> [UInt8] {
+        var items: [NestedTable] = []
+        items.reserveCapacity(list.items.count)
+        for value in list.items {
+            var pair = try TableBuilder(fields: 2)
+            try pair.setFloat32(value.first)
+            try pair.setFloat32(value.second)
+
+            var item = try TableBuilder(fields: 2)
+            try item.setFloat32(value.value)
+            try item.setTable(.builder(pair))
+            items.append(.builder(item))
+        }
+
+        var builder = try TableBuilder(fields: 1)
+        try builder.setVector(items)
+
+        return try builder.bytes()
     }
 
     public func deserializeList(_ bytes: [UInt8]) throws -> List {

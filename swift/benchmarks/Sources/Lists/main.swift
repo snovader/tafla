@@ -24,7 +24,7 @@ do {
     fail(error)
 }
 
-try run(benchmarks, suite: "lists", arguments: arguments, reference: reference.name)
+try run(benchmarks, suite: "lists", arguments: arguments)
 try printSizes(of: [reference, TaflaGenNameList()])
 
 /// Adds a codec's variants of every list's benchmarks, after checking that it
