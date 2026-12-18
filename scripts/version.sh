@@ -56,6 +56,9 @@ locate() {
             locations=(
                 'rust/core/Cargo.toml|^version = "'
                 'rust/Cargo.lock|^name = "tafla"\nversion = "'
+                # The fuzz targets, a workspace of their own, whose lock file
+                # the Rust workflow checks with --locked
+                'rust/fuzz/Cargo.lock|^name = "tafla"\nversion = "'
                 # The runtime that tafla-gen's tests run its generated Rust
                 # against, which crates.io resolves when tafla-gen is
                 # published
@@ -69,6 +72,8 @@ locate() {
             locations=(
                 'rust/gen/Cargo.toml|^version = "'
                 'rust/Cargo.lock|^name = "tafla-gen"\nversion = "'
+                # The fuzz targets, which fuzz the generator too
+                'rust/fuzz/Cargo.lock|^name = "tafla-gen"\nversion = "'
                 # The npm package that runs the generator's WebAssembly
                 # module, whose `--version` is the crate's
                 'typescript/gen/package.json|^  "version": "'

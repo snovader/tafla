@@ -70,6 +70,8 @@ jobs:
               - ".github/workflows/rust.yml"
               - "conformance/**"
               - "rust/**"
+              # Which writes the versions into the workspaces' lock files
+              - "scripts/version.sh"
               - "schemas/**"
               # The generator's distribution on PyPI, and the script that
               # tests its wheels
@@ -200,6 +202,13 @@ jobs:
             rust -> target
             rust/fuzz -> target
 
+      # Before Cargo resolves the workspaces without --locked, which would
+      # rewrite a lock file that no longer matches its manifests
+      - name: Check the lock files
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml > /dev/null
+
       - name: Run lint check
         run: cargo clippy --all-targets --all-features -- -D warnings
 
@@ -208,6 +217,19 @@ jobs:
       # rather than in the weekly fuzz workflow
       - name: Run lint check of the fuzz targets
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      # A new version of the runtime or the generator must reach both
+      # workspaces' lock files. Each package is set on its own, so that the
+      # one's entries can't stand in for the other's.
+      - name: Check that setting a version keeps the lock files
+        working-directory: .
+        run: |
+          for package in rust tafla-gen; do
+              scripts/version.sh "$package" 98.0.0
+              cargo metadata --locked --format-version 1 --manifest-path rust/Cargo.toml > /dev/null
+              cargo metadata --locked --format-version 1 --manifest-path rust/fuzz/Cargo.toml > /dev/null
+              git checkout -- .
+          done
 
   test:
     name: Test (${{ matrix.toolchain }})
