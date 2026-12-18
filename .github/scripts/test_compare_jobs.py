@@ -732,6 +732,19 @@ class Output(unittest.TestCase):
                     compare_jobs.to_json(passing, result)["required_result"], shown
                 )
 
+    def test_annotation_titles_escape_commas_and_colons(self) -> None:
+        # A comma ends a command's property, so an unescaped title was cut to
+        # "Selected" on #683's first runs
+        self.assertEqual(
+            compare_jobs.escape_property("Selected, but: 100%"),
+            "Selected%2C but%3A 100%25",
+        )
+        for title in compare_jobs.PROBLEMS.values():
+            with self.subTest(title=title):
+                escaped = compare_jobs.escape_property(title)
+                self.assertNotIn(",", escaped)
+                self.assertNotIn(":", escaped)
+
     def test_annotations_escape_their_messages(self) -> None:
         report = Report(
             [Finding("failed", "Lint", "100%\nfailed", "https://example.com/job/1")]
@@ -740,7 +753,7 @@ class Output(unittest.TestCase):
         self.assertEqual(
             compare_jobs.annotations(report),
             [
-                "::error title=Selected, but failed::Lint: 100%25%0Afailed, https://example.com/job/1"
+                "::error title=Selected%2C but failed::Lint: 100%25%0Afailed, https://example.com/job/1"
             ],
         )
 
@@ -819,7 +832,7 @@ class Main(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertIn(
-            "::error title=Selected, but cancelled before it got a runner::Test (macos-latest, Go 1.23): "
+            "::error title=Selected%2C but cancelled before it got a runner::Test (macos-latest, Go 1.23): "
             "completed, cancelled, in attempt 1, "
             "https://github.com/snovader/tafla/actions/runs/50322254522/job/155228212485",
             output,

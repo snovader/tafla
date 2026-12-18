@@ -467,10 +467,18 @@ def escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def escape_property(text: str) -> str:
+    """Escapes a property of a runner's command, such as an annotation's title,
+    in which a comma would end the property and a colon the properties.
+    """
+    return escape(text).replace(":", "%3A").replace(",", "%2C")
+
+
 def annotations(report: Report) -> list[str]:
     """The runner's error commands, one for each discrepancy."""
     return [
-        f"::error title={escape(PROBLEMS[finding.problem])}::{escape(f'{finding.name}: {finding.detail}, {finding.url}')}"
+        f"::error title={escape_property(PROBLEMS[finding.problem])}::"
+        f"{escape(f'{finding.name}: {finding.detail}, {finding.url}')}"
         for finding in report.findings
     ]
 
