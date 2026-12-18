@@ -75,10 +75,12 @@ impl<O> Message<O> {
     /// message reads in the header's slot, once when it reads one version,
     /// so that the getters of a versioned message read bytes of any version
     fn with_read_versions(&self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        let mut inputs = vec![bytes.to_vec()];
         let Some(versions) = self.read_versions() else {
-            return inputs;
+            return vec![bytes.to_vec()];
         };
+
+        let mut inputs = Vec::with_capacity(3);
+        inputs.push(bytes.to_vec());
 
         let (first, last) = versions.into_inner();
         inputs.push(self.header.with_version(first).write_version(bytes));
