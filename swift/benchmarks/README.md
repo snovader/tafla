@@ -48,6 +48,28 @@ them:
 - **tafla-gen A/A** reads with the generated getters again, an A/A pair that
   shows the harness's noise.
 
+Three groups after them, **nested writes**, time only tafla's writes of the
+tables nested in the workloads, with the documents' and the vector's values,
+in two ways that write the same bytes. `Sources/Codecs/TaflaCodec.swift`
+holds both:
+
+- **in place**, the reference of these groups, is the tafla codec's
+  `serializeDocument(_:)` and `serializeList(_:)`, which record each nested
+  table among its parent's fields with `setTable(fields:_:)` and
+  `setVector(count:fields:_:)`.
+- **separate builders** makes a `TableBuilder` of each nested table in every
+  call, and nests it in its parent with `setTable(_:alignment:)`, and the
+  vector's items, an array of `NestedTable`s, with `setVector(_:)`.
+
+The groups are **nested writes: document of 100 rows** and **of 100,000
+rows**, whose columns' table is the one nested table, and **nested writes:
+vector of 100 nested tables**, whose items and their pairs are 200 tables
+nested in the root. The small document shows what one nested builder costs,
+the large one the copy of its columns, and the vector the cost of each of
+many. Every language's comparison has these groups and variants, with these
+names. They time what a builder costs, not how often an application nests
+one.
+
 `swift run -c release Encoding` prints each library's encoded sizes and what
 it does with a truncated document, as the other comparisons do. On macOS, the
 comparison prints what each benchmark's call allocates too.
@@ -210,6 +232,8 @@ used fastest rounds from the previous alternating harness.
 - Before timing, every codec is checked to read back exactly what it wrote,
   with floats compared by their bits, and to sum column `a` to the same bits,
   and each way of reading tafla's items to sum them to the same bits.
+  tafla's separate builders must write the complete bytes that it writes in
+  place, which must read back as the workload's values.
   `swift test` runs the same checks, in `Tests/CodecsTests`, with the
   workloads' values.
 - The suite is built with `-c release`, SwiftPM's optimized build, which
@@ -261,7 +285,13 @@ with a message, in every suite.
 
 ```sh
 swift run -c release Comparison --run 'document of 100,000 rows'
+swift run -c release Comparison --run '^nested writes'
 ```
+
+The standalone command prints a section of tables for each group's first
+variant, whose ratios are to it: tafla's for the libraries and the item
+reads, and the writes in place for the nested writes. The shared reporter
+does the same.
 
 `swift test -c release` checks that every codec reads back what it wrote, as
 CI does on Linux.
@@ -324,6 +354,16 @@ swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sou
   it.
 
 ## Results
+
+The nested writes have no published results yet: the run below predates
+them. Time them alone, on a quiet machine, across processes:
+
+```sh
+uptime
+swift build -c release
+cd ../../typescript
+yarn bench:report --processes 5 -- ../swift/benchmarks/.build/release/Comparison --run '^nested writes'
+```
 
 One full run on 2026-12-16, on `main` at f3f5dace, on an Apple M2 Pro with
 32 GB in macOS 27.0.1, with Xcode 27.3's Swift 6.4.4, FlatBuffers 26.12.11,

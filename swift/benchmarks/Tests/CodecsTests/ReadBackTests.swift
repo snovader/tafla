@@ -35,6 +35,10 @@ import Workloads
     try checkItemAccess(TaflaGenCodec(), name: "tafla-gen")
 }
 
+@Test func taflasSeparateBuildersWriteTheBytesOfItsWritesInPlace() throws {
+    try checkNestedWrites(TaflaCodec())
+}
+
 @Test func taflaAndTaflaGenWriteTheSameBytes() throws {
     let tafla = TaflaCodec()
     let taflaGen = TaflaGenCodec()

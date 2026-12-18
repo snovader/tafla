@@ -25,10 +25,10 @@ extension [Benchmark] {
 }
 
 /// Times each benchmark that the arguments select, in order, and prints the
-/// report, whose ratios are to each benchmark's first variant, which
-/// `reference` names, with the machine's load when it started and ended. A
-/// `--run` that selects no benchmark fails, rather than print empty tables.
-public func run(_ benchmarks: [Benchmark], suite: String, arguments: Arguments, reference: String) throws {
+/// report, whose ratios are to each benchmark's first variant, with the
+/// machine's load when it started and ended. A `--run` that selects no
+/// benchmark fails, rather than print empty tables.
+public func run(_ benchmarks: [Benchmark], suite: String, arguments: Arguments) throws {
     let selected = benchmarks.filter { benchmark in
         arguments.run.map { benchmark.name.contains($0) } ?? true
     }
@@ -61,7 +61,7 @@ public func run(_ benchmarks: [Benchmark], suite: String, arguments: Arguments, 
         let run = Run(suite: suite, options: options, load: [start, end], results: results)
         try JSONEncoder().encode(run).write(to: URL(fileURLWithPath: path), options: .atomic)
     } else {
-        report(results, reference: reference)
+        report(results)
     }
 }
 
