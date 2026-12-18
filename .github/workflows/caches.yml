@@ -2,10 +2,12 @@ name: Caches
 
 # Deletes the caches that no run will restore, so that the repository's 10 GB
 # of caches keep those that runs do, rather than evicting the least recently
-# used: the caches of closed pull requests, and on main, all but the newest of
-# each cache that a run saves anew under its commit or a file's hash, as C++'s
-# ccache and fetched dependencies and CodeQL's default setup do. The other
-# workflows save caches only on main.
+# used: the caches of pull requests that GitHub reports closed or merged, and
+# on main, all but the newest of each cache that a run saves anew under its
+# commit or a file's hash, as C++'s ccache and fetched dependencies and
+# CodeQL's default setup do. The other workflows save caches only on main.
+# .github/scripts/prune_caches.py chooses and deletes them, and its tests run
+# it against fixtures.
 
 on:
   schedule:
@@ -23,6 +25,11 @@ on:
     branches: [main]
 
   workflow_dispatch:
+    inputs:
+      report-only:
+        description: List what it would delete, and delete nothing
+        type: boolean
+        default: false
 
 # Read-only, unless a job asks for more
 permissions:
@@ -40,42 +47,25 @@ jobs:
     permissions:
       # Deletes caches
       actions: write
+      # Checks out the script, since a job's own map leaves out what it omits
+      contents: read
       pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Delete the caches that no run will restore
+        env:
+          REPORT_ONLY: ${{ inputs.report-only }}
         run: |
-          caches=$(gh cache list --limit 1000 --json id,key,ref,createdAt)
-
-          # A pull request's caches serve only its own runs
-          closed=()
-          for number in $(jq -r '.[].ref | select(startswith("refs/pull/")) | split("/")[2]' <<< "$caches" | sort -un); do
-            if [[ "$(gh pr view "$number" --json state --jq .state)" != OPEN ]]; then
-              closed+=("$number")
-            fi
-          done
-
-          # The closed pull requests' caches, and of each of main's caches
-          # whose key ends with a commit's or a lock file's hash, and perhaps
-          # a run's ID, all but the newest, which the rest of the key restores
-          stale=$(jq -r '
-            ($ARGS.positional | map("refs/pull/\(.)/")) as $closed
-            | (
-                map(select(.ref as $ref | any($closed[]; . as $prefix | $ref | startswith($prefix)))),
-                (
-                  map(select(.ref == "refs/heads/main" and (.key | test("^(ccache|fetchcontent|codeql)-"))))
-                  | group_by(.key | sub("-[0-9a-f]{40,64}(-[0-9]+)*$"; ""))
-                  | map(sort_by(.createdAt) | .[:-1][])
-                )
-              )
-            | .[].id
-          ' --args "${closed[@]}" <<< "$caches")
-
-          echo "Deleting $(wc -w <<< "$stale") caches"
-          for id in $stale; do
-            # A cache that another run evicted or deleted meanwhile is gone
-            # already
-            gh cache delete "$id" || echo "::warning::Couldn't delete cache $id"
-          done
+          arguments=()
+          if [[ "$REPORT_ONLY" == true ]]; then
+            arguments+=(--report-only)
+          fi
+          python3 .github/scripts/prune_caches.py "${arguments[@]}"
