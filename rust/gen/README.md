@@ -1545,8 +1545,9 @@ runs the module in Node, and `@tafla/gen`, the npm package in
 Run the commands of `rust/README.md` from `rust/`. The tests are:
 
 - `tests/golden.rs`: the code generated from each example schema in
-  `schemas/`, for each target, matches its golden files, and no golden
-  directory is left of a schema or target that's gone.
+  `schemas/`, for each target that keeps it, matches its golden files, and
+  no golden directory is left of a schema or target that's gone or not
+  kept.
 - `tests/benchmarks.rs`: the code generated from each language's comparison
   suite's `workloads.tafla` matches the files in the suite, and the suites'
   copies of the schema are the same. So do the code generated from each
@@ -1591,7 +1592,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
-its runtime, in the same ways as the Rust:
+its runtime, in the same ways as the Rust. JavaScript keeps only the code of
+`all_types.tafla`, `presence.tafla` and `shapes.tafla`, since the JavaScript
+of each schema is its TypeScript without the types, which the tests of
+`@tafla/gen` check:
 
 | Target                 | Golden files, from the root of the repository                               |
 | ---------------------- | --------------------------------------------------------------------------- |

@@ -56,11 +56,15 @@ TypeScript 7, checks them in its fast mode for `yarn typecheck`, and runs
 oxlint's type-aware rules. The packages' builds still compile their declarations
 with tsc.
 
-`core/test/generated` holds the TypeScript and JavaScript that tafla-gen
-generates from the example schemas in `schemas/`, in a directory of each schema,
-and the tests that run them, of the JavaScript through its JSDoc types. They're
-the generator's golden files, which `rust/gen/README.md` describes: rewrite them
-with the generator rather than by hand.
+`core/test/generated` holds the TypeScript that tafla-gen generates from the
+example schemas in `schemas/`, in a directory of each schema, and the JavaScript
+of `all_types`, `presence` and `shapes`, and the tests that run them, of the
+JavaScript through its JSDoc types. They're the generator's golden files, which
+`rust/gen/README.md` describes: rewrite them with the generator rather than by
+hand. The JavaScript of the other schemas is their TypeScript without the types:
+`gen/test/javascript.test.ts` checks that for every example schema, by the
+program that each parses to, but not the JSDoc of the JavaScript that isn't
+kept, which nothing type-checks.
 
 Tests run in Node's test runner, `node:test`, through
 [hypotes](https://github.com/snovader/hypotes), which declares them with
