@@ -1,0 +1,23 @@
+// Including the offsets, Small takes exactly 32 bytes and Large takes
+// 33. A present but empty vector has a count where an absent one has none.
+message Batch {
+    small: [Small]?;
+    large: [Large];
+}
+
+table Small {
+    x: uint64;
+    y: uint64;
+    z: uint32;
+}
+
+table Large {
+    x: uint64;
+    y: uint64;
+    z: Tagged;
+}
+
+struct Tagged {
+    value: uint32;
+    tag: uint8;
+}

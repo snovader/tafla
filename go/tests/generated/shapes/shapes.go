@@ -773,10 +773,14 @@ func (f ItemListFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	vector := writer.SetVector(0, len(f.Items))
+	ends0, tables0 := writer.ReserveFixedVector(0, len(f.Items), 28)
+	first0 := len(ends0) + 4
 	for item := range f.Items {
-		f.Items[item].put(writer.ReserveTableBytes(28))
-		writer.SetItemEnd(vector, item)
+		start := item * 28
+		end := start + 28
+		f.Items[item].put(tables0[start:end:end])
+		slot := item * 4
+		binary.LittleEndian.PutUint32(ends0[slot:slot+4:slot+4], uint32(first0+end))
 	}
 
 	return writer.Bytes()

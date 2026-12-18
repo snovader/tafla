@@ -84,14 +84,15 @@
 // # For generated code
 //
 // [AppendTable], [TableSizer.AddFields], [TableSizer.AddTableBytes],
-// [TableWriter.ReserveFields] and [TableWriter.ReserveTableBytes] are for
-// the code that tafla-gen generates, which lays out the fields whose sizes
-// the schema fixes itself, [Uint32FieldOffset] for its getters, which know
-// each field's slot, and [StructsInPlace] for its arrays of structs, which
-// know their structs' layouts in memory. They're exported because generated
-// code lies in its user's package, but they're outside the compatibility
-// promise of the rest of the API, and may change in any release, with the
-// generator.
+// [TableWriter.ReserveFields], [TableWriter.ReserveTableBytes] and
+// [TableWriter.ReserveFixedVector] are for the code that tafla-gen generates,
+// which lays out the fields and vector items whose sizes the schema fixes.
+// Its getters use [Uint32FieldOffset] when they know a field's slot, and
+// its arrays of structs use [StructsInPlace] when they know the structs'
+// layouts in memory. These functions and methods are exported because the
+// generated code lies in its user's package. They fall outside the rest of
+// the API's compatibility promise and may change with the generator in any
+// release.
 //
 // # Errors and panics
 //

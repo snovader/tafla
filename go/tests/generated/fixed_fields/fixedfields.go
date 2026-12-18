@@ -2028,10 +2028,14 @@ func (f SpanFields) AppendBinary(bytes []byte) ([]byte, error) {
 	f.Range.put(writer.ReserveTableBytes(16))
 	writer.SetTable(2, tafla.Align1)
 	f.Frame.put(writer.ReserveTableBytes(38))
-	vector := writer.SetVector(3, len(f.Ranges))
+	ends3, tables3 := writer.ReserveFixedVector(3, len(f.Ranges), 16)
+	first3 := len(ends3) + 4
 	for item := range f.Ranges {
-		f.Ranges[item].put(writer.ReserveTableBytes(16))
-		writer.SetItemEnd(vector, item)
+		start := item * 16
+		end := start + 16
+		f.Ranges[item].put(tables3[start:end:end])
+		slot := item * 4
+		binary.LittleEndian.PutUint32(ends3[slot:slot+4:slot+4], uint32(first3+end))
 	}
 
 	return writer.Bytes()
