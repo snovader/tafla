@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { rolldown } from 'rolldown';
+import { rolldown, type OutputOptions } from 'rolldown';
 
 /** The directory of tafla's package */
 const PACKAGE = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
@@ -65,22 +65,22 @@ export class Consumer {
 
     /**
      * Bundles the module at `input` and the modules that it imports, which
-     * import tafla
+     * import tafla, minified with rolldown's defaults, or as `minify` sets
      *
      * @throws {Error} If the bundle doesn't hold tafla's build, or holds
      * another module of tafla's package, such as its source.
      */
-    async bundle(input: string): Promise<ConsumerBundle> {
+    async bundle(
+        input: string,
+        minify: OutputOptions['minify'] = true
+    ): Promise<ConsumerBundle> {
         const build = await rolldown({
             input: join(this.#directory, input),
             logLevel: 'warn'
         });
 
         try {
-            const { output } = await build.generate({
-                format: 'esm',
-                minify: true
-            });
+            const { output } = await build.generate({ format: 'esm', minify });
             const [chunk] = output;
             const other = chunk.moduleIds.find(
                 id => id.startsWith(PACKAGE) && id !== DIST

@@ -118,16 +118,18 @@ rolldown, and compiles its declarations to `dist` with tsc. In one module, the
 package's functions and classes are local, and rolldown writes the value of each
 constant, such as `SIZEOF_64`, where it's used: V8 loads an imported binding
 from its module at every use, even in optimized code. The bundle leaves out the
-comments, which the declarations keep, and `yarn package:check` checks that it
-has no character outside Latin-1: V8 keeps a module's source on its heap, at two
-bytes per character if one is outside Latin-1. `core/rolldown.config.ts`
-configures the bundle. Packing the package builds it first. The package holds
-only `dist`, so its `publishConfig` replaces `exports` and `imports` with copies
-without the condition, which Yarn writes into the packed manifest. Pack and
-publish it with Yarn, since npm doesn't apply them. `yarn package:check` builds
-it and imports the build to read back a table. It also checks that
-`TableBuilder`'s `writeField()` and `#writeFields()` take more bytecode than
-V8's limit for inlining, 460 bytes, so that V8 compiles each on its own, as
+comments, which the declarations keep, but for members marked `@internal`, which
+`stripInternal` in `core/tsconfig.dist.json` leaves out: the package's modules
+call them, and its users don't. `yarn package:check` checks that it has no
+character outside Latin-1: V8 keeps a module's source on its heap, at two bytes
+per character if one is outside Latin-1. `core/rolldown.config.ts` configures
+the bundle. Packing the package builds it first. The package holds only `dist`,
+so its `publishConfig` replaces `exports` and `imports` with copies without the
+condition, which Yarn writes into the packed manifest. Pack and publish it with
+Yarn, since npm doesn't apply them. `yarn package:check` builds it and imports
+the build to read back a table. It also checks that `TableBuilder`'s
+`writeField()` and `#writeFields()` take more bytecode than V8's limit for
+inlining, 460 bytes, so that V8 compiles each on its own, as
 `core/source/table-builder.ts` describes.
 
 `yarn package:check` then bundles the TypeScript and JavaScript that tafla-gen
@@ -144,6 +146,24 @@ the classes that each lone entry doesn't import: `Sample`'s bundle takes at most
 code compiled without comments too, and so without the code's `@__PURE__`
 annotations, which keeps every class, and runs each bundle. It prints the
 bundles' sizes, minified and compressed with gzip.
+
+Last, `core/test/consumer/runtime.ts` bundles the build's own exports the same
+way: `readUint32`, `TableReader`, `TableWriter`, `TableBuilder` and every
+export, each from an entry that only exports it, so that each bundle's size is
+tafla's code alone. The script then calls each bundle's exports, and checks the
+values they read, the bytes they write, against the build's, and the errors they
+throw. It checks that a consumer that only reads leaves out the writers:
+`readUint32`'s bundle takes at most 0.25 of every export's, and `TableReader`'s
+at most 0.5. Code that runs as the module loads keeps what it reaches, so
+nothing that only a writer calls may run then: while a static block of
+`TableWriter` assigned the package's writes into its fields, the two took 0.41
+and 0.64. It bundles every export again with the properties whose names start
+with `_` renamed, as a consumer's minifier may rename them, and runs the same
+checks. Every read and write of those fields must use the same property access,
+as `writer._bytes`, so that it's renamed alike: a name in brackets, as
+`writer['_bytes']`, keeps its name, and reads undefined. The check of the string
+scratch writes a vector changed after the sizer encoded it, which only a writer
+that copies the sizer's vectors writes as the sizer encoded it.
 
 ### Inlining scalar and array operations
 

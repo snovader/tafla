@@ -353,6 +353,26 @@ repository's first commits, for code built from its source before the release.
   1.08–1.10 and 1.14 times as long in Node 24, where the setters' size isn't the
   cause. In a process that built only the trees, they took as long as before in
   both, within 3%. The bytes written and the errors thrown don't change.
+- A bundler leaves `TableWriter`, `TableSizer` and the writes that they call out
+  of a consumer that only reads. A static block of `TableWriter` assigned the
+  private methods with which `TableBuilder` and `TableSizer` write into a
+  writer's fields to module variables, and kept the class, as a side effect, in
+  every bundle of the package. They're static methods of the class now,
+  `copyTable()`, `useScratchStrings()` and `reserveScalar()`, marked
+  `@internal`, which the declarations leave out with `stripInternal`; JavaScript
+  can call them, but they aren't part of the API. Minified with Rolldown, a
+  bundle of `readUint32()` alone is 4,330 bytes rather than 16,586, 1,699
+  gzipped rather than 4,993, one of `TableReader` 14,150 rather than 25,721, and
+  the generated `Sample` 6,660 rather than 18,636; esbuild's bundles shrink
+  alike. Bundles that write are 55 to 216 bytes larger with Rolldown, and 12 to
+  65 with esbuild, since the class keeps the three methods, and a minifier keeps
+  their names. The bytes written, the errors thrown, the private methods' checks
+  of their receiver and the exported declarations don't change. Writes take as
+  long, and allocate as much: in Node 24 and 26, `TableBuilder`'s record, 16
+  scalars, nested table bytes and vector of table bytes took 0.94–1.04 times as
+  long, the generated record, document and vector of 100 tables 1.00–1.03, and
+  the generated vectors of strings copied from the string scratch 1.01, within
+  the noise of an A/A copy, or 1% above it.
 
 ### Removed
 
