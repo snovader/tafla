@@ -99,6 +99,13 @@ jobs:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-workspaces: python/core/native -> target
 
+      # Before uv builds the native classes, or Cargo resolves the crate,
+      # without --locked, which would rewrite a lock file that no longer
+      # matches its manifests
+      - name: Check the native crate's lock file
+        working-directory: python/core/native
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: Setup uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
