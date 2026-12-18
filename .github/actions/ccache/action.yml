@@ -1,9 +1,10 @@
 name: "ccache"
 description: >-
   Restores a build's compiler cache and has CMake compile through ccache,
-  which the job installs first, or saves the cache once the build is done. A run on main saves the cache under
-  its commit, with only the files that its build used, and other runs restore
-  main's newest. The Caches workflow deletes main's older ones.
+  which the job installs first, or saves the cache once the build is done. A
+  run on main whose build missed the cache saves it under its commit, with
+  only the files that its build used, and other runs restore main's newest.
+  The Caches workflow deletes main's older ones.
 
 inputs:
   name:
@@ -68,15 +69,31 @@ runs:
       shell: bash
       run: ccache --show-stats
 
+    # A build that hit for every compile added nothing to the cache that it
+    # restored, which stays main's newest, so saving would upload the same
+    # files again under a new key. A missing count saves, as before.
+    - name: Check whether the build missed the cache
+      id: missed
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        misses=$(ccache --print-stats | awk -F '\t' '$1 == "cache_miss" { print $2 }') || misses=
+        if [[ "$misses" == 0 ]]; then
+          echo "::notice::Not saving the compiler cache, since every compile hit"
+          echo "missed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "missed=true" >> "$GITHUB_OUTPUT"
+        fi
+
     # ccache touches a file on each hit, so the files that the build didn't
     # use are older than it
     - name: Evict the files that the build didn't use
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: steps.missed.outputs.missed == 'true'
       shell: bash
       run: ccache --evict-older-than 3600s
 
     - name: Save the compiler cache
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: steps.missed.outputs.missed == 'true'
       uses: actions/cache/save@v6
       with:
         path: .ccache
