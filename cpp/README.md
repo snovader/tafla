@@ -258,7 +258,7 @@ includes the whole runtime instead.
   is appended with one check of the room for both. A builder of more than
   16 fields reserves two words for each, of up to 256 fields, so that a
   table of 100 strings allocates the array once. Against records of 32
-  bytes, the builder shapes that `tafla_builders` times took 0.45 to 0.98
+  bytes, the builder shapes that `tafla_builders` timed took 0.45 to 0.98
   times as long, a table of 20,000 uint32s 0.70, and arrays of 1,000
   float64s as long; the comparison's document of 100 rows and vector of
   100 nested tables took 0.70 and 0.78.

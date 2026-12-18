@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <tafla/tafla.hpp>
@@ -19,7 +20,9 @@ namespace tafla::benchmarks {
 /// Nested tables are recorded in place among their parent builder's fields,
 /// with `set_table(fields, fill)` and `set_vector(count, fields, fill)`. The
 /// builders view the columns, and arrays are read in place as `ArrayView`s, whose `as_span()` views them when
-/// they're aligned on a little-endian host.
+/// they're aligned on a little-endian host. The nested writes write the same
+/// bytes from a builder of each nested table too, with
+/// `serialize_from_builders()`.
 ///
 /// The runtime writes tables, and leaves fixed-size records to
 /// `tafla::store_le()` and `load_le()`. The fixed-size record is written with
@@ -71,6 +74,80 @@ struct Tafla {
             columns.set_float32_array(input.b.span());
         });
         return document.to_bytes();
+    }
+
+    /// How the nested writes' builders nest each table in its parent: moved,
+    /// or borrowed by `const` reference from a builder that stays where it is
+    /// until the root is written
+    enum class Nesting : std::uint8_t {
+        moved,
+        borrowed,
+    };
+
+    /// Writes the bytes of `serialize()` with a builder of the columns of
+    /// its own, nested in the document's as `How` says
+    template <Nesting How>
+    [[nodiscard]] Bytes serialize_from_builders(DocumentShape, const Document& input) const {
+        TableBuilder document(4, kDocumentLayout);
+        document.set_float64(input.x);
+        document.set_float64(input.y);
+        document.set_string(input.name.view());
+
+        TableBuilder columns(4, TableLayout());
+        columns.set_int64(input.base);
+        columns.set_uint32_array(input.keys.span());
+        columns.set_float32_array(input.a.span());
+        columns.set_float32_array(input.b.span());
+
+        if constexpr (How == Nesting::moved) {
+            document.set_table(std::move(columns));
+        } else {
+            document.set_table(std::as_const(columns));
+        }
+        return document.to_bytes();
+    }
+
+    /// Writes the bytes of `serialize()` with a builder of every item and of
+    /// its pair, nested as `How` says, and the items given to `set_vector()`
+    /// as `NestedTable`s. Borrowed builders are kept in vectors whose room is
+    /// reserved before the first is borrowed, so none moves until the root
+    /// is written.
+    template <Nesting How>
+    [[nodiscard]] Bytes serialize_from_builders(ListShape, const List& input) const {
+        const auto& items = input.items;
+        std::vector<NestedTable> tables;
+        tables.reserve(items.size());
+
+        if constexpr (How == Nesting::moved) {
+            for (const auto& item : items) {
+                TableBuilder pair(2, TableLayout());
+                set_pair(pair, item);
+
+                TableBuilder table(2, TableLayout());
+                table.set_float32(item.value);
+                table.set_table(std::move(pair));
+                tables.emplace_back(std::move(table));
+            }
+        } else {
+            std::vector<TableBuilder> pairs;
+            std::vector<TableBuilder> builders;
+            pairs.reserve(items.size());
+            builders.reserve(items.size());
+
+            for (const auto& item : items) {
+                auto& pair = pairs.emplace_back(2, TableLayout());
+                set_pair(pair, item);
+
+                auto& table = builders.emplace_back(2, TableLayout());
+                table.set_float32(item.value);
+                table.set_table(std::as_const(pair));
+                tables.emplace_back(std::as_const(table));
+            }
+
+            // Within the scope of the builders that the root borrows
+            return vector_table(std::move(tables));
+        }
+        return vector_table(std::move(tables));
     }
 
     [[nodiscard]] Document deserialize(DocumentShape, std::span<const std::uint8_t> bytes) const {
@@ -196,6 +273,19 @@ struct Tafla {
             pair.set_float32(item.first);
             pair.set_float32(item.second);
         });
+    }
+
+    /// Writes a root of the vector of `tables`, whose borrowed builders must
+    /// outlive the call
+    static Bytes vector_table(std::vector<NestedTable> tables) {
+        TableBuilder builder(1, TableLayout());
+        builder.set_vector(std::move(tables));
+        return builder.to_bytes();
+    }
+
+    static void set_pair(TableBuilder& pair, const Item& item) {
+        pair.set_float32(item.first);
+        pair.set_float32(item.second);
     }
 
     /// Reads an item of the vector in place, a table without a header, whose

@@ -233,41 +233,6 @@ jobs:
       - name: Run tests
         run: cargo +${{ matrix.toolchain }} test
 
-  # A crate that generates one language from its build script depends on
-  # that target's feature alone, so the generator, its tests and their lints
-  # must hold without the other targets, which the jobs above all compile
-  gen-features:
-    name: Test (tafla-gen, ${{ matrix.feature }} only)
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: rust
-    strategy:
-      fail-fast: false
-      matrix:
-        feature: [typescript, python, java, rust, go, cpp, swift, csharp]
-    steps:
-      - name: Checkout GitHub repo
-        uses: actions/checkout@v7
-
-      # One cache for every feature, whose dependencies are the same
-      - name: Setup Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          components: clippy
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-workspaces: rust -> target
-          cache-key: gen-features
-
-      - name: Run lint check
-        run: cargo clippy -p tafla-gen --all-targets --no-default-features --features ${{ matrix.feature }} -- -D warnings
-
-      - name: Run tests
-        run: cargo test -p tafla-gen --no-default-features --features ${{ matrix.feature }}
-
   miri:
     name: Test (${{ matrix.name }}, Miri)
     needs: changes
@@ -524,7 +489,7 @@ jobs:
   # passed, or was skipped because the change doesn't touch Rust.
   checks:
     name: Rust checks
-    needs: [changes, formatting, lint, test, gen-features, miri, i686, arm64, benchmark, wasm, pypi]
+    needs: [changes, formatting, lint, test, miri, i686, arm64, benchmark, wasm, pypi]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

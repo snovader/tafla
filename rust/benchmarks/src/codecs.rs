@@ -13,7 +13,7 @@ pub use self::le_bytes::LeBytes;
 pub use self::msgpack::RmpSerde;
 pub use self::protobuf::{Prost, messages};
 pub use self::rkyv::Rkyv;
-pub use self::tafla::Tafla;
+pub use self::tafla::{BorrowedBuilders, InPlace, SeparateBuilders, Tafla};
 pub use self::tafla_gen::TaflaGen;
 
 /// Expands `$body` once for each codec that encodes every workload.
@@ -48,6 +48,29 @@ macro_rules! for_each_codec {
         }
         {
             let $codec = $crate::codecs::Rkyv;
+            $body;
+        }
+    }};
+}
+
+/// Expands `$body` once for each way of nesting tables that the nested
+/// writes compare, in the order that results list them.
+///
+/// In place comes first, to whose time the others' are compared, and then
+/// separate builders, moved and borrowed.
+#[macro_export]
+macro_rules! for_each_nested_write {
+    (|$codec:ident| $body:expr) => {{
+        {
+            let $codec = $crate::codecs::InPlace;
+            $body;
+        }
+        {
+            let $codec = $crate::codecs::SeparateBuilders;
+            $body;
+        }
+        {
+            let $codec = $crate::codecs::BorrowedBuilders;
             $body;
         }
     }};

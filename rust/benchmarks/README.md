@@ -7,9 +7,10 @@ Criterion benchmarks. It runs the workloads of the TypeScript comparison in
 compare, and a comparison of how the crates write and read strings, which
 [Strings](#strings) describes. Its suite of
 [lists of strings](#lists-of-strings) times a vector of strings against a
-vector of tables of one string each, and its suite of
-[nested builders](#nested-builders) times how `TableBuilder` writes tables
-nested in one another. Run the commands below from `rust/`.
+vector of tables of one string each. The comparison ends with the
+[nested writes](#nested-writes), which time tafla's ways of nesting the
+document's columns and the vector's items, and replace the suite of
+[nested builders](#nested-builders). Run the commands below from `rust/`.
 
 ## Workloads
 
@@ -184,10 +185,11 @@ benchmarks, which take more than a millisecond per call, start from one call
 and take up to 2 s, as Criterion warns. The report doesn't use Criterion's
 confidence intervals, so its bootstrap resamples 1,000 times rather than
 100,000. The `report` binary then prints each benchmark's fastest
-sample, per call, and its ratio to tafla's, as the other languages'
-comparisons report the fastest round, since load from other processes only
-slows samples down. It prints the median sample too, which load moves away
-from the fastest.
+sample, per call, and its ratio to tafla's, or in the
+[nested writes](#nested-writes) to the writer in place's, as the other
+languages' comparisons report the fastest round, since load from other
+processes only slows samples down. It prints the median sample too, which
+load moves away from the fastest.
 
 - Every codec is a type of its own, and each benchmark's loop is compiled for
   its codec, so nothing is shared between their loops; Rust has no JIT
@@ -991,119 +993,95 @@ deserialize groups, with a way that read each string with
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
 
-## Nested builders
+## Nested writes
 
-`cargo bench -p tafla-benchmarks --bench builders` times how
-`TableBuilder` writes tables nested in one another, in each of the ways that
-it offers to nest a table. Every language's suite writes the same shapes with
-the same values, those of the harnesses of the builder redesign's drafts,
-such as #378's. `src/builders/` holds them:
+The comparison's last three groups time how tafla writes the tables nested
+in two of its workloads, with the group names that every language's
+comparison gives them:
 
-- **chain of 10, 200 and 400**: a chain of _N_ tables of 2 fields, a string
-  of 100 bytes of ASCII and the table before it, around an innermost table
-  of the string alone, _N_ + 1 tables in all, of which the last is the root.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
-  a node of level _d_ > 0 has 2 fields, _d_ as a uint32 and a vector of
-  _fanout_ nodes of level _d_ − 1, and a leaf has 3, 1 as a uint32, 2.0 as a
-  float64 and a string of 20 bytes. The root is the node of level _depth_,
-  above 4,096 and 10,000 leaves.
-- **vector of 100,000 tables of a uint32**: a root of 1 field, a vector of
-  tables of 1 field each, the item's index as a uint32.
-- **vector of 5,000 tables of a string**: a root of 1 field, a vector of
-  tables of 2 fields each, 1 as a uint32 and a string of 300 bytes.
-- **padded nesting of depth 1, 10, 100 and 400**: a root of 1 field, the
-  level table of level _D_, where the level table of level _k_ has 2 fields,
-  1 as a uint8 and the level table of level _k_ − 1, or for level 0 the
-  innermost table. That has 501 fields: an array of four float64s and 500
-  arrays of 200 bytes. Its float64s need 8-byte alignment from its start,
-  and so does every level table around it, so each is padded after its
-  uint8.
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  document, with its columns in a nested table.
+- **nested writes: vector of 100 nested tables**: the vector's 100 items and
+  their 100 pairs, 201 tables with the root.
 
-Then come the shapes of #422, which later changes to the builder must hold,
-in `src/builders/tables.rs`: tables of arrays and strings at the sizes where a
-builder could switch between copying and keeping a value, many short strings
-and scalars, vectors of many small tables, and a vector too long for its
-table. Each is a root of 1 field, a nested table or a vector of tables,
-except the padded document:
+Each group writes its workload in three ways, which
+`src/codecs/tafla/nested_writes.rs` holds:
 
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: each array of
-  that many bytes of 9.
-- **table of 100 int16 arrays of 1,000**: element _j_ of each is _j_ − 500.
-- **table of 100 float64 arrays of 1,000**: a uint8, 1, and then the arrays,
-  element _j_ of each being _j_ + 0.5, so that the first is padded. Their
-  elements lie at a multiple of 8 bytes from the root's start.
-- **table of 2,000 strings of 63 B**, **64 B**, **255 B** and **256 B**: each
-  string that many bytes of ASCII.
-- **padded document of 1,000 rows**: a root of 2 fields, a uint8 array of one
-  byte, 1, and a document of 3 fields: its rows as a uint32, an int32 column,
-  each row's index, and a float64 column, each row's index + 0.5. The column
-  makes the document need 8-byte alignment, which the array before it
-  doesn't leave, so it's padded.
-- **table of 16 strings of 8 B**, **100** and **20,000**: each string 8 bytes
-  of ASCII.
-- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 bytes.
-- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
-  float32 array of 124 elements, element _j_ being _j_ + 0.25.
-- **table of 20,000 uint32s**: field _i_ is _i_.
-- **rejected vector of 2,000 tables of 1,000 B**: a root and items of uint16
-  offsets, each item a uint8 array of 996 bytes of 9. The items make the
-  table far longer than uint16 offsets reach, so every way fails, with the
-  builder's `BuildError::TooLong`, for the root's field at 2,004,004 bytes,
-  and returns no bytes once it has checked that it got that error and no
-  other: each times its way up to the builder's rejection.
+- **in place**: the tafla codec's `serialize()`, which records every nested
+  table in its parent's builder with `set_table_with()` and
+  `set_vector_with()`. The others' ratios are to its time.
+- **separate builders**, as every language names its builders: every
+  nested table from a `TableBuilder` of its own, moved into its parent: the
+  columns with `set_table(columns)`, each pair into its item with
+  `set_table(pair)`, and the items, in a `Vec`, with `set_vector(items)`.
+- **borrowed builders**, which Rust and C++ add: the same builders,
+  borrowed, with `set_table(&columns)`, `set_table(&pair)` and
+  `set_vector(items.iter())`. The pairs are built first, into a `Vec` that
+  the items borrow, and both `Vec`s live until the root is written.
 
-Each shape is written in each of these ways, all of which write the same
-bytes:
+Every call builds the root, its nested tables and the `Vec`s that attach
+them, and writes the root with `into_bytes()`, so each way times all of its
+own work; only the input is prepared beforehand. The ways time their calls
+as the comparison's other writes do, in the same loop with the same black
+boxes. Before timing, each way must write exactly the bytes that the writer
+in place writes, and read back as the input, floats by their bits, through
+the tafla codec's reader, which checks the document's version. `cargo test`
+runs the same checks in `tests/round_trip.rs`, and the `allocation` binary
+counts the ways' calls after them.
 
-- **builders**: each nested table from a builder of its own, which its
-  parent's builder takes with `set_table()` or `set_vector()`. A builder of
-  the parent's offset type and without a header is written straight into
-  the root's table when its `to_bytes()` writes it.
-- **builders, by reference**: the same builders, borrowed with
-  `set_table(&inner)` or `set_vector(items.iter())`, for every shape but
-  the trees and the padded nestings. The chain nests each level in a call
-  of its own, so that every builder lives until the root is written.
-- **in place**: each nested table recorded among the root builder's fields,
-  in its parent's `set_table_with()` or `set_vector_with()`, without a
-  builder of its own.
+Criterion names each benchmark `<group>/<variant>`, as
+`nested writes: vector of 100 nested tables/separate builders`, and keeps its
+results in a directory whose name replaces the `:`, as
+`nested writes_ vector of 100 nested tables/separate builders`; its
+`benchmark.json` holds the names as they are. The report prints the nested
+writes in a table of their own, with each way's ratio to the writer in
+place's time, whatever order they ran in. A run filtered to leave the writer
+in place out prints its group without ratios.
 
-Each group then times the builders' way again, as **builders A/A**: an A/A
-pair of the same code, which shows the harness's noise between two timings,
-so that two versions of the builder can be compared against it.
-
-Each way is a function of its own, which the group's loop calls through a
-function pointer. It writes the root with `to_bytes()` and returns its
-bytes, which Criterion drops within its loop. Before timing, every way must
-write the same bytes as the builders, which must read back as the shape: the
-chain's string at every level, the tree's leaves and their values, every item
-of the vectors, and every level of the nesting, with the innermost table's
-arrays and its float64s at a multiple of 8 bytes from the root's start, and
-every value of the later shapes, with the float64 arrays' elements and the
-padded document at a multiple of 8 bytes from the root's start. The rejected
-vector's ways must each have got the builder's error, and return no bytes.
-`cargo test -p tafla-benchmarks --test builders` checks every shape, the long
-one included.
-
-The vector of 100,000 tables is long, and is timed only with
-`BUILDERS_LONG=1`, so that the default run and the quick run leave it out.
-`BUILDERS_REVERSE=1` runs each group's ways in reverse order, so that rounds
-alternate it, as `STRINGS_REVERSE=1` does for the strings comparison. The
-suite times the shapes as the comparison does, with the same samples and
-warm-up, and its results go to `target/criterion-builders`:
+Criterion's directory keeps the last results of every benchmark that has run,
+and the report reads all of them, so a filtered run reports the benchmarks it
+left out as an earlier run left them. Give a run whose report matters a
+directory of its own, by an absolute path, since `cargo bench` runs the
+benchmarks from `benchmarks/` and `cargo run` the report from `rust/`:
 
 ```sh
+uptime
+export CRITERION_HOME="$PWD/target/criterion-nested-writes"
+rm -rf "$CRITERION_HOME"
+for round in 1 2 3; do
+  cargo bench -p tafla-benchmarks --bench comparison -- 'nested writes' --save-baseline "round-$round"
+done
+cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --baseline round-2 --baseline round-3
+cargo run --release -p tafla-benchmarks --bin allocation
+```
+
+Criterion runs the three ways one after another in each round, as
+[Method](#method) describes, rather than interleaved, and the groups have no
+A/A pair, as the comparison's other writes don't, so compare the rounds'
+fastest samples with each other before reading a ratio. These groups
+have no published results yet: run them on a quiet machine, as the
+comparison's [Results](#results) were, before quoting their times.
+
+## Nested builders
+
+`cargo bench -p tafla-benchmarks --bench builders` timed how `TableBuilder`
+writes 27 synthetic shapes of nested tables, from builders moved into their
+parents, borrowed by them, and in place, with an A/A pair in each group. The
+[nested writes](#nested-writes) replace it: they time the same three ways on
+the comparison's own document and vector. tafla's tests check what the suite
+checked before timing: that tables in place and from builders, moved or
+borrowed, write the same bytes, are aligned as their arrays need, and fail
+alike when too long, in `core/tests/table_builder.rs`,
+`core/tests/format.rs` and `core/tests/failure_atomicity.rs`.
+
+The suite, its shapes and its method remain at
+[the revision before its removal](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/rust/benchmarks),
+where they run with:
+
+```sh
+git checkout 2112e96687102011451342356e8c054a162e21ca
 uptime
 BUILDERS_LONG=1 cargo bench -p tafla-benchmarks --bench builders -- --save-baseline round-1
 BUILDERS_LONG=1 BUILDERS_REVERSE=1 cargo bench -p tafla-benchmarks --bench builders -- --save-baseline round-2
 cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --baseline round-2 target/criterion-builders
 ```
-
-The report's ratios are to the builders' time. A round of the 27
-benchmarks before the A/A pairs, the long shape's included, took about 50
-seconds once it was built, so a round of all 38 should take about 70. That
-predates the later shapes, which add 48 benchmarks, and 64 with their A/A
-pairs.
-`cargo test -p tafla-benchmarks --bench builders` writes every shape but the
-long one once, without optimizations, and the long one too with
-`BUILDERS_LONG=1`.

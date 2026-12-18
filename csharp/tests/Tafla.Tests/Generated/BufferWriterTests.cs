@@ -42,7 +42,7 @@ public class BufferWriterTests
 
         // A string before an array, one after fixed fields, which is written whole, and a vector of
         // strings
-        var fields = new Uint32OffsetsFields { Id = 7, Name = text, Values = values };
+        var fields = new Uint32OffsetsSizedFields { Id = 7, Name = text, Values = values };
         var label = new FixedFields.LabelFields { Text = text };
         var vectors = Vectors(text[..(length / 2)], "", text[(length / 2)..]);
 
@@ -70,20 +70,20 @@ public class BufferWriterTests
             });
 
     /// <summary>
-    /// A name of 21,840 code units of 3 bytes ends a table of uint16 offsets a byte before its limit,
-    /// and a longer one makes it too long, which leaves the buffer writer as it was
+    /// A name of 21,839 code units of 3 bytes ends a table of uint16 offsets after its length a byte
+    /// before its limit, and a longer one makes it too long, which leaves the buffer writer as it was
     /// </summary>
     [Theory]
+    [InlineData(21_839)]
     [InlineData(21_840)]
-    [InlineData(21_841)]
     [InlineData(21_845)]
     [InlineData(30_000)]
     public void AMessageTooLongForUInt16OffsetsIsRejectedAsWhenItIsWrittenIntoNewBytes(int length)
     {
-        var fields = new Uint16OffsetsFields { Id = 1, Name = new string('€', length), Values = default };
+        var fields = new Uint16OffsetsSizedFields { Id = 1, Name = new string('€', length), Values = default };
         var bufferWriter = new ArrayBufferWriter<byte>();
         bufferWriter.Write<byte>([1, 2, 3]);
-        if (length == 21_840)
+        if (length == 21_839)
         {
             Assert.Equal(ushort.MaxValue - 1, fields.SerializeTo(bufferWriter));
             Assert.Equal([1, 2, 3, .. fields.Serialize()], bufferWriter.WrittenSpan.ToArray());
@@ -102,7 +102,7 @@ public class BufferWriterTests
             .Check(length =>
             {
                 var text = new string('é', length);
-                var fields = new Uint8OffsetsSizedVersionedFields { Id = 1, Name = text, Values = default };
+                var fields = new Uint8OffsetsVersionedFields { Id = 1, Name = text, Values = default };
                 var tagged = new FixedFields.TaggedFields { Id = 1, Position = default, Label = text };
                 var bufferWriter = new ArrayBufferWriter<byte>();
 

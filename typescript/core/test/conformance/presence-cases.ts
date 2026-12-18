@@ -5,12 +5,11 @@ import type {
     InvalidCase,
     LayoutDescription,
     NestedTable,
-    OffsetSize,
     Suite,
     TableDescription,
     ValidCase
 } from './description.ts';
-import { headerSizeOf, OFFSET_SIZES } from './format.ts';
+import { headerSizeOf, littleEndian, OFFSET_SIZES } from './format.ts';
 
 // The cases of presence: tables with absent fields, whose offsets are 0,
 // and tables read by a later revision of their format, which knows fields
@@ -249,13 +248,6 @@ function outOfRange(
 
 function overwrite(at: number, bytes: number[]): Corruption {
     return { kind: 'overwrite', at, bytes };
-}
-
-function littleEndian(value: number, size: OffsetSize): number[] {
-    return Array.from(
-        { length: size },
-        (_, index) => Math.floor(value / 256 ** index) % 256
-    );
 }
 
 function table(

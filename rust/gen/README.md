@@ -1430,7 +1430,6 @@ it. Every generated file's path is relative to the output directory and
 within it.
 
 ```rust
-# #[cfg(all(feature = "python", feature = "rust"))] {
 use tafla_gen::{Diagnostic, Options, Target, compile};
 
 let source = "message Point { x: float64; y: float64; }";
@@ -1443,7 +1442,6 @@ let errors = compile("point.tafla", source, Target::Rust, &Options::default())
     .expect_err("the schema has an error");
 assert!(Diagnostic::render_all(&errors, "point.tafla", source)
     .starts_with("error: unknown type `flaot64`\n --> point.tafla:1:20\n"));
-# }
 ```
 
 The `cli` module is the command without its files, for a program that runs
@@ -1455,7 +1453,6 @@ each of its `schemas()`, and returns the files of each schema to write under
 its `out()`, and the errors, as the command prints them, of the others.
 
 ```rust
-# #[cfg(feature = "rust")] {
 use tafla_gen::cli::{Command, USAGE_ERROR};
 
 let Command::Generate(generation) = Command::parse(["rs", "point.tafla"].map(Into::into)) else {
@@ -1470,13 +1467,7 @@ let Command::Print(output) = Command::parse(["cobol".into()]) else {
 };
 assert_eq!(output.code, USAGE_ERROR);
 assert!(output.stderr.starts_with("error: unknown target `cobol`"));
-# }
 ```
-
-Each target has a Cargo feature, `typescript` (which generates JavaScript
-too), `python`, `java`, `rust`, `go`, `cpp`, `swift` and `csharp`, and the
-default features are all eight. A crate that generates one language from its
-build script can depend on that feature alone.
 
 ## WebAssembly
 
@@ -1554,8 +1545,9 @@ runs the module in Node, and `@tafla/gen`, the npm package in
 Run the commands of `rust/README.md` from `rust/`. The tests are:
 
 - `tests/golden.rs`: the code generated from each example schema in
-  `schemas/`, for each target, matches its golden files, and no golden
-  directory is left of a schema or target that's gone.
+  `schemas/`, for each target that keeps it, matches its golden files, and
+  no golden directory is left of a schema or target that's gone or not
+  kept.
 - `tests/benchmarks.rs`: the code generated from each language's comparison
   suite's `workloads.tafla` matches the files in the suite, and the suites'
   copies of the schema are the same. So do the code generated from each
@@ -1600,7 +1592,10 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
 
 The golden files lie in the test tree of their target's language, whose
 checks type-check, lint and format-check them and whose tests run them with
-its runtime, in the same ways as the Rust:
+its runtime, in the same ways as the Rust. JavaScript keeps only the code of
+`all_types.tafla`, `presence.tafla` and `shapes.tafla`, since the JavaScript
+of each schema is its TypeScript without the types, which the tests of
+`@tafla/gen` check:
 
 | Target                 | Golden files, from the root of the repository                               |
 | ---------------------- | --------------------------------------------------------------------------- |

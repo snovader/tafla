@@ -2,7 +2,8 @@
 //!
 //! Floats are compared by their bits, so that no benchmark times a codec that
 //! skips or corrupts part of the work. The benchmarks run the checks before
-//! timing, and the tests run them for every codec.
+//! timing, and the tests run them for every codec. The nested writes' ways
+//! must also write the very bytes of the way they're compared with.
 
 use crate::codec::{DocumentWorkload, Error, Workload};
 use crate::workloads::{Document, Shape, sum_column};
@@ -39,5 +40,32 @@ pub fn sum_a<C: DocumentWorkload>(codec: C, input: &Document<'_>) -> Result<(), 
         Ok(())
     } else {
         Err(format!("{} summed column a to {sum}, not {expected}", C::NAME).into())
+    }
+}
+
+/// Checks that `codec` writes the same bytes of `input` as `reference`
+///
+/// # Errors
+///
+/// Either codec's error, or an error that names both codecs and the workload
+/// when the bytes differ.
+pub fn same_bytes<S: Shape, R: Workload<S>, C: Workload<S>>(
+    reference: R,
+    codec: C,
+    input: &S::Value<'_>,
+) -> Result<(), Error> {
+    let expected = reference.serialize(input)?;
+    let bytes = codec.serialize(input)?;
+
+    if bytes.as_ref() == expected.as_ref() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} didn't write the bytes of the {} that {} writes",
+            C::NAME,
+            S::NAME,
+            R::NAME
+        )
+        .into())
     }
 }

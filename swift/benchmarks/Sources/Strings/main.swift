@@ -31,7 +31,7 @@ do {
     fail(error)
 }
 
-try run(benchmarks, suite: "strings", arguments: arguments, reference: reference.name)
+try run(benchmarks, suite: "strings", arguments: arguments)
 try printSizes(of: [reference, TaflaGenCodec(), FlatBuffersCodec(), ProtobufCodec(), MessagePackCodec()])
 
 /// Adds a codec's variants of every shape's benchmarks, or only of its reads,

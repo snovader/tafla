@@ -9,8 +9,9 @@
 # the budget while the function that it inlines stays within it, and the
 # functions that they inline. TableSizer's adders inline into the code that
 # tafla-gen generates, and addArray into each array's adder, which doesn't
-# inline itself; TableBuilder's setters into the code that sets its fields;
-# Uint32Offsets and its methods into the readers that find fields with them.
+# inline itself; TableBuilder's setters, methods of the tableFields that it
+# and Item embed, into the code that sets its fields; Uint32Offsets and its
+# methods into the readers that find fields with them.
 # TableReader's getters of scalars, arrays and structs inline into the code
 # that reads fields, and Uint32FieldOffset into tafla-gen's getters of a
 # nested table's fields; byteRange into the getters of structs and arrays,
@@ -50,31 +51,31 @@ functions='
 (*TableSizer).AddVector
 (*TableSizer).AddFields
 (*TableSizer).AddTableBytes
-(*TableBuilder).SetInt8
-(*TableBuilder).SetUint8
-(*TableBuilder).SetInt16
-(*TableBuilder).SetUint16
-(*TableBuilder).SetInt32
-(*TableBuilder).SetUint32
-(*TableBuilder).SetInt64
-(*TableBuilder).SetUint64
-(*TableBuilder).SetFloat32
-(*TableBuilder).SetFloat64
-(*TableBuilder).SetInt8Array
-(*TableBuilder).SetUint8Array
-(*TableBuilder).SetInt16Array
-(*TableBuilder).SetUint16Array
-(*TableBuilder).SetInt32Array
-(*TableBuilder).SetUint32Array
-(*TableBuilder).SetInt64Array
-(*TableBuilder).SetUint64Array
-(*TableBuilder).SetFloat16Array
-(*TableBuilder).SetFloat32Array
-(*TableBuilder).SetFloat64Array
-(*TableBuilder).SetBoolArray
-(*TableBuilder).SetString
-(*TableBuilder).SetAbsent
-(*TableBuilder).SetStruct
+(*tableFields).SetInt8
+(*tableFields).SetUint8
+(*tableFields).SetInt16
+(*tableFields).SetUint16
+(*tableFields).SetInt32
+(*tableFields).SetUint32
+(*tableFields).SetInt64
+(*tableFields).SetUint64
+(*tableFields).SetFloat32
+(*tableFields).SetFloat64
+(*tableFields).SetInt8Array
+(*tableFields).SetUint8Array
+(*tableFields).SetInt16Array
+(*tableFields).SetUint16Array
+(*tableFields).SetInt32Array
+(*tableFields).SetUint32Array
+(*tableFields).SetInt64Array
+(*tableFields).SetUint64Array
+(*tableFields).SetFloat16Array
+(*tableFields).SetFloat32Array
+(*tableFields).SetFloat64Array
+(*tableFields).SetBoolArray
+(*tableFields).SetString
+(*tableFields).SetAbsent
+(*tableFields).SetStruct
 TableReader.Uint32Offsets
 Uint32Offsets.RootOffset
 Uint32Offsets.FieldOffset

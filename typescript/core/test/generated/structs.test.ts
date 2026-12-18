@@ -5,7 +5,7 @@ import { sliceOf, SLICES } from '../conformance/arbitraries.ts';
 import { ELEMENT_SIZES } from '../conformance/tables.ts';
 import { fieldsOf, readFields, structBytes, structTypes, IN_ORDER, SHORT } from './kinds.ts';
 import { STRUCTS } from './messages.ts';
-import { TARGETS } from './schemas.ts';
+import { heldIn, TARGETS } from './schemas.ts';
 
 // Every struct of the example schemas, which messages.ts lists, in the
 // generated TypeScript and JavaScript: it writes its scalars little-endian
@@ -16,7 +16,7 @@ import { TARGETS } from './schemas.ts';
 const FILLS = fc.nat({ max: 0xff });
 
 describe.each(TARGETS)('%s', target => {
-    describe.each(STRUCTS)('$name', struct => {
+    describe.each(heldIn(STRUCTS, target))('$name', struct => {
         const Struct = struct.classIn(target);
         const fields = fieldsOf(struct.shape, SHORT);
         const bytesOf = (values: object): Uint8Array => structBytes(struct.shape, values);

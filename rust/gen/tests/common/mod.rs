@@ -22,16 +22,24 @@ pub const DIAGNOSTICS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/diagno
 
 /// Where a target's golden files lie: a directory of each example schema
 /// under `root`, relative to the repository, and `subdirectory` of it when
-/// targets share the root
+/// targets share the root. `schemas` names the example schemas whose code
+/// the target keeps, when it keeps only some.
 pub struct GoldenRoot {
     pub target: &'static str,
     pub root: &'static str,
     pub subdirectory: Option<&'static str>,
+    pub schemas: Option<&'static [&'static str]>,
 }
 
-/// Every target's golden files, including those of targets that a build
-/// without their features doesn't generate. They lie in the test tree of the
-/// target's language, whose tests run them against its runtime and whose
+impl GoldenRoot {
+    /// Whether the target keeps the golden files of the schema `schema`
+    pub fn holds(&self, schema: &str) -> bool {
+        self.schemas.is_none_or(|schemas| schemas.contains(&schema))
+    }
+}
+
+/// Every target's golden files. They lie in the test tree of the target's
+/// language, whose tests run them against its runtime and whose
 /// checks type-check, lint and format-check them; `tests/wasm/check.mjs`
 /// keeps the same table.
 pub const GOLDEN_ROOTS: [GoldenRoot; 9] = [
@@ -39,39 +47,48 @@ pub const GOLDEN_ROOTS: [GoldenRoot; 9] = [
         target: "typescript",
         root: "typescript/core/test/generated",
         subdirectory: Some("typescript"),
+        schemas: None,
     },
     GoldenRoot {
         target: "javascript",
         root: "typescript/core/test/generated",
         subdirectory: Some("javascript"),
+        // The JavaScript of the other schemas is their TypeScript without
+        // the types, as typescript/gen/test/javascript.test.ts checks
+        schemas: Some(&["all_types", "presence", "shapes"]),
     },
     GoldenRoot {
         target: "python",
         root: "python/core/tests/generated",
         subdirectory: None,
+        schemas: None,
     },
     GoldenRoot {
         target: "java",
         root: "java/core/src/test/java/io/github/snovader/tafla/test/generated",
         subdirectory: None,
+        schemas: None,
     },
     // tests/generated_<schema>.rs compile and run these
     GoldenRoot {
         target: "rust",
         root: "rust/gen/tests/golden",
         subdirectory: Some("rust"),
+        schemas: None,
     },
     // A package of each schema, which the tests beside them run
     GoldenRoot {
         target: "go",
         root: "go/tests/generated",
         subdirectory: None,
+        schemas: None,
     },
     // cpp/tests/generated compiles and runs these
     GoldenRoot {
         target: "cpp",
         root: "cpp/tests/generated",
         subdirectory: None,
+        schemas: None,
     },
     // A module of each schema, which swift/Package.swift declares, and
     // whose tests lie in swift/Tests/TaflaTests/Generated
@@ -79,12 +96,14 @@ pub const GOLDEN_ROOTS: [GoldenRoot; 9] = [
         target: "swift",
         root: "swift/Tests/Generated",
         subdirectory: None,
+        schemas: None,
     },
     // A library of their own, which csharp/tests/Tafla.Tests runs
     GoldenRoot {
         target: "csharp",
         root: "csharp/tests/Tafla.Generated",
         subdirectory: None,
+        schemas: None,
     },
 ];
 
@@ -103,12 +122,17 @@ pub struct Golden {
     pub prefix: String,
 }
 
+/// Where the golden files of the target of the full name `target` lie
+pub fn golden_root(target: &str) -> &'static GoldenRoot {
+    GOLDEN_ROOTS
+        .iter()
+        .find(|root| root.target == target)
+        .unwrap_or_else(|| panic!("no golden files for {target}"))
+}
+
 impl Golden {
     pub fn of(schema: &str, target: &str) -> Self {
-        let root = GOLDEN_ROOTS
-            .iter()
-            .find(|root| root.target == target)
-            .unwrap_or_else(|| panic!("no golden files for {target}"));
+        let root = golden_root(target);
         let mut directory = Path::new(REPOSITORY).join(root.root).join(schema);
         if let Some(subdirectory) = root.subdirectory {
             directory.push(subdirectory);
@@ -387,22 +411,11 @@ pub fn example_schemas() -> Vec<Schema> {
         .collect()
 }
 
-/// The targets that this build generates, with their full names
+/// The targets, with their full names
 pub fn targets() -> Vec<(&'static str, Target)> {
     Target::names()
         .map(|name| (name, Target::from_name(name).unwrap()))
         .collect()
-}
-
-/// Whether this build generates the target of the full name `name`, so that
-/// a test of several targets checks each that the build has. A name that no
-/// build has, such as a misspelled one, fails.
-pub fn generates(name: &str) -> bool {
-    assert!(
-        GOLDEN_ROOTS.iter().any(|root| root.target == name),
-        "tafla-gen has no target `{name}`"
-    );
-    Target::from_name(name).is_some()
 }
 
 /// The files with `extension` in `directory`, by name without the extension

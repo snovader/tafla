@@ -1,7 +1,8 @@
 //! The code generated from each example schema in `schemas/`, for each
 //! target, matches the files checked in under a directory of the schema's
 //! name in the test tree of the target's language, as `GOLDEN_ROOTS` in
-//! `tests/common/mod.rs` lists them. `TAFLA_GEN_UPDATE=1` rewrites them.
+//! `tests/common/mod.rs` lists them, for the schemas that the target keeps.
+//! `TAFLA_GEN_UPDATE=1` rewrites them.
 
 mod common;
 
@@ -10,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{
-    GOLDEN_ROOTS, Golden, PYTHON_CACHE, REPOSITORY, assert_no_differences, compare_tree,
-    example_schemas, targets, update,
+    GOLDEN_ROOTS, Golden, GoldenRoot, PYTHON_CACHE, REPOSITORY, assert_no_differences,
+    compare_tree, example_schemas, golden_root, targets, update,
 };
 use tafla_gen::compile;
 
@@ -21,6 +22,9 @@ fn generated_code_matches_the_golden_files() {
 
     for schema in example_schemas() {
         for (target_name, target) in targets() {
+            if !golden_root(target_name).holds(&schema.name) {
+                continue;
+            }
             let golden = Golden::of(&schema.name, target_name);
             let files = compile(&schema.file_name, &schema.source, target, &golden.options)
                 .unwrap_or_else(|_| panic!("{} has errors", schema.file_name));
@@ -42,10 +46,9 @@ fn every_golden_directory_has_a_schema_and_a_target() {
     let mut stale = Vec::new();
 
     for root in roots {
-        let subdirectories: Vec<&str> = GOLDEN_ROOTS
+        let goldens: Vec<&GoldenRoot> = GOLDEN_ROOTS
             .iter()
             .filter(|golden| golden.root == root)
-            .filter_map(|golden| golden.subdirectory)
             .collect();
 
         // The tests of the generated code lie beside its directories
@@ -55,6 +58,11 @@ fn every_golden_directory_has_a_schema_and_a_target() {
                 stale.push(schema);
                 continue;
             }
+            let subdirectories: Vec<&str> = goldens
+                .iter()
+                .filter(|golden| golden.holds(schema_name))
+                .filter_map(|golden| golden.subdirectory)
+                .collect();
             if subdirectories.is_empty() {
                 continue;
             }

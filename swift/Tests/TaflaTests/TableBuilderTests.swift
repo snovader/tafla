@@ -252,6 +252,37 @@ struct TableBuilderTests {
         }
     }
 
+    // A vector recorded in place whose count and item ends fit, but whose
+    // items make its table too long once they're recorded, is rejected with
+    // the length that a vector of their builders reports, and leaves the
+    // builder as it was
+    @Test func aVectorRecordedInPlaceTooLongForItsItemsIsRejectedAsItsBuildersAre() throws {
+        let layout = TableLayout(offsetType: .uint8)
+        let items = Array(repeating: UInt8(9), count: 20)
+        var builder = try TableBuilder(fields: 2, layout: layout)
+        var expected = try TableBuilder(fields: 2, layout: layout)
+        try builder.setUInt8Array(Array(repeating: 7, count: 200))
+        try expected.setUInt8Array(Array(repeating: 7, count: 200))
+        var item = try TableBuilder(fields: 1, layout: layout)
+        try item.setUInt8Array(items)
+
+        // 2 offsets, a count and 200 bytes, and a vector of a count and 3
+        // ends, and of 3 items of an offset, a count and 20 bytes
+        let tooLong = BuildError.tooLong(index: 1, length: 273, offsetType: .uint8)
+        #expect(throws: tooLong) {
+            try builder.setVector(count: 3, fields: 1) { _, item throws(BuildError) in
+                try item.setUInt8Array(items)
+            }
+        }
+        #expect(throws: tooLong) {
+            try builder.setVector(Array(repeating: .builder(item), count: 3))
+        }
+
+        try builder.setUInt8(1)
+        try expected.setUInt8(1)
+        #expect(try builder.bytes() == expected.bytes())
+    }
+
     // Whatever a table or vector recorded in place throws, from its fill or
     // for the table itself, the builder is left as it was, whether the
     // fields before it fit within the builder or not

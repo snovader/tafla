@@ -63,9 +63,9 @@ of its own, and `ItemAccesses` holds them:
 `StringsBenchmark` writes and reads tables of 16 strings of one shape and
 nothing else, as [Strings](#strings) describes.
 
-`BuilderBenchmark` and `LongBuilderBenchmark` time tafla's `TableBuilder`
-alone, writing tables nested from builders and in place, as
-[Nested builders](#nested-builders) describes.
+`NestedWritesBenchmark` times tafla's writes of the document and of the
+vector of nested tables in two ways, in place and from separate builders, as
+[Nested writes](#nested-writes) describes.
 
 ### What differs from TypeScript
 
@@ -204,12 +204,13 @@ of 1 s, with a fixed 2 GiB heap.
   the JIT can't fold them into the code. Results are returned to JMH, which
   consumes them, so that the JIT can't eliminate the work.
 - Before timing, every benchmark checks that its codec reads back exactly what
-  it wrote. `./gradlew build` runs `RoundTripTest`, which checks every codec on
-  every workload.
+  it wrote, and a check that fails fails the `jmh` task. `./gradlew build`
+  runs `RoundTripTest`, which checks every codec on every workload.
 - After JMH's own summary, the mean with its 99.9% confidence interval, the
   `jmh` task prints each benchmark's fastest iteration and its ratio to
   tafla's, as the TypeScript comparison reports the fastest round, since load
-  from other processes only slows iterations. JMH's results, with every
+  from other processes only slows iterations. The
+  [nested writes](#nested-writes) get tables of their own, after those. JMH's results, with every
   iteration, are saved in `build/results/jmh/results.json`.
 - JMH's GC profiler counts the bytes that each operation allocates, from the
   bytes that the JVM reports the benchmark's thread allocated over each
@@ -253,12 +254,12 @@ uptime
 ./gradlew :benchmarks:jmh
 ```
 
-The full run takes about 2 hours and 53 minutes: 33 minutes for the
+The full run takes about 2 hours and 36 minutes: 33 minutes for the
 workloads, 90 for the [strings](#strings), which `--jmhArgs="-e Strings"`
 leaves out, 30 for the [lists of strings](#lists-of-strings), which
-`-e StringLists` leaves out, and `-e String` with the strings, and 20 for the
-[nested builders](#nested-builders), which `-e Builder` leaves out.
-`--jmhArgs` passes JMH's own options, which override those in
+`-e StringLists` leaves out, and `-e String` with the strings, and about 3
+for the [nested writes](#nested-writes), which `-e NestedWrites` leaves
+out. `--jmhArgs` passes JMH's own options, which override those in
 `build.gradle.kts`: a regular expression selects benchmarks, `-e` excludes
 them, and `-p` sets a parameter.
 
@@ -268,17 +269,13 @@ them, and `-p` sets a parameter.
 
 A quick run of one fork, with one warm-up and one measured iteration of
 100 ms, checks that every benchmark works in about 30 seconds, the 240 of
-the strings in another 100, the 81 of the lists of strings in another 60,
-and the 52 of the [nested builders](#nested-builders) in another 20. It
-leaves out the nested builders' longest table, `LongBuilderBenchmark`, with
-`-e LongBuilder`, which a quick run of its own checks in a few seconds. CI
-runs both after the round-trip test, on Java 25, the first with three of the
+the strings in another 100, and the 81 of the lists of strings in another
+60. CI runs it after the round-trip test, on Java 25, with three of the
 strings' shapes, `-p shape=empty,15-one-4-byte,1024-ascii`, since the
-round-trip test checks every shape. Their numbers mean little.
+round-trip test checks every shape. Its numbers mean little.
 
 ```sh
-./gradlew :benchmarks:jmh --jmhArgs="-f 1 -wi 1 -w 100ms -i 1 -r 100ms -e LongBuilder"
-./gradlew :benchmarks:jmh --jmhArgs="LongBuilder -f 1 -wi 1 -w 100ms -i 1 -r 100ms"
+./gradlew :benchmarks:jmh --jmhArgs="-f 1 -wi 1 -w 100ms -i 1 -r 100ms"
 ```
 
 ## Code checks
@@ -1017,93 +1014,82 @@ Bytes allocated per operation, the mean of the measured iterations:
 - The last string is found in 0.95–1.02 times the time, where the A/A pair
   differs by 0.95–1.07 times.
 
-## Nested builders
+## Nested writes
 
-`BuilderBenchmark` and `LongBuilderBenchmark` time tafla's `TableBuilder`
-alone, writing tables nested in one another, rather than comparing it with
-other libraries. Every language's builder benchmarks write the same shapes
-with the same values, so that a change to how builders nest tables can be
-timed against them:
+Every language times the same three nested writes, with the workloads'
+inputs, by two strategies, so that the cost of nesting tables from separate
+builders can be compared across languages:
 
-- **chain of 10, 200 and 400 builders**: a table of a string of 100 `c`s,
-  then N tables, each of the string and the table before it. The last is
-  the root, of N + 1 tables in all.
-- **deep tree (depth 12 and fanout 2)** and **wide tree (depth 4 and
-  fanout 10)**: a node of level d > 0 holds the uint32 d and a vector of
-  `fanout` nodes of level d − 1, and a leaf, of level 0, the uint32 1, the
-  float64 2 and a string of 20 `d`s. The root is the node of level `depth`,
-  over 4,096 and 10,000 leaves.
-- **vector of 100,000 builders of a uint32**: a root of a vector of
-  100,000 tables, each of its index as a uint32.
-- **vector of 5,000 builders of a string**: a root of a vector of 5,000
-  tables, each of the uint32 1 and a string of 300 `e`s.
-- **padded nesting of depth 1, 10, 100 and 400**: a root of one table of
-  level D, where the table of level k holds the uint8 1 and the table of
-  level k − 1, and the table of level 0 the innermost table: an array of
-  four float64s of 1.5, then 500 uint8 arrays of 200 bytes of 7, about
-  100 KB. The float64 array makes every table around it need 8-byte
-  alignment, so each is padded after its uint8.
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  document, whose root nests its table of columns.
+- **nested writes: vector of 100 nested tables**: the vector, whose root
+  nests 100 items, each of which nests its pair: 201 tables.
 
-The shapes of `TableShapes` follow, which later changes to `TableBuilder`
-must hold, where a builder that wrote each field when it was set was slower
-than one that records them. Each nests one table, or a vector of tables, in
-a root of one field, unless it says otherwise:
+The strategies, each a method of `NestedWritesBenchmark` of its own:
 
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of
-  bytes of 9, at the sizes where a builder could switch between copying a
-  value and keeping it.
-- **table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **table of 100 float64 arrays of 1,000**: the uint8 1, then the arrays,
-  each element its index + 0.5, so that the first is padded.
-- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
-- **padded document of 1,000 rows**: a root of a uint8 array of one byte
-  and a document of a uint32, its count of rows, an int32 column and a
-  float64 column, which the array before it leaves unaligned, so it's
-  padded.
-- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 `r`s.
-- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and
-  a float32 array of 124 elements.
-- **table of 20,000 uint32s**: each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16
-  offsets, whose vector's items, each a uint8 array of 996 bytes, make it
-  far too long. Each way checks that the builder rejects it with its error for
-  a table too long for its offsets, for the root's field at 2,004,004 bytes,
-  and returns no bytes.
+- **in place**, the reference: the tafla codec's own writes, which record
+  every nested table in place with `setTable(int, Consumer)` and
+  `setVector(int, int, ObjIntConsumer)`, as `DocumentBenchmark` and
+  `ListBenchmark` time them.
+- **separate builders**: a new builder of the root and of every nested table
+  in each call, nested with `setTable(TableBuilder)`, and the items with
+  `setVector(List<TableBuilder>)` from a new list of their builders.
 
-Each shape is written in two ways, which write the same bytes: from a
-builder of each nested table, which `setTable(TableBuilder)` or
-`setVector(List<TableBuilder>)` nests in its parent, and in place, with
-`setTable(int, Consumer)` and `setVector(int, int, ObjIntConsumer)`. The
-benchmarks' `table` parameter takes the variants' names, such as
-`chain of 10 builders` and `chain of 10 tables in place`, or
-`table of 1000 uint8 arrays of 63 B from builders` and
-`table of 1000 uint8 arrays of 63 B in place`, without the commas that
-separate thousands, since JMH's `-p` splits values at commas. Java's
-builders nest a builder by reference, so there are no rows of builders
-moved into their parents, as Rust's and C++'s benchmarks have.
-`BuilderShapes` and `TableShapes` write the tables, and each call returns
-the root's bytes, which JMH consumes.
+Both write the same bytes, of the same layouts, fields and values. Before
+timing, each fork checks that both read back as the input, with floats
+compared by their bits, as the comparison's checks compare them, and that
+separate builders write every byte that the codec writes in place.
+`RoundTripTest` checks the same, and that the check fails for other bytes.
+`TaflaCodec` holds both strategies' writes, and returns the finished bytes,
+which JMH consumes.
 
-Before timing, each variant's bytes must read back as its shape: the
-chain's depth and strings, the trees' levels, leaf count and leaf values,
-the vectors' items, the padded nestings' depth, alignment and innermost
-arrays, and the values and alignment of `TableShapes`' fields. A fork
-checks only the variant that it times, so that its profile holds no other,
-and the round-trip test checks that each shape's two variants write the
-same bytes, of the length that every language's suite writes. JMH times
-the suite as it times the others, as Method describes.
+The JMH identifiers map to the names that every language shares:
 
-`LongBuilderBenchmark` holds the longest table, the vector of 100,000
-builders, which the quick run leaves out and a quick run of its own checks.
+| Name                                         | JMH benchmark                              | Parameter     | Row of the `jmh` task's tables       |
+| -------------------------------------------- | ------------------------------------------ | ------------- | ------------------------------------ |
+| `nested writes: document of 100 rows`        | `NestedWritesBenchmark.document<strategy>` | `rows=100`    | `NestedWrites: document rows=100`    |
+| `nested writes: document of 100,000 rows`    | `NestedWritesBenchmark.document<strategy>` | `rows=100000` | `NestedWrites: document rows=100000` |
+| `nested writes: vector of 100 nested tables` | `NestedWritesBenchmark.vector<strategy>`   |               | `NestedWrites: vector`               |
+
+`<strategy>` is `InPlace`, for `in place`, or `SeparateBuilders`, for
+`separate builders`, which name the tables' columns. Each strategy is a
+method rather than a parameter, so that each has a call site of its own, and
+so that a regular expression can select one: the JMH plugin splits
+`--jmhArgs` at spaces, which the strategies' names hold. The `jmh` task
+prints the nested writes' fastest iterations, with their ratio to
+`in place`'s, and their allocations, in tables of their own after the
+codecs'. A run that leaves out `in place` prints the times without ratios.
 
 ```sh
 uptime
-./gradlew :benchmarks:jmh --jmhArgs="Builder"
+./gradlew :benchmarks:jmh --jmhArgs="NestedWrites"
+./gradlew :benchmarks:jmh --jmhArgs="NestedWrites -p rows=100"
+./gradlew :benchmarks:jmh --jmhArgs="NestedWritesBenchmark.*SeparateBuilders"
+./gradlew :benchmarks:jmh --jmhArgs="NestedWrites -f 1 -wi 1 -w 100ms -i 1 -r 100ms"
 ```
 
-The run of its 54 rows takes about 20 minutes, and
-`--jmhArgs="Builder -e LongBuilder"` leaves out the longest. The variants'
-names hold spaces, at which the JMH plugin splits `--jmhArgs`, so `-p`
-can't select them.
+The first takes about 3 minutes, 3 forks of each of 6 rows, and the last
+checks that they work in a few seconds, as CI's run does. The nested writes
+have no published results yet. Time them on a quiet machine as Method
+describes, with each strategy's forks run on their own and interleaved, and an
+A/A pair of `in place`'s, and report the fastest iterations, their spread
+over the forks, and the bytes allocated.
+
+## Nested builders
+
+Until the [nested writes](#nested-writes) replaced them, `BuilderBenchmark`
+and `LongBuilderBenchmark` timed tafla's `TableBuilder` alone, on 27
+synthetic shapes, such as chains, trees, padded nestings, vectors, and
+tables of arrays and strings, each written from builders and in place.
+core's tests check what their checks did: that tables recorded in place
+write the bytes of nested builders, at their alignment and in chains up to
+50,000 deep, and reject the tables too long for their offsets as builders
+do. The suite, its checks and its
+description are at
+[the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/java/benchmarks),
+whose checkout runs it:
+
+```sh
+git switch --detach 2112e96687102011451342356e8c054a162e21ca
+./gradlew :benchmarks:jmh --jmhArgs="BuilderBenchmark"
+```

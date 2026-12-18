@@ -27,9 +27,7 @@ fn generated_code_matches_the_suites_files() {
         .chain(&PRESENCE_SCHEMAS)
         .chain(&STRING_RUNS_SCHEMAS);
     for suite in suites {
-        let Some(target) = Target::from_name(suite.target) else {
-            continue; // A build without the target's feature
-        };
+        let target = Target::from_name(suite.target).unwrap();
         let golden = suite.golden();
         let files = compile(suite.schema, &suite.source(), target, &golden.options)
             .unwrap_or_else(|_| panic!("{} has errors", suite.schema));

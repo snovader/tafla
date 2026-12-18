@@ -4,8 +4,6 @@
 //! cycle of tables, which passes through a vector, the vector's view comes
 //! before its items.
 
-#![cfg(feature = "typescript")]
-
 use tafla_gen::{Options, Target, compile};
 
 fn classes(target: &str, schema: &str) -> Vec<String> {

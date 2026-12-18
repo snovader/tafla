@@ -6,10 +6,10 @@ TypeScript comparison in `typescript/benchmarks/`, with the same values, so
 that the languages' numbers compare. Build it from `cpp/` with
 `-DTAFLA_BUILD_BENCHMARKS=ON`, as [Running](#running) shows. `tafla_strings`
 compares how the same libraries write and read strings, as
-[Strings](#strings) describes, `tafla_lists` times how tafla writes and
-reads lists of strings, as [Lists of strings](#lists-of-strings) describes,
-and `tafla_builders` times how `TableBuilder` writes tables nested from
-builders and in place, as [Nested builders](#nested-builders) describes.
+[Strings](#strings) describes, and `tafla_lists` times how tafla writes and
+reads lists of strings, as [Lists of strings](#lists-of-strings) describes.
+The comparison's nested writes time how `TableBuilder` writes nested tables
+from builders and in place, as [Nested builders](#nested-builders) describes.
 
 ## Workloads
 
@@ -61,6 +61,42 @@ collecting items of its own, and `src/item_access.hpp` holds them:
   `TableReader`'s spans are by hand.
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
+
+Three groups, the **nested writes**, come after all the others and time
+only tafla's writes of the documents of 100 and 100,000 rows and of the
+vector of 100 nested tables, into new bytes, in three ways that write the
+same bytes. Every language's comparison times them, in groups of the same
+names:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: one
+  nested table, the columns, which times what nesting a table costs, and
+  then beside the copies of the large document's columns.
+- **nested writes: vector of 100 nested tables**: 100 items that each nest a
+  pair, 201 tables with the root, which times what each nested table costs.
+
+Their variants, in `src/codecs/tafla.hpp`:
+
+- **in place**: the tafla codec's `serialize()`, which records each nested
+  table among its parent's fields with `set_table(fields, fill)` and
+  `set_vector(count, fields, fill)`. The others' ratios compare with it, and
+  **in place A/A** runs its compiled loop again, as **tafla A/A** does.
+- **separate builders**: `serialize_from_builders<Nesting::moved>()`, a new
+  `TableBuilder` of each nested table in each call, the columns, or every
+  item and its pair, moved into its parent with `set_table(std::move(...))`,
+  and the items into a new `std::vector<NestedTable>` for `set_vector()`.
+- **borrowed builders**: `serialize_from_builders<Nesting::borrowed>()`, the
+  same builders nested by `const` reference, with `std::as_const()`. The
+  vector's pairs and items are kept in two `std::vector<TableBuilder>`s of
+  their own, whose room is reserved in each call before the first is
+  borrowed, so that none moves until the root is written.
+
+Before timing, each variant must write the bytes of **in place**, which must
+read back as the input, with floats compared by their bits.
+`tests/benchmarks_test.cpp` checks them on the workloads, and on signed
+zeros, infinities, a NaN's payload and empty columns and vectors. The
+reporter gives these groups a table of their own, whose first variant is
+**in place**. `'nested writes'` runs them alone, as [Running](#running)
+shows.
 
 `tafla_encoding` prints each library's encoded sizes and what it does with a
 truncated document, as the TypeScript comparison does, and
@@ -226,6 +262,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_BUILD_BENCHMARKS
 cmake --build build --target tafla_comparison tafla_strings tafla_encoding tafla_allocation benchmarks_test
 uptime
 build/benchmarks/tafla_comparison --markdown
+build/benchmarks/tafla_comparison --markdown 'nested writes'
 build/benchmarks/tafla_encoding
 build/benchmarks/tafla_allocation
 ```
@@ -240,14 +277,15 @@ using the tests' pinned nlohmann/json library. Allocation counts remain
 in the separate `tafla_allocation` executable.
 
 For a comparison across processes, build from `cpp/` as above, then run
-from `typescript/`. Replace `tafla_comparison` with `tafla_strings`,
-`tafla_lists` or `tafla_builders` for the other suites.
+from `typescript/`. Replace `tafla_comparison` with `tafla_strings` or
+`tafla_lists` for the other suites.
 
 ```sh
 yarn install --immutable
 uptime
 yarn bench:report --out runs -- ../cpp/build/benchmarks/tafla_comparison
 yarn bench:report --lead fastest runs/*.json
+yarn bench:report --out nested-runs -- ../cpp/build/benchmarks/tafla_comparison 'nested writes'
 ```
 
 ## Code checks
@@ -281,6 +319,8 @@ headers as system headers, and tafla-gen's is checked as the golden files of
   benchmarks time valid bytes only, which reading never throws for.
 
 ## Results
+
+These runs predate the nested writes, which have no published results yet.
 
 Four full runs, interleaved with the strings and lists suites' runs below,
 on 2026-12-15, of main at 1ca5d4a, on an Apple M2 Pro with 32 GB in macOS
@@ -835,88 +875,31 @@ characters, and 200,008 against 280,008 for 10,000.
 
 ## Nested builders
 
-`tafla_builders` times how `TableBuilder` writes tables nested in other
-tables, from a builder of each table and in place. Every language's suite
-writes the same shapes with the same values, which `src/nested_builders.hpp`
-makes:
-
-- **chain of N tables**, for N of 10, 200 and 400: an innermost table of a
-  string of 100 `c`s, nested in N tables of the string and the table before
-  it, the last of which is the root.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
-  each node holds its level, as a uint32, and a vector of `fanout` nodes of
-  the level below, and each of the 4,096 or 10,000 leaves holds a uint32 of
-  1, a float64 of 2 and a string of 20 `d`s.
-- **vector of 100,000 tables of a uint32**, each the item's index, and
-  **vector of 5,000 tables of a string**, each a uint32 of 1 and a string of
-  300 `e`s, in a root of the vector.
-- **padded nesting of depth D**, for D of 1, 10, 100 and 400: a root of a
-  table of level D, where the table of level k holds a uint8 of 1 and the
-  table of level k − 1, and that of level 0 the innermost table, an array of
-  four float64 and 500 arrays of 200 bytes. The float64 array makes every
-  table around it start at a multiple of 8, so each is padded.
-
-The table shapes follow, which `src/table_shapes.hpp` makes: the shapes that
-later changes to `TableBuilder` must hold, where a builder could switch
-between copying and keeping a value. Each is a table nested in a root of
-one field, but for the padded document and the vectors:
-
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: every array the
-  same bytes of 9.
-- **table of 100 int16 arrays of 1,000**, each element its index − 500, and
-  **table of 100 float64 arrays of 1,000**, each element its index + 0.5,
-  after a uint8 of 1, so that every array is padded to a multiple of 8.
-- **table of 2,000 strings of 63 B**, **64 B**, **255 B** and **256 B**, each
-  of `s`s.
-- **padded document of 1,000 rows**: a root of a uint8 array of one byte and
-  a document of a uint32 of 1,000, an int32 column of each row's index and a
-  float64 column of each row's index + 0.5, which is padded to a multiple of
-  8.
-- **table of 16 strings of 8 B**, **of 100** and **of 20,000**, each of 8
-  `h`s.
-- **vector of 5,000 tables of 32 B**, each a uint32 of its index and a
-  string of 16 `r`s, and **vector of 1,000 tables of 512 B**, each a uint32
-  of its index and a float32 array of 124 elements, each its index + 0.25.
-- **table of 20,000 uint32s**, each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of `uint16` offsets
-  and a vector of tables of `uint16` offsets, each a uint8 array of 996
-  bytes, which make it far too long for its offsets, so the builder
-  rejects it. Each way must throw the `BuildError` of a table too long for
-  `uint16` offsets, for the root's field at 2,004,004 bytes, and nothing
-  else.
-
-Each shape is written two or three ways, the first of which the others'
-ratios compare with:
-
-- **builders**: a builder of each table, moved into its parent with
-  `set_table(std::move(builder))`, or into the vector of `NestedTable`s that
-  `set_vector()` takes.
-- **builders, by reference**: the same builders nested by `const` reference,
-  for every shape but the trees and the padded nestings. A chain's builder
-  is nested in the next and then replaced by it, and a vector's builders are
-  kept in a `std::vector<TableBuilder>` until the root is written.
-- **in place**: every table with `set_table(fields, fill)` and
-  `set_vector(count, fields, fill)`, from the root down.
-
-Every variant writes its table with `to_bytes()`. Before timing, each
-shape's variants must write the same bytes, which read back as the shape:
-every level of a chain and its string, every node's level and every leaf of
-a tree, every item of a vector, and every level of a padded nesting and the
-arrays of its innermost table, whose float64 array must start at a multiple
-of 8, and every value of a table shape, whose float64 arrays must start at
-a multiple of 8 too. `tests/benchmarks_test.cpp` checks every shape, and
-the size of its table. The method is the comparison's, and the program
-takes its arguments.
-
-The vector of 100,000 tables of a uint32 is the suite's long shape, which
-every language leaves out of a default run. `--long` adds it.
+The comparison's [nested writes](#workloads) time how `TableBuilder` writes
+nested tables: in place, from separate builders moved into their parents,
+and from builders borrowed by `const` reference, on the documents and the
+vector of nested tables. Their ratios to **in place** show what a builder of
+each nested table costs: once in the small document, beside the copies of
+the large document's columns, and 200 times in the vector. Run them alone,
+in the comparison's processes, from `cpp/` and then from `typescript/`:
 
 ```sh
-cmake --build build --target tafla_builders
 uptime
-build/benchmarks/tafla_builders --long --markdown
+build/benchmarks/tafla_comparison --markdown 'nested writes'
+build/benchmarks/tafla_allocation
+cd ../typescript
+yarn bench:report --out nested-runs -- ../cpp/build/benchmarks/tafla_comparison 'nested writes'
 ```
 
-The full run took about 10 seconds with `--long`, and `--quick` under a
-second, before the shapes that later changes to `TableBuilder` must hold
-were added, which make both longer.
+Until 2026-12-18, `tafla_builders` timed 27 synthetic shapes of nested
+tables in a suite of its own: chains and trees of tables, vectors of up to
+100,000 tables, nestings padded to depth 400, tables of arrays and strings
+at the lengths where a builder could copy or keep them, and a vector too
+long for its offsets. Its code and method remain at
+[the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/cpp/benchmarks).
+The core tests check what it checked before timing, in
+`tests/table_builder_test.cpp`: that tables recorded in place write the
+bytes of the builders that they replace, moved or borrowed, or fail as they
+do when they make their parent too long, that a nested table starts at its
+alignment, and that a builder borrowed by `const` reference may be
+destroyed before its parent is written.
