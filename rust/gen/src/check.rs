@@ -484,36 +484,69 @@ fn check_member_names<'a>(
 /// in `camelCase` too, as [`check_field_names()`] compares names, nor that of
 /// the view of an array of scalars, which Java reads it in place with
 fn check_view_names(declaration: &Declaration, fields: &[Field], errors: &mut Vec<Diagnostic>) {
-    for field in fields {
-        let view = format!("{}View", camel_case(&field.name));
-        let help = match field.field_type {
-            FieldType::Vector(_) | FieldType::StructArray(_) => format!(
-                "the generated code reads `{}` lazily with `{}_view()`, or `{view}()` in camelCase",
-                field.name, field.name
+    enum ViewKind {
+        Lazy,
+        InPlace,
+    }
+
+    let mut views = fields
+        .iter()
+        .filter_map(|field| match field.field_type {
+            FieldType::Vector(_) | FieldType::StructArray(_) => Some((&field.name, ViewKind::Lazy)),
+            FieldType::Array(_) => Some((&field.name, ViewKind::InPlace)),
+            _ => None,
+        })
+        .peekable();
+    if views.peek().is_none() {
+        return;
+    }
+
+    let names = possible_view_names(declaration);
+    if names.is_empty() {
+        return;
+    }
+
+    for (field, kind) in views {
+        let base = camel_case(field);
+        let Some(clashes) = names.get(&base) else {
+            continue;
+        };
+        let help = match kind {
+            ViewKind::Lazy => format!(
+                "the generated code reads `{field}` lazily with `{field}_view()`, or `{base}View()` in camelCase"
             ),
-            FieldType::Array(_) => format!(
-                "Java's generated code reads `{}` in place with `{view}()`",
-                field.name
-            ),
-            _ => continue,
+            ViewKind::InPlace => {
+                format!("Java's generated code reads `{field}` in place with `{base}View()`")
+            }
         };
 
-        let clashes = declaration.fields.iter().filter(|other| {
-            is_snake_case(&other.name.text) && camel_case(&other.name.text) == view
-        });
         for other in clashes {
             errors.push(
                 Diagnostic::new(
-                    format!(
-                        "`{}` clashes with the view of `{}`",
-                        other.name.text, field.name
-                    ),
-                    other.name.span,
+                    format!("`{}` clashes with the view of `{field}`", other.text),
+                    other.span,
                 )
                 .with_help(help.clone()),
             );
         }
     }
+}
+
+/// Only a valid field name ending in `_view` can match. Compare the part
+/// before it in camelCase, since `a_1` and `a1` coincide. Keep every match in
+/// declaration order, even when two names already clash with each other.
+fn possible_view_names(declaration: &Declaration) -> HashMap<String, Vec<&Name>> {
+    let mut names: HashMap<String, Vec<&Name>> = HashMap::new();
+    for field in &declaration.fields {
+        let name = &field.name;
+        if let Some(prefix) = name.text.strip_suffix("_view")
+            && is_snake_case(prefix)
+        {
+            names.entry(camel_case(prefix)).or_default().push(name);
+        }
+    }
+
+    names
 }
 
 /// The most parameter slots that a Java constructor takes: the JVM's 255,
