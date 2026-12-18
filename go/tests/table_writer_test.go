@@ -676,6 +676,37 @@ func TestWritesTablesWhoseFixedFieldsTheCallerLaysOutAsTableBuilderDoes(t *testi
 	})
 }
 
+// A vector with two one-field tables, an empty vector and a scalar after
+// them all share a writer. Each end counts from its vector's count.
+func TestReservesTheEndsAndTablesOfAVectorTogether(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
+	sizer := must(tafla.NewTableSizer(3, layout))
+	sizer.AddVector(2)
+	sizer.AddTableBytes(2, 3)
+	sizer.AddVector(0)
+	sizer.AddTableBytes(0, 3)
+	sizer.AddUint8()
+
+	want := []byte{
+		6, 0, 18, 0, 20, 0,
+		2, 0, 9, 0, 12, 0,
+		2, 0, 42, 2, 0, 7,
+		0, 0, 99,
+	}
+	dst := bytes.Repeat([]byte{0xa5}, len(want)+2)
+	writer := must(sizer.AppendWriter(dst[:1]))
+	ends, items := writer.ReserveFixedVector(0, 2, 3)
+	copy(ends, []byte{9, 0, 12, 0})
+	copy(items, []byte{2, 0, 42, 2, 0, 7})
+	writer.ReserveFixedVector(1, 0, 3)
+	writer.SetUint8(2, 99)
+
+	got := must(writer.Bytes())
+	if !bytes.Equal(got, append([]byte{0xa5}, want...)) || dst[len(got)] != 0xa5 {
+		t.Fatalf("wrote % x", dst)
+	}
+}
+
 // Only the string after a table's fields of fixed size can make it too long,
 // so AppendTable names its last field, as TableBuilder does
 func TestAppendsATableAsLongAsItsOffsetsAddressAndFailsForAStringOneByteLonger(t *testing.T) {

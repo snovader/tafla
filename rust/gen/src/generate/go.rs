@@ -427,9 +427,15 @@ impl<'a> Generator<'a> {
                 .chain(&laid_out_scalars)
                 .chain(&fast_scalars)
         };
+        let writes_ends = || {
+            definitions
+                .iter()
+                .flat_map(|d| &d.fields)
+                .any(|field| self.short_vector_size(field.field_type).is_some())
+        };
 
         let mut standard = Vec::new();
-        if wide_offsets || wide_fast || scalars().any(|scalar| scalar.size() > 1) {
+        if wide_offsets || wide_fast || scalars().any(|scalar| scalar.size() > 1) || writes_ends() {
             standard.push("encoding/binary");
         }
         if (0..definitions.len()).any(|index| self.schema.is_item(index)) {
@@ -493,6 +499,16 @@ impl<'a> Generator<'a> {
         }
 
         (scalars, wide_offsets)
+    }
+
+    /// Reserve the whole vector when its tables are small. Beyond 32
+    /// bytes, carrying both slices across calls to put can cost more than
+    /// advancing the writer for each table.
+    fn short_vector_size(&self, field_type: FieldType) -> Option<usize> {
+        let FieldType::Vector(index) = field_type else {
+            return None;
+        };
+        self.fixed.table(index).filter(|&size| size <= 32)
     }
 
     fn message(&self, writer: &mut CodeWriter, definition: &Definition, layout: Layout) {
@@ -1974,6 +1990,10 @@ impl<'a> Generator<'a> {
                 }
             }
             FieldType::Vector(item_index) => {
+                if let Some(size) = self.short_vector_size(field.field_type) {
+                    Self::write_fixed_vector(writer, index, value, size);
+                    return;
+                }
                 let assign = if locals.vector { "=" } else { ":=" };
                 locals.vector = true;
                 writer.line(format!(
@@ -1990,6 +2010,27 @@ impl<'a> Generator<'a> {
                 writer.close("}");
             }
         }
+    }
+
+    /// Writes each fixed table and its relative end. Giving both
+    /// destinations their exact length and capacity avoids carrying two
+    /// changing slice descriptors across a call to `put`.
+    fn write_fixed_vector(writer: &mut CodeWriter, index: usize, value: &str, size: usize) {
+        // The checker only allows nested tables with uint32 offsets.
+        let width = NESTED_OFFSET_SIZE;
+        writer.line(format!(
+            "ends{index}, tables{index} := writer.ReserveFixedVector({index}, len({value}), {size})"
+        ));
+        writer.line(format!("first{index} := len(ends{index}) + {width}"));
+        writer.open(format!("for item := range {value} {{"));
+        writer.line(format!("start := item * {size}"));
+        writer.line(format!("end := start + {size}"));
+        writer.line(format!("{value}[item].put(tables{index}[start:end:end])"));
+        writer.line(format!("slot := item * {width}"));
+        writer.line(format!(
+            "binary.LittleEndian.PutUint32(ends{index}[slot:slot+{width}:slot+{width}], uint32(first{index}+end))"
+        ));
+        writer.close("}");
     }
 
     /// The enum of a scalar field or of an array's elements, if it has one
