@@ -163,6 +163,30 @@
   with: 'if [[ "$REF" == refs/heads/main ]]; then'
   check: dispatch-plan
 
+- name: a manual run publishing unless it asks for a dry run
+  file: .github/workflows/release.yml
+  replace: "        type: boolean\n        default: true\n"
+  with: "        type: boolean\n        default: false\n"
+  check: release-jobs
+
+- name: a manual run's dry run with no default
+  file: .github/workflows/release.yml
+  replace: "        type: boolean\n        default: true\n"
+  with: "        type: boolean\n"
+  check: dispatch-plan
+
+- name: the manual run's plan step running on another event
+  file: .github/workflows/release.yml
+  replace: "        if: github.event_name == 'workflow_dispatch'\n        id: dispatch\n"
+  with: "        if: github.event_name == 'push'\n        id: dispatch\n"
+  check: release-jobs
+
+- name: the plan job exporting no Go version from a manual run
+  file: .github/workflows/release.yml
+  replace: "go_version: ${{ steps.dispatch.outputs.go_version || steps.pull_request.outputs.go_version }}"
+  with: "go_version: ${{ steps.pull_request.outputs.go_version }}"
+  check: release-jobs
+
 - name: the plan job exporting a dry run's publish of false as true
   file: .github/workflows/release.yml
   replace: "publish: ${{ steps.dispatch.outputs.publish || 'false' }}"

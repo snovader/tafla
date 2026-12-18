@@ -2,7 +2,8 @@
 # skipped. A pull request's plan step gives the outputs in `plan`, which the
 # release-plan check derives from changes. A manual run's plan step is run
 # with the run's `inputs` and `ref`, main by default, whose version `own` is
-# the package's own. The plan job exports either step's outputs as the
+# the package's own, and an input that it leaves out the workflow's
+# default. The plan job exports either step's outputs as the
 # workflow maps them, and `publishes` is whether it publishes. Each
 # job that runs succeeds, but those that `fails` names. No job that can
 # publish or push may run unless the plan publishes.
@@ -57,6 +58,17 @@ scenarios:
   - name: a dry run of the Go module
     event: workflow_dispatch
     inputs: {package: go, version: own, dry_run: true}
+    publishes: false
+    runs:
+      - plan
+      - checks-go
+      - go-build
+
+  # The default that a manual run takes when it doesn't say, as the workflow
+  # declares it
+  - name: a manual run of the Go module that leaves dry_run out
+    event: workflow_dispatch
+    inputs: {package: go, version: 1.0.0}
     publishes: false
     runs:
       - plan
