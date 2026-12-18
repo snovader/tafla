@@ -62,6 +62,42 @@ collecting items of its own, and `src/item_access.hpp` holds them:
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
 
+Three groups, the **nested writes**, come after all the others and time
+only tafla's writes of the documents of 100 and 100,000 rows and of the
+vector of 100 nested tables, into new bytes, in three ways that write the
+same bytes. Every language's comparison times them, in groups of the same
+names:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: one
+  nested table, the columns, which times what nesting a table costs, and
+  then beside the copies of the large document's columns.
+- **nested writes: vector of 100 nested tables**: 100 items that each nest a
+  pair, 201 tables with the root, which times what each nested table costs.
+
+Their variants, in `src/codecs/tafla.hpp`:
+
+- **in place**: the tafla codec's `serialize()`, which records each nested
+  table among its parent's fields with `set_table(fields, fill)` and
+  `set_vector(count, fields, fill)`. The others' ratios compare with it, and
+  **in place A/A** runs its compiled loop again, as **tafla A/A** does.
+- **separate builders**: `serialize_from_builders<Nesting::moved>()`, a new
+  `TableBuilder` of each nested table in each call, the columns, or every
+  item and its pair, moved into its parent with `set_table(std::move(...))`,
+  and the items into a new `std::vector<NestedTable>` for `set_vector()`.
+- **borrowed builders**: `serialize_from_builders<Nesting::borrowed>()`, the
+  same builders nested by `const` reference, with `std::as_const()`. The
+  vector's pairs and items are kept in two `std::vector<TableBuilder>`s of
+  their own, whose room is reserved in each call before the first is
+  borrowed, so that none moves until the root is written.
+
+Before timing, each variant must write the bytes of **in place**, which must
+read back as the input, with floats compared by their bits.
+`tests/benchmarks_test.cpp` checks them on the workloads, and on signed
+zeros, infinities, a NaN's payload and empty columns and vectors. The
+reporter gives these groups a table of their own, whose first variant is
+**in place**. `'nested writes'` runs them alone, as [Running](#running)
+shows.
+
 `tafla_encoding` prints each library's encoded sizes and what it does with a
 truncated document, as the TypeScript comparison does, and
 `tafla_allocation` prints the allocations and bytes of each benchmark's call.
@@ -226,6 +262,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAFLA_BUILD_BENCHMARKS
 cmake --build build --target tafla_comparison tafla_strings tafla_encoding tafla_allocation benchmarks_test
 uptime
 build/benchmarks/tafla_comparison --markdown
+build/benchmarks/tafla_comparison --markdown 'nested writes'
 build/benchmarks/tafla_encoding
 build/benchmarks/tafla_allocation
 ```
@@ -248,6 +285,7 @@ yarn install --immutable
 uptime
 yarn bench:report --out runs -- ../cpp/build/benchmarks/tafla_comparison
 yarn bench:report --lead fastest runs/*.json
+yarn bench:report --out nested-runs -- ../cpp/build/benchmarks/tafla_comparison 'nested writes'
 ```
 
 ## Code checks
@@ -281,6 +319,8 @@ headers as system headers, and tafla-gen's is checked as the golden files of
   benchmarks time valid bytes only, which reading never throws for.
 
 ## Results
+
+These runs predate the nested writes, which have no published results yet.
 
 Four full runs, interleaved with the strings and lists suites' runs below,
 on 2026-12-15, of main at 1ca5d4a, on an Apple M2 Pro with 32 GB in macOS

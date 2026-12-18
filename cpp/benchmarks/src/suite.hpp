@@ -1,8 +1,8 @@
 // The comparison's benchmarks: each workload's serialize and deserialize, and
 // a document's column summed per element, through every codec that encodes
-// it, the large document written by tafla-gen into reused bytes, and the
-// ways to read tafla's items, and the strings suite's, each shape's
-// serialize and deserialize. Every codec is checked to read back exactly what
+// it, the large document written by tafla-gen into reused bytes, the ways to
+// read tafla's items, and tafla's nested writes, and the strings suite's, each
+// shape's serialize and deserialize. Every codec is checked to read back exactly what
 // it wrote before anything is timed.
 
 #ifndef TAFLA_BENCHMARKS_SUITE_HPP
@@ -182,6 +182,42 @@ inline std::array<Benchmark, 4> item_access(const List& list) {
     return groups;
 }
 
+/// A group of the nested writes: tafla's writer of `input`, which records
+/// every nested table in place, the reference that the others' ratios
+/// compare with, then a builder of each nested table, moved into its parent,
+/// and borrowed by `const` reference, and the writer's A/A pair. Before
+/// anything is timed, each variant must write the writer's bytes, which must
+/// read back as `input`, with floats compared by their bits.
+template <class Shape>
+Benchmark nested_writes(const std::string& name, const typename Shape::Value& input) {
+    using Value = typename Shape::Value;
+    using enum Tafla::Nesting;
+
+    const auto expected = Tafla().serialize(Shape{}, input);
+    if (!same(Tafla().deserialize(Shape{}, expected.span()), input)) {
+        throw std::logic_error("tafla didn't read back the nested writes' " + name);
+    }
+
+    Benchmark group{"nested writes: " + name, {}};
+    const auto add = [&](std::string variant_name, auto write) {
+        if (write(input) != expected) {
+            throw std::logic_error(variant_name + " didn't write the bytes of in place for " + name);
+        }
+
+        const auto* value = &input;
+        group.variants.push_back(variant(std::move(variant_name), [write, value] { return write(*opaque(value)); }));
+    };
+
+    // The A/A pair runs the reference's compiled loop, as tafla A/A does
+    const auto in_place = [](const Value& value) { return Tafla().serialize(Shape{}, value); };
+    add("in place", in_place);
+    add("separate builders", [](const Value& value) { return Tafla().serialize_from_builders<moved>(Shape{}, value); });
+    add("borrowed builders",
+        [](const Value& value) { return Tafla().serialize_from_builders<borrowed>(Shape{}, value); });
+    add("in place A/A", in_place);
+    return group;
+}
+
 /// Every benchmark, in the order that results list them
 inline std::vector<Benchmark> benchmarks(const Inputs& inputs) {
     std::vector<Benchmark> all;
@@ -204,6 +240,10 @@ inline std::vector<Benchmark> benchmarks(const Inputs& inputs) {
     append(workload<StructsShape>("array of 100 structs", inputs.list));
     append(workload<SampleShape>("fixed-size record", inputs.sample));
     append(item_access(inputs.list));
+
+    all.push_back(nested_writes<DocumentShape>("document of 100 rows", inputs.documents[0]));
+    all.push_back(nested_writes<DocumentShape>("document of 100,000 rows", inputs.documents[1]));
+    all.push_back(nested_writes<ListShape>("vector of 100 nested tables", inputs.list));
     return all;
 }
 
