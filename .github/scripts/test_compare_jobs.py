@@ -560,6 +560,124 @@ class Reruns(unittest.TestCase):
             sorted(problems(report)), [("failed", "Lint"), ("unassigned", self.MACOS)]
         )
 
+    def test_full_rerun_judges_a_matrix_by_its_skip_in_the_rerun(self) -> None:
+        # Every job succeeded in attempt 1. In attempt 2, with a fresh plan
+        # that selects Go, the OS and Go matrix was skipped as a whole: its
+        # successes in attempt 1 don't count.
+        prior = Listing(GO_PLAN).jobs[1:]
+        rerun = Listing(GO_PLAN, attempt=2)
+        rerun.jobs = [job for job in rerun.jobs if ", Go " not in job["name"]]
+        rerun.add("Test (${{ matrix.os }}, Go ${{ matrix.go }})", "skipped")
+
+        report = run(prior + rerun.jobs, GO_PLAN, run_attempt=2)
+        self.assertEqual(
+            sorted(problems(report)),
+            [
+                ("skipped", f"Test ({os}, Go {go})")
+                for os in ("macos-latest", "ubuntu-latest")
+                for go in ("1.23", "stable")
+            ],
+        )
+        self.assertEqual(
+            {finding.url for finding in report.findings},
+            {rerun.find("Test (${{ matrix.os }}, Go ${{ matrix.go }})")["html_url"]},
+        )
+
+    def test_full_rerun_missing_an_entry_reads_again_then_reports_it(self) -> None:
+        prior = Listing(GO_PLAN).jobs[1:]
+        rerun = Listing(GO_PLAN, attempt=2)
+        rerun.remove(self.MACOS)
+
+        report = run(prior + rerun.jobs, GO_PLAN, run_attempt=2)
+        self.assertEqual(problems(report), [("missing", self.MACOS)])
+        self.assertTrue(report.pending)
+
+        # Listed by a later read, the entry's success in attempt 2 counts
+        late = Listing(GO_PLAN, attempt=2)
+        reads = [prior + rerun.jobs, prior + late.jobs]
+        sleeps: list[float] = []
+        report = observe(
+            lambda: reads.pop(0),
+            lambda jobs: run(jobs, GO_PLAN, run_attempt=2),
+            sleep=sleeps.append,
+        )
+        self.assertEqual(report.findings, [])
+        self.assertEqual(len(sleeps), 1)
+
+    def test_full_rerun_without_work_ignores_the_earlier_jobs(self) -> None:
+        prior = Listing(GO_PLAN).jobs[1:]
+        rerun = Listing(EMPTY_PLAN, attempt=2)
+
+        report = run(prior + rerun.jobs, EMPTY_PLAN, run_attempt=2)
+        self.assertEqual(report.findings, [])
+        self.assertEqual({entry.outcome for entry in report.entries}, {"omitted"})
+
+    def test_rerun_with_a_fresh_planner_reuses_nothing(self) -> None:
+        # The planner ran again, so every job ran again: an entry that the
+        # rerun doesn't list is missing, whatever attempt 1 says
+        first = self.first_attempt()
+        second = self.partial_rerun(first)
+        planner = next(job for job in second if job["name"] == "Changes")
+        planner.update(runner_id=99_999, started_at="2026-12-18T16:00:00Z")
+        second = [job for job in second if job["name"] != "Formatting"]
+
+        report = run(first.jobs[1:] + second, GO_PLAN, run_attempt=2)
+        self.assertEqual(problems(report), [("missing", "Formatting")])
+        self.assertTrue(report.pending)
+
+    def test_partial_rerun_reports_where_an_earlier_success_comes_from(self) -> None:
+        first = self.first_attempt()
+        second = [
+            job for job in self.partial_rerun(first) if job["name"] != "Formatting"
+        ]
+
+        report = run(first.jobs[1:] + second, GO_PLAN, run_attempt=2)
+        outcomes = {entry.name: entry.outcome for entry in report.entries}
+        self.assertEqual(outcomes["Formatting"], "success, from attempt 1")
+        self.assertEqual(outcomes["Lint"], "success")
+        self.assertEqual(outcomes["Test (386)"], "success, carried into attempt 2")
+
+    def test_partial_rerun_ignores_later_attempts(self) -> None:
+        first = self.first_attempt()
+        second = [
+            job for job in self.partial_rerun(first) if job["name"] != "Formatting"
+        ]
+        third = Listing(GO_PLAN, attempt=3)
+        third.find("Formatting")["conclusion"] = "failure"
+        later = [job for job in third.jobs if job["id"] != OWN_ID]
+
+        report = run(first.jobs[1:] + second + later, GO_PLAN, run_attempt=2)
+        self.assertEqual(report.findings, [])
+        outcomes = {entry.name: entry.outcome for entry in report.entries}
+        self.assertEqual(outcomes["Formatting"], "success, from attempt 1")
+
+    def test_partial_rerun_takes_the_newest_earlier_attempt(self) -> None:
+        # Attempt 2 reran Lint, which failed in attempt 1, and attempt 3
+        # doesn't list it
+        first = self.first_attempt()
+        second = self.partial_rerun(first)
+        third = [
+            {**job, "id": job["id"] + 10_000, "run_attempt": 3}
+            for job in second
+            if job["name"] not in ("Lint", OWN_NAME)
+        ]
+
+        report = run(
+            first.jobs[1:] + second[1:] + [own_job(3), *third], GO_PLAN, run_attempt=3
+        )
+        self.assertEqual(report.findings, [])
+        outcomes = {entry.name: entry.outcome for entry in report.entries}
+        self.assertEqual(outcomes["Lint"], "success, from attempt 2")
+
+    def test_only_the_runs_attempt_names_unknown_jobs(self) -> None:
+        first = self.first_attempt()
+        first.add("Test (windows-latest, Go stable)", "success")
+        second = self.partial_rerun(first)
+        second = [job for job in second if "windows" not in job["name"]]
+
+        report = run(first.jobs[1:] + second, GO_PLAN, run_attempt=2)
+        self.assertEqual(report.findings, [])
+
     def partial_rerun(self, first: Listing) -> list[Job]:
         """The second attempt: copies of the first's successes, and fresh runs of the rest."""
         second = [own_job(2)]

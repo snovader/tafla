@@ -10,9 +10,15 @@ workflow's `Changes` job:
 - the plan succeeded, and set each output that selects a job to 'true' or
   'false',
 - each job, and each entry of a matrix, that the plan selected succeeded,
-  in the run's latest attempt, or in an earlier one that a partial rerun
-  carried over, and
+  in the run's own attempt, and
 - each job that the plan didn't select was skipped or never listed.
+
+Only the run's own attempt counts: a full rerun runs every job again, and
+skips again, under the attempt's number, and a partial rerun copies each job
+that it doesn't run, the planner among them, into its attempt, with the
+runner and start of the original. An earlier attempt's job stands in for one
+that the run's attempt doesn't list only when that attempt's planner is such
+a copy; otherwise the job is missing, which the API may list later.
 
 Anything else is a discrepancy, as is a job of the workflow that the
 description below doesn't name, or results that can't be read.
@@ -194,17 +200,45 @@ def expected_jobs(
     return jobs
 
 
-def latest_jobs(
-    jobs: Iterable[Job], run_attempt: int
-) -> tuple[dict[str, Job], set[str]]:
-    """Picks each name's job of the latest attempt, up to the run's own.
+@dataclass
+class Attempts:
+    """A workflow's jobs by name, in the run's own attempt and before it."""
 
-    Returns those jobs by name, and the names whose job a partial rerun
-    carried over from an earlier attempt: GitHub copies a job that succeeded
-    into the rerun's attempt, with the runner and times of the original.
-    """
-    latest: dict[str, Job] = {}
-    earlier: dict[tuple[str, Any, Any], int] = {}
+    run_attempt: int
+    current: dict[str, Job]
+    # The latest job of each name in the attempts before the run's own
+    earlier: dict[str, Job]
+    # The names whose job in the run's attempt a partial rerun copied from an
+    # earlier attempt, with the runner and start of the original
+    copies: set[str]
+
+    def find(self, names: Iterable[str], partial: bool) -> tuple[Job | None, str]:
+        """The job of the first name that the run's attempt lists, or, after a
+        partial rerun, the newest of an earlier attempt, with a note on where
+        it comes from.
+        """
+        names = list(names)
+
+        for name in names:
+            job = self.current.get(name)
+            if job is not None:
+                copied = name in self.copies
+                return job, f"carried into attempt {self.run_attempt}" if copied else ""
+
+        if partial:
+            older = [self.earlier[name] for name in names if name in self.earlier]
+            if older:
+                job = max(older, key=lambda job: job["run_attempt"])
+                return job, f"from attempt {job['run_attempt']}"
+
+        return None, ""
+
+
+def by_attempt(jobs: Iterable[Job], run_attempt: int) -> Attempts:
+    """Sorts the jobs of the attempts up to the run's own by attempt and name."""
+    current: dict[str, Job] = {}
+    earlier: dict[str, Job] = {}
+    first: dict[tuple[str, Any, Any], int] = {}
 
     for job in jobs:
         attempt = job["run_attempt"]
@@ -213,20 +247,21 @@ def latest_jobs(
 
         name = job["name"]
         key = (name, job.get("runner_id"), job.get("started_at"))
-        earlier[key] = min(attempt, earlier.get(key, attempt))
-        current = latest.get(name)
-        if current is None or attempt > current["run_attempt"]:
-            latest[name] = job
+        first[key] = min(attempt, first.get(key, attempt))
 
-    carried = {
+        jobs_of_attempt = current if attempt == run_attempt else earlier
+        known = jobs_of_attempt.get(name)
+        if known is None or attempt > known["run_attempt"]:
+            jobs_of_attempt[name] = job
+
+    copies = {
         name
-        for name, job in latest.items()
+        for name, job in current.items()
         if job.get("runner_id")
-        and earlier[(name, job.get("runner_id"), job.get("started_at"))]
-        < job["run_attempt"]
+        and first[(name, job.get("runner_id"), job.get("started_at"))] < run_attempt
     }
 
-    return latest, carried
+    return Attempts(run_attempt, current, earlier, copies)
 
 
 def classify(job: Job) -> str | None:
@@ -285,13 +320,13 @@ def compare(
     prefix += separator
 
     workflow_jobs = [job for job in jobs if job["name"].startswith(prefix)]
-    latest, carried = latest_jobs(workflow_jobs, run_attempt)
+    attempts = by_attempt(workflow_jobs, run_attempt)
 
     def url_of(job: Job | None) -> str:
         return (job.get("html_url") or run_url) if job else run_url
 
     planner_name = prefix + description["planner"]
-    planner = latest.get(planner_name)
+    planner, _ = attempts.find([planner_name], partial=True)
     if plan_result != "success":
         report.findings.append(
             Finding(
@@ -312,22 +347,21 @@ def compare(
 
     assert isinstance(outputs, dict) and isinstance(inputs, dict)
     known = {own["name"], planner_name, prefix + description["required"]}
+    # A partial rerun copies the planner that it doesn't run again
+    partial = planner_name in attempts.copies
 
     for expected in expected_jobs(description, outputs, inputs):
-        name = prefix + expected.name
-        known.add(name)
-
-        job = latest.get(name)
+        names = [prefix + expected.name]
         if expected.skeleton is not None:
-            known.add(prefix + expected.skeleton)
-            if job is None:
-                job = latest.get(prefix + expected.skeleton)
+            names.append(prefix + expected.skeleton)
+        known.update(names)
 
+        job, origin = attempts.find(names, partial)
         report.entries.append(
-            evaluate(expected, name, job, name in carried, url_of(job), report)
+            evaluate(expected, names[0], job, origin, url_of(job), report)
         )
 
-    for name, job in sorted(latest.items()):
+    for name, job in sorted(attempts.current.items()):
         if name not in known:
             report.findings.append(
                 Finding(
@@ -345,7 +379,7 @@ def evaluate(
     expected: Expected,
     name: str,
     job: Job | None,
-    carried: bool,
+    origin: str,
     url: str,
     report: Report,
 ) -> Entry:
@@ -372,16 +406,12 @@ def evaluate(
     if problem == "unfinished":
         report.pending = True
 
-    attempt = f"attempt {job['run_attempt']}"
     if problem is None:
-        return Entry(
-            name,
-            True,
-            f"success, carried into {attempt}" if carried else "success",
-            url,
-        )
+        return Entry(name, True, f"success, {origin}" if origin else "success", url)
 
-    detail = f"{job.get('status')}, {job.get('conclusion')}, in {attempt}"
+    detail = (
+        f"{job.get('status')}, {job.get('conclusion')}, in attempt {job['run_attempt']}"
+    )
     report.findings.append(Finding(problem, name, detail, url))
     return Entry(name, True, problem, url)
 
