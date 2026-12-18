@@ -76,7 +76,7 @@ runs:
       run: ccache --evict-older-than 3600s
 
     - name: Save the compiler cache
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: inputs.save == 'true' && (github.ref == 'refs/heads/main' || inputs.name == 'fuzz-x86-64')
       uses: actions/cache/save@v6
       with:
         path: .ccache
