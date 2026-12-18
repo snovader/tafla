@@ -1,0 +1,6 @@
+# The inputs of a manual run that the release's artifact names are rendered
+# with
+inputs:
+  package: tafla-gen
+  version: 1.2.3
+  dry_run: false

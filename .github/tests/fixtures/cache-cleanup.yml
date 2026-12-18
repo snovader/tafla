@@ -1,0 +1,43 @@
+# The caches that the Caches workflow's prune job lists, the states of the
+# pull requests that it looks up, and the caches that it must delete: those
+# of closed and merged pull requests, and of main's caches saved anew under a
+# commit's or a file's hash, all but the newest of each. A cache whose
+# deletion fails is logged, and the job passes.
+#
+# CI-14 makes a failed lookup of a pull request keep its caches. This fixture
+# leaves that case to it.
+cases:
+  - name: closed pull requests and main's superseded caches
+    caches: &caches
+      - {id: 1, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-100, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 2, key: ccache-cpp-linux-89abcdef0123456789abcdef0123456789abcdef-200, ref: refs/heads/main, createdAt: "2026-12-02T00:00:00Z"}
+      - {id: 3, key: ccache-cpp-macos-0123456789abcdef0123456789abcdef01234567-100, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 4, key: fetchcontent-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 5, key: fetchcontent-fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210, ref: refs/heads/main, createdAt: "2026-12-03T00:00:00Z"}
+      - {id: 6, key: codeql-trap-1-2.20.0-cpp-0123456789abcdef0123456789abcdef01234567, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 7, key: v0-rust-test-Linux-x64-0123456789abcdef, ref: refs/heads/main, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 8, key: v0-rust-test-Linux-x64-fedcba9876543210, ref: refs/heads/main, createdAt: "2026-12-02T00:00:00Z"}
+      - {id: 9, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-100, ref: refs/heads/feature, createdAt: "2026-11-01T00:00:00Z"}
+      - {id: 10, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-300, ref: refs/pull/10/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 11, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-400, ref: refs/pull/11/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 12, key: setup-go-Linux-x64-0123456789abcdef, ref: refs/pull/11/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 13, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-500, ref: refs/pull/12/merge, createdAt: "2026-12-01T00:00:00Z"}
+      - {id: 14, key: ccache-cpp-linux-0123456789abcdef0123456789abcdef01234567-600, ref: refs/pull/101/merge, createdAt: "2026-12-01T00:00:00Z"}
+    pulls: &pulls
+      10: OPEN
+      11: CLOSED
+      12: MERGED
+      # A number that shares 10's prefix
+      101: OPEN
+    deletes: [1, 4, 11, 12, 13]
+
+  - name: a deletion that fails
+    caches: *caches
+    pulls: *pulls
+    delete_fails: [4]
+    deletes: [1, 4, 11, 12, 13]
+
+  - name: no caches
+    caches: []
+    pulls: {}
+    deletes: []

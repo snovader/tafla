@@ -1,0 +1,140 @@
+# Deliberate breaks of the workflows and actions, each of which its check must
+# fail on. Each `replace` must occur once in its file. A mutant that its check
+# passes shows a check that tests nothing.
+- name: the C++ workflow's name left unescaped
+  file: .github/workflows/caches.yml
+  replace: "workflows: ['C\\+\\+']"
+  with: "workflows: ['C++']"
+  check: workflow-run-names
+
+- name: a workflow_run trigger that names no workflow
+  file: .github/workflows/caches.yml
+  replace: "workflows: ['C\\+\\+']"
+  with: "workflows: ['Cpp']"
+  check: workflow-run-names
+
+- name: Go's filter without the conformance suite
+  file: .github/workflows/go.yml
+  replace: "              - \"conformance/**\"\n"
+  with: ""
+  check: planning
+
+- name: a filter that the changes job doesn't export
+  file: .github/workflows/go.yml
+  replace: "reporter: ${{ inputs.all_paths && 'true' || steps.filter.outputs.reporter }}"
+  with: "reporter: ${{ steps.filter.outputs.go }}"
+  check: changes-outputs
+
+- name: Go's result ignoring a cancelled job
+  file: .github/workflows/go.yml
+  replace: "if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"
+  with: "if: contains(needs.*.result, 'failure')"
+  check: aggregate
+
+- name: Rust's result not waiting on Miri
+  file: .github/workflows/rust.yml
+  replace: "    needs: [changes, formatting, lint, test, miri,"
+  with: "    needs: [changes, formatting, lint, test,"
+  check: aggregate
+
+- name: the release plan ignoring its own workflow
+  file: .github/workflows/release.yml
+  replace: "if touches .github/workflows/release.yml .github/actions/release-tag/action.yml scripts/version.sh; then"
+  with: "if touches .github/actions/release-tag/action.yml scripts/version.sh; then"
+  check: release-plan
+
+- name: a publish job that runs on a dry run
+  file: .github/workflows/release.yml
+  replace: "if: needs.plan.outputs.publish == 'true' && inputs.package == 'python'"
+  with: "if: inputs.package == 'python'"
+  check: release-jobs
+
+- name: PyPI's publish pattern matching tafla-gen's distributions
+  file: .github/workflows/release.yml
+  replace: "          pattern: pypi-*\n"
+  with: "          pattern: \"*pypi-*\"\n"
+  check: artifacts
+
+- name: the release tag accepting a tag of another commit
+  file: .github/actions/release-tag/action.yml
+  replace: 'if [[ "$tagged" != "$commit" ]]; then'
+  with: 'if [[ "$tagged" == "$commit" ]]; then'
+  check: release-tag
+
+- name: the release tag pushed lightweight
+  file: .github/actions/release-tag/action.yml
+  replace: 'git tag -a "$tag" -m "$PACKAGE $VERSION" "$commit"'
+  with: 'git tag "$tag" "$commit"'
+  check: release-tag
+
+- name: npm publishing whichever tarball comes first
+  file: .github/actions/publish-npm/action.yml
+  replace: "if ((${#tarballs[@]} != 1)); then"
+  with: "if ((${#tarballs[@]} == 0)); then"
+  check: npm-artifact
+
+- name: npm's token written to its configuration
+  file: .github/actions/publish-npm/action.yml
+  replace: "echo '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > \"$NPM_CONFIG_USERCONFIG\""
+  with: "echo \"//registry.npmjs.org/:_authToken=$NPM_TOKEN\" > \"$NPM_CONFIG_USERCONFIG\""
+  check: npm-artifact
+
+- name: an input that the npm publish action doesn't declare
+  file: .github/actions/publish-npm/action.yml
+  replace: "  artifact:\n    description:"
+  with: "  artifacts:\n    description:"
+  check: action-inputs
+
+- name: an unquoted variable in a composite's script
+  file: .github/actions/release-tag/action.yml
+  replace: 'git push origin "refs/tags/$tag"'
+  with: 'git push origin refs/tags/$tag'
+  check: action-scripts
+
+- name: a step's script with a syntax error
+  file: .github/workflows/caches.yml
+  replace: "          done\n\n          # The closed"
+  with: "          don\n\n          # The closed"
+  check: actionlint
+
+- name: the cache cleanup deleting an open pull request's caches
+  file: .github/workflows/caches.yml
+  replace: '!= OPEN ]]'
+  with: '!= CLOSED ]]'
+  check: cache-cleanup
+
+- name: the cache cleanup keeping every cache of main
+  file: .github/workflows/caches.yml
+  replace: '| map(sort_by(.createdAt) | .[:-1][])'
+  with: '| map(sort_by(.createdAt) | .[:0][])'
+  check: cache-cleanup
+
+- name: a fuzz seed directory misspelt
+  file: .github/workflows/fuzz.yml
+  replace: "            seeds: ../schemas gen/tests/diagnostics"
+  with: "            seeds: ../schema gen/tests/diagnostics"
+  check: fuzz-commands
+
+- name: a fuzz target that Go doesn't define
+  file: .github/workflows/fuzz.yml
+  replace: "target: [FuzzTableReader, FuzzConformance, FuzzTableBuilder]"
+  with: "target: [FuzzTableReader, FuzzConformance, FuzzTableWriter]"
+  check: fuzz-commands
+
+- name: auto-merge for any bot
+  file: .github/workflows/dependabot.yml
+  replace: "if: ${{ github.actor == 'dependabot[bot]' }}"
+  with: "if: ${{ endsWith(github.actor, '[bot]') }}"
+  check: dependabot-merge
+
+- name: auto-merge without matching the head commit
+  file: .github/workflows/dependabot.yml
+  replace: ' --match-head-commit "$PR_HEAD_SHA"'
+  with: ''
+  check: dependabot-merge
+
+- name: Dependabot updating a directory that doesn't exist
+  file: .github/dependabot.yml
+  replace: '    directory: "/csharp"'
+  with: '    directory: "/c-sharp"'
+  check: dependency-config

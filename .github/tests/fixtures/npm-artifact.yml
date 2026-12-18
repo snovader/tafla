@@ -1,0 +1,20 @@
+# The tarballs of the artifact that the npm publish action downloads, and the
+# npm commands that it runs, with {tarballs} the directory that holds them.
+cases:
+  - name: one tarball, published with a trusted publisher
+    tarballs: [tafla-1.2.3.tgz]
+    succeeds: true
+    npm_calls:
+      - [publish, "{tarballs}/tafla-1.2.3.tgz", --provenance, --access, public]
+
+  - name: one tarball, published with a token
+    tarballs: [tafla-1.2.3.tgz]
+    token: npm_fixture-token
+    succeeds: true
+    npm_calls:
+      - [publish, "{tarballs}/tafla-1.2.3.tgz", --provenance, --access, public]
+
+  - name: two tarballs
+    tarballs: [tafla-1.2.3.tgz, tafla-1.2.4.tgz]
+    succeeds: false
+    npm_calls: []
