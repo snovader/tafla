@@ -116,18 +116,34 @@ pub fn call(callee: impl Into<String>, arguments: Vec<Expr>) -> Expr {
 
 impl Expr {
     pub fn flat(&self) -> String {
+        let mut output = String::new();
+        self.write_flat(&mut output);
+        output
+    }
+
+    fn write_flat(&self, output: &mut String) {
         match self {
-            Self::Text(text) => text.clone(),
+            Self::Text(text) => output.push_str(text),
             Self::Call(callee, arguments) => {
-                let arguments: Vec<String> = arguments.iter().map(Self::flat).collect();
-                format!("{callee}({})", arguments.join(", "))
+                output.push_str(callee);
+                output.push('(');
+                for (index, argument) in arguments.iter().enumerate() {
+                    if index != 0 {
+                        output.push_str(", ");
+                    }
+                    argument.write_flat(output);
+                }
+                output.push(')');
             }
             Self::Object(entries) => {
-                let entries: Vec<String> = entries
-                    .iter()
-                    .map(|(key, value)| object_entry(key, value))
-                    .collect();
-                format!("{{ {} }}", entries.join(", "))
+                output.push_str("{ ");
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index != 0 {
+                        output.push_str(", ");
+                    }
+                    write_object_entry(output, key, value);
+                }
+                output.push_str(" }");
             }
         }
     }
@@ -135,11 +151,11 @@ impl Expr {
 
 /// An entry of an object literal, in shorthand when its value is the variable
 /// that its key names
-fn object_entry(key: &str, value: &str) -> String {
-    if key == value {
-        key.to_owned()
-    } else {
-        format!("{key}: {value}")
+fn write_object_entry(output: &mut String, key: &str, value: &str) {
+    output.push_str(key);
+    if key != value {
+        output.push_str(": ");
+        output.push_str(value);
     }
 }
 
@@ -174,16 +190,14 @@ impl Style {
             Expr::Object(entries) => {
                 let mut lines = vec![format!("{prefix}{{")];
                 for (index, (key, value)) in entries.iter().enumerate() {
-                    let comma = if index + 1 < entries.len() || self.trailing_comma {
-                        ","
-                    } else {
-                        ""
-                    };
-                    lines.push(format!(
-                        "{}{}{comma}",
-                        self.indent,
-                        object_entry(key, value)
-                    ));
+                    let mut line =
+                        String::with_capacity(self.indent.len() + key.len() + value.len() + 3);
+                    line.push_str(self.indent);
+                    write_object_entry(&mut line, key, value);
+                    if index + 1 < entries.len() || self.trailing_comma {
+                        line.push(',');
+                    }
+                    lines.push(line);
                 }
                 lines.push(format!("}}{suffix}"));
                 lines
