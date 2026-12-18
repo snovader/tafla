@@ -1,0 +1,17 @@
+# Who the Dependabot workflow's job runs for, and the gh commands with which
+# it approves and auto-merges a pull request, matched to its head commit.
+actors:
+  dependabot[bot]: true
+  github-actions[bot]: false
+  snovader: false
+  dependabot: false
+
+event:
+  pull_request:
+    html_url: https://github.com/owner/repo/pull/7
+    head:
+      sha: 0123456789abcdef0123456789abcdef01234567
+
+gh_calls:
+  - [pr, review, --approve, "{url}"]
+  - [pr, merge, --auto, --squash, --match-head-commit, "{sha}", "{url}"]

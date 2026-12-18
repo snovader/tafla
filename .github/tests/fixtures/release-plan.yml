@@ -1,0 +1,51 @@
+# Changes to the checkout, each made in one commit on top of it, and the
+# packages that the release's plan of a pull request then builds. `touch`
+# appends a line to files, and `run` runs commands in the checkout.
+cases:
+  - name: a change to no package
+    touch: [README.md]
+    packages: []
+    go_version: 0.0.0
+    swift_version: 0.0.0
+
+  - name: a new version of the Python package
+    run: ["scripts/version.sh python 98.0.0"]
+    packages: [python]
+
+  - name: a new version of tafla-gen
+    run: ["scripts/version.sh tafla-gen 98.0.0"]
+    packages: [tafla-gen]
+
+  - name: a new version of the Rust and C# runtimes
+    run: ["scripts/version.sh rust 98.0.0", "scripts/version.sh csharp 98.0.0"]
+    packages: [rust, csharp]
+
+  - name: a change to the release workflow
+    touch: [.github/workflows/release.yml]
+    packages: [typescript, python, java, rust, tafla-gen, go, swift, csharp]
+
+  - name: a change to the release-tag action
+    touch: [.github/actions/release-tag/action.yml]
+    packages: [typescript, python, java, rust, tafla-gen, go, swift, csharp]
+
+  - name: a change to the Go workflow, which the release calls
+    touch: [.github/workflows/go.yml]
+    packages: [go]
+
+  - name: a change to go.mod
+    touch: [go/go.mod]
+    packages: [go]
+
+  - name: a change to the root Swift manifest
+    touch: [Package.swift]
+    packages: [swift]
+
+  - name: a change to the wheels' test script
+    touch: [python/scripts/test-wheels.sh]
+    packages: [python]
+
+  # The audit's gap: an edit confined to a publish action builds no package,
+  # so the Workflows workflow's checks are what test it
+  - name: a change to the npm publish action
+    touch: [.github/actions/publish-npm/action.yml]
+    packages: []
