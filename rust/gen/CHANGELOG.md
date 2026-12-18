@@ -587,6 +587,9 @@ first commits, for code built from its source before the release.
   table's start, 16 bytes rather than 24, and read its offsets at constant
   positions, so their decode errors report positions from the table's start,
   as a vector item's do.
+- The Go iterator over a vector of tables forwards the caller's decision to
+  continue to the runtime's iterator. This saves an extra loop state check
+  per item.
 - Generated Go writers write the field offsets of a fixed-size nested table
   with at least three fields in one array assignment. This keeps more table
   writes small enough for Go to inline in their parent.

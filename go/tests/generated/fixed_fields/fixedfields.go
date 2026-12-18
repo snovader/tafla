@@ -344,11 +344,9 @@ func (v RangeVector) Get(index int) (Range, error) {
 // item that fails doesn't keep the others from being read.
 func (v RangeVector) All() iter.Seq2[Range, error] {
 	return func(yield func(Range, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Range{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Range{bytes: bytes}, err)
+		})
 	}
 }
 

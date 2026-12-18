@@ -989,11 +989,9 @@ func (v EntryVector) Get(index int) (Entry, error) {
 // item that fails doesn't keep the others from being read.
 func (v EntryVector) All() iter.Seq2[Entry, error] {
 	return func(yield func(Entry, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Entry{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Entry{bytes: bytes}, err)
+		})
 	}
 }
 
@@ -1084,11 +1082,9 @@ func (v EntryV1Vector) Get(index int) (EntryV1, error) {
 // item that fails doesn't keep the others from being read.
 func (v EntryV1Vector) All() iter.Seq2[EntryV1, error] {
 	return func(yield func(EntryV1, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(EntryV1{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(EntryV1{bytes: bytes}, err)
+		})
 	}
 }
 
