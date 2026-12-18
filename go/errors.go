@@ -116,8 +116,11 @@ const (
 	// TooManyFields is a field set on a table that already holds its Fields
 	// fields.
 	TooManyFields
-	// TooLong is the field at Index, which would make the table Length
-	// bytes, longer than offsets of OffsetType address.
+	// TooLong is a table whose length at the field at Index is Length bytes,
+	// longer than offsets of OffsetType address. TableBuilder names the
+	// field that makes the table too long, with the length after it, and
+	// TableSizer, which checks the length once, the root's last field, with
+	// the length of all its fields.
 	TooLong
 	// Incomplete is a table written, or nested, with Set of its Fields
 	// fields set.
@@ -168,10 +171,10 @@ type BuildError struct {
 	Fields int
 	// Set is the number of fields set, for Incomplete.
 	Set int
-	// Index is the index of the field that makes the table too long, for
+	// Index is the index of the field at which the table is too long, for
 	// TooLong.
 	Index int
-	// Length is the table's length with the field, for TooLong, the length
+	// Length is the table's length at that field, for TooLong, the length
 	// of the structs' bytes, for NotWholeStructs, and the table's length,
 	// for NotAsSized.
 	Length uint64
@@ -193,7 +196,7 @@ func (e *BuildError) Error() string {
 		return "tafla: can't add field " + strconv.Itoa(e.Fields+1) + " to a table of " +
 			strconv.Itoa(e.Fields)
 	case TooLong:
-		return "tafla: field " + strconv.Itoa(e.Index+1) + " makes the table " +
+		return "tafla: the table's length at field " + strconv.Itoa(e.Index+1) + " is " +
 			strconv.FormatUint(e.Length, 10) + " bytes, too long for " + e.OffsetType.String() +
 			" offsets"
 	case Incomplete:

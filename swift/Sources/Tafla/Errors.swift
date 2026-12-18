@@ -94,8 +94,11 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
     case headerTooLong(fields: Int, offsetType: OffsetType)
     /// A field was set on a table that already holds its `fields` fields
     case tooManyFields(fields: Int)
-    /// The field at `index` would make the table `length` bytes, longer than
-    /// the layout's offsets address, or than an `Int` holds
+    /// The table's length at the field at `index` is `length` bytes, longer
+    /// than the layout's offsets address, or than an `Int` holds.
+    /// `TableBuilder` names the field that makes the table too long, with the
+    /// length after it, and `TableSizer`, which checks the length once, the
+    /// root's last field, with the length of all its fields.
     case tooLong(index: Int, length: UInt64, offsetType: OffsetType)
     /// The table was written, or nested, with `set` of its `fields` fields
     /// set
@@ -120,7 +123,7 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
         case .tooManyFields(let fields):
             "Can't add field \(fields + 1) to a table of \(fields)"
         case .tooLong(let index, let length, let offsetType):
-            "Field \(index + 1) makes the table \(length) bytes, too long for \(offsetType) offsets"
+            "The table's length at field \(index + 1) is \(length) bytes, too long for \(offsetType) offsets"
         case .incomplete(let set, let fields):
             "Only \(set) of the table's \(fields) fields were set"
         case .notWholeStructs(_, let size) where size <= 0:

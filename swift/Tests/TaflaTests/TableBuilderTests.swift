@@ -433,7 +433,7 @@ struct TableBuilderTests {
         #expect("\(BuildError.tooManyFields(fields: 1))" == "Can't add field 2 to a table of 1")
         #expect(
             "\(BuildError.tooLong(index: 1, length: 256, offsetType: .uint8))"
-                == "Field 2 makes the table 256 bytes, too long for uint8 offsets")
+                == "The table's length at field 2 is 256 bytes, too long for uint8 offsets")
         #expect("\(BuildError.incomplete(set: 1, fields: 2))" == "Only 1 of the table's 2 fields were set")
         #expect(
             "\(BuildError.notWholeStructs(length: 5, size: 2))" == "5 bytes aren't a whole number of 2-byte structs")

@@ -421,7 +421,7 @@ func TestRejectsATableOfUint32OffsetsPast4GiBBeforeAllocatingIt(t *testing.T) {
 	expectError(t, second(sizer.ByteLength()), expected)
 	expectError(t, second(sizer.Writer()), expected)
 	expectError(t, third(tafla.AppendTable(nil, 1, tafla.TableLayout{}, 4_294_967_304)), expected)
-	expectMessage(t, expected, "tafla: field 1 makes the table 4294967304 bytes, too long for uint32 offsets")
+	expectMessage(t, expected, "tafla: the table's length at field 1 is 4294967304 bytes, too long for uint32 offsets")
 }
 
 func TestCountsLengthsPastAnyIntWithoutOverflowing(t *testing.T) {

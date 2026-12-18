@@ -605,7 +605,7 @@ fn test_rejects_a_table_of_uint32_offsets_past_4_gib_before_allocating_it() {
     assert_eq!(sizer.writer().unwrap_err(), error);
     assert_eq!(
         error.to_string(),
-        "Field 1 makes the table 4294967304 bytes, too long for uint32 offsets"
+        "The table's length at field 1 is 4294967304 bytes, too long for uint32 offsets"
     );
 }
 

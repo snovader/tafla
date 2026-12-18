@@ -293,13 +293,15 @@ first commits, for code built from its source before the release.
 - `TableSizer` checks the table's length once, in `byte_length()` and
   `writer()`, rather than between the root's fields, as Java's and C#'s
   sizers do. A table too long for its offset type returns
-  `BuildError::TooLong` naming the root's last field, with the length of
-  all its fields, rather than the field that made it too long, with the
-  length after it, which `TableBuilder` still returns. An array of 0-byte
-  structs returns `BuildError::NotWholeStructs` whether or not the table is
-  too long. Its adders are `const fn`. tafla-gen's code wrote tables of 16
-  strings in 0.92 to 0.97 of the time, and the comparison's other tables in
-  the same time, within the measurement's noise.
+  `BuildError::TooLong` naming the root's last field, with the length of all
+  its fields, rather than the field that made it too long, with the length
+  after it, which `TableBuilder` still returns. An array of 0-byte structs
+  returns `BuildError::NotWholeStructs` whether or not the table is too
+  long. The message of `TooLong`, which `TableBuilder` returns too, gives
+  the table's length at the field, rather than saying that the field makes
+  the table that long. Its adders are `const fn`. tafla-gen's code wrote
+  tables of 16 strings in 0.92 to 0.97 of the time, and the comparison's
+  other tables in the same time, within the measurement's noise.
 
 ### Fixed
 

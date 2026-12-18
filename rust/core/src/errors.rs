@@ -124,8 +124,11 @@ pub enum BuildError {
     /// A field was set on a table that already holds its `fields` fields, or
     /// written to a `TableWriter` at an index past them
     TooManyFields { fields: usize },
-    /// The field at `index` would make the table `length` bytes, longer than
-    /// the layout's offsets address
+    /// The table's length at the field at `index` is `length` bytes, longer
+    /// than the layout's offsets address. `TableBuilder` names the field that
+    /// makes the table too long, with the length after it, and `TableSizer`,
+    /// which checks the length once, the root's last field, with the length
+    /// of all its fields.
     TooLong {
         index: usize,
         length: u64,
@@ -166,7 +169,7 @@ impl fmt::Display for BuildError {
                 offset_type,
             } => write!(
                 f,
-                "Field {} makes the table {length} bytes, too long for {offset_type} offsets",
+                "The table's length at field {} is {length} bytes, too long for {offset_type} offsets",
                 index + 1
             ),
             Self::Incomplete { set, fields } => {
