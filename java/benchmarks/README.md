@@ -124,8 +124,8 @@ comparison uses its counterpart:
   records from the generated readers. It writes the array of structs with
   `Triples.serialize(count, fill)`, whose fill writes each item's values
   straight into the table with the static `Triple.write()`, rather than
-  creating a `Triple` of each. Every suite has a copy of the schema; after
-  changing them, regenerate the code as `rust/gen/README.md` describes.
+  creating a `Triple` of each. After changing the shared schema, regenerate
+  the code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of the
   default size, and creates vectors element by element with the generated
   methods. Float columns are copied out of `aAsByteBuffer()`'s little-endian

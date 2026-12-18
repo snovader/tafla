@@ -156,8 +156,8 @@ comparison uses its counterpart:
   The codec reads every item of the vector through its view's `All()`, and the
   structs of the array at once with its view's `Slice()`, which returns them
   in place where the bytes are aligned to them in memory, as they are here.
-  Every suite has a copy of the schema; after changing them, regenerate the
-  code as `rust/gen/README.md` describes.
+  After changing the shared schema, regenerate the code as
+  `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `Builder`, which starts
   empty and doubles as it grows, and each table with the functions that
   `flatc --go` generates from `schemas/workloads.fbs`, in `generated/fbs/`.

@@ -141,8 +141,8 @@ comparisons use their counterparts:
   read each field when it's asked for. It takes the workloads' types, as the
   other codecs do, so it collects the generated fields of the vector's items
   and the array's structs into an array in each call, as the protobuf codec
-  collects its messages. Every suite has a copy of the schema; after changing
-  them, regenerate the code as `rust/gen/README.md` describes.
+  collects its messages. After changing the shared schema, regenerate the
+  code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of the
   default 1 KiB, which grows by doubling, and each table with the functions
   that `flatc --swift` generates from `schemas/workloads.fbs`, in

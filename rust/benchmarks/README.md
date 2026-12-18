@@ -131,8 +131,8 @@ comparison uses its counterpart:
   workload's items as they are, and convert each, with `From`, into the
   item's generated fields or struct as they write it. The generated getters
   of the vector and of the array return views, whose `iter()` the codec
-  reads into the workload's items. Every suite has a copy of the schema;
-  after changing them, regenerate the code as `gen/README.md` describes.
+  reads into the workload's items. After changing the shared schema,
+  regenerate the code as `gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder`, which
   starts empty and doubles as it grows, and each table with flatc's
   `create()` and its arguments. Columns are written from slices with

@@ -165,9 +165,9 @@ comparisons use their counterparts:
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
   are `ref struct`s over the bytes, which read each field with a getter, a
-  column as its span, and the vector and the array through views. Every
-  suite has a copy of the schema; after changing them, regenerate the code
-  as `rust/gen/README.md` describes.
+  column as its span, and the vector and the array through views. After
+  changing the shared schema, regenerate the code as `rust/gen/README.md`
+  describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of
   1,024 bytes, as the C# tutorial creates one, which grows by doubling, and
   each table with the code that `flatc --csharp` generates from

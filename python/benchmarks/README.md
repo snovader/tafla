@@ -160,9 +160,8 @@ comparison uses its counterpart:
   values. It takes the workloads' dataclasses, as the other codecs do, so it
   creates the document's dicts and the vector's tuples from them in each
   call, as the protobuf codec builds its messages, and reading creates the
-  workloads' dataclasses from the generated readers' values. Every suite has
-  a copy of the schema; after changing them, regenerate the code as
-  `rust/gen/README.md` describes.
+  workloads' dataclasses from the generated readers' values. After changing
+  the shared schema, regenerate the code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `Builder` of the default
   size, adding fields one by one with the generated functions, and reads them
   with the generated accessors. Columns are written with

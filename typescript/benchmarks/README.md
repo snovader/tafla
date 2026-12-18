@@ -106,8 +106,8 @@ tafla is timed twice, and both write the same bytes:
   items and records have the generated structs' fields already, so they're
   passed as they are.
 
-Every language's suite has a copy of the schema. After changing them, regenerate
-the code as `rust/gen/README.md` describes.
+After changing the shared schema, regenerate the code as `rust/gen/README.md`
+describes.
 
 Four more groups time only tafla's bytes of the vector of nested tables and of
 the array of structs, read in two ways: **read the last item**, which a reader
