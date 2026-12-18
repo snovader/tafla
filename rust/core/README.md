@@ -309,6 +309,20 @@ than panicking, since WebAssembly builds abort on panic:
   `to_bytes()` and nesting a builder return an error while fields are left to set. A version
   that doesn't fit, or a header too long for its offset type, is an error
   from the constructor.
+- Writing a table, and dropping a builder that owns those nested in it,
+  takes the thread's stack for each level that tables nest, and a stack
+  overflow aborts the process. Builders nest in one another at any depth: a
+  builder that would make more than `TableBuilder::MAX_IN_PLACE_DEPTH`, 256,
+  tables one within another, its parent's own included, is written into its
+  bytes when it's set, so writing and dropping recurse into at most 256
+  tables. Tables recorded in place, whose depth is the caller's own
+  recursion, nest at most 256 deep, the builder's own table included, as
+  tafla-gen counts tables nested in place: `set_table_with()` and
+  `set_vector_with()` return `BuildError::TooDeep` for one deeper, before
+  its `fill` runs, so a fill that recurses stops there. A builder set in
+  the deepest of them is written into its bytes while every `fill` around
+  it runs, and the 512 tables then on the stack fit in 2 MiB, Rust's
+  default for a spawned thread, in a debug build.
 - The compiler offers a layout's `version()` and `TableReader::version()`
   only for a layout with a version, through `TableLayout`'s `VERSIONED`
   parameter.

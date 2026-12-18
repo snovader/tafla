@@ -1,6 +1,6 @@
 use std::{error::Error, fmt, str::Utf8Error};
 
-use crate::OffsetType;
+use crate::{OffsetType, TableBuilder};
 
 /// Returned when bytes can't be read as the table, array, string, struct,
 /// vector or value that a read expects.
@@ -134,6 +134,10 @@ pub enum BuildError {
     /// The table was written, or nested, with `set` of its `fields` fields
     /// set
     Incomplete { set: usize, fields: usize },
+    /// The field at `index` would record a table in place that nests more
+    /// than [`TableBuilder::MAX_IN_PLACE_DEPTH`], 256, tables one within
+    /// another, the builder's own included
+    TooDeep { index: usize },
     /// The `length` bytes of an array of structs aren't a whole number of
     /// `size`-byte structs, or `size` is 0
     NotWholeStructs { length: usize, size: usize },
@@ -172,6 +176,12 @@ impl fmt::Display for BuildError {
             Self::Incomplete { set, fields } => {
                 write!(f, "Only {set} of the table's {fields} fields were set")
             }
+            Self::TooDeep { index } => write!(
+                f,
+                "Field {} records a table in place more than {} tables deep",
+                index + 1,
+                TableBuilder::MAX_IN_PLACE_DEPTH
+            ),
             Self::NotWholeStructs { size: 0, .. } => write!(f, "A struct can't be 0 bytes"),
             Self::NotWholeStructs { length, size } => {
                 write!(
