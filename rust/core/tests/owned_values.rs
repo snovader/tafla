@@ -1,13 +1,14 @@
 //! A builder frees each kind of value that it was given to own, whether
 //! it's dropped, after writing its table or not, or consumed by
 //! `into_bytes()`, which frees the room for its records as a whole when it
-//! owns nothing. A global allocator counts the bytes that the test's thread
-//! holds.
+//! owns nothing, and a setter that rejects a builder doesn't write it first.
+//! A global allocator counts the bytes that the test's thread holds and
+//! allocates.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use tafla::{Alignment, BuildError, NestedTable, TableBuilder, TableLayout};
+use tafla::{Alignment, BuildError, NestedTable, OffsetType, TableBuilder, TableLayout};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -15,6 +16,8 @@ static ALLOCATOR: Counting = Counting;
 thread_local! {
     /// The bytes that this thread's allocations hold
     static HELD: Cell<isize> = const { Cell::new(0) };
+    /// The bytes that this thread has allocated, freed or not
+    static ALLOCATED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The system's allocator, which counts the bytes that each thread holds
@@ -24,10 +27,17 @@ struct Counting;
 fn hold(bytes: usize, sign: isize) {
     // A thread's allocations may outlive its thread locals while it exits
     let _ = HELD.try_with(|held| held.set(held.get() + sign * bytes as isize));
+    if sign > 0 {
+        let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes));
+    }
 }
 
 fn held() -> isize {
     HELD.with(Cell::get)
+}
+
+fn allocated() -> usize {
+    ALLOCATED.with(Cell::get)
 }
 
 // SAFETY: each method passes its arguments on to the system's allocator,
@@ -195,4 +205,58 @@ fn test_a_builder_frees_what_a_failed_table_in_place_owned() {
     for (finished, finish) in FINISHES {
         assert_eq!(left_held(failed_in_place, finish), 0, "{finished}");
     }
+}
+
+/// A builder nested as deep as tables nest, around a table of a 64 KiB array,
+/// which a table at level 1 nests as its bytes, since it would make tables
+/// nest one deeper than they do
+fn too_deep_to_nest(array: &[u8]) -> TableBuilder<'_> {
+    let mut builder = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    builder.set_u8_array(array).unwrap();
+    for _ in 1..TableBuilder::MAX_IN_PLACE_DEPTH {
+        let mut parent = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+        parent.set_table(builder).unwrap();
+        builder = parent;
+    }
+
+    builder
+}
+
+#[test]
+fn test_a_table_rejects_a_builder_too_deep_to_nest_before_writing_it() {
+    const ITEMS: usize = 256;
+    let array = vec![1_u8; 1 << 16];
+    let deep = too_deep_to_nest(&array);
+
+    let mut full = TableBuilder::new(1, TableLayout::DEFAULT).unwrap();
+    full.set_u8(1).unwrap();
+    let too_many = BuildError::TooManyFields { fields: 1 };
+    let layout = TableLayout::DEFAULT.with_offset_type(OffsetType::Uint16);
+    let mut narrow = TableBuilder::new(1, layout).unwrap();
+    let too_long = |error| {
+        matches!(
+            error,
+            Err(BuildError::TooLong {
+                index: 0,
+                offset_type: OffsetType::Uint16,
+                ..
+            })
+        )
+    };
+
+    // The vector allocates its list of items, and nothing more
+    let before = allocated();
+    assert_eq!(full.set_table(&deep), Err(too_many));
+    assert!(too_long(narrow.set_table(&deep)));
+    assert_eq!(allocated() - before, 0);
+    let before = allocated();
+    assert_eq!(
+        full.set_vector(std::iter::repeat_n(&deep, ITEMS)),
+        Err(too_many)
+    );
+    assert!(too_long(
+        narrow.set_vector(std::iter::repeat_n(&deep, ITEMS))
+    ));
+    let items = ITEMS * size_of::<NestedTable<'_>>();
+    assert_eq!(allocated() - before, 2 * items);
 }

@@ -588,6 +588,11 @@ enum Innermost<'a> {
     /// A byte, after a table and a vector of one recorded in place in it
     /// are refused as too deep
     Refused,
+    /// An empty vector recorded in place, after a vector of one is refused
+    /// as too deep
+    EmptyInPlace,
+    /// An empty vector of builders
+    EmptyItems,
 }
 
 /// Records, in place in `table`, a table that holds `innermost`, with
@@ -615,6 +620,14 @@ fn in_place_chain<'a>(
             );
             table.set_u8(7)
         }
+        Innermost::EmptyInPlace => {
+            assert_eq!(
+                table.set_vector_with(1, 1, |_, item| item.set_u8(7)),
+                Err(BuildError::TooDeep { index: 0 })
+            );
+            table.set_vector_with(0, 1, |_, item| item.set_u8(7))
+        }
+        Innermost::EmptyItems => table.set_vector(std::iter::empty::<NestedTable<'_>>()),
     }
 }
 
@@ -844,6 +857,28 @@ fn test_a_table_recorded_in_place_deeper_than_max_in_place_depth_is_rejected() {
             recovered.into_bytes().unwrap(),
             written_chain(&[false; LEVELS])
         );
+    });
+}
+
+/// An empty vector recorded in place nests no table, so it's recorded at the
+/// deepest level, where a vector of one item is too deep, and writes what an
+/// empty vector of builders writes
+#[test]
+fn test_an_empty_vector_is_recorded_in_place_at_max_in_place_depth() {
+    // Levels around the innermost table, which make `MAX_IN_PLACE_DEPTH`
+    // tables one within another
+    const LEVELS: usize = TableBuilder::MAX_IN_PLACE_DEPTH - 1;
+    let layout = TableLayout::DEFAULT;
+
+    on_thread_stack(|| {
+        let [in_place, items] = [Innermost::EmptyInPlace, Innermost::EmptyItems].map(|innermost| {
+            let mut parent = TableBuilder::new(1, layout).unwrap();
+            parent
+                .set_table_with(1, |table| in_place_chain(table, LEVELS - 1, innermost))
+                .unwrap();
+            parent.into_bytes().unwrap()
+        });
+        assert_eq!(in_place, items);
     });
 }
 
