@@ -47,6 +47,8 @@ jobs:
     permissions:
       # Deletes caches
       actions: write
+      # Checks out the script, since a job's own map leaves out what it omits
+      contents: read
       pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
