@@ -12,9 +12,10 @@ top bits of a NaN's payload too, so both are handled here. Reads need none
 of this: ``struct`` widens a float16 to a float exactly.
 """
 
+import sys
 from array import array
 from collections.abc import Buffer, Iterable
-from math import copysign, isnan
+from math import copysign
 from struct import Struct, error as StructError
 
 from . import structs
@@ -29,6 +30,21 @@ _INFINITIES = (b"\x00\x7c", b"\x00\xfc")
 _NANS = (b"\x00\x7e", b"\x00\xfe")
 
 _UINT16 = structs.uint16
+
+# The index of a float16's high byte in the host's byte order, which holds its
+# sign, its exponent and the top 2 bits of its fraction, and of its low byte,
+# which holds the rest of the fraction
+_HIGH_BYTE = 1 if sys.byteorder == "little" else 0
+_LOW_BYTE = 1 - _HIGH_BYTE
+
+# By the high byte: 1 for an exponent of all ones, an infinity's or a NaN's,
+# the top bits of the fraction of such a float16, and the mask of its low
+# byte, whose fraction makes it a NaN too
+_EXPONENTS_ALL_ONES = bytes(high & 0x7C == 0x7C for high in range(256))
+_FRACTIONS_HIGH = bytes(
+    high & 0x03 if high & 0x7C == 0x7C else 0 for high in range(256)
+)
+_FRACTION_LOW_MASKS = bytes(0xFF if high & 0x7C == 0x7C else 0 for high in range(256))
 
 
 def float16_bytes(value: float) -> bytes:
@@ -91,9 +107,15 @@ def float16_elements(values: Iterable[float]) -> memoryview[float]:
     for a value that isn't a real number and ``OverflowError`` for an int too
     large for a float.
 
-    ``struct`` packs every float at once, unless one overflows or is a NaN,
-    which it doesn't round as ``SPEC.md`` does, and which are then rounded
-    one by one, into an ``array`` of their bits.
+    ``struct`` packs every float at once, unless one overflows, which it
+    doesn't round as ``SPEC.md`` does, and which are then rounded one by one,
+    into an ``array`` of their bits. A NaN, whose payload it keeps, is found
+    among the float16s that it packed rather than in the values, which are
+    not converted again: a value whose conversion returns a NaN and then a
+    number is written as the quiet NaN. A list or tuple of a value that
+    ``struct`` can't pack, or that overflows, is converted again, every value,
+    as ``array("d")`` converts it, and such a value may then be written as its
+    second conversion, a NaN as the quiet NaN too.
     """
     # An exact list or tuple is packed from its items, which struct converts
     # to floats as array() does, rather than from an array of their floats:
@@ -102,10 +124,10 @@ def float16_elements(values: Iterable[float]) -> memoryview[float]:
     # struct can't pack, or that overflows, takes the array's way, which
     # raises array()'s error for it, or rounds it.
     #
-    # A list is read once, into a tuple, so that the floats checked for NaNs
-    # are the ones packed, whatever another thread does to the list
-    # meanwhile. The call then unpacks the tuple without copying it again,
-    # as it copied the list.
+    # A list is read once, into a tuple, so that the array's way converts the
+    # items that struct tried to pack, whatever another thread does to the
+    # list meanwhile. The call then unpacks the tuple without copying it
+    # again, as it copied the list.
     if type(values) is list:
         values = tuple(values)
     if type(values) is tuple:
@@ -114,22 +136,57 @@ def float16_elements(values: Iterable[float]) -> memoryview[float]:
         except StructError, OverflowError:
             pass
         else:
-            if not any(map(isnan, values)):
-                return _float16_view(packed)
+            # Released before the NaNs are looked for, which copies the
+            # float16s' bytes: it held 200 KB more at the peak of writing
+            # 100,000 floats, and 500 KB more with a NaN or an infinity
+            del values
+            return _float16_view(_quiet_nans(packed))
 
     # The tuple of a list is released before the doubles are packed, which
     # makes a tuple of their floats: it held 800 KB more at the peak of
-    # writing 100,000 floats with a NaN
+    # writing 100,000 floats this way
     doubles = array("d", values)
     del values
     try:
         packed = Struct(f"={len(doubles)}e").pack(*doubles)
     except OverflowError:
-        packed = None
-    if packed is not None and not any(map(isnan, doubles)):
-        return _float16_view(packed)
+        return _float16_view(array("H", map(float16_bits, doubles)))
 
-    return _float16_view(array("H", map(float16_bits, doubles)))
+    return _float16_view(_quiet_nans(packed))
+
+
+def _quiet_nans(packed: bytes) -> Buffer:
+    """Returns the float16s that ``struct`` packed into ``packed``, in the
+    host's byte order, with each NaN the quiet NaN of its sign. ``struct``
+    packs a NaN with an exponent of all ones and a fraction, which it never
+    leaves 0, and so as an infinity never."""
+    # Found from their bytes rather than from the values that they were
+    # packed from, which a second conversion to floats could find different
+    high = packed[_HIGH_BYTE::2]
+    exponents = high.translate(_EXPONENTS_ALL_ONES)
+    if 1 not in exponents or not _has_nans(packed, high):
+        return packed
+
+    # Only the infinities and NaNs are read one by one
+    elements = array("H", packed)
+    index = exponents.find(1)
+    while index >= 0:
+        bits = elements[index]
+        if bits & 0x7FFF > 0x7C00:
+            elements[index] = 0x7E00 | bits & 0x8000
+        index = exponents.find(1, index + 1)
+
+    return elements
+
+
+def _has_nans(packed: bytes, high: bytes) -> bool:
+    """Whether the float16s of ``packed``, whose high bytes ``high`` holds,
+    have a NaN: an exponent of all ones with a fraction. The bytes of their
+    fractions are read as ints, so that a list of infinities needs no loop."""
+    low = int.from_bytes(packed[_LOW_BYTE::2])
+    fractions_high = int.from_bytes(high.translate(_FRACTIONS_HIGH))
+    fractions_low = int.from_bytes(high.translate(_FRACTION_LOW_MASKS)) & low
+    return bool(fractions_high | fractions_low)
 
 
 def _float16_view(elements: Buffer) -> memoryview[float]:

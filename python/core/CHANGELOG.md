@@ -189,6 +189,12 @@ repository's first commits, for code built from its source before the release.
 
 ### Fixed
 
+- `set_float16_array()` finds the NaNs of a list or tuple among the float16s
+  that it packed, rather than converting its items to floats again to look
+  for them, so that it writes a NaN as the quiet NaN even for an object whose
+  conversion returns a NaN with a payload and then a number, natively too. A
+  list with an item that overflows a float16 is still converted again, as
+  `array("d")` converts it.
 - `TableReader` fails with `DecodeError` on huge positions and non-contiguous
   buffers.
 - `get_vector_offsets()` returns positions past 4 GiB rather than
