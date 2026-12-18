@@ -265,7 +265,9 @@ jobs:
     name: Checks (Go)
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.packages), 'go')
+    # The comparison of the called workflow's jobs reads them
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/go.yml
