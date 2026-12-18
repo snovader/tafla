@@ -33,6 +33,7 @@
 namespace tafla {
 
 class NestedTable;
+class TableBuilder;
 
 namespace detail {
 
@@ -74,88 +75,17 @@ struct OwnedStrings {
 template <class Range>
 concept Temporary = std::ranges::contiguous_range<Range> && !std::ranges::borrowed_range<Range>;
 
-}  // namespace detail
-
-/// Builds a table, which a `TableReader` reads back.
-///
-/// A table is a header with one offset per field, after the table's total
-/// length and version when its layout has them, followed by the fields in
-/// the order they're set. Arrays, strings and vectors start with their
-/// count, and a vector then holds the end of each item. Arrays of scalars
-/// and of structs are padded so their elements are aligned from the start of
-/// the table. Fields are read back by index with `TableReader::root_offset()`,
-/// or `TableReader::field_offset()` for a table nested in another.
-///
-/// Setting a field records it, and `to_bytes()` then writes every field
-/// through a `TableWriter`, into bytes of the table's exact length. Tables
-/// nested from their builders are written by the same writer, straight into
-/// this one, when they have its offset type and no header: their fields are
-/// recorded among this table's when they're nested. A builder records its
-/// first few fields within itself, so that a small table, nested or not,
-/// allocates nothing until it's written.
-///
-/// A setter that takes a `std::span` or a `std::string_view` borrows its
-/// value, which must outlive the builder's last `to_bytes()`, as a view
-/// would. One that takes a `std::vector`, a `std::string`, a `Bytes` or a
-/// builder by rvalue reference owns it. A call with a temporary of another
-/// container, such as a `std::array` returned by value, doesn't compile,
-/// since the builder would view it after it's destroyed. A builder nested by
-/// `const` reference is recorded as it is when it's nested, as
-/// `set_table()` describes, so it needn't outlive this one.
-///
-/// A setter throws a `BuildError`, and leaves the builder as it was, when the
-/// table already holds all its fields or the field would make it too long
-/// for the layout's offset type: longer than 255 bytes, 64 KiB or 4 GiB.
-class TableBuilder {
+/// The fields of a table that a `TableBuilder` records, as
+/// `TableBuilder::Item`: the builder's setters, and what they record, which
+/// the builder writes. The builder adds its construction from a layout and
+/// `to_bytes()`, and inherits from it privately, so that the `Item` that
+/// `set_table(fields, fill)` and `set_vector(count, fields, fill)` give to
+/// `fill`, which is the builder itself, sets fields but can't be converted to
+/// the builder, written, copied or moved. Only `TableBuilder` makes one.
+class TableFields {
 public:
-    /// Starts a table of `fields` fields in `layout`, which its readers must
-    /// use too, with the layout's version in its header when it has one.
-    /// Nested tables use the default layout.
-    ///
-    /// Throws a `BuildError` if the layout's version doesn't fit in its
-    /// offset type, or the header alone is too long for it.
-    template <bool Versioned>
-    TableBuilder(std::size_t fields, TableLayout<Versioned> layout)
-        : TableBuilder(fields, detail::checked_header(fields, layout), layout.is_sized(),
-                       detail::header_version(layout), layout.offset_type()) {}
-
-    /// Moves `other`'s fields and what it owns, and leaves it as a builder
-    /// that was just started, with its layout and number of fields, which
-    /// throws a `BuildError` until every field is set again
-    TableBuilder(TableBuilder&& other) noexcept;
-    TableBuilder& operator=(TableBuilder&& other) noexcept;
-    TableBuilder(const TableBuilder&) = delete;
-    TableBuilder& operator=(const TableBuilder&) = delete;
-    ~TableBuilder();
-
-    /// Writes the table, at its exact size.
-    ///
-    /// Throws a `BuildError` if fewer fields were set than the table holds.
-    [[nodiscard]] Bytes to_bytes() const {
-        check_complete();
-
-        // Through a writer of each offset type, as `write_fields()` describes
-        switch (offset_type_) {
-            case OffsetType::uint8:
-                return write_table<OffsetType::uint8>();
-            case OffsetType::uint16:
-                return write_table<OffsetType::uint16>();
-            case OffsetType::uint32:
-                break;
-        }
-        return write_table<OffsetType::uint32>();
-    }
-
-    /// The table's byte length with the fields set so far
-    [[nodiscard]] std::size_t byte_length() const noexcept {
-        return length_;
-    }
-
-    /// The largest alignment that a field needs from the table's start,
-    /// which `set_table()` pads it to when it's nested from its builder
-    [[nodiscard]] Alignment alignment() const noexcept {
-        return alignment_;
-    }
+    TableFields(const TableFields&) = delete;
+    TableFields& operator=(const TableFields&) = delete;
 
     /// Sets a `std::int8_t` field. So do the other scalars' setters.
     ///
@@ -508,8 +438,6 @@ public:
     /// writing a builder of another layout or an allocation fails.
     void set_vector(std::vector<NestedTable> items);
 
-    class Item;
-
     /// Records a table of `fields` fields nested in this one, in place, as a
     /// nested builder would be, but without a builder of its own: `fill` sets
     /// its fields, in order, on the `Item` that it's given, and each is
@@ -522,7 +450,7 @@ public:
     /// Throws a `BuildError` if `fill` leaves fields of the table unset, or as
     /// the setters do, and passes on what `fill` throws, leaving the builder
     /// as it was either way.
-    template <std::invocable<Item&> Fill>
+    template <std::invocable<TableFields&> Fill>
     void set_table(std::size_t fields, Fill&& fill);
 
     /// Records a vector of `count` tables of `fields` fields each, in place,
@@ -546,11 +474,12 @@ public:
     /// the setters do, and passes on what `fill` throws, leaving the builder
     /// as it was either way. Items that make the table too long throw once
     /// `fill` has set every one, with the length that they make it.
-    template <std::invocable<std::size_t, Item&> Fill>
+    template <std::invocable<std::size_t, TableFields&> Fill>
     void set_vector(std::size_t count, std::size_t fields, Fill&& fill);
 
 private:
-    friend class NestedTable;
+    friend class tafla::NestedTable;
+    friend class tafla::TableBuilder;
 
     enum class Kind : std::uint8_t {
         scalar,
@@ -825,8 +754,11 @@ private:
         std::size_t size_ = 0;
     };
 
-    TableBuilder(std::size_t fields, std::uint32_t header, bool sized, std::optional<std::uint32_t> version,
-                 OffsetType offset_type);
+    TableFields(std::size_t fields, std::uint32_t header, bool sized, std::optional<std::uint32_t> version,
+                OffsetType offset_type);
+    TableFields(TableFields&& other) noexcept;
+    TableFields& operator=(TableFields&& other) noexcept;
+    ~TableFields();
 
     /// What the builder counts of the table whose fields it's recording: its
     /// own, or those of a table that it records in place
@@ -1268,6 +1200,136 @@ private:
     std::uint32_t max_length_;
 };
 
+}  // namespace detail
+
+/// Builds a table, which a `TableReader` reads back.
+///
+/// A table is a header with one offset per field, after the table's total
+/// length and version when its layout has them, followed by the fields in
+/// the order they're set. Arrays, strings and vectors start with their
+/// count, and a vector then holds the end of each item. Arrays of scalars
+/// and of structs are padded so their elements are aligned from the start of
+/// the table. Fields are read back by index with `TableReader::root_offset()`,
+/// or `TableReader::field_offset()` for a table nested in another.
+///
+/// Setting a field records it, and `to_bytes()` then writes every field
+/// through a `TableWriter`, into bytes of the table's exact length. Tables
+/// nested from their builders are written by the same writer, straight into
+/// this one, when they have its offset type and no header: their fields are
+/// recorded among this table's when they're nested. A builder records its
+/// first few fields within itself, so that a small table, nested or not,
+/// allocates nothing until it's written.
+///
+/// A setter that takes a `std::span` or a `std::string_view` borrows its
+/// value, which must outlive the builder's last `to_bytes()`, as a view
+/// would. One that takes a `std::vector`, a `std::string`, a `Bytes` or a
+/// builder by rvalue reference owns it. A call with a temporary of another
+/// container, such as a `std::array` returned by value, doesn't compile,
+/// since the builder would view it after it's destroyed. A builder nested by
+/// `const` reference is recorded as it is when it's nested, as
+/// `set_table()` describes, so it needn't outlive this one.
+///
+/// A setter throws a `BuildError`, and leaves the builder as it was, when the
+/// table already holds all its fields or the field would make it too long
+/// for the layout's offset type: longer than 255 bytes, 64 KiB or 4 GiB.
+class TableBuilder : private detail::TableFields {
+public:
+    /// Starts a table of `fields` fields in `layout`, which its readers must
+    /// use too, with the layout's version in its header when it has one.
+    /// Nested tables use the default layout.
+    ///
+    /// Throws a `BuildError` if the layout's version doesn't fit in its
+    /// offset type, or the header alone is too long for it.
+    template <bool Versioned>
+    TableBuilder(std::size_t fields, TableLayout<Versioned> layout)
+        : TableFields(fields, detail::checked_header(fields, layout), layout.is_sized(), detail::header_version(layout),
+                      layout.offset_type()) {}
+
+    /// Moves `other`'s fields and what it owns, and leaves it as a builder
+    /// that was just started, with its layout and number of fields, which
+    /// throws a `BuildError` until every field is set again
+    TableBuilder(TableBuilder&& other) noexcept = default;
+    TableBuilder& operator=(TableBuilder&& other) noexcept = default;
+    TableBuilder(const TableBuilder&) = delete;
+    TableBuilder& operator=(const TableBuilder&) = delete;
+    ~TableBuilder() = default;
+
+    /// Writes the table, at its exact size.
+    ///
+    /// Throws a `BuildError` if fewer fields were set than the table holds.
+    [[nodiscard]] Bytes to_bytes() const {
+        check_complete();
+
+        // Through a writer of each offset type, as `write_fields()` describes
+        switch (offset_type_) {
+            case OffsetType::uint8:
+                return write_table<OffsetType::uint8>();
+            case OffsetType::uint16:
+                return write_table<OffsetType::uint16>();
+            case OffsetType::uint32:
+                break;
+        }
+        return write_table<OffsetType::uint32>();
+    }
+
+    /// The table's byte length with the fields set so far
+    [[nodiscard]] std::size_t byte_length() const noexcept {
+        return length_;
+    }
+
+    /// The largest alignment that a field needs from the table's start,
+    /// which `set_table()` pads it to when it's nested from its builder
+    [[nodiscard]] Alignment alignment() const noexcept {
+        return alignment_;
+    }
+
+    /// The fields of a table that the builder records in place, as one of
+    /// its own fields or an item of a vector, which `set_table(fields, fill)`
+    /// and `set_vector(count, fields, fill)` give to the function that sets
+    /// them. Its setters are the builder's, taking the same values and
+    /// throwing the same errors, and record each field among the builder's
+    /// own, so the table needs no builder of its own and its fields are never
+    /// copied. It's valid only within that function.
+    using Item = detail::TableFields;
+
+    // The setters, which `detail::TableFields` describes
+    using TableFields::set_absent;
+    using TableFields::set_bool_array;
+    using TableFields::set_float16;
+    using TableFields::set_float16_array;
+    using TableFields::set_float32;
+    using TableFields::set_float32_array;
+    using TableFields::set_float64;
+    using TableFields::set_float64_array;
+    using TableFields::set_int16;
+    using TableFields::set_int16_array;
+    using TableFields::set_int32;
+    using TableFields::set_int32_array;
+    using TableFields::set_int64;
+    using TableFields::set_int64_array;
+    using TableFields::set_int8;
+    using TableFields::set_int8_array;
+    using TableFields::set_string;
+    using TableFields::set_string_vector;
+    using TableFields::set_struct;
+    using TableFields::set_struct_array;
+    using TableFields::set_table;
+    using TableFields::set_uint16;
+    using TableFields::set_uint16_array;
+    using TableFields::set_uint32;
+    using TableFields::set_uint32_array;
+    using TableFields::set_uint64;
+    using TableFields::set_uint64_array;
+    using TableFields::set_uint8;
+    using TableFields::set_uint8_array;
+    using TableFields::set_vector;
+
+private:
+    // Nested builders' fields and what they own are read through their base
+    friend class NestedTable;
+    friend class detail::TableFields;
+};
+
 /// A table to nest with `TableBuilder::set_table()` or in
 /// `TableBuilder::set_vector()`: a builder or bytes, which it borrows from a
 /// `const` reference or span and owns from an rvalue. A temporary that it
@@ -1302,7 +1364,7 @@ public:
     // NOLINTEND(google-explicit-constructor)
 
 private:
-    friend class TableBuilder;
+    friend class detail::TableFields;
 
     [[nodiscard]] const TableBuilder* builder() const noexcept {
         if (const auto* borrowed = std::get_if<const TableBuilder*>(&table_)) {
@@ -1353,284 +1415,8 @@ private:
         table_;
 };
 
-/// The fields of a table that a `TableBuilder` records in place, as one of
-/// its own fields or an item of a vector, which its `set_table(fields, fill)`
-/// and `set_vector(count, fields, fill)` give to the function that sets
-/// them. Its setters are the builder's, taking the same values and throwing
-/// the same errors, and record each field among the builder's own, so the
-/// table needs no builder of its own and its fields are never copied. It's
-/// valid only within that function.
-class TableBuilder::Item {
-public:
-    Item(const Item&) = delete;
-    Item& operator=(const Item&) = delete;
-    ~Item() = default;
-
-    void set_int8(std::int8_t value) {
-        builder_->set_int8(value);
-    }
-
-    void set_uint8(std::uint8_t value) {
-        builder_->set_uint8(value);
-    }
-
-    void set_int16(std::int16_t value) {
-        builder_->set_int16(value);
-    }
-
-    void set_uint16(std::uint16_t value) {
-        builder_->set_uint16(value);
-    }
-
-    void set_int32(std::int32_t value) {
-        builder_->set_int32(value);
-    }
-
-    void set_uint32(std::uint32_t value) {
-        builder_->set_uint32(value);
-    }
-
-    void set_int64(std::int64_t value) {
-        builder_->set_int64(value);
-    }
-
-    void set_uint64(std::uint64_t value) {
-        builder_->set_uint64(value);
-    }
-
-    void set_float16(float value) {
-        builder_->set_float16(value);
-    }
-
-    void set_float32(float value) {
-        builder_->set_float32(value);
-    }
-
-    void set_float64(double value) {
-        builder_->set_float64(value);
-    }
-
-    void set_int8_array(std::span<const std::int8_t> values) {
-        builder_->set_int8_array(values);
-    }
-
-    void set_int8_array(std::vector<std::int8_t>&& values) {
-        builder_->set_int8_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_int8_array(Values&& values) = delete;
-
-    void set_uint8_array(std::span<const std::uint8_t> values) {
-        builder_->set_uint8_array(values);
-    }
-
-    void set_uint8_array(std::vector<std::uint8_t>&& values) {
-        builder_->set_uint8_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_uint8_array(Values&& values) = delete;
-
-    void set_int16_array(std::span<const std::int16_t> values) {
-        builder_->set_int16_array(values);
-    }
-
-    void set_int16_array(std::vector<std::int16_t>&& values) {
-        builder_->set_int16_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_int16_array(Values&& values) = delete;
-
-    void set_uint16_array(std::span<const std::uint16_t> values) {
-        builder_->set_uint16_array(values);
-    }
-
-    void set_uint16_array(std::vector<std::uint16_t>&& values) {
-        builder_->set_uint16_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_uint16_array(Values&& values) = delete;
-
-    void set_int32_array(std::span<const std::int32_t> values) {
-        builder_->set_int32_array(values);
-    }
-
-    void set_int32_array(std::vector<std::int32_t>&& values) {
-        builder_->set_int32_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_int32_array(Values&& values) = delete;
-
-    void set_uint32_array(std::span<const std::uint32_t> values) {
-        builder_->set_uint32_array(values);
-    }
-
-    void set_uint32_array(std::vector<std::uint32_t>&& values) {
-        builder_->set_uint32_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_uint32_array(Values&& values) = delete;
-
-    void set_int64_array(std::span<const std::int64_t> values) {
-        builder_->set_int64_array(values);
-    }
-
-    void set_int64_array(std::vector<std::int64_t>&& values) {
-        builder_->set_int64_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_int64_array(Values&& values) = delete;
-
-    void set_uint64_array(std::span<const std::uint64_t> values) {
-        builder_->set_uint64_array(values);
-    }
-
-    void set_uint64_array(std::vector<std::uint64_t>&& values) {
-        builder_->set_uint64_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_uint64_array(Values&& values) = delete;
-
-    void set_float16_array(std::span<const Float16> values) {
-        builder_->set_float16_array(values);
-    }
-
-    void set_float16_array(std::vector<Float16>&& values) {
-        builder_->set_float16_array(std::move(values));
-    }
-
-    void set_float16_array(std::span<const float> values) {
-        builder_->set_float16_array(values);
-    }
-
-    template <detail::Temporary Values>
-        requires(!std::convertible_to<Values, std::span<const float>>)
-    void set_float16_array(Values&& values) = delete;
-
-    void set_float32_array(std::span<const float> values) {
-        builder_->set_float32_array(values);
-    }
-
-    void set_float32_array(std::vector<float>&& values) {
-        builder_->set_float32_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_float32_array(Values&& values) = delete;
-
-    void set_float64_array(std::span<const double> values) {
-        builder_->set_float64_array(values);
-    }
-
-    void set_float64_array(std::vector<double>&& values) {
-        builder_->set_float64_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_float64_array(Values&& values) = delete;
-
-    void set_bool_array(std::span<const bool> values) {
-        builder_->set_bool_array(values);
-    }
-
-    void set_bool_array(Bools&& values) {
-        builder_->set_bool_array(std::move(values));
-    }
-
-    template <detail::Temporary Values>
-    void set_bool_array(Values&& values) = delete;
-
-    void set_string(std::string_view string) {
-        builder_->set_string(string);
-    }
-
-    void set_string(const char* string) {
-        builder_->set_string(string);
-    }
-
-    void set_string(std::string&& string) {
-        builder_->set_string(std::move(string));
-    }
-
-    template <detail::Temporary String>
-    void set_string(String&& string) = delete;
-
-    void set_struct(std::span<const std::uint8_t> bytes) {
-        builder_->set_struct(bytes);
-    }
-
-    void set_struct(std::vector<std::uint8_t>&& bytes) {
-        builder_->set_struct(std::move(bytes));
-    }
-
-    template <detail::Temporary Range>
-    void set_struct(Range&& bytes) = delete;
-
-    void set_struct_array(std::span<const std::uint8_t> bytes, std::size_t size, Alignment alignment) {
-        builder_->set_struct_array(bytes, size, alignment);
-    }
-
-    void set_struct_array(std::vector<std::uint8_t>&& bytes, std::size_t size, Alignment alignment) {
-        builder_->set_struct_array(std::move(bytes), size, alignment);
-    }
-
-    template <detail::Temporary Range>
-    void set_struct_array(Range&& bytes, std::size_t size, Alignment alignment) = delete;
-
-    void set_absent() {
-        builder_->set_absent();
-    }
-
-    void set_string_vector(std::span<const std::string_view> strings) {
-        builder_->set_string_vector(strings);
-    }
-
-    void set_string_vector(std::vector<std::string>&& strings) {
-        builder_->set_string_vector(std::move(strings));
-    }
-
-    template <detail::Temporary Strings>
-    void set_string_vector(Strings&& strings) = delete;
-
-    void set_table(NestedTable table) {
-        builder_->set_table(std::move(table));
-    }
-
-    void set_table(NestedTable table, Alignment alignment) {
-        builder_->set_table(std::move(table), alignment);
-    }
-
-    template <std::invocable<Item&> Fill>
-    void set_table(std::size_t fields, Fill&& fill) {
-        builder_->set_table(fields, std::forward<Fill>(fill));
-    }
-
-    void set_vector(std::vector<NestedTable> items) {
-        builder_->set_vector(std::move(items));
-    }
-
-    template <std::invocable<std::size_t, Item&> Fill>
-    void set_vector(std::size_t count, std::size_t fields, Fill&& fill) {
-        builder_->set_vector(count, fields, std::forward<Fill>(fill));
-    }
-
-private:
-    friend class TableBuilder;
-
-    explicit Item(TableBuilder& builder) noexcept : builder_(&builder) {}
-
-    TableBuilder* builder_;
-};
-
-template <std::invocable<TableBuilder::Item&> Fill>
-void TableBuilder::set_table(std::size_t fields, Fill&& fill) {
+template <std::invocable<detail::TableFields&> Fill>
+void detail::TableFields::set_table(std::size_t fields, Fill&& fill) {
     if (set_ == fields_) [[unlikely]] {
         throw_too_many_fields(fields_);
     }
@@ -1641,8 +1427,7 @@ void TableBuilder::set_table(std::size_t fields, Fill&& fill) {
     const auto parent = counters();
     try {
         start_in_place(fields, header);
-        Item item(*this);
-        std::invoke(fill, item);
+        std::invoke(fill, *this);
         check_complete();
 
         // Padded from this table's length, as a nested builder is
@@ -1659,8 +1444,8 @@ void TableBuilder::set_table(std::size_t fields, Fill&& fill) {
     }
 }
 
-template <std::invocable<std::size_t, TableBuilder::Item&> Fill>
-void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill) {
+template <std::invocable<std::size_t, detail::TableFields&> Fill>
+void detail::TableFields::set_vector(std::size_t count, std::size_t fields, Fill&& fill) {
     // The count and the items' ends, which fail before any item is recorded,
     // and the most bytes that the vector may take
     const auto slots = detail::vector_bytes(count, width());
@@ -1687,8 +1472,7 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
         std::uint64_t bytes = slots;
         for (std::size_t index = 0; index < count; ++index) {
             start_in_place(fields, header);
-            Item item(*this);
-            std::invoke(fill, index, item);
+            std::invoke(fill, index, *this);
             check_complete();
 
             // The first item reserves room for the others, unless it makes
@@ -1723,8 +1507,8 @@ void TableBuilder::set_vector(std::size_t count, std::size_t fields, Fill&& fill
     }
 }
 
-inline TableBuilder::TableBuilder(std::size_t fields, std::uint32_t header, bool sized,
-                                  std::optional<std::uint32_t> version, OffsetType offset_type)
+inline detail::TableFields::TableFields(std::size_t fields, std::uint32_t header, bool sized,
+                                        std::optional<std::uint32_t> version, OffsetType offset_type)
     // The header holds an offset of at least a byte per field
     : fields_(static_cast<std::uint32_t>(fields)),
       length_(header),
@@ -1746,7 +1530,7 @@ inline TableBuilder::TableBuilder(std::size_t fields, std::uint32_t header, bool
     }
 }
 
-inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
+inline detail::TableFields::TableFields(TableFields&& other) noexcept
     : values_(std::move(other.values_)),
       owned_(std::move(other.owned_)),
       fields_(other.fields_),
@@ -1762,7 +1546,7 @@ inline TableBuilder::TableBuilder(TableBuilder&& other) noexcept
     other.clear();
 }
 
-inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
+inline detail::TableFields& detail::TableFields::operator=(TableFields&& other) noexcept {
     if (this != &other) {
         values_ = std::move(other.values_);
         owned_ = std::move(other.owned_);
@@ -1781,14 +1565,14 @@ inline TableBuilder& TableBuilder::operator=(TableBuilder&& other) noexcept {
     return *this;
 }
 
-inline TableBuilder::~TableBuilder() = default;
+inline detail::TableFields::~TableFields() = default;
 
-inline void TableBuilder::set_table(NestedTable table) {
+inline void detail::TableFields::set_table(NestedTable table) {
     const auto alignment = table.default_alignment();
     set_table(std::move(table), alignment);
 }
 
-inline void TableBuilder::set_table(NestedTable table, Alignment alignment) {
+inline void detail::TableFields::set_table(NestedTable table, Alignment alignment) {
     table.check_complete();
 
     // Padded from the table's length, unlike an array, since it has no count
@@ -1800,7 +1584,7 @@ inline void TableBuilder::set_table(NestedTable table, Alignment alignment) {
     set(length, alignment);
 }
 
-inline void TableBuilder::set_vector(std::vector<NestedTable> items) {
+inline void detail::TableFields::set_vector(std::vector<NestedTable> items) {
     std::uint64_t nested_bytes = 0;
     std::size_t recorded = 1;
     for (const auto& item : items) {
@@ -1829,7 +1613,7 @@ inline void TableBuilder::set_vector(std::vector<NestedTable> items) {
     set(length, Alignment::one);
 }
 
-inline void TableBuilder::append_nested(NestedTable&& table, Alignment alignment) {
+inline void detail::TableFields::append_nested(NestedTable&& table, Alignment alignment) {
     // Room for what a builder in place owns comes first, so that recording
     // its fields and what it owns doesn't throw. Its fields point into what
     // it owns, which this builder then keeps alive.
@@ -1865,7 +1649,7 @@ inline void TableBuilder::append_nested(NestedTable&& table, Alignment alignment
     values_.push_back(Field::of(Kind::table_bytes, alignment, static_cast<std::uint32_t>(bytes.size()), bytes.data()));
 }
 
-TAFLA_ALWAYS_INLINE void TableBuilder::write_fields(Writer& writer) const {
+TAFLA_ALWAYS_INLINE void detail::TableFields::write_fields(Writer& writer) const {
     const Word* words = values_.data();
     Levels outer;
     auto level = Level::table({}, fields_);
@@ -1926,8 +1710,8 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_fields(Writer& writer) const {
     }
 }
 
-TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t index, const Head& head,
-                                                   const Word*& words) noexcept {
+TAFLA_ALWAYS_INLINE void detail::TableFields::write_field(Writer& writer, std::size_t index, const Head& head,
+                                                          const Word*& words) noexcept {
     switch (head.kind) {
         case Kind::scalar:
             writer.set_offset(index);
@@ -1975,7 +1759,8 @@ TAFLA_ALWAYS_INLINE void TableBuilder::write_field(Writer& writer, std::size_t i
     }
 }
 
-TAFLA_ALWAYS_INLINE void TableBuilder::write_elements(Writer& writer, const Head& head, const void* data) noexcept {
+TAFLA_ALWAYS_INLINE void detail::TableFields::write_elements(Writer& writer, const Head& head,
+                                                             const void* data) noexcept {
     const std::size_t byte_length = std::size_t{head.count} * head.size;
 
     // Elements of a byte are copied as they are, bools among them, as

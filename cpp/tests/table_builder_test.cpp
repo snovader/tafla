@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1070,6 +1071,35 @@ static_assert(!Nests<const TableBuilder>);
 static_assert(!Nests<const Bytes>);
 static_assert(!Nests<const std::vector<std::uint8_t>>);
 static_assert(!Nests<Bytes4>);
+
+// The `Item` that `fill` is given sets fields as the builder does, but can't
+// be made, copied, moved, written, nested or turned into the builder that
+// records it
+
+using Item = TableBuilder::Item;
+
+template <class Table>
+concept Writes = requires(const Table& table) { table.to_bytes(); };
+
+template <class Table>
+concept CastsToBuilder = requires(Table& table) { static_cast<TableBuilder&>(table); };
+
+template <class Value>
+concept ItemSetsInt32Array = requires(Item& item, Value&& value) { item.set_int32_array(std::forward<Value>(value)); };
+
+static_assert(!std::is_constructible_v<Item, TableBuilder&>);
+static_assert(!std::is_copy_constructible_v<Item>);
+static_assert(!std::is_move_constructible_v<Item>);
+static_assert(!std::is_copy_assignable_v<Item>);
+static_assert(!std::is_move_assignable_v<Item>);
+static_assert(!std::is_convertible_v<TableBuilder&, Item&>);
+static_assert(Writes<TableBuilder>);
+static_assert(!Writes<Item>);
+static_assert(!CastsToBuilder<Item>);
+static_assert(!Nests<Item&>);
+static_assert(ItemSetsInt32Array<Int32s&>);
+static_assert(ItemSetsInt32Array<std::vector<std::int32_t>>);
+static_assert(!ItemSetsInt32Array<Int32s>);
 
 /// A builder of a table without a header, which owns its string and array,
 /// and borrows `borrowed`
