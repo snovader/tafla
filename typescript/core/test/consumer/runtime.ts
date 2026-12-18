@@ -39,9 +39,9 @@ const ENTRIES: Record<string, Entry> = {
     [EVERY_EXPORT]: { exports: '*', check: checkEveryExport },
     // A minifier that renames properties renames the fields that the
     // package's classes keep private to TypeScript, as `_bytes`, wherever
-    // they're read and written by name. The writes into a writer's fields
-    // that are functions of its module, as `reserveScalar()`, must be renamed
-    // with the class's own.
+    // they're read and written by name. Every access to them, such as
+    // `TableWriter.reserveScalar()`'s to another writer's, must be renamed
+    // alike, which a name in brackets isn't.
     'every export, _ properties renamed': {
         exports: '*',
         check: checkEveryExport,

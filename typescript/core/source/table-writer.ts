@@ -164,7 +164,7 @@ export class TableSizer {
         const writer = this.writer();
         const scratch = this._scratch;
         if (scratch != null) {
-            useScratchStrings(writer, scratch);
+            TableWriter.useScratchStrings(writer, scratch);
         }
 
         return writer;
@@ -494,97 +494,6 @@ export class TableSizer {
         );
     }
 }
-
-/**
- * The fields of a writer that this module's functions write, which
- * `TableWriter` keeps private to TypeScript only, with their types. The
- * functions read and write them as `state._bytes`, the same property access
- * as the class's own, so that a minifier that renames the class's
- * properties, as esbuild's `--mangle-props` does, renames theirs too: a name
- * in brackets, as `writer['_bytes']`, keeps its name, and reads undefined.
- */
-interface WriterState {
-    _bytes: TableWriter['_bytes'];
-    _position: TableWriter['_position'];
-    _size: TableWriter['_size'];
-    _slots: TableWriter['_slots'];
-    _table: TableWriter['_table'];
-    _scratch: TableWriter['_scratch'];
-    _strings: TableWriter['_strings'];
-}
-
-/* oxlint-disable eslint/no-underscore-dangle -- a writer's own fields, which the rule allows only after `this` */
-
-/**
- * Writes a table that was written already, from its bytes as they are, in
- * place of the fields that `startTable()` and `endTable()` would enclose:
- * after its parent's `setTable()`, or as a vector item before its
- * `setItemEnd()`. `TableBuilder` copies the tables that it can't write in
- * place with it: tables nested as bytes, builders that were written already,
- * and builders whose layout has a header or another offset type. Generated
- * code writes every nested table in place, so it's internal to the package.
- *
- * It and the package's other writes into a writer's fields are functions of
- * this module, rather than private members of `TableWriter` that a static
- * block of the class assigns to them, so that a bundler can leave the class
- * out of a consumer that only reads: the static block was a side effect,
- * which kept the class and every write that it calls. They reach its
- * fields through {@link WriterState}.
- *
- * @throws {RangeError} If the bytes don't fit, without writing any of them.
- */
-export function copyTable(writer: TableWriter, table: Uint8Array): void {
-    const state = writer as unknown as WriterState;
-    const bytes = state._bytes;
-    const position = state._position;
-    assertFits(bytes, position + table.length);
-
-    bytes.set(table, position);
-    state._position = position + table.length;
-}
-
-/**
- * Gives a writer the vectors of strings that its sizer encoded into the
- * string scratch, which its `setStringVector()` then copies, in order, while
- * the scratch holds them. A function of the module, as {@link copyTable} is.
- */
-function useScratchStrings(writer: TableWriter, scratch: ScratchVectors): void {
-    const state = writer as unknown as WriterState;
-    state._scratch = scratch;
-    state._strings = scratch.start();
-}
-
-/**
- * Reserves field `index`, a scalar of `size` bytes, as a setter does before
- * it stores its value: it throws a `RangeError` if the scalar doesn't fit,
- * and otherwise writes its offset, moves past it, and returns its position
- * in `target()`, where `TableBuilder` then stores it with the setter's
- * store. Each is a function that inlines little, so that TurboFan inlines
- * the builder's scalars whole. Internal to the package, and a function of
- * the module, as {@link copyTable} is.
- */
-export function reserveScalar(
-    writer: TableWriter,
-    index: number,
-    size: ElementSize
-): number {
-    const state = writer as unknown as WriterState;
-    const bytes = state._bytes;
-    const position = state._position;
-    assertFits(bytes, position + size);
-
-    const offsetSize = state._size;
-    setSlot(
-        bytes,
-        state._slots + index * offsetSize,
-        offsetSize,
-        position - state._table
-    );
-    state._position = position + size;
-
-    return position;
-}
-/* oxlint-enable eslint/no-underscore-dangle */
 
 /**
  * The vectors of strings that a sizer of `TableSizer.withStringScratch()`
@@ -1332,6 +1241,94 @@ export class TableWriter {
      */
     target(): Uint8Array {
         return this._bytes;
+    }
+
+    /**
+     * Writes a table that was written already, from its bytes as they are,
+     * in place of the fields that `startTable()` and `endTable()` would
+     * enclose: after its parent's `setTable()`, or as a vector item before
+     * its `setItemEnd()`. `TableBuilder` copies the tables that it can't
+     * write in place with it: tables nested as bytes, builders that were
+     * written already, and builders whose layout has a header or another
+     * offset type. Generated code writes every nested table in place, so
+     * it's internal to the package.
+     *
+     * It and the package's other writes into a writer's fields are static
+     * methods of the class, which can reach its private fields, rather than
+     * private members that a static block assigned to module variables, so
+     * that a bundler can leave the class out of a consumer that only reads:
+     * the static block was a side effect, which kept the class and every
+     * write that it calls. They're left out of the package's declarations.
+     *
+     * @throws {RangeError} If the bytes don't fit, without writing any of
+     * them.
+     * @internal
+     */
+    static copyTable(writer: TableWriter, table: Uint8Array): void {
+        writer.#copyTable(table);
+    }
+
+    /**
+     * Gives a writer the vectors of strings that its sizer encoded into the
+     * string scratch, which its `setStringVector()` then copies, in order,
+     * while the scratch holds them. Internal to the package, as
+     * {@link TableWriter.copyTable} is.
+     *
+     * @internal
+     */
+    static useScratchStrings(
+        writer: TableWriter,
+        scratch: ScratchVectors
+    ): void {
+        writer.#useScratchStrings(scratch);
+    }
+
+    /**
+     * Reserves field `index`, a scalar of `size` bytes, as a setter does
+     * before it stores its value: it throws a `RangeError` if the scalar
+     * doesn't fit, and otherwise writes its offset, moves past it, and
+     * returns its position in `target()`, where `TableBuilder` then stores it
+     * with the setter's store. Each is a function that inlines little, so
+     * that TurboFan inlines the builder's scalars whole. Internal to the
+     * package, as {@link TableWriter.copyTable} is.
+     *
+     * @internal
+     */
+    static reserveScalar(
+        writer: TableWriter,
+        index: number,
+        size: ElementSize
+    ): number {
+        /* oxlint-disable eslint/no-underscore-dangle -- another writer's own field, which the rule allows only after `this` */
+        const bytes = writer._bytes;
+        const position = writer._position;
+        assertFits(bytes, position + size);
+
+        const offsetSize = writer._size;
+        setSlot(
+            bytes,
+            writer._slots + index * offsetSize,
+            offsetSize,
+            position - writer._table
+        );
+        writer._position = position + size;
+        /* oxlint-enable eslint/no-underscore-dangle */
+
+        return position;
+    }
+
+    /** {@link TableWriter.copyTable}'s write */
+    #copyTable(table: Uint8Array): void {
+        assertFits(this._bytes, this._position + table.length);
+
+        this._bytes.set(table, this._position);
+        this._position += table.length;
+    }
+
+    /** Takes the vectors that the sizer encoded, for `useScratchStrings()` */
+    #useScratchStrings(scratch: ScratchVectors): void {
+        this._scratch = scratch;
+        this._strings = scratch.start();
     }
 
     /**
