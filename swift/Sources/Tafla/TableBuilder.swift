@@ -55,11 +55,15 @@ public struct TableBuilder: Sendable {
     /// How many tables one within another the builder writes by recursion,
     /// its own included: 1, or 1 more than its deepest nested table's, at
     /// most ``maxDepth``. A table of bytes is copied whole and counts none.
-    var depth: UInt8
+    var depth: UInt32
     /// How many tables recorded in place hold the one whose fields are being
     /// set: 0, but while one is recorded. The builder's own table is as deep
     /// as `level + depth` along the tables that hold it.
-    var level: UInt8
+    ///
+    /// Both fit in a byte, but as bytes, which made the builder 179 bytes
+    /// rather than 188, nesting a chain of builders took 7% longer than as
+    /// 32-bit integers, which took 2% longer than without them.
+    var level: UInt32
 
     /// The most tables that a builder records in place one within another,
     /// its own table included, and that it writes by recursion: 32.
@@ -70,7 +74,7 @@ public struct TableBuilder: Sendable {
     /// recurse too, and a builder nested in the innermost is written as it's
     /// set when it's too deep, as below, on top of them. The deepest of
     /// these, 32 tables recorded in place in vectors with a chain of 32
-    /// vectors of builders nested in the innermost, took 320 KiB of the stack
+    /// vectors of builders nested in the innermost, took 336 KiB of the stack
     /// in a debug build and 64 KiB in an optimized one, of the 512 KiB of a
     /// secondary thread on Apple platforms. 48 of each took 496 KiB in a
     /// debug build. Recording a table in place that would make more than 32
@@ -509,7 +513,7 @@ public struct TableBuilder: Sendable {
         do {
             // As for setTable(fields:_:), each item's setters checked its
             // nested tables
-            var deepest: UInt8 = 0
+            var deepest: UInt32 = 0
             for index in 0..<count {
                 let itemStart = self.fields.count
                 self.fields.append(.unset, fieldCount: Int(header.fieldCount))
@@ -608,8 +612,8 @@ public struct TableBuilder: Sendable {
     /// ``fits(nesting:)``, so that it neither overflows nor needs a check to
     /// convert
     @inline(__always)
-    func depth(nesting nested: Int) -> UInt8 {
-        max(depth, UInt8(truncatingIfNeeded: 1 &+ nested))
+    func depth(nesting nested: Int) -> UInt32 {
+        max(depth, UInt32(truncatingIfNeeded: 1 &+ nested))
     }
 
     /// Throws ``BuildError/tooDeep(depth:)`` if a table recorded in place in
@@ -668,7 +672,7 @@ public struct TableBuilder: Sendable {
     /// this builder to set them on, which must set every one
     mutating func record(
         _ table: TableHeader,
-        level: UInt8,
+        level: UInt32,
         _ fill: (inout Item) throws(BuildError) -> Void
     ) throws(BuildError) {
         counters = Counters(header: table, fieldsSet: 0, alignment: .one, depth: 1, level: level)
@@ -763,8 +767,8 @@ struct Counters {
     var header: TableHeader
     var fieldsSet: Int
     var alignment: Alignment
-    var depth: UInt8
-    var level: UInt8
+    var depth: UInt32
+    var level: UInt32
 }
 
 /// A table to nest in another with `TableBuilder.setTable(_:alignment:)` or

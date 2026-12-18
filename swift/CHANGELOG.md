@@ -104,7 +104,7 @@ The first release.
   to its bytes when it's set. Recording a table in place that would make
   more throws `BuildError.tooDeep(depth:)` before its closure runs. 32 tables
   recorded in place in vectors, with a chain of 32 vectors of builders in the
-  innermost, took 320 KiB of the stack in a debug build.
+  innermost, took 336 KiB of the stack in a debug build.
 - `ArrayElement`'s `init(littleEndianBytes:at:)`, which reads a scalar at a
   fixed offset in bytes, as a struct's scalars lie, and which the generated
   structs read themselves with.
