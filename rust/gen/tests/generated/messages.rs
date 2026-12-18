@@ -72,17 +72,21 @@ impl<O> Message<O> {
     }
 
     /// `bytes` as they are, and with each end of the versions that the
-    /// message reads in the header's slot, so that the getters of a
-    /// versioned message read bytes of any version
+    /// message reads in the header's slot, once when it reads one version,
+    /// so that the getters of a versioned message read bytes of any version
     fn with_read_versions(&self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        let versions = self.read_versions().into_iter().flat_map(|versions| {
-            let (first, last) = versions.into_inner();
-            [first, last]
-        });
+        let mut inputs = vec![bytes.to_vec()];
+        let Some(versions) = self.read_versions() else {
+            return inputs;
+        };
 
-        let versioned =
-            versions.map(|version| self.header.with_version(version).write_version(bytes));
-        [bytes.to_vec()].into_iter().chain(versioned).collect()
+        let (first, last) = versions.into_inner();
+        inputs.push(self.header.with_version(first).write_version(bytes));
+        if first != last {
+            inputs.push(self.header.with_version(last).write_version(bytes));
+        }
+
+        inputs
     }
 
     /// Reads `bytes` with the items of every view by index and in order,
