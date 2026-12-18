@@ -151,8 +151,8 @@ comparison uses its counterpart:
   vector, which the builder views through `set_struct_array()` until it
   writes the table, and read from `get_struct_array()`'s bytes with
   `load_le()`.
-- **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
-  in `generated/tafla/`. A message's `serialize()` counts the table's length
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in `generated/tafla/`. A message's `serialize()` counts the table's length
   with a `TableSizer`, and then writes every field, nested tables included,
   into bytes of that length with the sizer's unchecked writer, or with a
   `TableWriter` from a generic fields struct, in one allocation. The
@@ -568,10 +568,10 @@ strings:
   fields, rather than a vector of strings, which
   [Lists of strings](#lists-of-strings) times, with a `TableBuilder` and
   reads it with `get_string()`, and
-  **tafla-gen**'s code of `strings.tafla`, in `generated/strings/`, writes
-  the same table from its generated fields, which view the strings, and
-  reads each with its getter. `strings.tafla` is a copy of the TypeScript
-  suite's schema. Both write the same bytes, which the suite checks.
+  **tafla-gen**'s code of the repository's `benchmarks/schemas/strings.tafla`,
+  which every strings suite shares, in `generated/strings/`, writes the same
+  table from its generated fields, which view the strings, and reads each
+  with its getter. Both write the same bytes, which the suite checks.
 - **FlatBuffers** writes a vector of strings, of `schemas/strings.fbs`, with
   `CreateString()`, and reads it after its `Verifier` verifies the message.
 - **protobuf** writes a repeated string, of `schemas/strings.proto`, with
@@ -770,9 +770,9 @@ msgpack-cxx 19. For strings of 1,024 bytes the four write 16,512, 16,600,
 
 ## Lists of strings
 
-`tafla_lists` times how the code that tafla-gen generates from
-`lists.tafla`, a copy of the TypeScript suite's schema, into
-`generated/lists/` writes and reads lists of 10, 100 and 10,000 distinct
+`tafla_lists` times how the code that tafla-gen generates from the
+repository's `benchmarks/schemas/lists.tafla`, which every lists suite
+shares, into `generated/lists/` writes and reads lists of 10, 100 and 10,000 distinct
 strings of 16 and 256 characters of ASCII and of 8 characters of 3 bytes in
 UTF-8. `src/lists.hpp` makes them as the TypeScript suite of lists does, from
 its xorshift with the same seeds, which `tests/benchmarks_test.cpp` checks

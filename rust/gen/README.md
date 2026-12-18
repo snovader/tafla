@@ -1553,13 +1553,13 @@ Run the commands of `rust/README.md` from `rust/`. The tests are:
   `schemas/`, for each target that keeps it, matches its golden files, and
   no golden directory is left of a schema or target that's gone or not
   kept.
-- `tests/benchmarks.rs`: the code generated from each language's comparison
-  suite's `workloads.tafla` matches the files in the suite, and the suites'
-  copies of the schema are the same. So do the code generated from each
-  strings suite's `strings.tafla` and the copies of that schema, from each
-  lists suite's `lists.tafla`, and from the TypeScript tests' schema of runs
-  of strings, `typescript/core/test/string-runs/string-runs.tafla`, whose
-  generated code lies beside it and is run by the tests there.
+- `tests/benchmarks.rs`: the code generated from each of the benchmarks'
+  shared schemas in `benchmarks/schemas/`, for each language's suites that
+  run it, matches the files in the suite. So do the code generated from the
+  TypeScript suite of optional fields' schema, and from the TypeScript
+  tests' schema of runs of strings,
+  `typescript/core/test/string-runs/string-runs.tafla`, whose generated code
+  lies beside it and is run by the tests there.
 - `tests/diagnostics.rs`: each invalid schema in `tests/diagnostics/` fails
   with the errors in the `.stderr` file beside it, chains of 10,000 tables or
   structs fail with an error on the WebAssembly module's stack, structs whose
@@ -1620,47 +1620,32 @@ the schemas, and in Java in the test module's package.
 
 The comparison suites' generated codecs lie in each suite, which runs them
 against the hand-built `TableBuilder` codecs, and whose checks check them as
-they check the suite. `BENCHMARK_SCHEMAS` in `tests/common/mod.rs` lists
-where:
+they check the suite. Every language's suites generate them from the same
+schemas, which lie in `benchmarks/schemas/` at the root of the repository,
+apart from the example schemas: `workloads.tafla` of the workloads that
+every comparison suite runs, `strings.tafla` of the strings suites' table,
+and `lists.tafla` of the lists suites' lists, which compare vectors of
+strings with vectors of tables of one string each. Building or running a
+suite doesn't run tafla-gen. `BENCHMARK_SCHEMAS` in `tests/common/mod.rs`
+lists each schema and where its generated code lies, under each suite's
+directory from the root of the repository:
 
-| Target     | Schema and generated code, from the root of the repository                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| TypeScript | `typescript/benchmarks/comparison/workloads.tafla`, `typescript/benchmarks/comparison/generated/tafla/`                  |
-| Python     | `python/benchmarks/src/tafla_benchmarks/generated/workloads.tafla`, `…/generated/tafla/`                                 |
-| Java       | `java/benchmarks/src/main/tafla/workloads.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/tafla/` |
-| Rust       | `rust/benchmarks/workloads.tafla`, `rust/benchmarks/src/codecs/tafla_gen/`                                               |
-| Go         | `go/benchmarks/workloads.tafla`, `go/benchmarks/generated/tafla/`                                                        |
-| C++        | `cpp/benchmarks/workloads.tafla`, `cpp/benchmarks/generated/tafla/`                                                      |
-| C#         | `csharp/benchmarks/workloads.tafla`, `csharp/benchmarks/Tafla.Benchmarks/Generated/TaflaGen/`                            |
-| Swift      | `swift/benchmarks/workloads.tafla`, `swift/benchmarks/Sources/GeneratedTafla/`, a module                                 |
+| Target     | Under                                                                | `workloads.tafla`             | `strings.tafla`             | `lists.tafla`              |
+| ---------- | -------------------------------------------------------------------- | ----------------------------- | --------------------------- | -------------------------- |
+| TypeScript | `typescript/benchmarks/`                                             | `comparison/generated/tafla/` | `strings/generated/tafla/`  | `strings/lists/generated/` |
+| Python     | `python/benchmarks/src/tafla_benchmarks/`                            | `generated/tafla/`            | none                        | `generated/lists/`         |
+| Java       | `java/benchmarks/src/main/java/io/github/snovader/tafla/benchmarks/` | `generated/tafla/`            | `generated/strings/`        | `generated/lists/`         |
+| Rust       | `rust/benchmarks/src/`                                               | `codecs/tafla_gen/`           | `codecs/tafla_gen_strings/` | `lists/generated/`         |
+| Go         | `go/benchmarks/generated/`                                           | `tafla/`                      | `strings/`                  | `lists/`                   |
+| C++        | `cpp/benchmarks/generated/`                                          | `tafla/`                      | `strings/`                  | `lists/`                   |
+| C#         | `csharp/benchmarks/Tafla.Benchmarks/Generated/`                      | `TaflaGen/`                   | `Strings/`                  | `Lists/`                   |
+| Swift      | `swift/benchmarks/Sources/`, a module of each                        | `GeneratedTafla/`             | `GeneratedStrings/`         | `GeneratedLists/`          |
 
-The suites of strings have a schema of their own, of which each has a copy,
-and `STRINGS_SCHEMAS` lists where:
-
-| Target     | Schema and generated code, from the root of the repository                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| TypeScript | `typescript/benchmarks/strings/strings.tafla`, `typescript/benchmarks/strings/generated/tafla/`                          |
-| Java       | `java/benchmarks/src/main/tafla/strings.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/strings/` |
-| Rust       | `rust/benchmarks/strings.tafla`, `rust/benchmarks/src/codecs/tafla_gen_strings/`                                         |
-| Go         | `go/benchmarks/strings.tafla`, `go/benchmarks/generated/strings/`                                                        |
-| C++        | `cpp/benchmarks/strings.tafla`, `cpp/benchmarks/generated/strings/`                                                      |
-| C#         | `csharp/benchmarks/strings.tafla`, `csharp/benchmarks/Tafla.Benchmarks/Generated/Strings/`                               |
-| Swift      | `swift/benchmarks/strings.tafla`, `swift/benchmarks/Sources/GeneratedStrings/`, a module                                 |
-
-The suites of lists of strings, which compare vectors of strings with
-vectors of tables of one string each, have a schema of their own too, and
-`LISTS_SCHEMAS` lists where:
-
-| Target     | Schema and generated code, from the root of the repository                                                           |
-| ---------- | -------------------------------------------------------------------------------------------------------------------- |
-| TypeScript | `typescript/benchmarks/strings/lists/lists.tafla`, `typescript/benchmarks/strings/lists/generated/`                  |
-| Python     | `python/benchmarks/src/tafla_benchmarks/generated/lists.tafla`, `python/benchmarks/src/tafla_benchmarks/generated/lists/` |
-| Java       | `java/benchmarks/src/main/tafla/lists.tafla`, `…/src/main/java/io/github/snovader/tafla/benchmarks/generated/lists/` |
-| Rust       | `rust/benchmarks/lists.tafla`, `rust/benchmarks/src/lists/generated/`                                                |
-| Go         | `go/benchmarks/lists.tafla`, `go/benchmarks/generated/lists/`                                                        |
-| C++        | `cpp/benchmarks/lists.tafla`, `cpp/benchmarks/generated/lists/`                                                      |
-| Swift      | `swift/benchmarks/lists.tafla`, `swift/benchmarks/Sources/GeneratedLists/`, a module                                 |
-| C#         | `csharp/benchmarks/lists.tafla`, `csharp/benchmarks/Tafla.Benchmarks/Generated/Lists/`                               |
+The Java is generated in the package of its directory under
+`java/benchmarks/src/main/java/`. Only TypeScript has the suite of optional
+fields and versions, whose schema,
+`typescript/benchmarks/presence/presence.tafla`, lies beside its generated
+code in `typescript/benchmarks/presence/generated/tafla/`.
 
 After a change to the generator or the schemas, rewrite the golden files,
 the suites' generated code and the expected errors, review their diff, and

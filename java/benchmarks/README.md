@@ -108,8 +108,8 @@ comparison uses its counterpart:
   `setStructArray()`, and read from `getStructArray()`'s little-endian view.
   tafla-gen's code writes each struct through the same `VarHandle`, but
   straight into the table, and reads them from the same view.
-- **tafla-gen** is the code that tafla-gen generates from
-  `src/main/tafla/workloads.tafla`, in the package
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in the package
   `io.github.snovader.tafla.benchmarks.generated.tafla`. A message's
   `serialize()` counts the table's length with a `TableSizer`, and then
   writes every field, nested tables included, into an array of that length
@@ -124,8 +124,8 @@ comparison uses its counterpart:
   records from the generated readers. It writes the array of structs with
   `Triples.serialize(count, fill)`, whose fill writes each item's values
   straight into the table with the static `Triple.write()`, rather than
-  creating a `Triple` of each. Every suite has a copy of the schema; after
-  changing them, regenerate the code as `rust/gen/README.md` describes.
+  creating a `Triple` of each. After changing the shared schema, regenerate
+  the code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of the
   default size, and creates vectors element by element with the generated
   methods. Float columns are copied out of `aAsByteBuffer()`'s little-endian
@@ -598,8 +598,8 @@ which [Lists of strings](#lists-of-strings) times:
   U+FFFD, so a string with U+FFFD is decoded again with a `CharsetDecoder`,
   which throws on one.
 - **tafla-gen** writes and reads the same table with the code that tafla-gen
-  generates from `src/main/tafla/strings.tafla`, in the package
-  `io.github.snovader.tafla.benchmarks.generated.strings`. Its `TableSizer`
+  generates from the repository's `benchmarks/schemas/strings.tafla`, in
+  the package `io.github.snovader.tafla.benchmarks.generated.strings`. Its `TableSizer`
   counts the strings, and keeps the bytes of those of 32 `char`s or more that
   it encodes, which its `TableWriter` copies into the table. It writes the
   `TableBuilder`'s bytes, which the round-trip test checks, and creates its
@@ -878,8 +878,8 @@ and `ListShapesTest` checks them against values that the TypeScript
 generator printed.
 
 The `codec` parameter takes the variants, which the code that tafla-gen
-generates from `src/main/tafla/lists.tafla`, a copy of the TypeScript
-suite's schema, writes and reads, in the package
+generates from the repository's `benchmarks/schemas/lists.tafla`, which
+every lists suite shares, writes and reads, in the package
 `io.github.snovader.tafla.benchmarks.generated.lists`:
 
 - `string-vector`: `StringList`, a vector of strings, whose items are the

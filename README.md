@@ -62,6 +62,7 @@ such as `0.1.0`.
 | `swift/`       | The Swift runtime, a Swift package                                       |
 | `csharp/`      | The C# runtime, for .NET 10                                              |
 | `schemas/`     | Example schemas, which the generator's tests compile                     |
+| `benchmarks/`  | The schemas that every language's benchmark suites generate code from    |
 
 Each language's directory is the root of its own toolchain, and its README
 lists the commands that check it.

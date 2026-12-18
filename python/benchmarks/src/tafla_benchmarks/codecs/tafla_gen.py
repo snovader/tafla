@@ -104,10 +104,10 @@ TAFLA_GEN = Codec(
     structs=Workload(serialize_structs, deserialize_structs),
     sample=Workload(serialize_sample, deserialize_sample),
 )
-"""The code that tafla-gen generates from ``generated/workloads.tafla``, which
-appends each message's fields to a ``TableWriter`` in one call, rather than
-nesting ``TableBuilder`` instances, and a vector of fixed-layout tables in one
-call too.
+"""The code that tafla-gen generates from the repository's
+``benchmarks/schemas/workloads.tafla``, which appends each message's fields to
+a ``TableWriter`` in one call, rather than nesting ``TableBuilder`` instances,
+and a vector of fixed-layout tables in one call too.
 
 The record and the fixed-size record are written from their values, as
 positional arguments, and read into tuples of them, with ``serialize_values()``

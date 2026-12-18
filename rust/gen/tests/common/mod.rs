@@ -173,198 +173,189 @@ impl Golden {
     }
 }
 
-/// A comparison suite's schema of its workloads, and the directory under
-/// which its codec's generated code lies, both relative to the repository
+/// A schema of the benchmarks, relative to the repository, and the suites
+/// whose codecs tafla-gen generates from it
 pub struct BenchmarkSchema {
-    pub target: &'static str,
     pub schema: &'static str,
+    pub suites: &'static [BenchmarkSuite],
+}
+
+/// A suite's codec of a benchmark schema: its target, and the directory,
+/// relative to the repository, under which its generated code lies and
+/// nothing else
+pub struct BenchmarkSuite {
+    pub target: &'static str,
     pub directory: &'static str,
     /// The package of the Java classes, which are in its directory under
     /// `directory`
     pub package: Option<&'static str>,
 }
 
-/// Every suite's schema, which are copies of one schema, since the suites
-/// run the same workloads. Each directory holds the generated code and
-/// nothing else.
-pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 8] = [
+/// The schemas of the benchmarks and their suites. The suites of every
+/// language that has them generate their codecs from the shared schemas in
+/// `benchmarks/schemas/`, so that they run the same workloads, write and
+/// read the same table of strings and the same lists. Only TypeScript has
+/// the suite of optional fields and versions and the tests of strings that
+/// follow one another, whose schemas lie beside their code.
+pub const BENCHMARK_SCHEMAS: [BenchmarkSchema; 5] = [
     BenchmarkSchema {
-        target: "typescript",
-        schema: "typescript/benchmarks/comparison/workloads.tafla",
-        directory: "typescript/benchmarks/comparison/generated/tafla",
-        package: None,
+        schema: "benchmarks/schemas/workloads.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/benchmarks/comparison/generated/tafla",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "python",
+                directory: "python/benchmarks/src/tafla_benchmarks/generated/tafla",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "java",
+                directory: "java/benchmarks/src/main/java",
+                package: Some("io.github.snovader.tafla.benchmarks.generated.tafla"),
+            },
+            BenchmarkSuite {
+                target: "rust",
+                directory: "rust/benchmarks/src/codecs/tafla_gen",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "go",
+                directory: "go/benchmarks/generated/tafla",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "cpp",
+                directory: "cpp/benchmarks/generated/tafla",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "csharp",
+                directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/TaflaGen",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "swift",
+                directory: "swift/benchmarks/Sources/GeneratedTafla",
+                package: None,
+            },
+        ],
     },
     BenchmarkSchema {
-        target: "python",
-        schema: "python/benchmarks/src/tafla_benchmarks/generated/workloads.tafla",
-        directory: "python/benchmarks/src/tafla_benchmarks/generated/tafla",
-        package: None,
+        schema: "benchmarks/schemas/strings.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/benchmarks/strings/generated/tafla",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "java",
+                directory: "java/benchmarks/src/main/java",
+                package: Some("io.github.snovader.tafla.benchmarks.generated.strings"),
+            },
+            BenchmarkSuite {
+                target: "rust",
+                directory: "rust/benchmarks/src/codecs/tafla_gen_strings",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "go",
+                directory: "go/benchmarks/generated/strings",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "cpp",
+                directory: "cpp/benchmarks/generated/strings",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "csharp",
+                directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/Strings",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "swift",
+                directory: "swift/benchmarks/Sources/GeneratedStrings",
+                package: None,
+            },
+        ],
     },
     BenchmarkSchema {
-        target: "java",
-        schema: "java/benchmarks/src/main/tafla/workloads.tafla",
-        directory: "java/benchmarks/src/main/java",
-        package: Some("io.github.snovader.tafla.benchmarks.generated.tafla"),
+        schema: "benchmarks/schemas/lists.tafla",
+        suites: &[
+            BenchmarkSuite {
+                target: "typescript",
+                directory: "typescript/benchmarks/strings/lists/generated",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "python",
+                directory: "python/benchmarks/src/tafla_benchmarks/generated/lists",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "java",
+                directory: "java/benchmarks/src/main/java",
+                package: Some("io.github.snovader.tafla.benchmarks.generated.lists"),
+            },
+            BenchmarkSuite {
+                target: "rust",
+                directory: "rust/benchmarks/src/lists/generated",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "go",
+                directory: "go/benchmarks/generated/lists",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "cpp",
+                directory: "cpp/benchmarks/generated/lists",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "csharp",
+                directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/Lists",
+                package: None,
+            },
+            BenchmarkSuite {
+                target: "swift",
+                directory: "swift/benchmarks/Sources/GeneratedLists",
+                package: None,
+            },
+        ],
     },
     BenchmarkSchema {
-        target: "rust",
-        schema: "rust/benchmarks/workloads.tafla",
-        directory: "rust/benchmarks/src/codecs/tafla_gen",
-        package: None,
+        schema: "typescript/benchmarks/presence/presence.tafla",
+        suites: &[BenchmarkSuite {
+            target: "typescript",
+            directory: "typescript/benchmarks/presence/generated/tafla",
+            package: None,
+        }],
     },
+    // The TypeScript runtime's tests run this code, since only the
+    // TypeScript that tafla-gen generates encodes strings that follow one
+    // another as runs
     BenchmarkSchema {
-        target: "go",
-        schema: "go/benchmarks/workloads.tafla",
-        directory: "go/benchmarks/generated/tafla",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "cpp",
-        schema: "cpp/benchmarks/workloads.tafla",
-        directory: "cpp/benchmarks/generated/tafla",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "csharp",
-        schema: "csharp/benchmarks/workloads.tafla",
-        directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/TaflaGen",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "swift",
-        schema: "swift/benchmarks/workloads.tafla",
-        directory: "swift/benchmarks/Sources/GeneratedTafla",
-        package: None,
+        schema: "typescript/core/test/string-runs/string-runs.tafla",
+        suites: &[BenchmarkSuite {
+            target: "typescript",
+            directory: "typescript/core/test/string-runs/generated",
+            package: None,
+        }],
     },
 ];
-
-/// The schemas of the strings suites, which are copies of one schema, since
-/// the suites write and read the same table. Each directory holds the
-/// generated code and nothing else.
-pub const STRINGS_SCHEMAS: [BenchmarkSchema; 7] = [
-    BenchmarkSchema {
-        target: "typescript",
-        schema: "typescript/benchmarks/strings/strings.tafla",
-        directory: "typescript/benchmarks/strings/generated/tafla",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "java",
-        schema: "java/benchmarks/src/main/tafla/strings.tafla",
-        directory: "java/benchmarks/src/main/java",
-        package: Some("io.github.snovader.tafla.benchmarks.generated.strings"),
-    },
-    BenchmarkSchema {
-        target: "rust",
-        schema: "rust/benchmarks/strings.tafla",
-        directory: "rust/benchmarks/src/codecs/tafla_gen_strings",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "go",
-        schema: "go/benchmarks/strings.tafla",
-        directory: "go/benchmarks/generated/strings",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "cpp",
-        schema: "cpp/benchmarks/strings.tafla",
-        directory: "cpp/benchmarks/generated/strings",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "csharp",
-        schema: "csharp/benchmarks/strings.tafla",
-        directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/Strings",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "swift",
-        schema: "swift/benchmarks/strings.tafla",
-        directory: "swift/benchmarks/Sources/GeneratedStrings",
-        package: None,
-    },
-];
-
-/// The schemas of the suites of lists of strings, which are copies of one
-/// schema, since the suites write and read the same lists. Each directory
-/// holds the generated code and nothing else.
-pub const LISTS_SCHEMAS: &[BenchmarkSchema] = &[
-    BenchmarkSchema {
-        target: "typescript",
-        schema: "typescript/benchmarks/strings/lists/lists.tafla",
-        directory: "typescript/benchmarks/strings/lists/generated",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "java",
-        schema: "java/benchmarks/src/main/tafla/lists.tafla",
-        directory: "java/benchmarks/src/main/java",
-        package: Some("io.github.snovader.tafla.benchmarks.generated.lists"),
-    },
-    BenchmarkSchema {
-        target: "go",
-        schema: "go/benchmarks/lists.tafla",
-        directory: "go/benchmarks/generated/lists",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "csharp",
-        schema: "csharp/benchmarks/lists.tafla",
-        directory: "csharp/benchmarks/Tafla.Benchmarks/Generated/Lists",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "swift",
-        schema: "swift/benchmarks/lists.tafla",
-        directory: "swift/benchmarks/Sources/GeneratedLists",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "cpp",
-        schema: "cpp/benchmarks/lists.tafla",
-        directory: "cpp/benchmarks/generated/lists",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "python",
-        schema: "python/benchmarks/src/tafla_benchmarks/generated/lists.tafla",
-        directory: "python/benchmarks/src/tafla_benchmarks/generated/lists",
-        package: None,
-    },
-    BenchmarkSchema {
-        target: "rust",
-        schema: "rust/benchmarks/lists.tafla",
-        directory: "rust/benchmarks/src/lists/generated",
-        package: None,
-    },
-];
-
-/// The schema of the TypeScript suite of optional fields and versions,
-/// whose suite only TypeScript has
-pub const PRESENCE_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
-    target: "typescript",
-    schema: "typescript/benchmarks/presence/presence.tafla",
-    directory: "typescript/benchmarks/presence/generated/tafla",
-    package: None,
-}];
-
-/// The schema of the TypeScript tests of strings that follow one another,
-/// which only the TypeScript that tafla-gen generates encodes as runs, and
-/// the directory of its generated code, which the tests of the TypeScript
-/// runtime run
-pub const STRING_RUNS_SCHEMAS: [BenchmarkSchema; 1] = [BenchmarkSchema {
-    target: "typescript",
-    schema: "typescript/core/test/string-runs/string-runs.tafla",
-    directory: "typescript/core/test/string-runs/generated",
-    package: None,
-}];
 
 impl BenchmarkSchema {
     pub fn source(&self) -> String {
         read(&Path::new(REPOSITORY).join(self.schema))
     }
+}
 
+impl BenchmarkSuite {
     pub fn golden(&self) -> Golden {
         let Some(package) = self.package else {
             return Golden {

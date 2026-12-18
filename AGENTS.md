@@ -154,9 +154,9 @@ between them: the author does.
   change only in a release, with `scripts/version.sh`.
 - The code that tafla-gen generates from the example schemas in `schemas/`
   lies in each language's test tree, whose checks and tests run it, and is
-  the generator's golden output. So is the code that it generates from each
-  comparison suite's `workloads.tafla`, in the suite. Regenerate it rather
-  than edit it, as `rust/gen/README.md` describes; a check or test that it
+  the generator's golden output. So is the code that it generates from the
+  benchmarks' shared schemas in `benchmarks/schemas/`, such as
+  `workloads.tafla`, in each suite. Regenerate it rather than edit it, as `rust/gen/README.md` describes; a check or test that it
   fails is a bug of the generator.
 - Keep the domain names the same in every language: table, field, layout,
   offset type, offset size, vector, builder, reader, and decode error. Make

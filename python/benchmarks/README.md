@@ -136,8 +136,8 @@ comparison uses its counterpart:
   of structs is packed into a `bytearray` and unpacked from
   `get_struct_array()`'s view with a precompiled `Struct("<fff")`, as
   tafla-gen's code does.
-- **tafla-gen** is the code that tafla-gen generates from
-  `generated/workloads.tafla`, in `generated/tafla/`. A message's
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in `generated/tafla/`. A message's
   `serialize()` appends every field, nested tables included, to a
   `TableWriter`'s `bytearray` in one call, and returns a view of it, and
   writes a vector of tables of fixed layout in one call too. A message of
@@ -160,9 +160,8 @@ comparison uses its counterpart:
   values. It takes the workloads' dataclasses, as the other codecs do, so it
   creates the document's dicts and the vector's tuples from them in each
   call, as the protobuf codec builds its messages, and reading creates the
-  workloads' dataclasses from the generated readers' values. Every suite has
-  a copy of the schema; after changing them, regenerate the code as
-  `rust/gen/README.md` describes.
+  workloads' dataclasses from the generated readers' values. After changing
+  the shared schema, regenerate the code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `Builder` of the default
   size, adding fields one by one with the generated functions, and reads them
   with the generated accessors. Columns are written with
@@ -671,8 +670,8 @@ native classes and with the pure-Python ones:
 ## Lists of strings
 
 `python -m tafla_benchmarks.lists` times how the code that tafla-gen generates
-from `generated/lists.tafla`, a copy of the TypeScript suite's
-`strings/lists/lists.tafla`, into `generated/lists/` writes and reads lists of
+from the repository's `benchmarks/schemas/lists.tafla`, which every lists
+suite shares, into `generated/lists/` writes and reads lists of
 10, 100 and 10,000 distinct strings, of 16 and 256 characters of ASCII and of 8
 characters of 3 bytes. They're the TypeScript suite's strings of those kinds,
 from its seeded generator, which `tests/test_lists.py` checks, and

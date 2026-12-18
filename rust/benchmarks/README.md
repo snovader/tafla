@@ -116,8 +116,8 @@ comparison uses its counterpart:
   bytes with `as_chunks()` and `from_le_bytes()`.
   tafla-gen's code converts each struct in the same way, but writes them
   straight into the table.
-- **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
-  in `src/codecs/tafla_gen/`. A message's `serialize()` counts the table's
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in `src/codecs/tafla_gen/`. A message's `serialize()` counts the table's
   length with a `TableSizer`, and then writes every field, nested tables
   included, into a `Vec` of that capacity with a `TableWriter`, in one
   allocation. A table whose fields' sizes the schema fixes is written whole:
@@ -131,8 +131,8 @@ comparison uses its counterpart:
   workload's items as they are, and convert each, with `From`, into the
   item's generated fields or struct as they write it. The generated getters
   of the vector and of the array return views, whose `iter()` the codec
-  reads into the workload's items. Every suite has a copy of the schema;
-  after changing them, regenerate the code as `gen/README.md` describes.
+  reads into the workload's items. After changing the shared schema,
+  regenerate the code as `gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder`, which
   starts empty and doubles as it grows, and each table with flatc's
   `create()` and its arguments. Columns are written from slices with
@@ -656,12 +656,12 @@ whose string fields the comparison times, rather than a vector of strings,
 which [Lists of strings](#lists-of-strings) times:
 
 - **tafla** writes a table of 16 string fields with a `TableBuilder`'s
-  `set_str()` and reads each with `get_str()`. **tafla-gen**'s code of
-  `strings.tafla`, in `src/codecs/tafla_gen_strings/`, writes the same table
+  `set_str()` and reads each with `get_str()`. **tafla-gen**'s code of the
+  repository's `benchmarks/schemas/strings.tafla`, which every strings suite
+  shares, in `src/codecs/tafla_gen_strings/`, writes the same table
   from its generated fields, which borrow the strings, with a `TableSizer`
   and a `TableWriter`, and reads each string with its getter, which calls
-  `get_str()`. `strings.tafla` is a copy of the other strings suites' schema.
-  Both write the same bytes, which the suite checks.
+  `get_str()`. Both write the same bytes, which the suite checks.
 - **flatbuffers** writes a vector of strings with `create_string()`, with a
   table written by hand in the shape that flatc generates from
   `table Strings { items: [string]; }`, and reads it after
@@ -895,8 +895,8 @@ strings: 16 and 256 characters of ASCII, and 8 characters of 3 bytes in
 UTF-8. Its lists are three kinds of the TypeScript suite's, in
 `typescript/benchmarks/strings/lists/shapes.ts`, from the same generator and
 seeds, which `tests/lists.rs` checks against strings that TypeScript printed.
-tafla-gen generates `src/lists/generated/` from `lists.tafla`, a copy of the
-TypeScript suite's schema, and writes and reads each list in two ways:
+tafla-gen generates `src/lists/generated/` from the repository's
+`benchmarks/schemas/lists.tafla`, which every lists suite shares, and writes and reads each list in two ways:
 
 - **tafla-gen [string]**, the vector of strings, `StringList`, whose items
   are the strings' UTF-8. A `TableSizer` and a `TableWriter` write it, its

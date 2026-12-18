@@ -151,8 +151,9 @@ comparisons use their counterparts:
   `BinaryPrimitives`, as the runtime's README reads a struct's scalars, and
   as Go's README recommends for records at fixed offsets, and read from
   `GetStructArray()`'s bytes with `BinaryPrimitives`, and with the getters.
-- **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
-  in `Tafla.Benchmarks/Generated/TaflaGen/`. A message's `…Fields` writes it
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in
+  `Tafla.Benchmarks/Generated/TaflaGen/`. A message's `…Fields` writes it
   with `Serialize()` into bytes of its exact length: the record, whose
   fields but its string the schema fixes, it lays out whole, into bytes
   from `TableWriter.CreateTableBytes()`, and the others it counts with a
@@ -164,9 +165,9 @@ comparisons use their counterparts:
   generated fields from them in each call, the vector's items and the
   structs as arrays, as the protobuf codec builds its messages. Its readers
   are `ref struct`s over the bytes, which read each field with a getter, a
-  column as its span, and the vector and the array through views. Every
-  suite has a copy of the schema; after changing them, regenerate the code
-  as `rust/gen/README.md` describes.
+  column as its span, and the vector and the array through views. After
+  changing the shared schema, regenerate the code as `rust/gen/README.md`
+  describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of
   1,024 bytes, as the C# tutorial creates one, which grows by doubling, and
   each table with the code that `flatc --csharp` generates from
@@ -316,7 +317,7 @@ does, from `csharp/`:
 dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- --quick
 ```
 
-After changing `workloads.tafla`, `lists.tafla` or `strings.tafla`,
+After changing the schemas in the repository's `benchmarks/schemas/`,
 regenerate tafla-gen's code, from `rust/`, with
 `TAFLA_GEN_UPDATE=1 cargo test -p tafla-gen`, as `rust/gen/README.md`
 describes. After changing `schemas/`, regenerate the libraries' code, with
@@ -640,8 +641,8 @@ marked `NoInlining`:
   into room for 3 bytes a UTF-16 code unit, or for 1 byte a code unit of a
   string of more than 255, grown for the rest of one that isn't ASCII, and
   reads each string with `GetString()`.
-  **tafla-gen**'s code of `strings.tafla`, a copy of the TypeScript suite's
-  schema, in `Tafla.Benchmarks/Generated/Strings/`, writes the same table
+  **tafla-gen**'s code of the repository's `benchmarks/schemas/strings.tafla`,
+  which every strings suite shares, in `Tafla.Benchmarks/Generated/Strings/`, writes the same table
   from its generated fields, which the codec creates in each call, encoding
   the strings once, into the thread's `StringScratch`, one after another as
   they lie in the table, which a `TableSizer` takes their lengths from and
@@ -899,9 +900,9 @@ one UTF-16 code unit each. They're three of the eight kinds of strings of
 the TypeScript suite of lists, `typescript/benchmarks/strings/lists/`, with
 its values: `ListShapes.cs` makes them with the comparison's xorshift, from
 the seed that TypeScript gives each shape, as `ListsTests` checks against
-values that the TypeScript suite printed. tafla-gen's code of
-`lists.tafla`, a copy of the TypeScript suite's schema, in
-`Tafla.Benchmarks/Generated/Lists/`, writes each list in two ways:
+values that the TypeScript suite printed. tafla-gen's code of the
+repository's `benchmarks/schemas/lists.tafla`, which every lists suite
+shares, in `Tafla.Benchmarks/Generated/Lists/`, writes each list in two ways:
 
 - **tafla-gen [string]**, the vector of strings, `StringList`: its
   `…Fields` encodes the strings once, with a `StringCursor`, into the

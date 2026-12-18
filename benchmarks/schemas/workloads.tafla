@@ -1,6 +1,6 @@
 // The comparison suites' workloads, whose tables tafla-gen's code writes and
-// reads as the suites' hand-built TableBuilder codecs do. Every suite has a
-// copy of this schema, which rust/gen/tests/benchmarks.rs keeps the same.
+// reads as the suites' hand-built TableBuilder codecs do. Every suite's code
+// is generated from this schema, as rust/gen/tests/benchmarks.rs checks.
 
 /// A small table: two float64s, an int64 and a 16-byte string
 message Record {

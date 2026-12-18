@@ -133,16 +133,16 @@ comparisons use their counterparts:
   `storeBytes(of:toByteOffset:as:)` into an array, which the builder keeps
   with `setStructArray(_:size:alignment:)`, and read from the bytes of
   `structArray(at:size:)` with `Float(littleEndianBytes:at:)`.
-- **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
-  in `Sources/GeneratedTafla`. A message's fields' `serialize()` counts the
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in `Sources/GeneratedTafla`. A message's fields' `serialize()` counts the
   table's length with a `TableSizer`, and then writes every field, nested
   tables included, into bytes of that length with a `TableWriter`, in one
   allocation. Its readers are nonescapable views of the bytes, whose getters
   read each field when it's asked for. It takes the workloads' types, as the
   other codecs do, so it collects the generated fields of the vector's items
   and the array's structs into an array in each call, as the protobuf codec
-  collects its messages. Every suite has a copy of the schema; after changing
-  them, regenerate the code as `rust/gen/README.md` describes.
+  collects its messages. After changing the shared schema, regenerate the
+  code as `rust/gen/README.md` describes.
 - **FlatBuffers** builds each message with a new `FlatBufferBuilder` of the
   default 1 KiB, which grows by doubling, and each table with the functions
   that `flatc --swift` generates from `schemas/workloads.fbs`, in
@@ -544,8 +544,9 @@ suite's `yarn bench:lists`, with the same strings, which
 generator and seeds, and which `swift test` checks against strings that the
 TypeScript suite printed.
 
-tafla-gen generates the code from `lists.tafla`, a copy of the TypeScript
-suite's schema, into `Sources/GeneratedLists`, and
+tafla-gen generates the code from the repository's
+`benchmarks/schemas/lists.tafla`, which every lists suite shares, into
+`Sources/GeneratedLists`, and
 `Sources/Codecs/ListCodecs.swift` writes and reads each list in two ways:
 
 - **tafla-gen [string]**, the vector of strings, `StringList`. Its fields
@@ -682,8 +683,9 @@ which [Lists of strings](#lists-of-strings) times.
   and the others in an array, and reads each with `string(at:)`, which
   validates the string as a `UTF8Span` and copies it with
   `String(copying:)`.
-- **tafla-gen** is the code that tafla-gen generates from `strings.tafla`,
-  a copy of the other strings suites' schema, in `Sources/GeneratedStrings`.
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/strings.tafla`, which every strings suite shares, in
+  `Sources/GeneratedStrings`.
   It creates the generated fields from the input in each call, as the
   protobuf codec creates its message, counts the table with a `TableSizer`
   and writes it with a `TableWriter`, in one allocation, and reads each

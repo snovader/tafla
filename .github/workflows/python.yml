@@ -67,6 +67,11 @@ jobs:
               - ".github/workflows/python.yml"
               - "conformance/**"
               - "python/**"
+              # The benchmarks' shared schemas of the workloads and lists,
+              # from which the suite's code is generated. It has no strings
+              # suite.
+              - "benchmarks/schemas/workloads.tafla"
+              - "benchmarks/schemas/lists.tafla"
               # Which writes the versions into the native crate's lock file
               - "scripts/version.sh"
               # The Rust runtime, which the native classes build on

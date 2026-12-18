@@ -73,6 +73,9 @@ jobs:
               - ".github/workflows/csharp.yml"
               - "conformance/**"
               - "csharp/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suite's code is generated
+              - "benchmarks/schemas/**"
               # Sets the runtime's version, in its lock files too
               - "scripts/version.sh"
             # tafla-gen, which the package Tafla.Gen packs
