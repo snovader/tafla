@@ -1091,6 +1091,5 @@ whose checkout runs it:
 
 ```sh
 git switch --detach 2112e96687102011451342356e8c054a162e21ca
-cd java
 ./gradlew :benchmarks:jmh --jmhArgs="BuilderBenchmark"
 ```
