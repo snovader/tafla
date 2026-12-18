@@ -46,6 +46,7 @@ jobs:
       pull-requests: read
     outputs:
       java: ${{ inputs.all_paths && 'true' || steps.filter.outputs.java }}
+      benchmark: ${{ inputs.all_paths && 'true' || steps.filter.outputs.benchmark }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -69,6 +70,12 @@ jobs:
               - "rust/rust-toolchain.toml"
               - "rust/gen/**"
               - "schemas/**"
+            # The benchmarks and the runtime that they build, which the
+            # benchmark job runs for. They don't use the generator, whose
+            # output in java/benchmarks is checked by the Rust workflow.
+            benchmark:
+              - ".github/workflows/java.yml"
+              - "java/**"
 
   build:
     name: Build (Java ${{ matrix.java_version }})
@@ -112,7 +119,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.java == 'true' && !inputs.skip_benchmarks
+    if: needs.changes.outputs.benchmark == 'true' && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
