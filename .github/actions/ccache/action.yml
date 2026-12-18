@@ -74,9 +74,10 @@ runs:
     # files again under a new key. A missing count saves, as before.
     - name: Check whether the build missed the cache
       id: missed
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: inputs.save == 'true' && (github.ref == 'refs/heads/main' || inputs.name == 'fuzz-x86-64')
       shell: bash
       run: |
+        ccache --print-stats | grep -E 'cache_(hit|miss)'
         misses=$(ccache --print-stats | awk -F '\t' '$1 == "cache_miss" { print $2 }') || misses=
         if [[ "$misses" == 0 ]]; then
           echo "::notice::Not saving the compiler cache, since every compile hit"
