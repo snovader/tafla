@@ -51,6 +51,7 @@ jobs:
     outputs:
       rust: ${{ inputs.all_paths && 'true' || steps.filter.outputs.rust }}
       runtime: ${{ inputs.all_paths && 'true' || steps.filter.outputs.runtime }}
+      benchmark: ${{ inputs.all_paths && 'true' || steps.filter.outputs.benchmark }}
     steps:
       # A pull request lists its files through the API, and a push compares
       # its commits, which needs the repository
@@ -153,6 +154,16 @@ jobs:
               - "conformance/**"
               - "rust/Cargo.lock"
               - "rust/Cargo.toml"
+              - "rust/core/**"
+              - "rust/rust-toolchain.toml"
+            # The benchmarks and what they build with, the runtime, the
+            # workspace's manifests and the toolchain, which the benchmark job
+            # runs for. They don't use the generator, whose output in
+            # rust/benchmarks its tests check.
+            benchmark:
+              - ".github/workflows/rust.yml"
+              - "rust/Cargo.*"
+              - "rust/benchmarks/**"
               - "rust/core/**"
               - "rust/rust-toolchain.toml"
 
@@ -373,7 +384,7 @@ jobs:
   benchmark:
     name: Benchmark
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && !inputs.skip_benchmarks
+    if: needs.changes.outputs.benchmark == 'true' && !inputs.skip_benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
