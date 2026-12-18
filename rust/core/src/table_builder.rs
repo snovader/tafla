@@ -1201,23 +1201,20 @@ fn within_depth(
 ) -> Result<Vec<NestedTable<'_>>, BuildError> {
     items
         .into_iter()
-        .map(|item| Ok(item.within_depth(level)?.0))
+        .map(|item| item.within_depth(level))
         .collect()
 }
 
 impl<'a> NestedTable<'a> {
-    /// The table as a field of a table at `level`, and how deep tables then
-    /// nest, the builder's own included, at most `MAX_IN_PLACE_DEPTH`. A
-    /// builder that would nest them deeper is written into its bytes.
-    #[allow(clippy::cast_possible_truncation)]
-    fn within_depth(self, level: u16) -> Result<(Self, u16), BuildError> {
-        let depth = nested_depth(level, self.depth());
-        if depth <= TableBuilder::MAX_IN_PLACE_DEPTH {
-            // At most `MAX_IN_PLACE_DEPTH`
-            return Ok((self, depth as u16));
+    /// The table as a field of a table at `level`, written into its bytes
+    /// if it's a builder that would make tables nest more than
+    /// `MAX_IN_PLACE_DEPTH` deep, the builder's own included
+    fn within_depth(self, level: u16) -> Result<Self, BuildError> {
+        if nested_depth(level, self.depth()) <= TableBuilder::MAX_IN_PLACE_DEPTH {
+            return Ok(self);
         }
 
-        Ok((self.into_bytes()?, level))
+        self.into_bytes()
     }
 
     /// The table as its bytes, written now from a builder, and padded as it
