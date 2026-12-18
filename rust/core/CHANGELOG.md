@@ -300,9 +300,14 @@ first commits, for code built from its source before the release.
   builder that it owns, so a chain of builders nested about 8,000 deep
   overflowed a 2 MiB thread's stack in `to_bytes()` in a release build, and
   about 26,000 deep when it was dropped, which aborts the process. Tables
-  nested 512 deep are written and dropped on 2 MiB in a debug build. Each
-  builder keeps its depth in its padding, so it's 48 bytes as before, and
-  only the setters of nested tables check it.
+  nested 512 deep are written and dropped on 2 MiB in a debug build. A
+  table recorded in place is rejected before its fill runs, so a fill that
+  recurses stops at the limit. Each builder keeps its depth in its padding,
+  so it's 48 bytes as before, and `InPlaceTable` its level, and only the
+  setters of nested tables check them: with functions aligned to 64 bytes,
+  the builder benchmarks' chains, trees and nestings took 0.98 to 1.04 of
+  the time, with an A/A pair at 0.97 to 1.02, and the comparison's tafla
+  writes 0.99 to 1.01.
 - `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
   strings or items whose bytes sum past `u64::MAX`, such as strings that
   share their bytes, with `BuildError::TooLong`, and leave the builder as it

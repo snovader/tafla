@@ -314,8 +314,10 @@ than panicking, since WebAssembly builds abort on panic:
   and dropping a builder that owns those nested in it, takes the thread's
   stack for each level, and a stack overflow aborts the process. A field
   that would nest them deeper is `BuildError::TooDeep`, from its setter,
-  which leaves the builder as it was. 512 levels are written on 2 MiB of
-  stack, Rust's default for a spawned thread, in a debug build.
+  which leaves the builder as it was, and `set_table_with()` returns it
+  before its `fill` runs, so a fill that recurses stops there. 512 levels
+  are written on 2 MiB of stack, Rust's default for a spawned thread, in a
+  debug build.
 - The compiler offers a layout's `version()` and `TableReader::version()`
   only for a layout with a version, through `TableLayout`'s `VERSIONED`
   parameter.

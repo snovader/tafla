@@ -626,6 +626,37 @@ fn test_a_table_nested_deeper_than_max_depth_is_rejected_and_leaves_the_builder_
     });
 }
 
+/// A table that fails while tables are recorded in place in it leaves the
+/// builder nesting no deeper than before, so it nests as deep as ever
+#[test]
+fn test_tables_recorded_in_place_before_an_error_leave_the_depth_as_it_was() {
+    const DEPTH: usize = TableBuilder::MAX_DEPTH;
+    let layout = TableLayout::DEFAULT;
+
+    on_thread_stack(|| {
+        let mut builder = TableBuilder::new(1, layout).unwrap();
+        let error = builder.set_table_with(1, |table| {
+            in_place_chain(table, DEPTH - 1, None)?;
+            Err(CallerError::Caller)
+        });
+        assert_eq!(error, Err(CallerError::Caller));
+        builder.set_u8(7).unwrap();
+
+        for _ in 0..DEPTH {
+            let mut parent = TableBuilder::new(1, layout).unwrap();
+            parent.set_table(builder).unwrap();
+            builder = parent;
+        }
+        let bytes = builder.into_bytes().unwrap();
+        assert_eq!(
+            bytes,
+            builder_chain(DEPTH, layout, nest_table)
+                .into_bytes()
+                .unwrap()
+        );
+    });
+}
+
 #[test]
 fn test_reject_header_of_usize_max_fields() {
     assert_eq!(
