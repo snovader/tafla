@@ -16,9 +16,11 @@ on:
         type: number
         default: 300
 
-# Read-only, unless a job asks for more
+# Read-only, unless a job asks for more. Each target reads the artifacts of
+# earlier runs, to restore its corpus.
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -65,13 +67,12 @@ jobs:
         run: cargo install cargo-fuzz --locked
 
       # The corpus that earlier runs grew, so that each run starts where the
-      # last left off. A run saves its own under a new key.
+      # last left off
       - name: Restore the corpus
-        uses: actions/cache@v6
+        uses: ./.github/actions/fuzz-corpus
         with:
+          name: rust-${{ matrix.target }}
           path: rust/fuzz/corpus/${{ matrix.target }}
-          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ matrix.target }}-
 
       - name: Build the fuzz targets
         run: cargo +nightly fuzz build
@@ -86,6 +87,13 @@ jobs:
           cargo +nightly fuzz run ${{ matrix.target }} \
               fuzz/corpus/${{ matrix.target }} ${{ matrix.seeds }} -- \
               -max_total_time="$SECONDS_PER_TARGET" -timeout=10 ${{ matrix.options }}
+
+      - name: Save the corpus
+        uses: ./.github/actions/fuzz-corpus
+        with:
+          name: rust-${{ matrix.target }}
+          path: rust/fuzz/corpus/${{ matrix.target }}
+          save: true
 
       - name: Upload crashes
         if: failure()
@@ -114,7 +122,7 @@ jobs:
         uses: actions/checkout@v7
 
       # Without the build cache, which would save the corpus under go.sum's
-      # key; the next step keeps it instead
+      # key; the corpus's artifact keeps it instead
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
@@ -128,17 +136,23 @@ jobs:
         run: echo "path=$(go env GOCACHE)/fuzz/github.com/snovader/tafla/go/tests/${{ matrix.target }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore the corpus
-        uses: actions/cache@v6
+        uses: ./.github/actions/fuzz-corpus
         with:
+          name: go-${{ matrix.target }}
           path: ${{ steps.corpus.outputs.path }}
-          key: fuzz-go-corpus-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-go-corpus-${{ matrix.target }}-
 
       # Go writes an input that fails to testdata/fuzz
       - name: Run the fuzz target
         env:
           SECONDS_PER_TARGET: ${{ inputs.seconds || 300 }}
         run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime "${SECONDS_PER_TARGET}s" .
+
+      - name: Save the corpus
+        uses: ./.github/actions/fuzz-corpus
+        with:
+          name: go-${{ matrix.target }}
+          path: ${{ steps.corpus.outputs.path }}
+          save: true
 
       - name: Upload crashes
         if: failure()
@@ -177,13 +191,10 @@ jobs:
               "libclang-rt-$(clang++ -dumpversion | cut -d. -f1)-dev"
 
       - name: Restore the corpus
-        uses: actions/cache@v6
+        uses: ./.github/actions/fuzz-corpus
         with:
+          name: cpp-${{ matrix.target }}-${{ matrix.build }}
           path: cpp/build/corpus/${{ matrix.target }}
-          key: fuzz-cpp-corpus-${{ matrix.target }}-${{ matrix.build }}-${{ github.run_id }}
-          restore-keys: |
-            fuzz-cpp-corpus-${{ matrix.target }}-${{ matrix.build }}-
-            fuzz-cpp-corpus-${{ matrix.target }}-
 
       # The C++ workflow's runs on main save them
       - name: Restore the fetched dependencies
@@ -207,6 +218,13 @@ jobs:
           build/fuzz/fuzz_${{ matrix.target }} build/corpus/${{ matrix.target }} ../conformance/valid \
               ../conformance/equivalent ../conformance/invalid -max_total_time="$SECONDS_PER_TARGET" -timeout=10 \
               -artifact_prefix=build/artifacts/
+
+      - name: Save the corpus
+        uses: ./.github/actions/fuzz-corpus
+        with:
+          name: cpp-${{ matrix.target }}-${{ matrix.build }}
+          path: cpp/build/corpus/${{ matrix.target }}
+          save: true
 
       - name: Upload crashes
         if: failure()
@@ -241,11 +259,10 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Restore the corpus
-        uses: actions/cache@v6
+        uses: ./.github/actions/fuzz-corpus
         with:
+          name: swift-${{ matrix.target }}
           path: swift/Fuzz/.build/corpus/${{ matrix.target }}
-          key: fuzz-swift-corpus-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: fuzz-swift-corpus-${{ matrix.target }}-
 
       - name: Build the fuzz target
         run: swift build -c release --sanitize=fuzzer --sanitize=address --product ${{ matrix.target }}
@@ -260,6 +277,13 @@ jobs:
               .build/corpus/${{ matrix.target }} ../../conformance/valid ../../conformance/equivalent \
               ../../conformance/invalid -max_total_time="$SECONDS_PER_TARGET" -timeout=10 \
               -artifact_prefix=.build/artifacts/
+
+      - name: Save the corpus
+        uses: ./.github/actions/fuzz-corpus
+        with:
+          name: swift-${{ matrix.target }}
+          path: swift/Fuzz/.build/corpus/${{ matrix.target }}
+          save: true
 
       - name: Upload crashes
         if: failure()
@@ -308,11 +332,10 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Restore the corpus
-        uses: actions/cache@v6
+        uses: ./.github/actions/fuzz-corpus
         with:
+          name: csharp-${{ matrix.target }}-${{ matrix.arrays }}
           path: csharp/artifacts/fuzz/corpus/${{ matrix.target }}
-          key: fuzz-csharp-corpus-${{ matrix.target }}-${{ matrix.arrays }}-${{ github.run_id }}
-          restore-keys: fuzz-csharp-corpus-${{ matrix.target }}-${{ matrix.arrays }}-
 
       # fuzz.sh builds libfuzzer-dotnet and the targets, and runs the target
       # from the corpus and the conformance suite's tables. libFuzzer writes
@@ -322,6 +345,13 @@ jobs:
           SECONDS_PER_TARGET: ${{ inputs.seconds || 300 }}
           TAFLA_PORTABLE: ${{ matrix.arrays == 'copied' }}
         run: fuzz/fuzz.sh ${{ matrix.target }} -max_total_time="$SECONDS_PER_TARGET" -timeout=10
+
+      - name: Save the corpus
+        uses: ./.github/actions/fuzz-corpus
+        with:
+          name: csharp-${{ matrix.target }}-${{ matrix.arrays }}
+          path: csharp/artifacts/fuzz/corpus/${{ matrix.target }}
+          save: true
 
       - name: Upload crashes
         if: failure()
