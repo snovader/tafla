@@ -1,6 +1,7 @@
 //! Times tafla's runtime and other Rust crates on the TypeScript comparison's
-//! workloads, as README.md describes. `cargo run --bin report` then prints
-//! each benchmark's fastest sample.
+//! workloads, and then tafla's ways of nesting tables in the nested writes,
+//! as README.md describes. `cargo run --bin report` then prints each
+//! benchmark's fastest sample.
 
 use std::hint::black_box;
 use std::time::Duration;
@@ -9,14 +10,14 @@ use criterion::measurement::WallTime;
 use criterion::{BenchmarkGroup, Criterion, criterion_group, criterion_main};
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::LeBytes;
+use tafla_benchmarks::codecs::{InPlace, LeBytes};
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
 use tafla_benchmarks::sized_items;
 use tafla_benchmarks::workloads::{
     self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
     SAMPLE, SampleShape, Shape, StructsShape, thousands,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access};
+use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
 
 type Group<'a> = BenchmarkGroup<'a, WallTime>;
 
@@ -34,7 +35,7 @@ criterion_group! {
         .measurement_time(Duration::from_secs(1))
         .sample_size(50)
         .nresamples(1000);
-    targets = record, documents, list, structs, item_access, sized_items, sample
+    targets = record, documents, list, structs, item_access, sized_items, sample, nested_writes
 }
 
 criterion_main!(comparison);
@@ -161,6 +162,27 @@ fn sample(criterion: &mut Criterion) {
     });
 }
 
+/// Times tafla's ways of nesting the document's columns and the vector's
+/// items, each against the writer in place
+fn nested_writes(criterion: &mut Criterion) {
+    for rows in DOCUMENT_ROWS {
+        let document = workloads::document(rows);
+        let name = format!("nested writes: document of {} rows", thousands(rows));
+
+        group(criterion, &name, |group| {
+            for_each_nested_write!(|codec| nested_write::<DocumentShape, _>(
+                group, codec, &document
+            ));
+        });
+    }
+
+    let list = workloads::list(LIST_ITEMS);
+    let name = format!("nested writes: vector of {LIST_ITEMS} nested tables");
+    group(criterion, &name, |group| {
+        for_each_nested_write!(|codec| nested_write::<ListShape, _>(group, codec, &list));
+    });
+}
+
 /// Runs a group of benchmarks, which `add` adds a codec at a time, so that
 /// the codecs run one after another
 fn group(criterion: &mut Criterion, name: &str, add: impl FnOnce(&mut Group<'_>)) {
@@ -187,6 +209,16 @@ fn deserialize<S: Shape, C: Workload<S>>(group: &mut Group<'_>, codec: C, input:
     group.bench_function(C::NAME, |bencher| {
         bencher.iter(|| codec.deserialize(black_box(bytes.as_ref())));
     });
+}
+
+/// Times writing `input` as [`serialize()`] does, after checking that the
+/// way writes the bytes that the writer in place writes
+fn nested_write<S: Shape, C: Workload<S>>(group: &mut Group<'_>, codec: C, input: &S::Value<'_>)
+where
+    InPlace: Workload<S>,
+{
+    checked(check::same_bytes::<S, _, _>(InPlace, codec, input));
+    serialize::<S, C>(group, codec, input);
 }
 
 /// Times summing column `a` of the bytes that the codec wrote of `input`

@@ -12,15 +12,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tafla_benchmarks::check;
 use tafla_benchmarks::codec::{Codec, DocumentWorkload, Error, Workload};
-use tafla_benchmarks::codecs::LeBytes;
+use tafla_benchmarks::codecs::{InPlace, LeBytes};
 use tafla_benchmarks::item_access::{self, ItemAccess, ItemBytes};
 use tafla_benchmarks::sized_items;
 use tafla_benchmarks::string_workloads::{self, StringsShape};
 use tafla_benchmarks::workloads::{
     self, DOCUMENT_ROWS, Document, DocumentShape, LIST_ITEMS, ListShape, RECORD, RecordShape,
-    SAMPLE, SampleShape, Shape, StructsShape,
+    SAMPLE, SampleShape, Shape, StructsShape, thousands,
 };
-use tafla_benchmarks::{for_each_codec, for_each_item_access};
+use tafla_benchmarks::{for_each_codec, for_each_item_access, for_each_nested_write};
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -168,7 +168,32 @@ fn count_workloads() -> Result<(), Error> {
     group("fixed-size record: deserialize", || {
         for_each_codec!(|codec| deserialize::<SampleShape, _>(codec, &SAMPLE)?);
         deserialize::<SampleShape, _>(LeBytes, &SAMPLE)
-    })
+    })?;
+
+    count_nested_writes()
+}
+
+/// Counts the nested writes' ways of nesting tables, named as the
+/// comparison names their groups
+fn count_nested_writes() -> Result<(), Error> {
+    for rows in DOCUMENT_ROWS {
+        let document = workloads::document(rows);
+        let name = format!("nested writes: document of {} rows", thousands(rows));
+
+        group(&name, || {
+            for_each_nested_write!(|codec| nested_write::<DocumentShape, _>(codec, &document)?);
+            Ok(())
+        })?;
+    }
+
+    let list = workloads::list(LIST_ITEMS);
+    group(
+        &format!("nested writes: vector of {LIST_ITEMS} nested tables"),
+        || {
+            for_each_nested_write!(|codec| nested_write::<ListShape, _>(codec, &list)?);
+            Ok(())
+        },
+    )
 }
 
 /// Counts the strings comparison's calls, of each shape
@@ -203,6 +228,16 @@ fn serialize<S: Shape, C: Workload<S>>(codec: C, input: &S::Value<'_>) -> Result
         black_box(codec.serialize(black_box(input)).ok());
     });
     Ok(())
+}
+
+/// Counts writing `input` as [`serialize()`] does, after checking that the
+/// way writes the bytes that the writer in place writes
+fn nested_write<S: Shape, C: Workload<S>>(codec: C, input: &S::Value<'_>) -> Result<(), Error>
+where
+    InPlace: Workload<S>,
+{
+    check::same_bytes::<S, _, _>(InPlace, codec, input)?;
+    serialize::<S, C>(codec, input)
 }
 
 /// Counts reading the bytes that the codec wrote of `input`

@@ -1,3 +1,5 @@
+mod nested_writes;
+
 use std::borrow::Cow;
 
 use tafla::{
@@ -12,6 +14,8 @@ use crate::workloads::{
     StructsShape, sum_column,
 };
 
+pub use self::nested_writes::{BorrowedBuilders, InPlace, SeparateBuilders};
+
 const DOCUMENT_VERSION: u32 = 1;
 const DOCUMENT_LAYOUT: TableLayout<true> =
     TableLayout::DEFAULT.sized().with_version(DOCUMENT_VERSION);
@@ -24,9 +28,10 @@ const ITEM_ALIGNMENT: Alignment = Alignment::Four;
 
 /// tafla's runtime, as its README shows.
 ///
-/// Tables are nested from their builders, which borrow the columns, and
-/// arrays are read in place as `ArrayView`s, whose `to_cow()` borrows them
-/// when they're aligned on a little-endian host.
+/// Tables are nested in place, in their parent's builder, with
+/// `set_table_with()` and `set_vector_with()`, the builders borrow the
+/// columns, and arrays are read in place as `ArrayView`s, whose `to_cow()`
+/// borrows them when they're aligned on a little-endian host.
 ///
 /// The runtime writes tables, and leaves fixed-size records to the standard
 /// library, as its README says. The fixed-size record is written with
