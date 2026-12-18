@@ -1150,20 +1150,10 @@ public readonly record struct TrackFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(5, Track.TableLayout);
-        sizer.AddUInt32();
-        sizer.AddStruct(size: 8);
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 38);
-        sizer.AddFloat32Array(Points.Length);
-        sizer.AddString(Name);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetUInt32(0, Id);
-        Origin.Write(writer.ReserveStruct(1, size: 8));
-        writer.SetTable(2, alignment: 1);
-        Frame.PutTo(writer.ReserveTableBytes(38));
-        writer.SetFloat32Array(3, Points.Span);
-        writer.SetString(4, Name);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -1218,22 +1208,34 @@ public readonly record struct TrackFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(5, Track.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Track"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddUInt32();
         sizer.AddStruct(size: 8);
         sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 38);
         sizer.AddFloat32Array(Points.Length);
         sizer.AddString(Name);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Track"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetUInt32(0, Id);
         Origin.Write(writer.ReserveStruct(1, size: 8));
         writer.SetTable(2, alignment: 1);
         Frame.PutTo(writer.ReserveTableBytes(38));
         writer.SetFloat32Array(3, Points.Span);
         writer.SetString(4, Name);
-
-        return writer.Bytes;
     }
 }
 
@@ -1449,27 +1451,10 @@ public readonly record struct SpanFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(4, Span.TableLayout);
-        sizer.AddString(Name);
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 16);
-        sizer.AddTable(alignment: 1);
-        sizer.AddTableBytes(1, size: 38);
-        sizer.AddVector(Ranges.Length);
-        sizer.AddTableBytes(Ranges.Length, size: 16);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetString(0, Name);
-        writer.SetTable(1, alignment: 1);
-        Range.PutTo(writer.ReserveTableBytes(16));
-        writer.SetTable(2, alignment: 1);
-        Frame.PutTo(writer.ReserveTableBytes(38));
-        var items3 = Ranges.Span;
-        var vector3 = writer.SetVector(3, items3.Length);
-        for (var item = 0; item < items3.Length; item++)
-        {
-            items3[item].PutTo(writer.ReserveTableBytes(16));
-            writer.SetItemEnd(vector3, item);
-        }
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -1530,6 +1515,17 @@ public readonly record struct SpanFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(4, Span.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Span"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddString(Name);
         sizer.AddTable(alignment: 1);
         sizer.AddTableBytes(1, size: 16);
@@ -1537,8 +1533,11 @@ public readonly record struct SpanFields
         sizer.AddTableBytes(1, size: 38);
         sizer.AddVector(Ranges.Length);
         sizer.AddTableBytes(Ranges.Length, size: 16);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Span"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetString(0, Name);
         writer.SetTable(1, alignment: 1);
         Range.PutTo(writer.ReserveTableBytes(16));
@@ -1551,8 +1550,6 @@ public readonly record struct SpanFields
             items3[item].PutTo(writer.ReserveTableBytes(16));
             writer.SetItemEnd(vector3, item);
         }
-
-        return writer.Bytes;
     }
 }
 

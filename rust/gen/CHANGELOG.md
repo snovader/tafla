@@ -257,6 +257,20 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- The C# that tafla-gen generates for a message with strings of its own
+  that isn't written whole adds and writes its fields once, in private
+  `AddTo()` and `WriteTo()` methods of its fields, which `SerializeInto()`
+  and `SerializeCounted()` both call, rather than in a copy in each. The
+  generated code is 163 lines shorter in the example schemas and the suites.
+  Neither method branches on the bytes that it writes into, since a branch
+  gives a method data for the JIT's dynamic PGO: one body for both, which
+  took `null` for new bytes, made .NET 10 inline the nested tables'
+  `AddTo()` and `WriteTo()` into `SerializeInto()`, whose code grew from
+  1,448 to 4,472 bytes, and wrote the document of 100 rows in 1.09 to 1.23
+  of the time. With the two methods, C#'s buffer-writers suite, on an Apple
+  M2 Pro with .NET 10, wrote it with `SerializeInto()` in 0.94 of the time,
+  tables of 16 strings in 0.98 to 0.99, and every other row within the
+  noise of an A/A pair. The bytes and the errors are unchanged.
 - A message, table, struct or enum can take the name of one of the 14
   macros of C's headers, such as `EOF`, `NULL`, `NAN` and `SIGINT`, which
   the checker rejected for every target. Generated C++ names such a type

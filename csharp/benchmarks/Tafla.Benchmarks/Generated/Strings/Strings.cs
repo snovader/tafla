@@ -156,40 +156,10 @@ public readonly record struct StringsFields
     public int SerializeInto(byte[] bytes)
     {
         var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
-        sizer.AddString(S0);
-        sizer.AddString(S1);
-        sizer.AddString(S2);
-        sizer.AddString(S3);
-        sizer.AddString(S4);
-        sizer.AddString(S5);
-        sizer.AddString(S6);
-        sizer.AddString(S7);
-        sizer.AddString(S8);
-        sizer.AddString(S9);
-        sizer.AddString(S10);
-        sizer.AddString(S11);
-        sizer.AddString(S12);
-        sizer.AddString(S13);
-        sizer.AddString(S14);
-        sizer.AddString(S15);
+        AddTo(ref sizer);
 
         var writer = sizer.CreateWriter(bytes);
-        writer.SetString(0, S0);
-        writer.SetString(1, S1);
-        writer.SetString(2, S2);
-        writer.SetString(3, S3);
-        writer.SetString(4, S4);
-        writer.SetString(5, S5);
-        writer.SetString(6, S6);
-        writer.SetString(7, S7);
-        writer.SetString(8, S8);
-        writer.SetString(9, S9);
-        writer.SetString(10, S10);
-        writer.SetString(11, S11);
-        writer.SetString(12, S12);
-        writer.SetString(13, S13);
-        writer.SetString(14, S14);
-        writer.SetString(15, S15);
+        WriteTo(ref writer);
 
         return writer.ByteLength;
     }
@@ -271,6 +241,17 @@ public readonly record struct StringsFields
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(16, Strings.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+
+    /// <summary>Adds the fields of a <see cref="Strings"/> to its sizer, counting its strings.</summary>
+    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddString(S0);
         sizer.AddString(S1);
         sizer.AddString(S2);
@@ -287,8 +268,11 @@ public readonly record struct StringsFields
         sizer.AddString(S13);
         sizer.AddString(S14);
         sizer.AddString(S15);
+    }
 
-        var writer = sizer.CreateWriter();
+    /// <summary>Writes the fields of a <see cref="Strings"/> with its writer, encoding its strings.</summary>
+    private void WriteTo(ref global::Tafla.TableWriter writer)
+    {
         writer.SetString(0, S0);
         writer.SetString(1, S1);
         writer.SetString(2, S2);
@@ -305,7 +289,5 @@ public readonly record struct StringsFields
         writer.SetString(13, S13);
         writer.SetString(14, S14);
         writer.SetString(15, S15);
-
-        return writer.Bytes;
     }
 }

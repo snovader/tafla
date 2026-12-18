@@ -84,9 +84,9 @@ const STYLE: Style = Style {
 /// those of `object`, the private `PrintMembers()` of a record, a message's
 /// `FormatVersion`, `FirstVersion`, `VersionOf()` and `TableLayout`, the
 /// `Serialize()`, `SerializeInto()`, `SerializeTo()` and `SerializeCounted()` of its fields, the
-/// `AddTo()` and `WriteTo()` with which a table's fields are written in its parent, and its
-/// `MaxByteLength()`, or `PutTo()`, with which a table of fields of fixed sizes is written whole,
-/// and a struct's `Size`, `Alignment`, `Write()` and `SerializeArray()`. A
+/// `AddTo()` and `WriteTo()` with which a table's fields are written in its parent, and a
+/// message's in its counted bodies, a table's `MaxByteLength()`, or `PutTo()`, with which a
+/// table of fields of fixed sizes is written whole, and a struct's `Size`, `Alignment`, `Write()` and `SerializeArray()`. A
 /// field named after its own definition or its definition's fields takes one
 /// too, since C# reserves a type's name for its constructors. `reserved.rs`
 /// keeps declarations from taking the names of these members, which their
@@ -800,6 +800,11 @@ impl Generator<'_> {
         let strings = EncodedStrings::of(definition);
         let cursor = self.message_cursor(definition, false);
         let counted = self.message_cursor(definition, true);
+        // A message with strings of its own that isn't written whole writes
+        // them in `SerializeInto()` and in `SerializeCounted()` alike, with
+        // the same sizer and writer, which add and write its fields in its
+        // `AddTo()` and `WriteTo()`
+        let split = !strings.is_empty() && whole.is_none();
         if !strings.is_empty() {
             self.serialize_encoded(
                 writer,
@@ -822,36 +827,8 @@ impl Generator<'_> {
         writer.close("}");
         writer.blank();
 
-        summary(
-            writer,
-            &[
-                format!(
-                    "Writes {} {} with every field into the start of <paramref name=\"bytes\"/>, as",
-                    indefinite_article(name),
-                    cref(name)
-                ),
-                "<see cref=\"Serialize\"/> writes it into new bytes, and returns its length. The bytes needn't be zero,"
-                    .to_owned(),
-                "and those after the message keep their values. The caller owns them: writing into them again, as the"
-                    .to_owned(),
-                "next message does, overwrites this one, and what a reader of them reads.".to_owned(),
-            ],
-        );
-        writer.line(
-            "/// <returns>The number of bytes that hold the message, from the start of <paramref name=\"bytes\"/>.</returns>",
-        );
-        writer.line(
-            "/// <exception cref=\"global::System.ArgumentException\">The bytes are shorter than the message, before any of them is written.</exception>",
-        );
-        if !constant {
-            writer.line(&build_exception);
-        }
-        writer.line("public int SerializeInto(byte[] bytes)");
-        writer.line("{");
-        writer.indent();
-        self.counted_cursor(writer, counted.as_ref());
-        self.serialize_body(writer, definition, true, counted.as_ref());
-        writer.close("}");
+        let into_exception = (!constant).then_some(build_exception.as_str());
+        self.serialize_into(writer, definition, into_exception, split, counted.as_ref());
         writer.blank();
 
         self.serialize_to(
@@ -874,6 +851,140 @@ impl Generator<'_> {
                 counted.as_ref(),
             );
         }
+        if split {
+            writer.blank();
+            self.message_add_to_and_write_to(writer, definition, counted.as_ref());
+        }
+    }
+
+    /// A message's `SerializeInto()` the caller's bytes, which throws the
+    /// `build_exception` when its length isn't constant, with the body that
+    /// [`Self::serialize_split`] writes when its strings are counted in
+    /// `SerializeCounted()` too
+    fn serialize_into(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        build_exception: Option<&str>,
+        split: bool,
+        cursor: Option<&Cursor>,
+    ) {
+        let name = &definition.name;
+        summary(
+            writer,
+            &[
+                format!(
+                    "Writes {} {} with every field into the start of <paramref name=\"bytes\"/>, as",
+                    indefinite_article(name),
+                    cref(name)
+                ),
+                "<see cref=\"Serialize\"/> writes it into new bytes, and returns its length. The bytes needn't be zero,"
+                    .to_owned(),
+                "and those after the message keep their values. The caller owns them: writing into them again, as the"
+                    .to_owned(),
+                "next message does, overwrites this one, and what a reader of them reads.".to_owned(),
+            ],
+        );
+        writer.line(
+            "/// <returns>The number of bytes that hold the message, from the start of <paramref name=\"bytes\"/>.</returns>",
+        );
+        writer.line(
+            "/// <exception cref=\"global::System.ArgumentException\">The bytes are shorter than the message, before any of them is written.</exception>",
+        );
+        if let Some(build_exception) = build_exception {
+            writer.line(build_exception);
+        }
+        writer.line("public int SerializeInto(byte[] bytes)");
+        writer.line("{");
+        writer.indent();
+        self.counted_cursor(writer, cursor);
+        if split {
+            self.serialize_split(writer, definition, true, cursor);
+        } else {
+            self.serialize_body(writer, definition, true, cursor);
+        }
+        writer.close("}");
+    }
+
+    /// The body of a message's `SerializeInto()` or, not `into` the caller's
+    /// bytes, `SerializeCounted()`: the sizer and the writer, which its
+    /// `AddTo()` and `WriteTo()` add and write the fields with, and what the
+    /// method returns. The body has no branch, since one gives a method data
+    /// for the JIT's dynamic PGO, which made it inline the nested tables'
+    /// `AddTo()` and `WriteTo()` into `SerializeInto()` and slowed it.
+    fn serialize_split(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        into: bool,
+        cursor: Option<&Cursor>,
+    ) {
+        let strings = if cursor.is_some() {
+            ", ref strings"
+        } else {
+            ""
+        };
+        self.new_sizer(writer, definition);
+        writer.line(format!("AddTo(ref sizer{strings});"));
+        writer.blank();
+
+        create_writer(writer, into);
+        writer.line(format!("WriteTo(ref writer{strings});"));
+        writer.blank();
+        return_written(writer, into);
+    }
+
+    /// The private `AddTo()` and `WriteTo()` of a message that
+    /// [`Self::serialize_split`] writes, which add its fields to its sizer
+    /// and write them with its writer, counting its strings, as a table's add
+    /// and write its fields in its parent
+    fn message_add_to_and_write_to(
+        &self,
+        writer: &mut CodeWriter,
+        definition: &Definition,
+        cursor: Option<&Cursor>,
+    ) {
+        let name = &definition.name;
+        let parameter = if cursor.is_some() {
+            format!(", ref {} strings", self.runtime_type("StringCursor"))
+        } else {
+            String::new()
+        };
+
+        summary(
+            writer,
+            &[format!(
+                "Adds the fields of {} {} to its sizer, counting its strings.",
+                indefinite_article(name),
+                cref(name)
+            )],
+        );
+        writer.line(format!(
+            "private void AddTo(ref {} sizer{parameter})",
+            self.runtime_type("TableSizer")
+        ));
+        writer.line("{");
+        writer.indent();
+        self.sizes(writer, definition, &[], cursor);
+        writer.close("}");
+        writer.blank();
+
+        summary(
+            writer,
+            &[format!(
+                "Writes the fields of {} {} with its writer, encoding its strings.",
+                indefinite_article(name),
+                cref(name)
+            )],
+        );
+        writer.line(format!(
+            "private void WriteTo(ref {} writer{parameter})",
+            self.runtime_type("TableWriter")
+        ));
+        writer.line("{");
+        writer.indent();
+        self.writes(writer, definition, &[], cursor, "strings");
+        writer.close("}");
     }
 
     /// The cursor of a message's vectors of strings: its own, and those of
@@ -977,7 +1088,7 @@ impl Generator<'_> {
         self.counted_cursor(writer, cursor);
         match whole {
             Some(whole) => self.serialize_whole(writer, definition, layout, whole, WholeInto::New),
-            None => self.serialize_body(writer, definition, false, cursor),
+            None => self.serialize_split(writer, definition, false, cursor),
         }
         writer.close("}");
     }
@@ -1538,10 +1649,27 @@ impl Generator<'_> {
     ) {
         let encodes = scratch.is_some();
         let scratch = scratch.unwrap_or("strings");
-        let name = &definition.name;
+        self.new_sizer(writer, definition);
+        self.sizes(writer, definition, strings, cursor);
+        writer.blank();
+
+        create_writer(writer, into);
+        if encodes && cursor.is_some() {
+            writer.line("strings.Rewind();");
+        }
+        self.writes(writer, definition, strings, cursor, scratch);
+        if encodes {
+            writer.line("strings.Return();");
+        }
+        writer.blank();
+        return_written(writer, into);
+    }
+
+    /// The local `sizer` of a message's table
+    fn new_sizer(&self, writer: &mut CodeWriter, definition: &Definition) {
         let arguments = vec![
             text(definition.fields.len().to_string()),
-            text(format!("{name}.TableLayout")),
+            text(format!("{}.TableLayout", definition.name)),
         ];
         writer.statement(
             &STYLE,
@@ -1552,27 +1680,6 @@ impl Generator<'_> {
             ),
             ";",
         );
-        self.sizes(writer, definition, strings, cursor);
-        writer.blank();
-
-        writer.line(if into {
-            "var writer = sizer.CreateWriter(bytes);"
-        } else {
-            "var writer = sizer.CreateWriter();"
-        });
-        if encodes && cursor.is_some() {
-            writer.line("strings.Rewind();");
-        }
-        self.writes(writer, definition, strings, cursor, scratch);
-        if encodes {
-            writer.line("strings.Return();");
-        }
-        writer.blank();
-        writer.line(if into {
-            "return writer.ByteLength;"
-        } else {
-            "return writer.Bytes;"
-        });
     }
 
     /// A table's `AddTo()`, which adds its fields to its parent's sizer, and
@@ -2751,6 +2858,26 @@ fn struct_array_enumerator(writer: &mut CodeWriter, structure: &str, name: &str,
     writer.close("}");
 }
 
+/// The local `writer` of a message's sized body, made by its `sizer`, which
+/// writes `into` the caller's `bytes` or into new bytes
+fn create_writer(writer: &mut CodeWriter, into: bool) {
+    writer.line(if into {
+        "var writer = sizer.CreateWriter(bytes);"
+    } else {
+        "var writer = sizer.CreateWriter();"
+    });
+}
+
+/// What a message's sized body returns: the length of the table written
+/// `into` the caller's bytes, as `SerializeInto()` returns, or the new bytes
+fn return_written(writer: &mut CodeWriter, into: bool) {
+    writer.line(if into {
+        "return writer.ByteLength;"
+    } else {
+        "return writer.Bytes;"
+    });
+}
+
 /// A line that declares a type, and the `{` of its block on a line of its
 /// own, after which the block's lines are indented
 fn open_block(writer: &mut CodeWriter, declaration: impl AsRef<str>) {
@@ -3226,17 +3353,32 @@ mod tests {
 
         // The strings are counted where a scratch has no room for them, by
         // SerializeCounted(), which the JIT doesn't inline, and by
-        // SerializeInto(), and encoded straight into the table by
-        // SerializeTo()
+        // SerializeInto(), which share the message's AddTo() and WriteTo(),
+        // and encoded straight into the table by SerializeTo()
         let counted = "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private byte[] SerializeCounted()
     {
         var sizer = new global::Tafla.TableSizer(6, Entry.TableLayout);
+        AddTo(ref sizer);
+
+        var writer = sizer.CreateWriter();
+        WriteTo(ref writer);
+
+        return writer.Bytes;
+    }
+";
+        let into = "        var writer = sizer.CreateWriter(bytes);
+        WriteTo(ref writer);
+";
+        let add_to = "    private void AddTo(ref global::Tafla.TableSizer sizer)
+    {
         sizer.AddString(Key);
 ";
-        assert!(code.contains(counted), "{code}");
-        assert_eq!(code.matches("sizer.AddString(Key);").count(), 2, "{code}");
-        assert_eq!(code.matches("writer.SetString(1, Name);").count(), 3);
+        for expected in [counted, into, add_to] {
+            assert!(code.contains(expected), "{expected}\n{code}");
+        }
+        assert_eq!(code.matches("sizer.AddString(Key);").count(), 1, "{code}");
+        assert_eq!(code.matches("writer.SetString(1, Name);").count(), 2);
         assert_eq!(code.matches("StringScratch.Rent").count(), 1);
         assert!(!code.contains("StringCursor"), "{code}");
     }
@@ -3410,22 +3552,25 @@ mod tests {
     {
         var strings = default(global::Tafla.StringCursor);
         var sizer = new global::Tafla.TableSizer(2, Page.TableLayout);
-        sizer.AddString(Title);
-        sizer.AddTable(alignment: 1);
-        Body.AddTo(ref sizer, ref strings);
+        AddTo(ref sizer, ref strings);
 
         var writer = sizer.CreateWriter();
+        WriteTo(ref writer, ref strings);
+
+        return writer.Bytes;
+    }
+";
+        let write_to = "    private void WriteTo(ref global::Tafla.TableWriter writer, ref global::Tafla.StringCursor strings)
+    {
         writer.SetString(0, Title);
         writer.SetTable(1, alignment: 1);
         Body.WriteTo(ref writer, ref strings);
-
-        return writer.Bytes;
     }
 ";
         let body = "        sizer.AddString(Text);
         strings.AddStringVector(ref sizer, Lines.Span);
 ";
-        for expected in [encodes, counted, body] {
+        for expected in [encodes, counted, write_to, body] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }
         assert_eq!(code.matches("strings.Return();").count(), 1, "{code}");
