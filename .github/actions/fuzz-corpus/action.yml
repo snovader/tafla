@@ -1,0 +1,170 @@
+name: "Fuzz corpus"
+description: >-
+  Restores the corpus that a fuzz target grew in the Fuzz workflow's latest
+  run on the same branch that ran it, or saves the corpus that this run grew.
+  A run saves a target's corpus as an artifact of its own, for 28 days, only
+  when the target found nothing. A cache would serve, but GitHub evicts a
+  cache that no run has read for seven days, the weekly campaign's interval,
+  and every corpus was gone before the next. Restoring needs the
+  `actions: read` permission.
+
+inputs:
+  name:
+    description: "The target's name, with its variant, unique among the workflow's jobs, such as rust-table_reader"
+    required: true
+  path:
+    description: "The corpus's directory, from the workspace, which the target adds the inputs that it finds to"
+    required: true
+  save:
+    description: "Whether to save the corpus, after the run, rather than restore it"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    # The artifact's name gives the version of its layout, a file for each
+    # input at its root, so that a change to it starts every target from its
+    # seeds rather than from inputs that it can't read. Rename a target, or
+    # its variant, to start it from its seeds when its inputs change meaning.
+    # Corpora so far take a few hundred KiB; a target whose corpus outgrows
+    # the bound is left to its last saved corpus and its seeds, with a
+    # warning, until its corpus is minimized or the bound raised.
+    - name: Name the artifact
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: |
+        {
+          echo "FUZZ_CORPUS_ARTIFACT=fuzz-corpus-v1-$NAME"
+          echo "FUZZ_CORPUS_MAX_BYTES=$((32 * 1024 * 1024))"
+        } >> "$GITHUB_ENV"
+
+    # From a run of this workflow on this branch, started by its schedule or
+    # by hand, by someone who can write to the repository, so that a scheduled
+    # run on main restores only what main's own runs grew, and a run by hand
+    # on another branch only what that branch's runs did. The newest one
+    # within the bound whose target found nothing, since a target saves its
+    # corpus only then.
+    # A failure to find one falls back to the seeds too, with a warning,
+    # rather than give up the campaign.
+    - name: Find the latest corpus
+      id: find
+      if: inputs.save != 'true'
+      uses: actions/github-script@v9
+      with:
+        script: |
+          const name = process.env.FUZZ_CORPUS_ARTIFACT;
+          const maxBytes = Number(process.env.FUZZ_CORPUS_MAX_BYTES);
+          const branch = process.env.GITHUB_REF_NAME;
+          const workflow = process.env.GITHUB_WORKFLOW_REF.replace(/^[^/]+\/[^/]+\//, '').replace(/@.*$/, '');
+
+          function isTrustedRun(run) {
+              return run.path === workflow && run.head_branch === branch
+                  && (run.event === 'schedule' || run.event === 'workflow_dispatch')
+                  && run.head_repository?.id === run.repository.id && run.status === 'completed';
+          }
+
+          async function findCorpus() {
+              const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  per_page: 100
+              });
+
+              const candidates = artifacts
+                  .filter((artifact) => !artifact.expired && artifact.workflow_run?.head_branch === branch)
+                  .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+
+              for (const artifact of candidates) {
+                  const { data: run } = await github.rest.actions.getWorkflowRun({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      run_id: artifact.workflow_run.id
+                  });
+                  if (!isTrustedRun(run)) {
+                      continue;
+                  }
+
+                  if (artifact.size_in_bytes > maxBytes) {
+                      core.warning(`${name} of run ${run.id} takes ${artifact.size_in_bytes} bytes, more than ${maxBytes}: looking for an older one`);
+                      continue;
+                  }
+
+                  core.info(`Restoring ${name}, ${artifact.size_in_bytes} bytes, from run ${run.id} at ${run.head_sha}: ${run.html_url}`);
+                  core.setOutput('artifact-id', String(artifact.id));
+                  core.setOutput('run-id', String(run.id));
+                  return;
+              }
+
+              core.warning(`No ${name} from a run of ${workflow} on ${branch} in the last 28 days: starting from the seeds`);
+          }
+
+          try {
+              await findCorpus();
+          } catch (error) {
+              core.warning(`Couldn't look for ${name}, starting from the seeds: ${error.message}`);
+          }
+
+    - name: Download the corpus
+      id: download
+      if: inputs.save != 'true' && steps.find.outputs.artifact-id
+      continue-on-error: true
+      uses: actions/download-artifact@v8
+      with:
+        artifact-ids: ${{ steps.find.outputs.artifact-id }}
+        run-id: ${{ steps.find.outputs.run-id }}
+        github-token: ${{ github.token }}
+        path: ${{ inputs.path }}
+
+    - name: Count the restored inputs
+      if: inputs.save != 'true'
+      shell: bash
+      env:
+        CORPUS: ${{ inputs.path }}
+        DOWNLOAD: ${{ steps.download.outcome }}
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        if [[ "$DOWNLOAD" == failure ]]; then
+          echo "::warning::Couldn't download $FUZZ_CORPUS_ARTIFACT, starting from what it extracted and the seeds"
+        fi
+
+        mkdir -p "$CORPUS"
+        echo "$(find "$CORPUS" -type f | wc -l) inputs in $CORPUS"
+
+    - name: Measure the corpus
+      id: measure
+      if: inputs.save == 'true'
+      shell: bash
+      env:
+        CORPUS: ${{ inputs.path }}
+      run: |
+        cd "$GITHUB_WORKSPACE"
+        # Go makes its targets' corpora itself, and may not have made this one
+        mkdir -p "$CORPUS"
+        files=$(find "$CORPUS" -type f | wc -l)
+        bytes=$(find "$CORPUS" -type f -printf '%s\n' | awk '{ total += $1 } END { print total + 0 }')
+        echo "$files inputs, $bytes bytes, in $CORPUS"
+
+        if (( files == 0 )); then
+          echo "::warning::$CORPUS holds no inputs, so $FUZZ_CORPUS_ARTIFACT isn't saved"
+        elif (( bytes > FUZZ_CORPUS_MAX_BYTES )); then
+          echo "::warning::$CORPUS takes $bytes bytes, more than $FUZZ_CORPUS_MAX_BYTES, so $FUZZ_CORPUS_ARTIFACT isn't saved"
+        else
+          echo "save=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Kept for four weekly campaigns, so that one that fails or doesn't run
+    # leaves the last corpus for the next. A rerun of the job replaces its
+    # run's artifact.
+    - name: Save the corpus
+      if: inputs.save == 'true' && steps.measure.outputs.save == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ env.FUZZ_CORPUS_ARTIFACT }}
+        path: ${{ inputs.path }}
+        retention-days: 28
+        overwrite: true
+        include-hidden-files: true
+        if-no-files-found: error
