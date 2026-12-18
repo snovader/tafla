@@ -1470,10 +1470,10 @@ void detail::TableFields::set_vector(std::size_t count, std::size_t fields, Fill
             // reserves room for the others. Clang peels the first item off the
             // loop, which leaves the others one comparison. With a threshold
             // that only the first item passed in the loop, it didn't, and the
-            // deep tree of the benchmarks, of vectors of 2 items, took 3%
-            // longer. GCC 15 doesn't peel it, and compares each item's index
-            // too, but peeling it by hand made GCC's trees 3-7% slower, by
-            // inlining `fill` twice, and its vectors no faster.
+            // deep tree that `tafla_builders` timed, of vectors of 2 items,
+            // took 3% longer. GCC 15 doesn't peel it, and compares each
+            // item's index too, but peeling it by hand made GCC's trees 3-7%
+            // slower, by inlining `fill` twice, and its vectors no faster.
             bytes = detail::saturating_sum(bytes, length_);
             restore(parent);
             if (bytes > limit) [[unlikely]] {

@@ -233,7 +233,6 @@ first commits, for code built from its source before the release.
   tables of 30 strings of 200 bytes, in a table of uint16 offsets, allocated
   28.8 MB, or 171 MB if its first item was short, and now 92 KB at most. An
   error that the function returns for an item after that one no longer
-  wins, since it isn't called. The benchmarks' rejected vector of 2,000
-  tables of 1,000 bytes stops at its 62nd item.
+  wins, since it isn't called.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/go

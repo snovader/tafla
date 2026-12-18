@@ -525,10 +525,12 @@ func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item
 	// the first, which nested tables recorded in place outgrow, the benchmarks'
 	// vector of 100 nested tables took 8% less time and 26% fewer bytes. The
 	// first item is recorded apart from the others, which leaves each of them
-	// one comparison, with the limit: with a second, to tell the first, the
-	// vector of 100,000 tables of a uint32 took 3-5% longer, and with a bound
-	// that the first item passes and the others pass only past the limit, which
-	// the loop keeps on the stack across fill, the deep tree took 2-4% longer.
+	// one comparison, with the limit. In the suite of nested tables that
+	// cmd/nesting timed until 2026-12-18, with a second, to tell the first,
+	// its vector of 100,000 tables of a uint32 took 3-5% longer, and with a
+	// bound that the first item passes and the others pass only past the
+	// limit, which the loop keeps on the stack across fill, its deep tree, of
+	// vectors of 2 items, took 2-4% longer.
 	// A function that recorded an item, called in both places, would be too
 	// large to inline.
 	if count > 0 {
