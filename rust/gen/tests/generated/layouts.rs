@@ -15,7 +15,7 @@ use proptest::prelude::*;
 use tafla::{OffsetType, TableLayout};
 
 use crate::messages::{Message, Versions};
-use crate::tables::{Header, Value, build, integers, strings_up_to, to_vec};
+use crate::tables::{Header, Value, build, integers, strings_up_to, to_vec, written_as_built};
 
 /// The values of the fields that every message of the schema holds, which
 /// each message's generated fields borrow
@@ -150,8 +150,13 @@ fn every_layout_of_short_offsets_is_written_up_to_their_limit_and_fails_past_it(
             };
 
             let written = (message.serialize)(&owned);
-            let by_hand = build(message.header, &describe(&owned));
-            assert_eq!(written, by_hand, "{}", message.name);
+            let values = describe(&owned);
+            let by_hand = build(message.header, &values);
+            assert!(
+                written_as_built(&written, &by_hand, values.len()),
+                "{}: {written:?} rather than {by_hand:?}",
+                message.name
+            );
             match written {
                 Ok(bytes) => longest = longest.max(bytes.len()),
                 Err(_) => rejected = true,

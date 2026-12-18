@@ -54,34 +54,35 @@ struct TableWriterTests {
         }
     }
 
-    // The root's fields are counted between them, so the error names the
-    // field that made the table too long, with the length after it, as the
-    // builder's setter of the field throws it
-    @Test func namesTheRootFieldThatMakesTheTableTooLongWithTheLengthAfterIt() throws {
+    // The sizer checks the length once, with every field added, so the
+    // error names the root's last field, with the length of all its fields,
+    // where the builder's setter names the field that made the table too
+    // long, with the length after it
+    @Test func namesTheLastRootFieldAndTheWholeLengthOfATableTooLong() throws {
         let table = Table(
             layout: TableLayout(offsetType: .uint8),
             fields: [.uint8Array(Array(repeating: 7, count: 250)), .string("ab"), .uint8(1)]
         )
-        // 3 offsets, a count and 250 bytes, and a string of a count and 2
-        let tooLong = BuildError.tooLong(index: 1, length: 257, offsetType: .uint8)
-
-        #expect(throws: tooLong) {
-            try table.bytes()
-        }
-        #expect(throws: tooLong) {
+        // 3 offsets, a count and 250 bytes, a string of a count and 2, and 1
+        let sized = BuildError.tooLong(index: 2, length: 258, offsetType: .uint8)
+        #expect(throws: sized) {
             try table.sized().byteLength
         }
-        #expect(throws: tooLong) {
+        #expect(throws: sized) {
             try table.write()
+        }
+        #expect(throws: BuildError.tooLong(index: 1, length: 257, offsetType: .uint8)) {
+            try table.bytes()
         }
 
         // A nested table counts as part of the root, which its offset, its
-        // own and an array of a count and 252 bytes make too long
+        // own and an array of a count and 252 bytes make too long, and the
+        // uint8 after it a byte longer
         var nested = try TableSizer(fields: 2, layout: TableLayout(offsetType: .uint8))
         nested.addTable(alignment: .one)
         nested.add(nested: Table(layout: .default, fields: [.uint8Array(Array(repeating: 7, count: 252))]))
         nested.addUInt8()
-        #expect(throws: BuildError.tooLong(index: 0, length: 2 + 1 + 1 + 252, offsetType: .uint8)) {
+        #expect(throws: BuildError.tooLong(index: 1, length: 2 + 1 + 1 + 252 + 1, offsetType: .uint8)) {
             try nested.byteLength
         }
     }
@@ -107,7 +108,7 @@ struct TableWriterTests {
         sizer.addStructArray(count: .max, size: .max, alignment: .eight)
         sizer.addVector(count: .max)
 
-        #expect(throws: BuildError.tooLong(index: 0, length: .max, offsetType: .uint32)) {
+        #expect(throws: BuildError.tooLong(index: 2, length: .max, offsetType: .uint32)) {
             try sizer.byteLength
         }
     }
@@ -169,29 +170,19 @@ struct TableWriterTests {
     }
 
     // An array of structs of 0 bytes can't be counted, so the sizer throws
-    // after a field before it that made the table too long, which the
-    // builder's setter of that field throws first
-    @Test func rejectsAnArrayOf0ByteStructsAfterAFieldTooLongAsTableBuilderDoes() throws {
+    // for it, whether or not the table is too long
+    @Test func rejectsAnArrayOf0ByteStructsWhetherOrNotTheTableIsTooLong() throws {
         var sizer = try TableSizer(fields: 1)
         sizer.addStructArray(count: 3, size: 0, alignment: .one)
         #expect(throws: BuildError.notWholeStructs(length: 0, size: 0)) {
             try sizer.byteLength
         }
 
-        let tooLong = Table(
-            layout: TableLayout(offsetType: .uint8),
-            fields: [.uint8Array(Array(repeating: 0, count: 255)), .uint8(0)]
-        )
-        var after = try TableSizer(fields: 2, layout: tooLong.layout)
-        after.add(tooLong.fields[0])
-        after.addStructArray(count: 0, size: 0, alignment: .one)
-
-        let error = BuildError.tooLong(index: 0, length: 2 + 1 + 255, offsetType: .uint8)
-        #expect(throws: error) {
-            try after.byteLength
-        }
-        #expect(throws: error) {
-            try tooLong.bytes()
+        var tooLong = try TableSizer(fields: 2, layout: TableLayout(offsetType: .uint8))
+        tooLong.addUInt8Array(count: 255)
+        tooLong.addStructArray(count: 0, size: 0, alignment: .one)
+        #expect(throws: BuildError.notWholeStructs(length: 0, size: 0)) {
+            try tooLong.byteLength
         }
     }
 

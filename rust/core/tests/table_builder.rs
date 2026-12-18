@@ -369,7 +369,7 @@ fn test_describe_build_errors() {
                 length: 256,
                 offset_type: OffsetType::Uint8,
             },
-            "Field 2 makes the table 256 bytes, too long for uint8 offsets",
+            "The table's length at field 2 is 256 bytes, too long for uint8 offsets",
         ),
         (
             BuildError::Incomplete { set: 2, fields: 3 },

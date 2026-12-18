@@ -53,7 +53,10 @@ sizer counts the table's length from its fields, and its writer writes the
 same fields, in the same order, into bytes of that length, without recording
 them first as `TableBuilder` does. The builder then writes its fields through
 a `TableWriter` too, so the two write the same bytes, and the sizer's
-`writer()` returns `TableBuilder`'s errors.
+`writer()` returns `TableBuilder`'s errors. Since the sizer checks the
+table's length once, with every field added, its `BuildError::TooLong` names
+the root's last field and the length of all its fields, where the builder's
+names the field that made the table too long and the length after it.
 
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract:

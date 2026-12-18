@@ -802,7 +802,7 @@ func TestDescribesBuildErrors(t *testing.T) {
 		{&tafla.BuildError{Kind: tafla.VersionTooLarge, Version: 256, OffsetType: tafla.Uint8}, "tafla: version 256 doesn't fit in a uint8 slot"},
 		{&tafla.BuildError{Kind: tafla.HeaderTooLong, Fields: 256, OffsetType: tafla.Uint8}, "tafla: a header of 256 fields doesn't fit in uint8 offsets"},
 		{&tafla.BuildError{Kind: tafla.TooManyFields, Fields: 1}, "tafla: can't add field 2 to a table of 1"},
-		{&tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 256, OffsetType: tafla.Uint8}, "tafla: field 2 makes the table 256 bytes, too long for uint8 offsets"},
+		{&tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 256, OffsetType: tafla.Uint8}, "tafla: the table's length at field 2 is 256 bytes, too long for uint8 offsets"},
 		{&tafla.BuildError{Kind: tafla.Incomplete, Set: 2, Fields: 3}, "tafla: only 2 of the table's 3 fields were set"},
 		{&tafla.BuildError{Kind: tafla.NotWholeStructs, Length: 5, Size: 2}, "tafla: 5 bytes aren't a whole number of 2-byte structs"},
 		{&tafla.BuildError{Kind: tafla.NotWholeStructs, Length: 4, Size: 0}, "tafla: a struct can't be 0 bytes"},

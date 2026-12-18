@@ -51,7 +51,8 @@ func TestSizesAnyTableAsTableBuilderCountsItAndWritesTheSameBytes(t *testing.T) 
 
 // TableBuilder reports the error of a nested table too long for its
 // offsets, which the sizer counts as part of the root, so only the errors'
-// kinds are the same, and the field of the root that fails
+// kinds are the same. The sizer checks the length once, so it names the
+// root's last field.
 func TestFailsAsTableBuilderFailsForAnyTableTooLongForItsOffsets(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		longer := inPlaceTables(shortLayouts()).Draw(t, "table")
@@ -70,8 +71,8 @@ func TestFailsAsTableBuilderFailsForAnyTableTooLongForItsOffsets(t *testing.T) {
 			if !errors.As(writeErr, &writeError) || !errors.As(buildErr, &buildError) || writeError.Kind != buildError.Kind {
 				t.Fatalf("%v rather than %v", writeErr, buildErr)
 			}
-			if writeError.Kind == tafla.TooLong && writeError.Index != failingField(longer) {
-				t.Fatalf("%v names field %d rather than %d", writeErr, writeError.Index, failingField(longer))
+			if writeError.Kind == tafla.TooLong && writeError.Index != len(longer.Fields)-1 {
+				t.Fatalf("%v names field %d rather than the last", writeErr, writeError.Index)
 			}
 		default:
 			t.Fatalf("%v rather than %v", writeErr, buildErr)
@@ -328,23 +329,6 @@ func unpaddedField(t *rapid.T) tables.Field {
 	}
 }
 
-// failingField returns the index of the root field that TableBuilder fails
-// to set, whether the root or a table nested in that field is too long
-func failingField(table tables.Table) int {
-	builder, err := table.Builder()
-	if err != nil {
-		return -1
-	}
-
-	for index, field := range table.Fields {
-		if tables.Set(builder, field) != nil {
-			return index
-		}
-	}
-
-	return -1
-}
-
 // sized returns a sizer of the table with every field added
 func sized(table tables.Table) (tafla.TableSizer, error) {
 	sizer, err := table.Sizer()
@@ -408,9 +392,10 @@ func TestPadsAStructArrayANestedTableAndAVectorAsTableBuilderCountsTheirPadding(
 	}
 }
 
-func TestNamesTheRootFieldThatMakesTheTableTooLongWithTheLengthAfterIt(t *testing.T) {
+func TestNamesTheLastRootFieldAndTheWholeLengthOfATableTooLong(t *testing.T) {
 	// A vector of three items of 102 bytes, which is too long for uint8
-	// offsets after its second item, and makes the table 314 bytes
+	// offsets after its second item, and makes the table 314 bytes, and 315
+	// with the field after it
 	item := tables.Nested{
 		From:  tables.FromBuilder,
 		Table: tables.Table{Layout: tables.Headerless(tafla.Uint8), Fields: []tables.Field{tables.Uint8Array(make([]byte, 100))}},
@@ -420,9 +405,11 @@ func TestNamesTheRootFieldThatMakesTheTableTooLongWithTheLengthAfterIt(t *testin
 		Fields: []tables.Field{tables.Uint8(1), tables.Vector{item, item, item}, tables.Uint8(2)},
 	}
 
-	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 314, OffsetType: tafla.Uint8}
-	expectError(t, second(table.Write()), expected)
-	expectError(t, second(table.Bytes()), expected)
+	sized := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 315, OffsetType: tafla.Uint8}
+	expectError(t, second(table.Write()), sized)
+	// TableBuilder checks each field as it's set
+	built := &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 314, OffsetType: tafla.Uint8}
+	expectError(t, second(table.Bytes()), built)
 }
 
 func TestRejectsATableOfUint32OffsetsPast4GiBBeforeAllocatingIt(t *testing.T) {
@@ -434,7 +421,7 @@ func TestRejectsATableOfUint32OffsetsPast4GiBBeforeAllocatingIt(t *testing.T) {
 	expectError(t, second(sizer.ByteLength()), expected)
 	expectError(t, second(sizer.Writer()), expected)
 	expectError(t, third(tafla.AppendTable(nil, 1, tafla.TableLayout{}, 4_294_967_304)), expected)
-	expectMessage(t, expected, "tafla: field 1 makes the table 4294967304 bytes, too long for uint32 offsets")
+	expectMessage(t, expected, "tafla: the table's length at field 1 is 4294967304 bytes, too long for uint32 offsets")
 }
 
 func TestCountsLengthsPastAnyIntWithoutOverflowing(t *testing.T) {
@@ -451,7 +438,7 @@ func TestCountsLengthsPastAnyIntWithoutOverflowing(t *testing.T) {
 
 	var buildError *tafla.BuildError
 	if _, err := sizer.Writer(); !errors.As(err, &buildError) || buildError.Kind != tafla.TooLong ||
-		buildError.Index != 1 || buildError.OffsetType != tafla.Uint32 {
+		buildError.Index != 2 || buildError.OffsetType != tafla.Uint32 {
 		t.Errorf("%#v", err)
 	}
 }
@@ -468,7 +455,7 @@ func TestSizesTheLongestHeaderOfUint32OffsetsWithoutOverflowingAnInt(t *testing.
 			t.Errorf("sized %d bytes", sized)
 		}
 	} else {
-		expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: length, OffsetType: tafla.Uint32}
+		expected := &tafla.BuildError{Kind: tafla.TooLong, Index: fields - 1, Length: length, OffsetType: tafla.Uint32}
 		expectError(t, second(sizer.ByteLength()), expected)
 	}
 }
@@ -576,20 +563,15 @@ func TestRejectsAnArrayOf0ByteStructsFromTheSizerAsTableBuilderDoes(t *testing.T
 	expectError(t, second(sizer.Writer()), expected)
 }
 
-func TestReportsAFieldTooLongBeforeALaterArrayOf0ByteStructsAsTableBuilderDoes(t *testing.T) {
+func TestReportsAnArrayOf0ByteStructsWhetherOrNotTheTableIsTooLong(t *testing.T) {
 	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
-	long := strings.Repeat("a", 300)
 
 	sizer := must(tafla.NewTableSizer(3, layout))
 	sizer.AddUint8()
-	sizer.AddString(long)
+	sizer.AddString(strings.Repeat("a", 300))
 	sizer.AddStructArray(0, 0, tafla.Align1)
 
-	builder := must(tafla.NewTableBuilder(3, layout))
-	check(t, builder.SetUint8(1))
-	expected := builder.SetString(long)
-
-	expectError(t, expected, &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 305, OffsetType: tafla.Uint8})
+	expected := &tafla.BuildError{Kind: tafla.NotWholeStructs}
 	expectError(t, second(sizer.ByteLength()), expected)
 	expectError(t, second(sizer.Writer()), expected)
 }
@@ -754,21 +736,16 @@ func TestPanicsForATableShorterThanItsHeader(t *testing.T) {
 	})
 }
 
-func TestReportsFieldsAddedTogetherThatMakeTheTableTooLongAsTheLastOfThem(t *testing.T) {
+func TestReportsATableTooLongAsItsLastFieldWithTheLengthOfAllItsFields(t *testing.T) {
 	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
 
-	// After 3 offsets, the first 2 fields' 300 bytes make the table too long
+	// After 3 offsets, the first 2 fields' 300 bytes make the table too long,
+	// and the third makes it 304 bytes
 	sizer := must(tafla.NewTableSizer(3, layout))
 	sizer.AddFields(2, 300)
 	sizer.AddUint8()
-	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 303, OffsetType: tafla.Uint8}
+	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 2, Length: 304, OffsetType: tafla.Uint8}
 	expectError(t, second(sizer.ByteLength()), expected)
-
-	// And as the table's last field, when they're all of its fields
-	whole := must(tafla.NewTableSizer(2, layout))
-	whole.AddFields(2, 300)
-	expected = &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 302, OffsetType: tafla.Uint8}
-	expectError(t, second(whole.ByteLength()), expected)
 }
 
 // third returns the error of a call that returns two values before it

@@ -276,43 +276,29 @@ func (f RecordFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint32()
 	if value, ok := f.Name.Get(); ok {
 		sizer.AddString(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Values.Get(); ok {
 		sizer.AddFloat64Array(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Origin.Get(); ok {
 		sizer.AddTable(tafla.Align1)
 		value.size(&sizer)
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Flag.Get(); ok {
 		sizer.AddUint8()
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Entries.Get(); ok {
 		sizer.AddVector(len(value))
 		for index := range value {
 			value[index].size(&sizer)
 		}
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Total.Get(); ok {
 		sizer.AddInt64()
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.AddString(f.Label)
 	if _, ok := f.Extent.Get(); ok {
 		sizer.AddStruct(8)
-	} else {
-		sizer.AddAbsent()
 	}
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -571,37 +557,25 @@ func (f RecordV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint32()
 	if value, ok := f.Name.Get(); ok {
 		sizer.AddString(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Values.Get(); ok {
 		sizer.AddFloat64Array(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Origin.Get(); ok {
 		sizer.AddTable(tafla.Align1)
 		sizer.AddTableBytes(1, 24)
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Flag.Get(); ok {
 		sizer.AddUint8()
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Entries.Get(); ok {
 		sizer.AddVector(len(value))
 		for index := range value {
 			value[index].size(&sizer)
 		}
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Total.Get(); ok {
 		sizer.AddInt64()
-	} else {
-		sizer.AddAbsent()
 	}
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -766,8 +740,6 @@ func (f *PointFields) size(sizer *tafla.TableSizer) {
 	sizer.AddFields(3, 24)
 	if value, ok := f.Label.Get(); ok {
 		sizer.AddString(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.EndTable(parent)
 }
@@ -975,8 +947,6 @@ func (f *EntryFields) size(sizer *tafla.TableSizer) {
 	sizer.AddUint16()
 	if value, ok := f.Note.Get(); ok {
 		sizer.AddString(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.AddFloat32()
 	sizer.EndTable(parent)
@@ -1074,8 +1044,6 @@ func (f *EntryV1Fields) size(sizer *tafla.TableSizer) {
 	sizer.AddUint16()
 	if value, ok := f.Note.Get(); ok {
 		sizer.AddString(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.EndTable(parent)
 }
@@ -1516,13 +1484,9 @@ func (f GradedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint8()
 	if _, ok := f.Level.Get(); ok {
 		sizer.AddUint8()
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Levels.Get(); ok {
 		sizer.AddUint8Array(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.AddUint8()
 
@@ -1786,29 +1750,19 @@ func (f MeasuredFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint32()
 	if _, ok := f.Ratio.Get(); ok {
 		sizer.AddFloat16()
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Ratios.Get(); ok {
 		sizer.AddFloat16Array(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Flags.Get(); ok {
 		sizer.AddBoolArray(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Names.Get(); ok {
 		sizer.AddStringVector(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Detail.Get(); ok {
 		sizer.AddTable(tafla.Align1)
 		value.size(&sizer)
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.AddStringVector(f.Tags)
 	sizer.AddFloat16()
@@ -2034,29 +1988,19 @@ func (f MeasuredV1Fields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer.AddUint32()
 	if _, ok := f.Ratio.Get(); ok {
 		sizer.AddFloat16()
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Ratios.Get(); ok {
 		sizer.AddFloat16Array(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Flags.Get(); ok {
 		sizer.AddBoolArray(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Names.Get(); ok {
 		sizer.AddStringVector(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Detail.Get(); ok {
 		sizer.AddTable(tafla.Align1)
 		sizer.AddTableBytes(1, 5)
-	} else {
-		sizer.AddAbsent()
 	}
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -2230,18 +2174,12 @@ func (f *DetailFields) size(sizer *tafla.TableSizer) {
 	sizer.AddUint8()
 	if value, ok := f.Names.Get(); ok {
 		sizer.AddStringVector(value)
-	} else {
-		sizer.AddAbsent()
 	}
 	if value, ok := f.Flags.Get(); ok {
 		sizer.AddBoolArray(len(value))
-	} else {
-		sizer.AddAbsent()
 	}
 	if _, ok := f.Ratio.Get(); ok {
 		sizer.AddFloat16()
-	} else {
-		sizer.AddAbsent()
 	}
 	sizer.EndTable(parent)
 }

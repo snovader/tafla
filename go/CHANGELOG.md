@@ -15,15 +15,13 @@ first commits, for code built from its source before the release.
 
 ### Added
 
-- `TableBuilder.SetAbsent()`, `Item.SetAbsent()`,
-  `TableSizer.AddAbsent()` and `TableWriter.SetAbsent()`, which leave a
-  field out of a table with the offset 0 and no value, for a format that
-  lets it be absent, as
+- `TableBuilder.SetAbsent()`, `Item.SetAbsent()` and
+  `TableWriter.SetAbsent()`, which leave a field out of a table with the
+  offset 0 and no value, for a format that lets it be absent, as
   [SPEC.md](https://github.com/snovader/tafla/blob/main/SPEC.md#absent-fields)
-  describes. The sizer counts an absent field among the root's, so that a
-  table too long names the field that made it so, as `TableBuilder` does.
-  The runtime reads and rebuilds the cases of absent fields and of tables
-  of later revisions in `conformance/presence/`.
+  describes. The sizer adds nothing for an absent field. The runtime reads
+  and rebuilds the cases of absent fields and of tables of later revisions
+  in `conformance/presence/`.
 - `Optional` and `Some()`, a value that may be absent, as the struct of
   fields that tafla-gen's Go writes a table from holds an optional field:
   the zero `Optional` is absent.
@@ -220,6 +218,21 @@ first commits, for code built from its source before the release.
   the same time: code that sets fields on a `*TableBuilder` checks it for
   nil once more, and the functions that fill tables in place no longer copy
   an `Item`'s builder.
+- `TableSizer` checks the table's length once, in `ByteLength()` and its
+  writers, rather than between the root's fields, as Java's and C#'s sizers
+  do. A table too long for its offset type fails with `TooLong` naming the
+  root's last field, with the length of all its fields, rather than the
+  field that made it too long, with the length after it, which
+  `TableBuilder` still names. An array of 0-byte structs fails with
+  `NotWholeStructs` whether or not the table is too long. The message of
+  `TooLong`, which `TableBuilder` returns too, gives the table's length at
+  the field, rather than saying that the field makes the table that long.
+  `AddAbsent()`, which only counted an absent field among the root's, is
+  deprecated and adds nothing, and `AddFields()`, for the generated code, no
+  longer uses its count of fields: both remain so that code generated before
+  still builds. tafla-gen's code wrote tables of 16 strings in 0.77 to 0.94
+  of the time, and the document of 100 rows in 0.94, and the comparison's
+  other tables in the same time, within the measurement's noise.
 
 ### Fixed
 

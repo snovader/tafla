@@ -339,11 +339,12 @@ runtimes share:
   program, as a negative index, count or size does.
 - Fields that fall short of the table make `bytes(_:)` throw
   `BuildError.notAsSized`. The sizer throws the `BuildError` that
-  `TableBuilder`'s setter of a field would have, from `byteLength` and
-  `bytes(_:)`, for a table too long for its offset type and an array of
-  0-byte structs, and its initializer throws as the builder's does. It
-  counts only the fields added, so a root field that makes the table too
-  long after absent ones has an index that many fewer than the builder's.
+  `TableBuilder` would have, from `byteLength` and `bytes(_:)`, for a table
+  too long for its offset type and an array of 0-byte structs, and its
+  initializer throws as the builder's does. Since it checks the length once,
+  with every field added, `tooLong` names the root's last field and the
+  length of all its fields, where the builder names the field that made the
+  table too long and the length after it.
 
 ## Generated code
 

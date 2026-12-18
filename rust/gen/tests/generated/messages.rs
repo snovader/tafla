@@ -23,7 +23,7 @@ use tafla::{BuildError, DecodeError};
 
 use crate::tables::{
     CASES, Fields, Header, Value, ViewOrder, arbitrary_bytes, build, integers, overwrites,
-    placements, truncations,
+    placements, truncations, written_as_built,
 };
 
 /// A message of a schema, with its generated code behind functions of the
@@ -176,12 +176,20 @@ fn config() -> ProptestConfig {
 
 /// The generated code writes the bytes that `TableBuilder` writes from the
 /// description of the fields, or fails with its error, as for a table too
-/// long for its offset type
+/// long for its offset type, as [`written_as_built()`] compares them
 pub fn is_written_as_table_builder_writes_it_or_fails_as_it_fails<O: Debug>(message: &Message<O>) {
     proptest!(config(), |(owned in (message.strategy)())| {
-        let by_hand = build(message.header, &(message.describe)(&owned));
+        let values = (message.describe)(&owned);
+        let by_hand = build(message.header, &values);
+        let written = (message.serialize)(&owned);
 
-        prop_assert_eq!((message.serialize)(&owned), by_hand, "{}", message.name);
+        prop_assert!(
+            written_as_built(&written, &by_hand, values.len()),
+            "{}: {:?} rather than {:?}",
+            message.name,
+            written,
+            by_hand
+        );
     });
 }
 

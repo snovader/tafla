@@ -671,20 +671,19 @@ struct AllTypesTests {
     }
 
     // The names' count, ends and 64 KiB of strings make the table longer
-    // than uint16 offsets address, which the sizer reports for the field, as
-    // TableBuilder does
+    // than uint16 offsets address, which the sizer reports for the last
+    // field, with the count after them, and TableBuilder for the names
     @Test func rejectsNarrowStringVectorsTooLongForUInt16Offsets() throws {
         let fields = NarrowStringVectorsFields(
             names: [String(repeating: "a", count: 0x8000), String(repeating: "b", count: 0x8000)],
             count: 0
         )
         // Two offsets, and a count, two ends and the strings
-        let tooLong = BuildError.tooLong(index: 0, length: 4 + 2 + 4 + 0x1_0000, offsetType: .uint16)
-
-        #expect(throws: tooLong) {
+        let length: UInt64 = 4 + 2 + 4 + 0x1_0000
+        #expect(throws: BuildError.tooLong(index: 1, length: length + 1, offsetType: .uint16)) {
             try fields.serialize()
         }
-        #expect(throws: tooLong) {
+        #expect(throws: BuildError.tooLong(index: 0, length: length, offsetType: .uint16)) {
             try build(fields, layout: NarrowStringVectors.layout, version: nil)
         }
     }

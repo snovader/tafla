@@ -138,7 +138,7 @@ func Add(sizer *tafla.TableSizer, field Field) {
 	case StringVector:
 		sizer.AddStringVector(value)
 	case Absent:
-		sizer.AddAbsent()
+		// The sizer adds nothing for an absent field
 	case Struct:
 		sizer.AddStruct(StructSize(StructTypes(value)))
 	case StructArray:

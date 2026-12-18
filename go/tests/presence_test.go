@@ -108,8 +108,8 @@ func TestTableWriterWritesAbsentFieldsAsTableBuilderDoes(t *testing.T) {
 	})
 }
 
-// The sizer counts an absent field among the root's fields, so that it fails
-// as TableBuilder fails for a table too long, naming the same field
+// The sizer fails as TableBuilder fails for a table with absent fields too
+// long for its offsets, naming its last field, which may be absent
 func TestFailsAsTableBuilderFailsForATableWithAbsentFieldsTooLongForItsOffsets(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		longer := presenceTables(shortLayouts()).Draw(t, "table").NestedInPlace()
@@ -126,26 +126,10 @@ func TestFailsAsTableBuilderFailsForATableWithAbsentFieldsTooLongForItsOffsets(t
 			}
 		case !errors.As(writeErr, &writeError) || !errors.As(buildErr, &buildError) || writeError.Kind != buildError.Kind:
 			t.Fatalf("%v rather than %v", writeErr, buildErr)
-		case writeError.Kind == tafla.TooLong && writeError.Index != failingField(longer):
-			t.Fatalf("%v names field %d rather than %d", writeErr, writeError.Index, failingField(longer))
+		case writeError.Kind == tafla.TooLong && writeError.Index != len(longer.Fields)-1:
+			t.Fatalf("%v names field %d rather than the last", writeErr, writeError.Index)
 		}
 	})
-}
-
-func TestNamesTheFieldThatMakesATableTooLongAfterAnAbsentOne(t *testing.T) {
-	table := tables.Table{
-		Layout: tables.Layout{OffsetType: tafla.Uint8},
-		Fields: []tables.Field{tables.Absent{}, tables.Uint8Array(make([]byte, 300)), tables.Absent{}},
-	}
-
-	// The offsets, and then the array's count and bytes
-	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 3 + 1 + 300, OffsetType: tafla.Uint8}
-	if _, err := table.Write(); !equalErrors(err, expected) {
-		t.Errorf("wrote %#v", err)
-	}
-	if _, err := table.Bytes(); !equalErrors(err, expected) {
-		t.Errorf("built %#v", err)
-	}
 }
 
 func TestAnAbsentFieldCountsAsAFieldOfItsTable(t *testing.T) {
@@ -180,14 +164,32 @@ func TestAnAbsentFieldCountsAsAFieldOfItsTable(t *testing.T) {
 	}
 }
 
+// The deprecated AddAbsent, which code generated before calls for an absent
+// field, adds nothing to the table that the sizer sizes
+func TestTheSizerAddsNothingForAnAbsentField(t *testing.T) {
+	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
+	sizer := must(tafla.NewTableSizer(2, layout))
+	sizer.AddUint8()
+	//lint:ignore SA1019 the test checks what the deprecated method does
+	sizer.AddAbsent()
+	writer := must(sizer.Writer())
+	writer.SetUint8(0, 7)
+	writer.SetAbsent(1)
+
+	builder := must(tafla.NewTableBuilder(2, layout))
+	check(t, builder.SetUint8(7))
+	check(t, builder.SetAbsent())
+	if written, built := must(writer.Bytes()), must(builder.Bytes()); !bytes.Equal(written, built) {
+		t.Errorf("wrote % x rather than % x", written, built)
+	}
+}
+
 // A writer into bytes that held others writes 0 over the offset of an
 // absent field, as SPEC.md's Writers asks
 func TestWritesTheOffsetOfAnAbsentFieldOverReusedBytes(t *testing.T) {
 	layout := tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
 	sizer := must(tafla.NewTableSizer(3, layout))
 	sizer.AddUint8()
-	sizer.AddAbsent()
-	sizer.AddAbsent()
 
 	reused := bytes.Repeat([]byte{0xa5}, 16)[:1]
 	writer := must(sizer.AppendWriter(reused))

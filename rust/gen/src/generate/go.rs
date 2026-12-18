@@ -1776,8 +1776,8 @@ impl<'a> Generator<'a> {
                 continue;
             }
 
-            // An absent field takes no bytes but its offset, which the sizer
-            // counts the field with
+            // An absent field takes no bytes but its offset, which the
+            // table's offsets count
             let local = if self.sized_by_value(field.field_type) {
                 "value"
             } else {
@@ -1785,9 +1785,6 @@ impl<'a> Generator<'a> {
             };
             writer.open(format!("if {local}, ok := {value}.Get(); ok {{"));
             self.size(writer, field.field_type, "value", sizer);
-            writer.close("} else {");
-            writer.indent();
-            writer.line("sizer.AddAbsent()");
             writer.close("}");
         }
     }
