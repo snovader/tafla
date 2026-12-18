@@ -264,7 +264,7 @@ jobs:
       matrix:
         include:
           - name: x86-64
-            cache: fuzz
+            cache: fuzz-x86-64
             options: ""
           - name: SSSE3
             cache: fuzz-ssse3

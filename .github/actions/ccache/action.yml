@@ -1,9 +1,10 @@
 name: "ccache"
 description: >-
   Restores a build's compiler cache and has CMake compile through ccache,
-  which the job installs first, or saves the cache once the build is done. A run on main saves the cache under
-  its commit, with only the files that its build used, and other runs restore
-  main's newest. The Caches workflow deletes main's older ones.
+  which the job installs first, or saves the cache once the build is done. A
+  run on main whose build missed the cache saves it under its commit, with
+  only the files that its build used, and other runs restore main's newest.
+  The Caches workflow deletes main's older ones.
 
 inputs:
   name:
@@ -32,12 +33,30 @@ runs:
         } >> "$GITHUB_ENV"
 
     - name: Restore the compiler cache
+      id: restore
       if: inputs.save != 'true'
       uses: actions/cache/restore@v6
       with:
         path: .ccache
         key: ccache-${{ inputs.name }}-${{ github.sha }}
         restore-keys: ccache-${{ inputs.name }}-
+
+    # The restore key is a prefix, which another build's key also starts with
+    # where that build's name starts with this one's and a hyphen, as
+    # fuzz-ssse3's once did fuzz's. Its files would only miss, so the build
+    # starts empty instead, with a warning.
+    - name: Discard another build's compiler cache
+      if: inputs.save != 'true' && steps.restore.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        KEY: ${{ steps.restore.outputs.cache-matched-key }}
+      run: |
+        commit=${KEY#"ccache-$NAME-"}
+        if [[ "$commit" == "$KEY" || ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::warning::Discarding $KEY, which isn't $NAME's compiler cache"
+          rm -rf .ccache
+        fi
 
     # So that the statistics after the build are the build's own
     - name: Zero the statistics
@@ -50,15 +69,31 @@ runs:
       shell: bash
       run: ccache --show-stats
 
+    # A build that hit for every compile added nothing to the cache that it
+    # restored, which stays main's newest, so saving would upload the same
+    # files again under a new key. A missing count saves, as before.
+    - name: Check whether the build missed the cache
+      id: missed
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        misses=$(ccache --print-stats | awk -F '\t' '$1 == "cache_miss" { print $2 }') || misses=
+        if [[ "$misses" == 0 ]]; then
+          echo "::notice::Not saving the compiler cache, since every compile hit"
+          echo "missed=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "missed=true" >> "$GITHUB_OUTPUT"
+        fi
+
     # ccache touches a file on each hit, so the files that the build didn't
     # use are older than it
     - name: Evict the files that the build didn't use
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: steps.missed.outputs.missed == 'true'
       shell: bash
       run: ccache --evict-older-than 3600s
 
     - name: Save the compiler cache
-      if: inputs.save == 'true' && github.ref == 'refs/heads/main'
+      if: steps.missed.outputs.missed == 'true'
       uses: actions/cache/save@v6
       with:
         path: .ccache
