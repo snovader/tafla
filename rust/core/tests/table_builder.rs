@@ -377,7 +377,7 @@ fn test_describe_build_errors() {
         ),
         (
             BuildError::TooDeep { index: 1 },
-            "Field 2 nests tables more than 512 deep",
+            "Field 2 records a table in place more than 512 levels deep",
         ),
         (
             BuildError::NotWholeStructs { length: 5, size: 2 },
@@ -446,12 +446,19 @@ fn test_a_rejected_field_leaves_the_builder_as_it_was() {
 }
 
 // Writing a table, and dropping a builder that owns those nested in it,
-// takes a thread's stack for each level that tables nest, so builders nest
-// them at most `TableBuilder::MAX_DEPTH` deep, which a debug build writes
-// and drops on Rust's default stack for a spawned thread.
+// takes a thread's stack for each level that tables nest. Builders nest in
+// one another at any depth, written into their bytes when they would nest
+// deeper than `TableBuilder::MAX_IN_PLACE_DEPTH`, and tables recorded in
+// place nest at most that deep, which a debug build writes and drops on
+// Rust's default stack for a spawned thread.
 
 /// Rust's default stack for a spawned thread, in bytes
 const THREAD_STACK: usize = 2 << 20;
+
+/// Deeper than a debug build wrote nested builders, at 940 levels, or
+/// dropped them, at 5,500, on [`THREAD_STACK`] before they were written into
+/// their bytes when set
+const DEEP: usize = 10_000;
 
 /// Runs `run` on a thread of [`THREAD_STACK`] bytes of stack, where a stack
 /// overflow aborts the tests
@@ -495,6 +502,36 @@ fn nest_item<'a>(parent: &mut TableBuilder<'a>, table: TableBuilder<'a>) -> Resu
     parent.set_vector([table])
 }
 
+/// Nests the table as its bytes, padded as its builder would be
+fn nest_table_bytes<'a>(
+    parent: &mut TableBuilder<'a>,
+    table: TableBuilder<'a>,
+) -> Result<(), BuildError> {
+    parent.set_table_aligned(table.into_bytes()?, Alignment::One)
+}
+
+/// Nests the table as the bytes of a vector's only item
+fn nest_item_bytes<'a>(
+    parent: &mut TableBuilder<'a>,
+    table: TableBuilder<'a>,
+) -> Result<(), BuildError> {
+    parent.set_vector([table.into_bytes()?])
+}
+
+/// Reads the byte of the innermost table of a chain of `levels` tables
+/// around it, each nested as the only field of the one around it
+fn innermost_of_chain(bytes: &[u8], levels: usize) -> u8 {
+    let reader = TableReader::new(bytes, TableLayout::DEFAULT);
+    let mut position = reader.root_offset(0).unwrap();
+    for _ in 1..levels {
+        position = reader.field_offset(position, 0).unwrap();
+    }
+
+    reader
+        .get_u8(reader.field_offset(position, 0).unwrap())
+        .unwrap()
+}
+
 /// Records, in place in `table`, a table of a byte, or `innermost` when
 /// given, with `levels` tables of one field around it, each recorded in
 /// place as the field of the one around it
@@ -521,24 +558,17 @@ fn in_place_item_chain(table: &mut InPlaceTable<'_, '_>, levels: usize) -> Resul
     }
 }
 
-/// Tables nested as deep as builders nest them, in every way, are written
-/// and dropped on a thread's default stack
+/// Tables nested as deep as tables are recorded in place, in every way, are
+/// written and dropped on a thread's default stack
 #[test]
-fn test_tables_nested_max_depth_deep_are_written_and_dropped_on_a_threads_stack() {
-    const DEPTH: usize = TableBuilder::MAX_DEPTH;
+fn test_tables_nested_max_in_place_depth_deep_are_written_and_dropped_on_a_threads_stack() {
+    const DEPTH: usize = TableBuilder::MAX_IN_PLACE_DEPTH;
     let layout = TableLayout::DEFAULT;
 
     on_thread_stack(|| {
         let tables = builder_chain(DEPTH, layout, nest_table);
         let bytes = tables.to_bytes().unwrap();
-
-        let reader = TableReader::new(&bytes, layout);
-        let mut position = reader.root_offset(0).unwrap();
-        for _ in 1..DEPTH {
-            position = reader.field_offset(position, 0).unwrap();
-        }
-        let innermost = reader.field_offset(position, 0).unwrap();
-        assert_eq!(reader.get_u8(innermost), Ok(7));
+        assert_eq!(innermost_of_chain(&bytes, DEPTH), 7);
 
         let mut in_place = TableBuilder::new(1, layout).unwrap();
         in_place
@@ -569,33 +599,88 @@ fn test_tables_nested_max_depth_deep_are_written_and_dropped_on_a_threads_stack(
     });
 }
 
-/// A table that would nest tables deeper than builders nest them is
-/// rejected, however they nest, and leaves the builder as it was
+/// Builders nested deeper than tables are recorded in place write the same
+/// bytes as tables nested from their bytes, however they nest
 #[test]
-fn test_a_table_nested_deeper_than_max_depth_is_rejected_and_leaves_the_builder_as_it_was() {
-    const DEPTH: usize = TableBuilder::MAX_DEPTH;
+fn test_builders_nested_deeper_than_max_in_place_depth_write_what_their_bytes_write() {
+    const DEPTH: usize = 2 * TableBuilder::MAX_IN_PLACE_DEPTH + 100;
+    let layout = TableLayout::DEFAULT;
+
+    on_thread_stack(|| {
+        let bytes = builder_chain(DEPTH, layout, nest_table_bytes)
+            .into_bytes()
+            .unwrap();
+        let tables = builder_chain(DEPTH, layout, nest_table);
+        assert_eq!(tables.to_bytes().unwrap(), bytes);
+
+        let mut borrowing = TableBuilder::new(1, layout).unwrap();
+        let below = builder_chain(DEPTH - 1, layout, nest_table);
+        borrowing.set_table(&below).unwrap();
+        assert_eq!(borrowing.into_bytes().unwrap(), bytes);
+
+        let item_bytes = builder_chain(DEPTH, layout, nest_item_bytes)
+            .into_bytes()
+            .unwrap();
+        let items = builder_chain(DEPTH, layout, nest_item);
+        assert_eq!(items.into_bytes().unwrap(), item_bytes);
+
+        // 300 levels recorded in place, around builders, and a vector of a
+        // shallow item and a deep one
+        let inner = builder_chain(DEPTH - 302, layout, nest_table);
+        let mut parent = TableBuilder::new(1, layout).unwrap();
+        parent
+            .set_table_with(1, |table| in_place_chain(table, 300, Some(&inner)))
+            .unwrap();
+        assert_eq!(parent.into_bytes().unwrap(), bytes);
+
+        let byte = [0];
+        let mut parent = TableBuilder::new(1, layout).unwrap();
+        let items = [NestedTable::from(&byte), (&below).into()];
+        parent.set_vector(items).unwrap();
+        let mut expected = TableBuilder::new(1, layout).unwrap();
+        let items = [NestedTable::from(&byte), below.to_bytes().unwrap().into()];
+        expected.set_vector(items).unwrap();
+        assert_eq!(parent.into_bytes().unwrap(), expected.into_bytes().unwrap());
+    });
+}
+
+/// Builders nested far deeper than a thread's stack would write or drop by
+/// recursion are written, read back and dropped on it
+#[test]
+fn test_builders_nested_at_any_depth_are_written_and_dropped_on_a_threads_stack() {
+    let layout = TableLayout::DEFAULT;
+
+    on_thread_stack(|| {
+        let tables = builder_chain(DEEP, layout, nest_table);
+        let bytes = tables.to_bytes().unwrap();
+        assert_eq!(innermost_of_chain(&bytes, DEEP), 7);
+        drop(tables);
+
+        let mut borrowing = TableBuilder::new(1, layout).unwrap();
+        let below = builder_chain(DEEP - 1, layout, nest_table);
+        borrowing.set_table(&below).unwrap();
+        assert_eq!(borrowing.into_bytes().unwrap(), bytes);
+        drop(below);
+
+        let items = builder_chain(DEEP, layout, nest_item);
+        assert!(items.to_bytes().is_ok());
+        drop(items);
+
+        let sized = builder_chain(DEEP, layout.sized(), nest_table);
+        assert!(sized.into_bytes().is_ok());
+    });
+}
+
+/// A table recorded in place deeper than they nest is rejected before its
+/// fields are recorded, and leaves the builder as it was
+#[test]
+fn test_a_table_recorded_in_place_deeper_than_max_in_place_depth_is_rejected() {
+    const DEPTH: usize = TableBuilder::MAX_IN_PLACE_DEPTH;
     let layout = TableLayout::DEFAULT;
     let too_deep = Err(BuildError::TooDeep { index: 0 });
 
     on_thread_stack(|| {
-        let tables = builder_chain(DEPTH, layout, nest_table);
-        let mut in_place = TableBuilder::new(1, layout).unwrap();
-        in_place
-            .set_table_with(1, |table| in_place_chain(table, DEPTH - 1, None))
-            .unwrap();
-        // Half from builders, and half recorded in place around them
-        let half = builder_chain(DEPTH / 2 - 1, layout, nest_table);
-
         let mut parent = TableBuilder::new(1, layout).unwrap();
-        assert_eq!(parent.set_table(&tables), too_deep);
-        assert_eq!(parent.set_table(&in_place), too_deep);
-        let byte = [0];
-        let items = [NestedTable::from(&byte), (&tables).into()];
-        assert_eq!(parent.set_vector(items), too_deep);
-        assert_eq!(
-            parent.set_table_with(1, |table| table.set_table(&tables)),
-            too_deep
-        );
         assert_eq!(
             parent.set_table_with(1, |table| in_place_chain(table, DEPTH, None)),
             too_deep
@@ -604,57 +689,22 @@ fn test_a_table_nested_deeper_than_max_depth_is_rejected_and_leaves_the_builder_
             parent.set_vector_with(1, 1, |_, item| in_place_item_chain(item, DEPTH)),
             too_deep
         );
-        assert_eq!(
-            parent.set_table_with(1, |table| in_place_chain(table, DEPTH / 2, Some(&half))),
-            too_deep
-        );
 
-        parent
-            .set_table_with(1, |table| in_place_chain(table, DEPTH / 2 - 1, Some(&half)))
-            .unwrap();
-        let bytes = parent.into_bytes().unwrap();
-        let whole = builder_chain(DEPTH, layout, nest_table);
-        assert_eq!(bytes, whole.into_bytes().unwrap());
+        // Rejected before `fill` runs, so a fill that recurses stops there
+        let mut calls = 0;
+        let error = parent.set_table_with(1, |table| unbounded(table, &mut calls));
+        assert_eq!((error, calls), (too_deep, DEPTH));
 
-        let tables = builder_chain(DEPTH, layout, nest_table);
-        let mut owner = TableBuilder::new(1, layout).unwrap();
-        assert_eq!(owner.set_table(tables), too_deep);
-        assert_eq!(
-            owner.to_bytes(),
-            Err(BuildError::Incomplete { set: 0, fields: 1 })
-        );
+        parent.set_u8(7).unwrap();
+        assert_eq!(parent.into_bytes().unwrap(), [4, 0, 0, 0, 7]);
     });
 }
 
-/// A table that fails while tables are recorded in place in it leaves the
-/// builder nesting no deeper than before, so it nests as deep as ever
-#[test]
-fn test_tables_recorded_in_place_before_an_error_leave_the_depth_as_it_was() {
-    const DEPTH: usize = TableBuilder::MAX_DEPTH;
-    let layout = TableLayout::DEFAULT;
-
-    on_thread_stack(|| {
-        let mut builder = TableBuilder::new(1, layout).unwrap();
-        let error = builder.set_table_with(1, |table| {
-            in_place_chain(table, DEPTH - 1, None)?;
-            Err(CallerError::Caller)
-        });
-        assert_eq!(error, Err(CallerError::Caller));
-        builder.set_u8(7).unwrap();
-
-        for _ in 0..DEPTH {
-            let mut parent = TableBuilder::new(1, layout).unwrap();
-            parent.set_table(builder).unwrap();
-            builder = parent;
-        }
-        let bytes = builder.into_bytes().unwrap();
-        assert_eq!(
-            bytes,
-            builder_chain(DEPTH, layout, nest_table)
-                .into_bytes()
-                .unwrap()
-        );
-    });
+/// Records tables in place one within another until it's refused, counting
+/// them in `calls`
+fn unbounded(table: &mut InPlaceTable<'_, '_>, calls: &mut usize) -> Result<(), BuildError> {
+    *calls += 1;
+    table.set_table_with(1, |inner| unbounded(inner, calls))
 }
 
 #[test]

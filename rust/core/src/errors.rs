@@ -134,9 +134,9 @@ pub enum BuildError {
     /// The table was written, or nested, with `set` of its `fields` fields
     /// set
     Incomplete { set: usize, fields: usize },
-    /// The field at `index` would nest tables more than
-    /// [`TableBuilder::MAX_DEPTH`], 512, levels below the table, deeper than
-    /// a builder is written and dropped within a thread's default stack
+    /// The field at `index` would record a table in place more than
+    /// [`TableBuilder::MAX_IN_PLACE_DEPTH`], 512, levels below the builder's
+    /// own table
     TooDeep { index: usize },
     /// The `length` bytes of an array of structs aren't a whole number of
     /// `size`-byte structs, or `size` is 0
@@ -178,9 +178,9 @@ impl fmt::Display for BuildError {
             }
             Self::TooDeep { index } => write!(
                 f,
-                "Field {} nests tables more than {} deep",
+                "Field {} records a table in place more than {} levels deep",
                 index + 1,
-                TableBuilder::MAX_DEPTH
+                TableBuilder::MAX_IN_PLACE_DEPTH
             ),
             Self::NotWholeStructs { size: 0, .. } => write!(f, "A struct can't be 0 bytes"),
             Self::NotWholeStructs { length, size } => {
