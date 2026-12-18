@@ -298,21 +298,25 @@ first commits, for code built from its source before the release.
   builder that it owns, so a chain of builders nested about 8,000 deep
   overflowed a 2 MiB thread's stack in `to_bytes()` in a release build, and
   about 26,000 deep when it was dropped, which aborts the process. A
-  builder that would make more than `TableBuilder::MAX_IN_PLACE_DEPTH`, 512,
+  builder that would make more than `TableBuilder::MAX_IN_PLACE_DEPTH`, 256,
   tables one within another, its parent's own included, is now written into
-  its bytes when it's set, so writing and dropping recurse into at most 512
-  tables, which a debug build does on 2 MiB. Tables recorded in place,
-  whose depth is the caller's own recursion, nest at most 512 deep, the
-  builder's own table included, as tafla-gen counts tables nested in
-  place: `set_table_with()` and `set_vector_with()` return the new
-  `BuildError::TooDeep` for one deeper, before its fill runs, and leave the
-  builder as it was. Each builder keeps its depth in its padding, so it's
+  its bytes when it's set, so writing and dropping recurse into at most 256
+  tables. Tables recorded in place, whose depth is the caller's own
+  recursion, nest at most 256 deep, the builder's own table included, as
+  tafla-gen counts tables nested in place: `set_table_with()` and
+  `set_vector_with()` return the new `BuildError::TooDeep` for one deeper,
+  before its fill runs, and leave the builder as it was. A builder set in
+  the deepest of them is written into its bytes while every fill around it
+  runs: the 512 tables then on the stack took 1,168 KiB in a debug build,
+  within a 2 MiB thread, where 512 levels in place and a builder 512 deep
+  overflowed it. Each builder keeps its depth in its padding, so it's
   48 bytes as before, and `InPlaceTable` its level, and only the setters of
   nested tables check them. The suite of nested builders, before its
-  removal, timed its chains and trees at 1.00–1.04 times as long, beside an
-  A/A pair of 0.98–1.03. A chain of builders 16,000 deep, which is now
-  written into its bytes every 512 tables, takes 1.6 times as long, and one
-  1,000 deep 1.02 times.
+  removal, timed its chains and trees, with a limit of 512, at 1.00–1.04
+  times as long, beside an A/A pair of 0.98–1.03. A chain of builders with a string of 100 bytes
+  in each, which is now written into its bytes every 256 tables, takes 2.0
+  to 2.2 times as long 16,000 deep, and 1.05 to 1.14 times 400 to 1,000
+  deep.
 - `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
   strings or items whose bytes sum past `u64::MAX`, such as strings that
   share their bytes, with `BuildError::TooLong`, and leave the builder as it

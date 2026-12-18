@@ -135,7 +135,7 @@ pub enum BuildError {
     /// set
     Incomplete { set: usize, fields: usize },
     /// The field at `index` would record a table in place that nests more
-    /// than [`TableBuilder::MAX_IN_PLACE_DEPTH`], 512, tables one within
+    /// than [`TableBuilder::MAX_IN_PLACE_DEPTH`], 256, tables one within
     /// another, the builder's own included
     TooDeep { index: usize },
     /// The `length` bytes of an array of structs aren't a whole number of

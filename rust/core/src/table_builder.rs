@@ -140,18 +140,22 @@ impl<'a> TableBuilder<'a> {
     /// bytes when it's set, and they're copied as they are. Writing then
     /// recurses into at most this many tables.
     ///
-    /// Tables nested one level deeper were written on 211 KiB of stack in a
-    /// release build and 1,474 KiB in a debug one, on Apple silicon, when
-    /// each was a builder of a layout with a header, which is written into
-    /// bytes of its own, and 115 KiB and 1,106 KiB without one: within the
-    /// 2 MiB that Rust gives a spawned thread by default. It's eight times
-    /// the 64 tables that tafla-gen lets a schema nest in place, which
-    /// leaves room for tables nested through vectors, which a schema
-    /// doesn't limit, and for callers that record tables in place by
-    /// recursion of their own. When it was chosen, every language's
-    /// benchmarks of nested builders, since removed, nested chains of 401
-    /// tables, from builders and in place.
-    pub const MAX_IN_PLACE_DEPTH: usize = 512;
+    /// A builder set in the deepest table recorded in place is written into
+    /// its bytes there, while the `fill` of each table around it is still
+    /// running, so the stack then holds up to twice this many tables. When
+    /// the builder nested this many tables, each of a layout with a header,
+    /// which is written into bytes of its own, that took 1,168 KiB of stack
+    /// in a debug build and 176 KiB in a release one on Apple silicon, and
+    /// 688 KiB and 96 KiB on i686 Linux: within the 2 MiB that Rust gives a
+    /// spawned thread by default, with room for larger frames on other
+    /// targets and for the caller's own. At 384 it took 1,744 KiB in a debug
+    /// build on Apple silicon, and at 512 it overflowed 2 MiB there.
+    ///
+    /// It's four times the 64 tables that tafla-gen lets a schema nest in
+    /// place, which leaves room for tables nested through vectors, which a
+    /// schema doesn't limit, and for callers that record tables in place by
+    /// recursion of their own.
+    pub const MAX_IN_PLACE_DEPTH: usize = 256;
 
     /// Starts a table of `fields` fields in `layout`, which its readers must
     /// use too, with the layout's version in its header when it has one.
