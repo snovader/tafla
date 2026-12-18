@@ -143,6 +143,37 @@ public class RoundTripTests
     }
 
     [Fact]
+    public void NestedWritesEndTheComparisonWithInPlaceFirst()
+    {
+        var all = Comparison.All();
+        var writes = all.Where(benchmark => benchmark.Group == Comparison.Writes);
+
+        Assert.Equal(
+            [
+                ("nested writes: document of 100 rows", "in place, in place A/A, separate builders"),
+                ("nested writes: document of 100,000 rows", "in place, in place A/A, separate builders"),
+                ("nested writes: vector of 100 nested tables", "in place, in place A/A, separate builders, in place with state"),
+            ],
+            writes.Select(benchmark => (benchmark.Name, string.Join(", ", benchmark.Variants.Select(variant => variant.Name))))
+        );
+        Assert.Equal(Comparison.Writes, all[^1].Group);
+    }
+
+    [Fact]
+    public void ChecksOfNestedWritesFailForOtherBytes()
+    {
+        var benchmark = Comparison.All().First(benchmark => benchmark.Name == "nested writes: vector of 100 nested tables");
+        foreach (var variant in benchmark.Variants)
+        {
+            Sink.Clear();
+            variant.Loop(1);
+            Sink.Bytes![^1] ^= 1;
+
+            Assert.False(variant.Check());
+        }
+    }
+
+    [Fact]
     public void ChecksOfListsOfStringsFailForWrongResults()
     {
         var benchmark = StringLists.All().First(benchmark => benchmark.Name == "10 × 16 chars of ASCII: deserialize");
