@@ -121,22 +121,35 @@ func (t Record) Fields() (RecordFields, error) {
 //
 //go:noinline
 func (t Record) checkedFields() (RecordFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields RecordFields
-	var err error
 
-	if fields.X, err = t.X(); err != nil {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return RecordFields{}, err
+	}
+	if fields.X, err = reader.GetFloat64(position); err != nil {
 		return RecordFields{}, err
 	}
 
-	if fields.Y, err = t.Y(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
+		return RecordFields{}, err
+	}
+	if fields.Y, err = reader.GetFloat64(position); err != nil {
 		return RecordFields{}, err
 	}
 
-	if fields.Id, err = t.Id(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return RecordFields{}, err
+	}
+	if fields.Id, err = reader.GetInt64(position); err != nil {
 		return RecordFields{}, err
 	}
 
-	if fields.Name, err = t.Name(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return RecordFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
 		return RecordFields{}, err
 	}
 
@@ -358,29 +371,48 @@ func (t Document) Fields() (DocumentFields, error) {
 //go:noinline
 func (t Document) checkedFields() (DocumentFields, error) {
 	var fields DocumentFields
-	var err error
-
-	if fields.X, err = t.X(); err != nil {
-		return DocumentFields{}, err
-	}
-
-	if fields.Y, err = t.Y(); err != nil {
-		return DocumentFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return DocumentFields{}, err
-	}
-
-	value3, err := t.Columns()
-	if err != nil {
-		return DocumentFields{}, err
-	}
-	if fields.Columns, err = value3.checkedFields(); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return DocumentFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Document] into fields, as Fields reads
+// them.
+func (t Document) readFields(fields *DocumentFields) error {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
+	if err != nil {
+		return err
+	}
+	if fields.X, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return err
+	}
+	if fields.Y, err = reader.GetFloat64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
+		return err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
+		return err
+	}
+	if err = (Columns{bytes: t.bytes, position: position}).readFields(&fields.Columns); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // DocumentFields are the fields of a [Document], to write.
@@ -540,31 +572,54 @@ func (t Columns) Fields() (ColumnsFields, error) {
 //go:noinline
 func (t Columns) checkedFields() (ColumnsFields, error) {
 	var fields ColumnsFields
-	var err error
-
-	if fields.Base, err = t.Base(); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return ColumnsFields{}, err
 	}
-
-	value1, err := t.Keys()
-	if err != nil {
-		return ColumnsFields{}, err
-	}
-	fields.Keys = value1.Slice()
-
-	value2, err := t.A()
-	if err != nil {
-		return ColumnsFields{}, err
-	}
-	fields.A = value2.Slice()
-
-	value3, err := t.B()
-	if err != nil {
-		return ColumnsFields{}, err
-	}
-	fields.B = value3.Slice()
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Columns] into fields, as Fields reads
+// them, which a table that holds it reads into its own.
+func (t Columns) readFields(fields *ColumnsFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.Base, err = reader.GetInt64(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	array1, err := reader.GetUint32Array(position)
+	if err != nil {
+		return err
+	}
+	fields.Keys = array1.Slice()
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+8); err != nil {
+		return err
+	}
+	array2, err := reader.GetFloat32Array(position)
+	if err != nil {
+		return err
+	}
+	fields.A = array2.Slice()
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+12); err != nil {
+		return err
+	}
+	array3, err := reader.GetFloat32Array(position)
+	if err != nil {
+		return err
+	}
+	fields.B = array3.Slice()
+
+	return nil
 }
 
 // ColumnsFields are the fields of a [Columns], to write.
@@ -700,19 +755,23 @@ func (t ItemList) Fields() (ItemListFields, error) {
 //
 //go:noinline
 func (t ItemList) checkedFields() (ItemListFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields ItemListFields
-	var err error
 
-	value0, err := t.Items()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return ItemListFields{}, err
 	}
-	fields.Items = make([]ItemFields, 0, value0.Len())
-	for table, err := range value0.All() {
+	vector0, err := reader.GetVector(position)
+	if err != nil {
+		return ItemListFields{}, err
+	}
+	fields.Items = make([]ItemFields, 0, vector0.Len())
+	for bytes, err := range vector0.ItemsInPlace() {
 		if err != nil {
 			return ItemListFields{}, err
 		}
-		item, err := table.Fields()
+		item, err := (Item{bytes: bytes}).Fields()
 		if err != nil {
 			return ItemListFields{}, err
 		}
@@ -832,18 +891,21 @@ func (t Item) Fields() (ItemFields, error) {
 //
 //go:noinline
 func (t Item) checkedFields() (ItemFields, error) {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields ItemFields
-	var err error
 
-	if fields.Value, err = t.Value(); err != nil {
-		return ItemFields{}, err
-	}
-
-	value1, err := t.Pair()
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
 	if err != nil {
 		return ItemFields{}, err
 	}
-	if fields.Pair, err = value1.checkedFields(); err != nil {
+	if fields.Value, err = reader.GetFloat32(position); err != nil {
+		return ItemFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return ItemFields{}, err
+	}
+	if err = (Pair{bytes: t.bytes, position: position}).readFields(&fields.Pair); err != nil {
 		return ItemFields{}, err
 	}
 
@@ -958,17 +1020,34 @@ func (t Pair) Fields() (PairFields, error) {
 //go:noinline
 func (t Pair) checkedFields() (PairFields, error) {
 	var fields PairFields
-	var err error
-
-	if fields.First, err = t.First(); err != nil {
-		return PairFields{}, err
-	}
-
-	if fields.Second, err = t.Second(); err != nil {
+	if err := t.readFields(&fields); err != nil {
 		return PairFields{}, err
 	}
 
 	return fields, nil
+}
+
+// readFields reads every field of a [Pair] into fields, as Fields reads them,
+// which a table that holds it reads into its own.
+func (t Pair) readFields(fields *PairFields) error {
+	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
+
+	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
+	if err != nil {
+		return err
+	}
+	if fields.First, err = reader.GetFloat32(position); err != nil {
+		return err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, t.position, t.position+4); err != nil {
+		return err
+	}
+	if fields.Second, err = reader.GetFloat32(position); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // PairFields are the fields of a [Pair], to write.
@@ -1052,14 +1131,18 @@ func (t Triples) Fields() (TriplesFields, error) {
 //
 //go:noinline
 func (t Triples) checkedFields() (TriplesFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields TriplesFields
-	var err error
 
-	value0, err := t.Items()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return TriplesFields{}, err
 	}
-	fields.Items = value0.Slice()
+	structs0, err := reader.GetStructArray(position, 12)
+	if err != nil {
+		return TriplesFields{}, err
+	}
+	fields.Items = TripleArray{bytes: structs0}.Slice()
 
 	return fields, nil
 }

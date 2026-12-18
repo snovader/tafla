@@ -368,70 +368,119 @@ func (t Strings) Fields() (StringsFields, error) {
 //
 //go:noinline
 func (t Strings) checkedFields() (StringsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields StringsFields
-	var err error
 
-	if fields.S0, err = t.S0(); err != nil {
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	if err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S0, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S1, err = t.S1(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S1, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S2, err = t.S2(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S2, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S3, err = t.S3(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S3, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S4, err = t.S4(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S4, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S5, err = t.S5(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 20); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S5, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S6, err = t.S6(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 24); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S6, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S7, err = t.S7(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 28); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S7, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S8, err = t.S8(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 32); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S8, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S9, err = t.S9(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 36); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S9, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S10, err = t.S10(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 40); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S10, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S11, err = t.S11(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 44); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S11, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S12, err = t.S12(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 48); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S12, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S13, err = t.S13(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 52); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S13, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S14, err = t.S14(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 56); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S14, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 
-	if fields.S15, err = t.S15(); err != nil {
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 60); err != nil {
+		return StringsFields{}, err
+	}
+	if fields.S15, err = reader.GetString(position); err != nil {
 		return StringsFields{}, err
 	}
 

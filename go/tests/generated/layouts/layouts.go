@@ -61,22 +61,32 @@ func (t Uint8Offsets) Values() (tafla.ArrayView[uint16], error) {
 // them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
 // outside the bytes.
 func (t Uint8Offsets) Fields() (Uint8OffsetsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint8OffsetsFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint8OffsetsFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint8OffsetsFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint8OffsetsFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint8OffsetsFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint8OffsetsFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint8OffsetsFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -171,22 +181,32 @@ func (t Uint8OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t Uint8OffsetsSized) Fields() (Uint8OffsetsSizedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint8OffsetsSizedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint8OffsetsSizedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint8OffsetsSizedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint8OffsetsSizedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint8OffsetsSizedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint8OffsetsSizedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint8OffsetsSizedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -303,22 +323,32 @@ func (t Uint8OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
 // if a field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Fields() (Uint8OffsetsVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint8OffsetsVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint8OffsetsVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -437,22 +467,32 @@ func (t Uint8OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
 // their Slice() returns them, share the bytes. It fails with a
 // [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Uint8OffsetsSizedVersioned) Fields() (Uint8OffsetsSizedVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint8OffsetsSizedVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint8OffsetsSizedVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint8OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint8OffsetsSizedVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint8OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint8OffsetsSizedVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint8OffsetsSizedVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -549,22 +589,32 @@ func (t Uint16Offsets) Values() (tafla.ArrayView[uint16], error) {
 // them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
 // outside the bytes.
 func (t Uint16Offsets) Fields() (Uint16OffsetsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint16OffsetsFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint16OffsetsFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint16OffsetsFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint16OffsetsFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint16OffsetsFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint16OffsetsFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint16OffsetsFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -660,22 +710,32 @@ func (t Uint16OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
 // field lies outside the bytes.
 func (t Uint16OffsetsSized) Fields() (Uint16OffsetsSizedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint16OffsetsSizedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint16OffsetsSizedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint16OffsetsSizedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint16OffsetsSizedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -792,22 +852,32 @@ func (t Uint16OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
 // if a field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Fields() (Uint16OffsetsVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint16OffsetsVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint16OffsetsVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -926,22 +996,32 @@ func (t Uint16OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
 // their Slice() returns them, share the bytes. It fails with a
 // [*tafla.DecodeError] if a field lies outside the bytes.
 func (t Uint16OffsetsSizedVersioned) Fields() (Uint16OffsetsSizedVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint16OffsetsSizedVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := reader.RootOffset(0)
 	if err != nil {
 		return Uint16OffsetsSizedVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint16OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(1); err != nil {
+		return Uint16OffsetsSizedVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint16OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = reader.RootOffset(2); err != nil {
+		return Uint16OffsetsSizedVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint16OffsetsSizedVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -1085,22 +1165,32 @@ func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
 //
 //go:noinline
 func (t Uint32Offsets) checkedFields() (Uint32OffsetsFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
 	if err != nil {
 		return Uint32OffsetsFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint32OffsetsFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
+		return Uint32OffsetsFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint32OffsetsFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return Uint32OffsetsFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint32OffsetsFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -1243,22 +1333,32 @@ func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
 //
 //go:noinline
 func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsSizedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return Uint32OffsetsSizedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -1422,22 +1522,32 @@ func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
 //
 //go:noinline
 func (t Uint32OffsetsVersioned) checkedFields() (Uint32OffsetsVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
 	if err != nil {
 		return Uint32OffsetsVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint32OffsetsVersionedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
+		return Uint32OffsetsVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint32OffsetsVersionedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return Uint32OffsetsVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint32OffsetsVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
@@ -1603,22 +1713,32 @@ func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields
 //
 //go:noinline
 func (t Uint32OffsetsSizedVersioned) checkedFields() (Uint32OffsetsSizedVersionedFields, error) {
+	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsSizedVersionedFields
-	var err error
 
-	if fields.Id, err = t.Id(); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-
-	if fields.Name, err = t.Name(); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-
-	value2, err := t.Values()
+	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
 	if err != nil {
 		return Uint32OffsetsSizedVersionedFields{}, err
 	}
-	fields.Values = value2.Slice()
+	if fields.Id, err = reader.GetUint32(position); err != nil {
+		return Uint32OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
+		return Uint32OffsetsSizedVersionedFields{}, err
+	}
+	if fields.Name, err = reader.GetString(position); err != nil {
+		return Uint32OffsetsSizedVersionedFields{}, err
+	}
+
+	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
+		return Uint32OffsetsSizedVersionedFields{}, err
+	}
+	array2, err := reader.GetUint16Array(position)
+	if err != nil {
+		return Uint32OffsetsSizedVersionedFields{}, err
+	}
+	fields.Values = array2.Slice()
 
 	return fields, nil
 }
