@@ -1,6 +1,7 @@
 // The checks that every codec reads back exactly what it wrote, with floats
-// compared by their bits, and sums column a to the same bits, which the
-// comparison runs before timing a codec, and the tests run on every codec.
+// compared by their bits, and sums column a to the same bits, and that tafla's
+// separate builders write the bytes of its writes in place, which the
+// comparison runs before timing them, and the tests run too.
 
 import Workloads
 
@@ -81,6 +82,40 @@ public func checkItemAccess(_ access: some ItemAccess, name: String) throws {
     ]
     for (items, sum, expected) in reads where sum.bitPattern != expected.bitPattern {
         throw ReadBackError(description: "\(name) sums \(items) to \(sum) rather than \(expected)")
+    }
+}
+
+/// Checks that `codec`'s separate builders write the bytes that it writes in
+/// place, of each document and of the vector, and that those read back as the
+/// workload, with floats compared by their bits
+public func checkNestedWrites(_ codec: TaflaCodec) throws {
+    for rows in documentRows {
+        let document = Document(rows: rows)
+        try checkSameBytes(
+            codec, "a document", inPlace: codec.serializeDocument(document),
+            separateBuilders: codec.serializeDocumentWithSeparateBuilders(document))
+        try checkRoundTrip(
+            codec, "a document from separate builders", document, codec.serializeDocumentWithSeparateBuilders,
+            codec.deserializeDocument
+        ) {
+            $0.isSame(as: $1)
+        }
+    }
+
+    let list = List(items: listItems)
+    try checkSameBytes(
+        codec, "the vector", inPlace: codec.serializeList(list),
+        separateBuilders: codec.serializeListWithSeparateBuilders(list))
+    try checkRoundTrip(
+        codec, "the vector from separate builders", list, codec.serializeListWithSeparateBuilders, codec.deserializeList
+    ) {
+        $0.isSame(as: $1)
+    }
+}
+
+func checkSameBytes(_ codec: TaflaCodec, _ name: String, inPlace: [UInt8], separateBuilders: [UInt8]) throws {
+    guard separateBuilders == inPlace else {
+        throw ReadBackError(description: "\(codec.name)'s separate builders don't write the bytes of \(name) in place")
     }
 }
 

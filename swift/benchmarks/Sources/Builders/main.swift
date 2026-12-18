@@ -31,7 +31,7 @@ if let run = arguments.run, !long, selectsOnlyLongShapes(run) {
     failToSelectWithoutLong()
 }
 
-try run(benchmarks, suite: "builders", arguments: arguments, reference: "builders")
+try run(benchmarks, suite: "builders", arguments: arguments)
 try printSizes(of: shapes)
 
 /// Adds a shape's variants, after checking that both write the same bytes,
