@@ -13,9 +13,7 @@ let lifetimes: SwiftSetting = .enableExperimentalFeature("Lifetimes")
 // Keeps each variant's timing loop a function of its own: Swift's LLVM pass
 // that merges functions would fold loops that differ only in the function
 // that they call into one that calls each through a pointer, as README.md
-// describes. It keeps the codecs' functions and closures their own too: the
-// pass folded the closures that write a tree's nodes in place into one,
-// which took 3 to 5% longer for the deep tree
+// describes. It keeps the codecs' functions and closures their own too
 let separateLoops: SwiftSetting = .unsafeFlags(["-Xfrontend", "-disable-llvm-merge-functions-pass"])
 
 let package = Package(
@@ -59,8 +57,8 @@ let package = Package(
             dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")]
         ),
         // Each library's codec of the workloads and of the strings suite's
-        // tables, the reads of tafla's items, tafla-gen's codecs of the lists
-        // of strings, and the shapes of nested builders
+        // tables, the reads of tafla's items, and tafla-gen's codecs of the
+        // lists of strings
         .target(
             name: "Codecs",
             dependencies: [
@@ -93,11 +91,6 @@ let package = Package(
         ),
         .executableTarget(
             name: "Strings",
-            dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
-            swiftSettings: [separateLoops]
-        ),
-        .executableTarget(
-            name: "Builders",
             dependencies: ["Codecs", "Harness", "Reporting", "Workloads"],
             swiftSettings: [separateLoops]
         ),
