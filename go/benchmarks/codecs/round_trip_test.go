@@ -62,6 +62,52 @@ func TestEveryCodecReadsBackWhatItWrote(t *testing.T) {
 	}
 }
 
+func TestSeparateBuildersWriteTheBytesWrittenInPlace(t *testing.T) {
+	tafla := codecs.Tafla{}
+
+	for _, rows := range workloads.DocumentRows {
+		document := workloads.NewDocument(rows)
+		checkSameWrites(t, "document", document, tafla.SerializeDocument, tafla.SerializeDocumentFromBuilders,
+			tafla.DeserializeDocument, workloads.Document.Same)
+	}
+
+	list := workloads.NewList(workloads.ListItems)
+	checkSameWrites(t, "vector of nested tables", list, tafla.SerializeList, tafla.SerializeListFromBuilders,
+		tafla.DeserializeList, workloads.List.Same)
+}
+
+// checkSameWrites checks that a value's separate builders write the bytes
+// that it's written in place, every one, which read back as the value
+func checkSameWrites[T any](
+	t *testing.T,
+	name string,
+	value T,
+	inPlace, fromBuilders func(T) ([]byte, error),
+	deserialize func([]byte) (T, error),
+	same func(T, T) bool,
+) {
+	t.Helper()
+
+	expected, err := inPlace(value)
+	if err != nil {
+		t.Fatalf("%s in place: %v", name, err)
+	}
+	written, err := fromBuilders(value)
+	if err != nil {
+		t.Fatalf("%s from separate builders: %v", name, err)
+	}
+	if !bytes.Equal(written, expected) {
+		differs := 0
+		for differs < min(len(written), len(expected)) && written[differs] == expected[differs] {
+			differs++
+		}
+		t.Errorf("%s: separate builders wrote %d bytes, which differ from byte %d of the %d written in place",
+			name, len(written), differs, len(expected))
+	}
+
+	check(t, name+" from separate builders", value, fromBuilders, deserialize, same)
+}
+
 // checkInto checks that a codec writes the document into the start of the
 // bytes it's given, into their capacity when it has room and into new bytes
 // otherwise, as it writes it into new bytes, and reads it back
