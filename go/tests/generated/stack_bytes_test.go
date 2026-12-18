@@ -29,9 +29,7 @@ func TestFieldsReadsBytesOnTheStackWithoutAllocating(t *testing.T) {
 
 	// Each case reads from a buffer of its own, declared in the function
 	// that reads it, and passes it to the generated code directly, since
-	// passing it to a function value would send it to the heap itself. The
-	// messages of uint32 offsets read on Fields()' fast path, and those of
-	// uint8 offsets without it.
+	// passing it to a function value would send it to the heap itself.
 	cases := []struct {
 		name string
 		read func() int
