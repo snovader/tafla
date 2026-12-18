@@ -117,7 +117,11 @@ def float16_elements(values: Iterable[float]) -> memoryview[float]:
             if not any(map(isnan, values)):
                 return _float16_view(packed)
 
+    # The tuple of a list is released before the doubles are packed, which
+    # makes a tuple of their floats: it held 800 KB more at the peak of
+    # writing 100,000 floats with a NaN
     doubles = array("d", values)
+    del values
     try:
         packed = Struct(f"={len(doubles)}e").pack(*doubles)
     except OverflowError:
