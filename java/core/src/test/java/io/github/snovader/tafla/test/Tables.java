@@ -48,17 +48,18 @@ final class Tables {
                 StructBytes.size(array.fields()),
                 StructBytes.alignment(array.fields())
             );
-            case TableField table -> setTable(builder, table);
+            case TableField table -> setTable(builder, build(table.table()), table.from(), table.alignment());
             case VectorField vector -> setVector(builder, vector.items());
             case StringVectorField vector -> builder.setStringVector(vector.values());
         }
     }
 
-    private static void setTable(TableBuilder builder, TableField field) {
-        var nested = build(field.table());
-        var alignment = field.alignment();
-
-        switch (field.from()) {
+    /**
+     * Sets a nested table that's already built, from its builder or its bytes as {@code from} says,
+     * with the alignment given or by default. It takes the bytes only of a table set from bytes.
+     */
+    static void setTable(TableBuilder builder, TableBuilder nested, Source from, OptionalInt alignment) {
+        switch (from) {
             case BUILDER -> {
                 if (alignment.isPresent()) {
                     builder.setTable(nested, alignment.getAsInt());
@@ -76,18 +77,22 @@ final class Tables {
         }
     }
 
-    /**
-     * Sets a vector from its items' builders when they're all builders. {@link TableBuilder} takes a
-     * vector of builders or one of bytes, so a vector with bytes is set from every item's bytes, which
-     * a builder writes as its parent would.
-     */
     private static void setVector(TableBuilder builder, List<NestedTable> items) {
         var builders = items.stream().map(item -> build(item.table())).toList();
+        setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER));
+    }
 
-        if (items.stream().allMatch(item -> item.from() == Source.BUILDER)) {
-            builder.setVector(builders);
+    /**
+     * Sets a vector of tables that are already built, in order, from their builders when they're all
+     * builders, as an empty vector is. {@link TableBuilder} takes a vector of builders or one of
+     * bytes, so a vector with bytes is set from every item's bytes, which a builder writes as its
+     * parent would.
+     */
+    static void setVector(TableBuilder builder, List<TableBuilder> items, boolean allBuilders) {
+        if (allBuilders) {
+            builder.setVector(items);
         } else {
-            builder.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
+            builder.setVector(items.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
         }
     }
 

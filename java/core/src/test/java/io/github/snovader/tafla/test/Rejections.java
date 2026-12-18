@@ -235,46 +235,20 @@ final class Rejections {
                 structs.size(),
                 structs.alignment()
             );
-            case RejectionField.Table table -> setTable(builder, table);
+            case RejectionField.Table table -> Tables.setTable(
+                builder,
+                build(table.table()),
+                table.from(),
+                table.alignment()
+            );
             case RejectionField.Vector vector -> setVector(builder, vector.items());
             case RejectionField.RepeatedVector vector -> setRepeatedVector(builder, vector);
         }
     }
 
-    private static void setTable(TableBuilder builder, RejectionField.Table field) {
-        var nested = build(field.table());
-        var alignment = field.alignment();
-
-        switch (field.from()) {
-            case BUILDER -> {
-                if (alignment.isPresent()) {
-                    builder.setTable(nested, alignment.getAsInt());
-                } else {
-                    builder.setTable(nested);
-                }
-            }
-            case BYTES -> {
-                if (alignment.isPresent()) {
-                    builder.setTable(nested.bytes(), alignment.getAsInt());
-                } else {
-                    builder.setTable(nested.bytes());
-                }
-            }
-        }
-    }
-
-    /**
-     * Sets a vector from its items' builders when they're all builders, and otherwise from every
-     * item's bytes, as {@link Tables} does, since {@link TableBuilder} takes one or the other
-     */
     private static void setVector(TableBuilder builder, List<RejectionItem> items) {
         var builders = items.stream().map(item -> build(item.table())).toList();
-
-        if (items.stream().allMatch(item -> item.from() == Source.BUILDER)) {
-            builder.setVector(builders);
-        } else {
-            builder.setVector(builders.stream().map(TableBuilder::bytes).toArray(byte[][]::new));
-        }
+        Tables.setVector(builder, builders, items.stream().allMatch(item -> item.from() == Source.BUILDER));
     }
 
     private static void setRepeatedVector(TableBuilder builder, RejectionField.RepeatedVector vector) {
