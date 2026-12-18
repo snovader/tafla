@@ -35,7 +35,8 @@ try run(benchmarks, suite: "builders", arguments: arguments)
 try printSizes(of: shapes)
 
 /// Adds a shape's variants, after checking that both write the same bytes,
-/// which read back as the shape
+/// which read back as the shape, or the builders' alone where the builder
+/// doesn't record the shape in place
 func addShape(_ shape: BuilderShape, to benchmarks: inout [Benchmark]) throws {
     try checkBuilderShape(shape)
 
@@ -43,6 +44,9 @@ func addShape(_ shape: BuilderShape, to benchmarks: inout [Benchmark]) throws {
         for _ in 0..<calls {
             keep(try shape.fromBuilders())
         }
+    }
+    guard shape.isWrittenInPlace else {
+        return
     }
     benchmarks.add(shape.name, "in place") { calls in
         for _ in 0..<calls {

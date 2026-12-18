@@ -934,7 +934,7 @@ swift run -c release Builders --run 'padded'
 ```
 
 A table nested in place is set within a call of its fill closure, inside its
-parent's. On the 512 KiB of a secondary thread, such as those that run
-tests, a release build nests in place 500 deep, but a debug build overflows
-from 200 deep, so the tests check the shapes on a thread of 8 MiB, as the
-main thread has.
+parent's, so `TableBuilder` records tables in place at most
+`TableBuilder.maxDepth`, 32, deep, and Swift's suite has no rows in place for
+the chains of 200 and 400 tables and the padded nestings of depth 100 and
+400, which the other languages' suites have.

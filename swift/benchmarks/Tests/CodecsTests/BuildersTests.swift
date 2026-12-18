@@ -1,5 +1,5 @@
 // The builders suite's shapes are written alike from builders and in place,
-// read back as the shapes, and are of the lengths that their definitions
+// where the builder records them in place, read back as the shapes, and are of the lengths that their definitions
 // make them, so that the languages' builders suites time the same work
 
 import Codecs
@@ -49,6 +49,14 @@ func writesTheSameBytesFromBuildersAndInPlace(name: String, length: Int) async t
     }
 
     #expect(bytes.count == length)
+}
+
+@Test func recordsInPlaceAllButTheDeepestNestings() {
+    let notInPlace = builderShapes.filter { !$0.isWrittenInPlace }.map(\.name)
+    #expect(
+        notInPlace == [
+            "chain of 200 tables", "chain of 400 tables", "padded nesting of depth 100", "padded nesting of depth 400",
+        ])
 }
 
 @Test func timesEveryShape() {

@@ -18,6 +18,18 @@ public struct BuilderShape: Sendable {
     /// takes
     public let isLong: Bool
 
+    /// Whether `TableBuilder` records the shape in place, which it does to
+    /// `TableBuilder.maxDepth` tables one within another, the root included,
+    /// so not the chains of 200 and 400 tables nor the padded nestings of
+    /// depth 100 and 400, which other languages' suites write in place too
+    public var isWrittenInPlace: Bool {
+        switch kind {
+        case .chain(let depth): depth + 1 <= TableBuilder.maxDepth
+        case .padded(let depth): depth + 3 <= TableBuilder.maxDepth
+        default: true
+        }
+    }
+
     public enum Kind: Sendable {
         /// A table of a string and the table before it, `depth` deep, around
         /// a table of the string alone: `depth + 1` tables
@@ -307,13 +319,21 @@ private func paddedLevelInPlace(_ table: inout TableBuilder.Item, level: Int) th
 /// its string, each node of a tree and its leaves' values, each item of a
 /// vector, each table of a padded nesting and the innermost one's arrays,
 /// aligned in place, and the values of `TableShapes.swift`'s tables. A shape
-/// whose table the builder rejects returns no bytes from either way. Returns
-/// the bytes.
+/// whose table the builder rejects returns no bytes from either way, and one
+/// that it doesn't record in place must fail there with
+/// `BuildError.tooDeep(depth:)`. Returns the bytes.
 @discardableResult
 public func checkBuilderShape(_ shape: BuilderShape) throws -> [UInt8] {
     let bytes = try shape.fromBuilders()
-    guard try shape.inPlace() == bytes else {
-        throw ReadBackError(description: "\(shape.name): in place writes other bytes than builders")
+    if shape.isWrittenInPlace {
+        guard try shape.inPlace() == bytes else {
+            throw ReadBackError(description: "\(shape.name): in place writes other bytes than builders")
+        }
+    } else {
+        do {
+            _ = try shape.inPlace()
+            throw ReadBackError(description: "\(shape.name): the builder records it in place")
+        } catch BuildError.tooDeep {}
     }
 
     let reader = TableReader(bytes.span.bytes)
