@@ -1,4 +1,3 @@
-import { readdir, readFile } from 'node:fs/promises';
 import { describe, it as example, expect } from 'hypotes';
 import { fc, it } from 'hypotes/fast-check';
 import { DecodeError, TableBuilder } from 'tafla';
@@ -10,6 +9,7 @@ import {
     BYTE_OFFSETS,
     CORRUPTIONS
 } from './conformance/arbitraries.ts';
+import { readCheckedIn, testCases, testCheckedIn } from './conformance/checked-in.ts';
 import {
     corrupt,
     type FieldDescription,
@@ -26,8 +26,7 @@ import {
     nestedInPlace,
     readTable,
     writeTable,
-    DescriptionMismatch,
-    DescriptionReader
+    DescriptionMismatch
 } from './conformance/tables.ts';
 
 // The cases of presence, which lie apart from the conformance suite's other
@@ -36,77 +35,14 @@ import {
 // The tables are those of the conformance suite's model, with fields left
 // out.
 
-const directory = PRESENCE_DIRECTORY;
-const SUBDIRECTORIES = ['valid/', 'invalid/'];
-
-const json = await readFile(new URL('cases.json', directory), 'utf8');
-const suite = JSON.parse(json) as Suite;
-const files = await readFiles();
-
-async function readFiles(): Promise<Map<string, Uint8Array>> {
-    const files = new Map<string, Uint8Array>();
-
-    for (const subdirectory of SUBDIRECTORIES) {
-        for (const name of await readdir(new URL(subdirectory, directory))) {
-            const path = `${subdirectory}${name}`;
-            files.set(path, new Uint8Array(await readFile(new URL(path, directory))));
-        }
-    }
-
-    return files;
-}
-
-function bytesOf(file: string): Uint8Array {
-    const bytes = files.get(file);
-    if (bytes == null) {
-        throw new Error(`Missing ${file}`);
-    }
-
-    return bytes;
-}
+const files = await readCheckedIn(PRESENCE_DIRECTORY, 'cases.json', ['valid/', 'invalid/']);
+const suite = JSON.parse(files.json) as Suite;
 
 describe('the checked-in cases of presence (run `yarn conformance:generate` to update them)', () => {
-    const generated = writeSuite(PRESENCE_SUITE);
-
-    example('should describe the cases that the generator writes', () => {
-        expect(json).toBe(generated.json);
-    });
-
-    example('should hold the tables that the generator writes', () => {
-        expect(new Set(files.keys())).toStrictEqual(new Set(generated.tables.keys()));
-
-        for (const [path, bytes] of generated.tables) {
-            expect(files.get(path), path).toStrictEqual(bytes);
-        }
-    });
+    testCheckedIn(files, 'the generator', writeSuite(PRESENCE_SUITE));
 });
 
-describe('valid cases of presence', () => {
-    example.each(suite.valid)('should read $name', ({ file, table }) => {
-        expect(readTable(bytesOf(file), table)).toStrictEqual(table);
-    });
-
-    example.each(suite.valid)('should rebuild $name byte for byte', ({ file, table }) => {
-        expect(buildTable(table).bytes()).toStrictEqual(bytesOf(file));
-    });
-});
-
-describe('invalid cases of presence', () => {
-    example.each(suite.invalid)(
-        'should read $name up to field $field and then throw DecodeError',
-        ({ file, case: name, field }) => {
-            const { table } = suite.valid.find(validCase => validCase.name === name)!;
-            const reader = new DescriptionReader(bytesOf(file), table.layout);
-
-            for (let index = 0; index < field; index++) {
-                const read = reader.readRootField(index, table.fields[index]);
-                expect(read).toStrictEqual(table.fields[index]);
-            }
-
-            expect(() => reader.readRootField(field, table.fields[field])).toThrow(DecodeError);
-        }
-    );
-});
+testCases('cases of presence', suite, files);
 
 const ABSENT: FieldDescription = { type: 'absent' };
 

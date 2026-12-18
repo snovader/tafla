@@ -148,6 +148,13 @@ repository's first commits, for code built from its source before the release.
   through a map from the type to its call, rather than a case of a switch for
   each in each of them. The builder's map writes the scalars of structs too. The
   runtime, and the tables that the tests build, are unchanged.
+- The tests of the conformance suite, of the cases of presence and of the
+  generated code's cases read and check their checked-in files with one helper,
+  which reads every file in their directories of tables and names any that the
+  generator doesn't write or that is missing, and the suite and the cases of
+  presence read and rebuild their valid and invalid tables with one runner. An
+  invalid case of presence checks its DecodeError's detail too, as the suite's
+  do. The runtime and the checked-in files are unchanged.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.
