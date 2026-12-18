@@ -29,6 +29,7 @@ import {
     toJsonNumber,
     type AbsentField,
     type Alignment,
+    type ArrayType,
     type FieldDescription,
     type JsonNumber,
     type LayoutDescription,
@@ -55,6 +56,14 @@ export const ELEMENT_SIZES: Readonly<Record<ScalarType, Alignment>> = {
     float32: 4,
     float64: 8
 };
+
+/** A field of one of the scalar types: an integer or a float */
+type ScalarField = Extract<FieldDescription, { type: ScalarType }>;
+
+/** Whether a field is an integer or a float, rather than a bool */
+function isScalarField(field: FieldDescription): field is ScalarField {
+    return Object.hasOwn(ELEMENT_SIZES, field.type);
+}
 
 /**
  * The layout that a description sets out, with `version` when it's
@@ -187,53 +196,19 @@ export function createBuilder(table: TableDescription): TableBuilder {
  * one records in place
  */
 export function setField(builder: TableItem, field: FieldDescription): void {
+    if (isScalarField(field)) {
+        BUILDER_SCALARS[field.type](builder, field.value);
+        return;
+    }
+
+    if (isArrayField(field)) {
+        BUILDER_ARRAYS[field.type](builder, field.value);
+        return;
+    }
+
     switch (field.type) {
         case 'absent':
             builder.setAbsent();
-            break;
-
-        case 'int8':
-            builder.setInt8(fromJsonNumber(field.value));
-            break;
-
-        case 'uint8':
-            builder.setUint8(fromJsonNumber(field.value));
-            break;
-
-        case 'int16':
-            builder.setInt16(fromJsonNumber(field.value));
-            break;
-
-        case 'uint16':
-            builder.setUint16(fromJsonNumber(field.value));
-            break;
-
-        case 'int32':
-            builder.setInt32(fromJsonNumber(field.value));
-            break;
-
-        case 'uint32':
-            builder.setUint32(fromJsonNumber(field.value));
-            break;
-
-        case 'int64':
-            builder.setInt64(BigInt(field.value));
-            break;
-
-        case 'uint64':
-            builder.setUint64(BigInt(field.value));
-            break;
-
-        case 'float16':
-            builder.setFloat16(fromJsonNumber(field.value));
-            break;
-
-        case 'float32':
-            builder.setFloat32(fromJsonNumber(field.value));
-            break;
-
-        case 'float64':
-            builder.setFloat64(fromJsonNumber(field.value));
             break;
 
         case 'bool':
@@ -242,50 +217,6 @@ export function setField(builder: TableItem, field: FieldDescription): void {
 
         case 'bool[]':
             builder.setBoolArray(field.value);
-            break;
-
-        case 'int8[]':
-            builder.setInt8Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint8[]':
-            builder.setUint8Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'int16[]':
-            builder.setInt16Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint16[]':
-            builder.setUint16Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'int32[]':
-            builder.setInt32Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint32[]':
-            builder.setUint32Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'int64[]':
-            builder.setInt64Array(field.value.map(toBigInt));
-            break;
-
-        case 'uint64[]':
-            builder.setUint64Array(field.value.map(toBigInt));
-            break;
-
-        case 'float16[]':
-            builder.setFloat16Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'float32[]':
-            builder.setFloat32Array(field.value.map(fromJsonNumber));
-            break;
-
-        case 'float64[]':
-            builder.setFloat64Array(field.value.map(fromJsonNumber));
             break;
 
         case 'string':
@@ -322,6 +253,56 @@ export function setField(builder: TableItem, field: FieldDescription): void {
             break;
     }
 }
+
+/**
+ * Sets a scalar after the previous field of a builder or a table that one
+ * records in place, or after the previous scalar of a struct writer, whose
+ * setters take the same values
+ */
+type SetScalar = (target: TableItem | StructWriter, value: JsonNumber) => void;
+
+/** The setter of each scalar type, on a builder or a struct writer */
+const BUILDER_SCALARS: Record<ScalarType, SetScalar> = {
+    int8: (target, value) => target.setInt8(fromJsonNumber(value)),
+    uint8: (target, value) => target.setUint8(fromJsonNumber(value)),
+    int16: (target, value) => target.setInt16(fromJsonNumber(value)),
+    uint16: (target, value) => target.setUint16(fromJsonNumber(value)),
+    int32: (target, value) => target.setInt32(fromJsonNumber(value)),
+    uint32: (target, value) => target.setUint32(fromJsonNumber(value)),
+    int64: (target, value) => target.setInt64(BigInt(value)),
+    uint64: (target, value) => target.setUint64(BigInt(value)),
+    float16: (target, value) => target.setFloat16(fromJsonNumber(value)),
+    float32: (target, value) => target.setFloat32(fromJsonNumber(value)),
+    float64: (target, value) => target.setFloat64(fromJsonNumber(value))
+};
+
+/** The builder's setter of each array type */
+const BUILDER_ARRAYS: Record<
+    ArrayType,
+    (builder: TableItem, values: JsonNumber[]) => void
+> = {
+    'int8[]': (builder, values) =>
+        builder.setInt8Array(values.map(fromJsonNumber)),
+    'uint8[]': (builder, values) =>
+        builder.setUint8Array(values.map(fromJsonNumber)),
+    'int16[]': (builder, values) =>
+        builder.setInt16Array(values.map(fromJsonNumber)),
+    'uint16[]': (builder, values) =>
+        builder.setUint16Array(values.map(fromJsonNumber)),
+    'int32[]': (builder, values) =>
+        builder.setInt32Array(values.map(fromJsonNumber)),
+    'uint32[]': (builder, values) =>
+        builder.setUint32Array(values.map(fromJsonNumber)),
+    'int64[]': (builder, values) => builder.setInt64Array(values.map(toBigInt)),
+    'uint64[]': (builder, values) =>
+        builder.setUint64Array(values.map(toBigInt)),
+    'float16[]': (builder, values) =>
+        builder.setFloat16Array(values.map(fromJsonNumber)),
+    'float32[]': (builder, values) =>
+        builder.setFloat32Array(values.map(fromJsonNumber)),
+    'float64[]': (builder, values) =>
+        builder.setFloat64Array(values.map(fromJsonNumber))
+};
 
 /**
  * Sizes and writes a table with `TableSizer` and `TableWriter`, as its
@@ -678,53 +659,19 @@ function writeFields(writer: TableWriter, table: TableDescription): Uint8Array {
 
 /** Adds a field to the sizer as its description sets it out */
 function addField(sizer: TableSizer, field: FieldDescription): void {
+    if (isScalarField(field)) {
+        SIZER_SCALARS[field.type](sizer);
+        return;
+    }
+
+    if (isArrayField(field)) {
+        SIZER_ARRAYS[field.type](sizer, field.value.length);
+        return;
+    }
+
     switch (field.type) {
         // An absent field takes no bytes but its offset
         case 'absent':
-            break;
-
-        case 'int8':
-            sizer.addInt8();
-            break;
-
-        case 'uint8':
-            sizer.addUint8();
-            break;
-
-        case 'int16':
-            sizer.addInt16();
-            break;
-
-        case 'uint16':
-            sizer.addUint16();
-            break;
-
-        case 'int32':
-            sizer.addInt32();
-            break;
-
-        case 'uint32':
-            sizer.addUint32();
-            break;
-
-        case 'int64':
-            sizer.addInt64();
-            break;
-
-        case 'uint64':
-            sizer.addUint64();
-            break;
-
-        case 'float16':
-            sizer.addFloat16();
-            break;
-
-        case 'float32':
-            sizer.addFloat32();
-            break;
-
-        case 'float64':
-            sizer.addFloat64();
             break;
 
         case 'bool':
@@ -733,50 +680,6 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
 
         case 'bool[]':
             sizer.addBoolArray(field.value.length);
-            break;
-
-        case 'int8[]':
-            sizer.addInt8Array(field.value.length);
-            break;
-
-        case 'uint8[]':
-            sizer.addUint8Array(field.value.length);
-            break;
-
-        case 'int16[]':
-            sizer.addInt16Array(field.value.length);
-            break;
-
-        case 'uint16[]':
-            sizer.addUint16Array(field.value.length);
-            break;
-
-        case 'int32[]':
-            sizer.addInt32Array(field.value.length);
-            break;
-
-        case 'uint32[]':
-            sizer.addUint32Array(field.value.length);
-            break;
-
-        case 'int64[]':
-            sizer.addInt64Array(field.value.length);
-            break;
-
-        case 'uint64[]':
-            sizer.addUint64Array(field.value.length);
-            break;
-
-        case 'float16[]':
-            sizer.addFloat16Array(field.value.length);
-            break;
-
-        case 'float32[]':
-            sizer.addFloat32Array(field.value.length);
-            break;
-
-        case 'float64[]':
-            sizer.addFloat64Array(field.value.length);
             break;
 
         case 'string':
@@ -813,6 +716,39 @@ function addField(sizer: TableSizer, field: FieldDescription): void {
     }
 }
 
+/** The sizer's adder of each scalar type */
+const SIZER_SCALARS: Record<ScalarType, (sizer: TableSizer) => void> = {
+    int8: sizer => sizer.addInt8(),
+    uint8: sizer => sizer.addUint8(),
+    int16: sizer => sizer.addInt16(),
+    uint16: sizer => sizer.addUint16(),
+    int32: sizer => sizer.addInt32(),
+    uint32: sizer => sizer.addUint32(),
+    int64: sizer => sizer.addInt64(),
+    uint64: sizer => sizer.addUint64(),
+    float16: sizer => sizer.addFloat16(),
+    float32: sizer => sizer.addFloat32(),
+    float64: sizer => sizer.addFloat64()
+};
+
+/** The sizer's adder of each array type, by its count of elements */
+const SIZER_ARRAYS: Record<
+    ArrayType,
+    (sizer: TableSizer, count: number) => void
+> = {
+    'int8[]': (sizer, count) => sizer.addInt8Array(count),
+    'uint8[]': (sizer, count) => sizer.addUint8Array(count),
+    'int16[]': (sizer, count) => sizer.addInt16Array(count),
+    'uint16[]': (sizer, count) => sizer.addUint16Array(count),
+    'int32[]': (sizer, count) => sizer.addInt32Array(count),
+    'uint32[]': (sizer, count) => sizer.addUint32Array(count),
+    'int64[]': (sizer, count) => sizer.addInt64Array(count),
+    'uint64[]': (sizer, count) => sizer.addUint64Array(count),
+    'float16[]': (sizer, count) => sizer.addFloat16Array(count),
+    'float32[]': (sizer, count) => sizer.addFloat32Array(count),
+    'float64[]': (sizer, count) => sizer.addFloat64Array(count)
+};
+
 function addTable(sizer: TableSizer, table: TableDescription): void {
     const parent = sizer.startTable(table.fields.length);
     for (const field of table.fields) {
@@ -827,53 +763,19 @@ function writeField(
     index: number,
     field: FieldDescription
 ): void {
+    if (isScalarField(field)) {
+        WRITER_SCALARS[field.type](writer, index, field.value);
+        return;
+    }
+
+    if (isArrayField(field)) {
+        WRITER_ARRAYS[field.type](writer, index, field.value);
+        return;
+    }
+
     switch (field.type) {
         case 'absent':
             writer.setAbsent(index);
-            break;
-
-        case 'int8':
-            writer.setInt8(index, fromJsonNumber(field.value));
-            break;
-
-        case 'uint8':
-            writer.setUint8(index, fromJsonNumber(field.value));
-            break;
-
-        case 'int16':
-            writer.setInt16(index, fromJsonNumber(field.value));
-            break;
-
-        case 'uint16':
-            writer.setUint16(index, fromJsonNumber(field.value));
-            break;
-
-        case 'int32':
-            writer.setInt32(index, fromJsonNumber(field.value));
-            break;
-
-        case 'uint32':
-            writer.setUint32(index, fromJsonNumber(field.value));
-            break;
-
-        case 'int64':
-            writer.setInt64(index, BigInt(field.value));
-            break;
-
-        case 'uint64':
-            writer.setUint64(index, BigInt(field.value));
-            break;
-
-        case 'float16':
-            writer.setFloat16(index, fromJsonNumber(field.value));
-            break;
-
-        case 'float32':
-            writer.setFloat32(index, fromJsonNumber(field.value));
-            break;
-
-        case 'float64':
-            writer.setFloat64(index, fromJsonNumber(field.value));
             break;
 
         case 'bool':
@@ -882,50 +784,6 @@ function writeField(
 
         case 'bool[]':
             writer.setBoolArray(index, field.value);
-            break;
-
-        case 'int8[]':
-            writer.setInt8Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint8[]':
-            writer.setUint8Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'int16[]':
-            writer.setInt16Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint16[]':
-            writer.setUint16Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'int32[]':
-            writer.setInt32Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'uint32[]':
-            writer.setUint32Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'int64[]':
-            writer.setInt64Array(index, field.value.map(toBigInt));
-            break;
-
-        case 'uint64[]':
-            writer.setUint64Array(index, field.value.map(toBigInt));
-            break;
-
-        case 'float16[]':
-            writer.setFloat16Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'float32[]':
-            writer.setFloat32Array(index, field.value.map(fromJsonNumber));
-            break;
-
-        case 'float64[]':
-            writer.setFloat64Array(index, field.value.map(fromJsonNumber));
             break;
 
         case 'string':
@@ -971,6 +829,62 @@ function writeField(
     }
 }
 
+/** The writer's setter of each scalar type, by its field's index */
+const WRITER_SCALARS: Record<
+    ScalarType,
+    (writer: TableWriter, index: number, value: JsonNumber) => void
+> = {
+    int8: (writer, index, value) =>
+        writer.setInt8(index, fromJsonNumber(value)),
+    uint8: (writer, index, value) =>
+        writer.setUint8(index, fromJsonNumber(value)),
+    int16: (writer, index, value) =>
+        writer.setInt16(index, fromJsonNumber(value)),
+    uint16: (writer, index, value) =>
+        writer.setUint16(index, fromJsonNumber(value)),
+    int32: (writer, index, value) =>
+        writer.setInt32(index, fromJsonNumber(value)),
+    uint32: (writer, index, value) =>
+        writer.setUint32(index, fromJsonNumber(value)),
+    int64: (writer, index, value) => writer.setInt64(index, BigInt(value)),
+    uint64: (writer, index, value) => writer.setUint64(index, BigInt(value)),
+    float16: (writer, index, value) =>
+        writer.setFloat16(index, fromJsonNumber(value)),
+    float32: (writer, index, value) =>
+        writer.setFloat32(index, fromJsonNumber(value)),
+    float64: (writer, index, value) =>
+        writer.setFloat64(index, fromJsonNumber(value))
+};
+
+/** The writer's setter of each array type, by its field's index */
+const WRITER_ARRAYS: Record<
+    ArrayType,
+    (writer: TableWriter, index: number, values: JsonNumber[]) => void
+> = {
+    'int8[]': (writer, index, values) =>
+        writer.setInt8Array(index, values.map(fromJsonNumber)),
+    'uint8[]': (writer, index, values) =>
+        writer.setUint8Array(index, values.map(fromJsonNumber)),
+    'int16[]': (writer, index, values) =>
+        writer.setInt16Array(index, values.map(fromJsonNumber)),
+    'uint16[]': (writer, index, values) =>
+        writer.setUint16Array(index, values.map(fromJsonNumber)),
+    'int32[]': (writer, index, values) =>
+        writer.setInt32Array(index, values.map(fromJsonNumber)),
+    'uint32[]': (writer, index, values) =>
+        writer.setUint32Array(index, values.map(fromJsonNumber)),
+    'int64[]': (writer, index, values) =>
+        writer.setInt64Array(index, values.map(toBigInt)),
+    'uint64[]': (writer, index, values) =>
+        writer.setUint64Array(index, values.map(toBigInt)),
+    'float16[]': (writer, index, values) =>
+        writer.setFloat16Array(index, values.map(fromJsonNumber)),
+    'float32[]': (writer, index, values) =>
+        writer.setFloat32Array(index, values.map(fromJsonNumber)),
+    'float64[]': (writer, index, values) =>
+        writer.setFloat64Array(index, values.map(fromJsonNumber))
+};
+
 function writeNested(writer: TableWriter, table: TableDescription): void {
     const parent = writer.startTable(table.fields.length);
     for (const [index, field] of table.fields.entries()) {
@@ -1003,64 +917,11 @@ function packStructs(types: ScalarType[], items: JsonNumber[][]): Uint8Array {
     );
     for (const values of items) {
         for (const [index, type] of types.entries()) {
-            setScalar(writer, type, values[index]);
+            BUILDER_SCALARS[type](writer, values[index]);
         }
     }
 
     return writer.bytes();
-}
-
-/** Writes a scalar after the writer's previous one */
-function setScalar(
-    writer: StructWriter,
-    type: ScalarType,
-    value: JsonNumber
-): void {
-    switch (type) {
-        case 'int8':
-            writer.setInt8(fromJsonNumber(value));
-            break;
-
-        case 'uint8':
-            writer.setUint8(fromJsonNumber(value));
-            break;
-
-        case 'int16':
-            writer.setInt16(fromJsonNumber(value));
-            break;
-
-        case 'uint16':
-            writer.setUint16(fromJsonNumber(value));
-            break;
-
-        case 'int32':
-            writer.setInt32(fromJsonNumber(value));
-            break;
-
-        case 'uint32':
-            writer.setUint32(fromJsonNumber(value));
-            break;
-
-        case 'int64':
-            writer.setInt64(BigInt(value));
-            break;
-
-        case 'uint64':
-            writer.setUint64(BigInt(value));
-            break;
-
-        case 'float16':
-            writer.setFloat16(fromJsonNumber(value));
-            break;
-
-        case 'float32':
-            writer.setFloat32(fromJsonNumber(value));
-            break;
-
-        case 'float64':
-            writer.setFloat64(fromJsonNumber(value));
-            break;
-    }
 }
 
 /**

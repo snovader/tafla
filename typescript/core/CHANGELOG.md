@@ -143,6 +143,11 @@ repository's first commits, for code built from its source before the release.
 
 ### Changed
 
+- The tests' conformance code sets, adds and writes each integer and float type
+  with `TableBuilder`, `TableSizer` and `TableWriter`, and each array of them,
+  through a map from the type to its call, rather than a case of a switch for
+  each in each of them. The builder's map writes the scalars of structs too. The
+  runtime, and the tables that the tests build, are unchanged.
 - `TableReader`'s names follow the other runtimes', which `API.md` lists:
   `getSize()` and `getVersion()` are `size()` and `version()`, and
   `getVector()`, which returns each item's bytes, is `getVectorItemBytes()`.
