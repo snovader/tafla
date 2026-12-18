@@ -587,6 +587,9 @@ first commits, for code built from its source before the release.
   table's start, 16 bytes rather than 24, and read its offsets at constant
   positions, so their decode errors report positions from the table's start,
   as a vector item's do.
+- Go writes a vector of fixed-size tables of up to 32 bytes into two
+  slices reserved once for the vector. Regenerated code that uses this
+  path needs the Go runtime with `TableWriter.ReserveFixedVector()`.
 - The Go iterator over a vector of tables forwards the caller's decision to
   continue to the runtime's iterator. This saves an extra loop state check
   per item.

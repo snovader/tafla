@@ -15,6 +15,8 @@ first commits, for code built from its source before the release.
 
 ### Added
 
+- `TableWriter.ReserveFixedVector()` returns the ends and the table bytes
+  of a vector of fixed-size tables for generated code to write together.
 - `TableBuilder.SetAbsent()`, `Item.SetAbsent()` and
   `TableWriter.SetAbsent()`, which leave a field out of a table with the
   offset 0 and no value, for a format that lets it be absent, as

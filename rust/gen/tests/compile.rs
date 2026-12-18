@@ -590,6 +590,12 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
             false,
             false,
         ),
+        // The vector needs binary for its ends even when its items don't.
+        (
+            "message M { ts: [T]?; }\ntable T { a: bool; b: uint8; c: uint8 (since: 2); }",
+            true,
+            false,
+        ),
         (
             "message M { a: [uint8]; }\ntable T { a: float64; }",
             true,

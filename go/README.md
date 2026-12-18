@@ -260,12 +260,15 @@ generator works out, since Go's compiler keeps the sizer's and the writer's
 fields in memory at every call. `TableSizer.AddFields()` adds a table's
 first such fields together, and `TableWriter.ReserveFields()` returns their
 bytes; `AddTableBytes()` and `ReserveTableBytes()` take a nested table of
-only such fields whole. `AppendTable()` appends the bytes of a table that its
-caller lays out entirely, such as a message of only such fields and a string
-after them, and writes its header, without a sizer and a writer. These six
-functions are for the generated code: they're exported because it lies in
-its user's package, but they're outside the compatibility promise of the
-rest of the API, and may change in any release, with the generator.
+only such fields whole. For a vector of fixed-size tables,
+`ReserveFixedVector()` returns the bytes of all the ends and all the tables,
+so the generated code can write them without updating the writer for each
+item. `AppendTable()` appends the bytes of a table that its caller lays out
+entirely, such as a message of fixed-size fields and a string after them,
+and writes its header, without a sizer and a writer. These functions are
+exported for generated code, which lies in its user's package. They're
+outside the compatibility promise of the rest of the API and may change
+in any release, with the generator.
 
 A schema's optional field, which a table may leave out, is a
 `tafla.Optional` in the struct of fields that the generated code writes a
@@ -285,11 +288,11 @@ runtimes share:
 - Fields are set in index order, each once, as the sizer added them, an
   absent field, which the sizer adds nothing for, with
   `TableWriter.SetAbsent()`, which writes its offset of 0 over the bytes that
-  `AppendWriter()` reuses, and each vector item is followed by its
-  `SetItemEnd()`. Fields that the sizer added together are reserved
-  together: a table's first fields with `ReserveFields()`, before any
-  setter, and a nested table with `ReserveTableBytes()`, and the caller
-  writes every byte of them.
+  `AppendWriter()` reuses. Each item of a vector started with `SetVector()`
+  is followed by its `SetItemEnd()`. The caller reserves a table's first
+  fields with `ReserveFields()` before any setter. It writes every byte it
+  reserves with that method, `ReserveTableBytes()` or `ReserveFixedVector()`,
+  including each item end in a reserved vector.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the table's bytes: one past them
