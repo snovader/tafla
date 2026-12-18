@@ -18,7 +18,10 @@ skips again, under the attempt's number, and a partial rerun copies each job
 that it doesn't run, the planner among them, into its attempt, with the
 runner and start of the original. An earlier attempt's job stands in for one
 that the run's attempt doesn't list only when that attempt's planner is such
-a copy; otherwise the job is missing, which the API may list later.
+a copy; otherwise the job is missing, which the API may list later. Even
+then, a partial rerun may have run that job again, alone or with the jobs
+that need it, so the comparison reads again, within its bounded reads, and
+takes the earlier job only if the run's attempt still doesn't list one.
 
 Anything else is a discrepancy, as is a job of the workflow that the
 description below doesn't name, or results that can't be read.
@@ -357,6 +360,10 @@ def compare(
         known.update(names)
 
         job, origin = attempts.find(names, partial)
+        if expected.selected and job is not None and job["run_attempt"] < run_attempt:
+            # The run's attempt may list the job's own result in a later read
+            report.pending = True
+
         report.entries.append(
             evaluate(expected, names[0], job, origin, url_of(job), report)
         )

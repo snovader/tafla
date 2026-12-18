@@ -221,12 +221,42 @@ class Replays(unittest.TestCase):
         report = run([*load_run(49817777811), own_job(2)], GO_PLAN, run_attempt=2)
 
         self.assertEqual(report.findings, [])
+        # Copies under the run's attempt need no other read
+        self.assertFalse(report.pending)
         outcomes = {entry.name: entry.outcome for entry in report.entries}
         self.assertEqual(outcomes["Test (macos-latest, Go 1.23)"], "success")
         self.assertEqual(
             outcomes["Test (macos-latest, Go stable)"],
             "success, carried into attempt 2",
         )
+
+    def test_partial_reruns_read_the_retried_job_listed_late(self) -> None:
+        # Each run's retry of the macOS entry that never got a runner, which
+        # the first read doesn't list yet, while the earlier attempt's
+        # cancellation stands in for it
+        cases = {
+            49817777811: (153521069929, "Test (macos-latest, Go 1.23)"),
+            49803509174: (153453271362, "Test (macos-latest, Go stable)"),
+        }
+
+        for run_id, (retry, name) in cases.items():
+            with self.subTest(run_id=run_id):
+                full = [*load_run(run_id), own_job(2)]
+                early = [job for job in full if job["id"] != retry]
+                self.assertEqual(
+                    problems(run(early, GO_PLAN, run_attempt=2)), [("unassigned", name)]
+                )
+
+                reads = [early, full]
+                sleeps: list[float] = []
+                report = observe(
+                    lambda reads=reads: reads.pop(0),
+                    lambda jobs: run(jobs, GO_PLAN, run_attempt=2),
+                    sleep=sleeps.append,
+                )
+
+                self.assertEqual(report.findings, [])
+                self.assertEqual((reads, len(sleeps)), ([], 1))
 
     def test_first_attempt_of_the_rerun_run_reports_the_macos_job(self) -> None:
         report = run([*load_run(49817777811), own_job(1)], GO_PLAN, run_attempt=1)
@@ -515,10 +545,62 @@ class Reruns(unittest.TestCase):
 
         report = run(first.jobs[1:] + second, GO_PLAN, run_attempt=2)
         self.assertEqual(report.findings, [])
+        self.assertFalse(report.pending)
         outcomes = {entry.name: entry.outcome for entry in report.entries}
         self.assertEqual(outcomes["Formatting"], "success, carried into attempt 2")
         self.assertEqual(outcomes[self.MACOS], "success")
         self.assertEqual(outcomes["Lint"], "success")
+
+    def test_partial_rerun_reads_a_late_failure_after_an_earlier_success(self) -> None:
+        # Attempt 2 reran Formatting, which succeeded in attempt 1, and the
+        # first read doesn't list its result yet
+        for conclusion, problem in (("failure", "failed"), ("cancelled", "cancelled")):
+            with self.subTest(conclusion=conclusion):
+                first = self.first_attempt()
+                second = self.partial_rerun(first)
+                formatting = next(job for job in second if job["name"] == "Formatting")
+                formatting.update(
+                    conclusion=conclusion,
+                    runner_id=77_777,
+                    started_at="2026-12-18T16:30:00Z",
+                )
+                early = [job for job in second if job["name"] != "Formatting"]
+
+                reads = [first.jobs[1:] + early, first.jobs[1:] + second]
+                report = observe(
+                    lambda reads=reads: reads.pop(0),
+                    lambda jobs: run(jobs, GO_PLAN, run_attempt=2),
+                    sleep=lambda _: None,
+                )
+
+                self.assertEqual(problems(report), [(problem, "Formatting")])
+                self.assertEqual(report.findings[0].url, formatting["html_url"])
+                self.assertEqual(reads, [])
+
+    def test_omitted_success_is_accepted_once_the_reads_run_out(self) -> None:
+        first = self.first_attempt()
+        second = [
+            job for job in self.partial_rerun(first) if job["name"] != "Formatting"
+        ]
+        jobs = first.jobs[1:] + second
+        reads: list[int] = []
+        sleeps: list[float] = []
+
+        def read() -> list[Job]:
+            reads.append(1)
+            return jobs
+
+        report = observe(
+            read, lambda jobs: run(jobs, GO_PLAN, run_attempt=2), sleep=sleeps.append
+        )
+
+        self.assertEqual(report.findings, [])
+        outcomes = {entry.name: entry.outcome for entry in report.entries}
+        self.assertEqual(outcomes["Formatting"], "success, from attempt 1")
+        self.assertEqual(len(reads), compare_jobs.READ_ATTEMPTS)
+        self.assertEqual(
+            sleeps, [compare_jobs.READ_DELAY_SECONDS] * (compare_jobs.READ_ATTEMPTS - 1)
+        )
 
     def test_partial_rerun_that_fails_again(self) -> None:
         first = self.first_attempt()
