@@ -1319,6 +1319,10 @@ fn check_presence_names(declaration: &Declaration, fields: &[Field], errors: &mu
         })
         .collect();
 
+    if methods.is_empty() {
+        return;
+    }
+
     for field in &declaration.fields {
         if let Some(scalar) = methods.get(&camel_case(&field.name.text)) {
             errors.push(

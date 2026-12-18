@@ -271,6 +271,8 @@ first commits, for code built from its source before the release.
   M2 Pro with .NET 10, wrote it with `SerializeInto()` in 0.94 of the time,
   tables of 16 strings in 0.98 to 0.99, and every other row within the
   noise of an A/A pair. The bytes and the errors are unchanged.
+- The checker skips searching for names that clash with presence methods
+  when a definition has none.
 - The checker indexes possible clashes with generated view names once per
   definition. It reports every clash in the same order, including names
   that differ only by an underscore before a digit.
