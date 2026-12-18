@@ -89,7 +89,10 @@ Every variant must write the bytes of **in place**, which must read back as
 the workload, before timing. The reporter gives the groups a table of their
 own, whose first variant is **in place**, with the column of **in place
 with state** empty for the documents. `--run '^nested writes'` runs them
-alone. The results below predate them.
+alone. The results below predate them. They replace the suite of nested
+builders, whose synthetic shapes, code and method
+[the revision before them](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/csharp/benchmarks#nested-builders)
+keeps.
 
 `dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- encoding`
 prints each library's encoded sizes and what it does with a truncated
