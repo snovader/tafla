@@ -519,19 +519,37 @@ func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item
 	start := len(b.values)
 	b.values = append(b.values, field{length: count, bits: uint64(fields), fieldType: fieldType{kind: vectorInPlaceField}})
 
-	// Each item compares the table's length with checked, which the first
-	// passes, since the vector's count and ends take bytes, and the items
-	// after it pass only once they make the table too long. The first item
-	// then reserves room for the others, once it shows what an item records,
-	// so that recording them grows the values once, unless they record more.
-	// Against room for one value per field of each item, reserved before the
-	// first, which nested tables recorded in place outgrow, the benchmarks'
-	// vector of 100 nested tables took 8% less time and 26% fewer bytes. Go
-	// doesn't peel the first item off the loop, so telling it apart by its
-	// index would be a second comparison for every item: with it, the vector
-	// of 100,000 tables of a uint32 took 3-5% longer.
-	checked := uint64(0)
-	for index := range count {
+	// The first item reserves room for the others, once it shows what an item
+	// records, so that recording them grows the values once, unless they record
+	// more. Against room for one value per field of each item, reserved before
+	// the first, which nested tables recorded in place outgrow, the benchmarks'
+	// vector of 100 nested tables took 8% less time and 26% fewer bytes. The
+	// first item is recorded apart from the others, which leaves each of them
+	// one comparison, with the limit: with a second, to tell the first, the
+	// vector of 100,000 tables of a uint32 took 3-5% longer, and with a bound
+	// that the first item passes and the others pass only past the limit, which
+	// the loop keeps on the stack across fill, the deep tree took 2-4% longer.
+	// A function that recorded an item, called in both places, would be too
+	// large to inline.
+	if count > 0 {
+		b.startInPlace(fields, header)
+		err := fill(0, Item{b})
+		if err == nil {
+			err = b.checkComplete()
+		}
+		if err != nil {
+			b.rollBack(parent, start)
+			return err
+		}
+
+		length += uint64(b.length)
+		if length > limit {
+			b.rollBack(parent, start)
+			return b.tooLong(b.set(), length)
+		}
+		b.reserve(uint64(count-1)*uint64(len(b.values)-start-1), length)
+	}
+	for index := 1; index < count; index++ {
 		b.startInPlace(fields, header)
 		err := fill(index, Item{b})
 		if err == nil {
@@ -543,13 +561,9 @@ func (b *tableFields) SetVectorFunc(count, fields int, fill func(index int, item
 		}
 
 		length += uint64(b.length)
-		if length > checked {
-			if length > limit {
-				b.rollBack(parent, start)
-				return b.tooLong(b.set(), length)
-			}
-			b.reserve(uint64(count-index-1)*uint64(len(b.values)-start-1), length)
-			checked = limit
+		if length > limit {
+			b.rollBack(parent, start)
+			return b.tooLong(b.set(), length)
 		}
 	}
 
