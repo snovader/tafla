@@ -109,6 +109,11 @@ repository's first commits, for code built from its source before the release.
   `StringVector`, which `TableReader.get_string_vector()` and the code that
   tafla-gen generates for a `[string]` field return, views one: `len()`, a
   string by index, and `tolist()`.
+- `TableWriter` documents that an array from a list or tuple of `int`s,
+  `float`s and `bool`s holds them as they are at one moment, whatever
+  another thread does to the list meanwhile. On a free-threaded build, the
+  native writer locks the list while it reads it, and the pure-Python one
+  doesn't.
 
 ### Changed
 
@@ -218,5 +223,13 @@ repository's first commits, for code built from its source before the release.
   `set_vector_in_place()`, two Python frames per level, so a chain of them
   raises `RecursionError` as it's recorded, about 500 deep under CPython's
   default limit.
+- An array of float16s from a list writes each NaN as the quiet NaN, with
+  its sign, when the list changes while it's converted, by another thread
+  or by the conversion of one of its values. The pure-Python conversion,
+  which the native one takes for a list of values other than `int`s,
+  `float`s and `bool`s, read the list twice: it packed its floats, and then
+  checked it for NaNs, which it rounds one by one. When a NaN was packed and
+  the list no longer held it, the NaN's payload was written, against
+  `SPEC.md`. It now reads the list once, into a tuple.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/python
