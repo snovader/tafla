@@ -13,8 +13,9 @@ from functools import cache, partial
 from time import perf_counter
 from typing import Any
 
-from tafla_benchmarks.check import check_sum, serialize_checked
-from tafla_benchmarks.codecs import CODECS, DocumentWorkload, Workload, samples
+from tafla_benchmarks.check import check_sum, serialize_checked, serialize_like
+from tafla_benchmarks.codecs import CODECS, TAFLA, DocumentWorkload, Workload, samples
+from tafla_benchmarks.codecs.tafla import DOCUMENT_FROM_BUILDERS, LIST_FROM_BUILDERS
 from tafla_benchmarks.item_access import ACCESSES, ItemAccess, sum_item, write_items
 from tafla_benchmarks.workloads import (
     DOCUMENT_ROWS,
@@ -26,6 +27,21 @@ from tafla_benchmarks.workloads import (
     document_lists,
     list_input,
 )
+
+IN_PLACE = "in place"
+"""The nested writes' tafla codec, which records nested tables in place, and
+which the other ways are compared with"""
+
+SEPARATE_BUILDERS = "separate builders"
+"""The nested writes' builder of each table, nested with ``set_table()`` and
+``set_vector()``"""
+
+IN_PLACE_AGAIN = f"{IN_PLACE} A/A"
+"""The nested writes' tafla codec again, an A/A pair that shows the harness's
+noise"""
+
+NESTED_WRITERS: tuple[str, ...] = (IN_PLACE, SEPARATE_BUILDERS, IN_PLACE_AGAIN)
+"""The ways of writing the nested writes' tables, in their order"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +92,7 @@ def groups() -> list[Group]:
             "fixed-size record", list(samples().items()), lambda: SAMPLE
         ),
         *(_document_lists_group(rows) for rows in DOCUMENT_ROWS),
+        *_nested_write_groups(),
     ]
 
 
@@ -203,9 +220,57 @@ def _document_of_lists(rows: int) -> DocumentInput:
     return document_lists(document_input(rows))
 
 
+def _nested_write_groups() -> list[Group]:
+    """Writes the documents and the vector of nested tables in each of
+    ``NESTED_WRITERS``' ways, which write the same bytes"""
+    documents = [
+        _nested_write_group(
+            _document_name(rows),
+            TAFLA.document,
+            DOCUMENT_FROM_BUILDERS,
+            partial(document_input, rows),
+        )
+        for rows in DOCUMENT_ROWS
+    ]
+    vector = _nested_write_group(
+        f"vector of {LIST_ITEMS} nested tables",
+        TAFLA.list,
+        LIST_FROM_BUILDERS,
+        partial(list_input, LIST_ITEMS),
+    )
+
+    return [*documents, vector]
+
+
+def _nested_write_group[I](
+    shape: str,
+    in_place: Workload[I, Any],
+    builders: Workload[I, Any],
+    input: Callable[[], I],
+) -> Group:
+    variants = (
+        Variant(IN_PLACE, partial(_serializing, in_place, input)),
+        Variant(
+            SEPARATE_BUILDERS, partial(_serializing_like, builders, in_place, input)
+        ),
+        Variant(IN_PLACE_AGAIN, partial(_serializing, in_place, input)),
+    )
+
+    return Group(f"nested writes: {shape}", variants)
+
+
 def _serializing[I](workload: Workload[I, Any], input: Callable[[], I]) -> Call[I]:
     value = input()
     serialize_checked(workload, value)
+
+    return Call(workload.serialize, value)
+
+
+def _serializing_like[I](
+    workload: Workload[I, Any], reference: Workload[I, Any], input: Callable[[], I]
+) -> Call[I]:
+    value = input()
+    serialize_like(workload, reference, value)
 
     return Call(workload.serialize, value)
 

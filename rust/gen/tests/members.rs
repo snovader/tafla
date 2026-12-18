@@ -5,15 +5,6 @@
 
 use tafla_gen::{Options, Target, compile};
 
-// Go's and Swift's tests declare the members of schemas of their own
-#[cfg(any(
-    feature = "typescript",
-    feature = "python",
-    feature = "java",
-    feature = "rust",
-    feature = "cpp",
-    feature = "csharp"
-))]
 const SCHEMA: &str = "\
 message Members (version: 1) {
     constructor: uint8;
@@ -46,14 +37,6 @@ fn generate(target: &str, schema: &str) -> String {
     files.into_iter().map(|file| file.contents).collect()
 }
 
-#[cfg(any(
-    feature = "typescript",
-    feature = "python",
-    feature = "java",
-    feature = "rust",
-    feature = "cpp",
-    feature = "csharp"
-))]
 fn assert_declares(target: &str, declarations: &[&str]) {
     assert_generates(target, SCHEMA, declarations);
 }
@@ -68,7 +51,6 @@ fn assert_generates(target: &str, schema: &str, declarations: &[&str]) {
     }
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn typescript_renames_object_members_and_then() {
     assert_declares(
@@ -87,7 +69,6 @@ fn typescript_renames_object_members_and_then() {
     );
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn javascript_renames_object_members_and_then() {
     assert_declares(
@@ -104,7 +85,6 @@ fn javascript_renames_object_members_and_then() {
 
 /// A TypeScript or JavaScript table reads every field with `fields()`, so a
 /// field named `fields` takes a `_`
-#[cfg(feature = "typescript")]
 #[test]
 fn typescript_and_javascript_rename_fields() {
     let schema = "message Form {\n    fields: uint8;\n}\n";
@@ -131,7 +111,6 @@ fn typescript_and_javascript_rename_fields() {
 /// A TypeScript or JavaScript view reads a field of its items with a getter
 /// of the field's name, so fields named after its own `length()`, `get()` and
 /// `fields()` take a `_` there, and keep their names in the item's reader
-#[cfg(feature = "typescript")]
 #[test]
 fn typescript_views_rename_their_own_members() {
     let schema = "\
@@ -168,7 +147,6 @@ struct Span {
     );
 }
 
-#[cfg(feature = "python")]
 #[test]
 fn python_renames_methods_the_parameter_of_serialize_and_builtins() {
     assert_declares(
@@ -194,7 +172,6 @@ fn python_renames_methods_the_parameter_of_serialize_and_builtins() {
 /// A Python struct's protocol declares each field as a property through
 /// `_builtins.property`, which no field's name hides from the fields after it,
 /// so fields named `property` and `builtins` keep their names
-#[cfg(feature = "python")]
 #[test]
 fn python_struct_protocols_keep_their_decorator_whatever_the_fields_names() {
     let schema =
@@ -216,7 +193,6 @@ fn python_struct_protocols_keep_their_decorator_whatever_the_fields_names() {
 /// Python's structs set their slots through setters at module level, whose
 /// names no field, declaration or other struct's setter takes, and their
 /// `__init__()` names the instance `_self` when a field takes `self`
-#[cfg(feature = "python")]
 #[test]
 fn python_structs_set_their_slots_through_names_that_nothing_else_takes() {
     let schema = "\
@@ -252,7 +228,6 @@ struct FrameSelf {
 /// `float16_bits()` rounds them to, through a `Struct` of its own, and
 /// `serialize_values()` renames the parameter of a field that takes the
 /// function's name, as it renames one that takes the name of `struct.error`
-#[cfg(feature = "python")]
 #[test]
 fn python_structs_pack_float16s_from_their_bits_whatever_the_fields_names() {
     let schema = "\
@@ -278,7 +253,6 @@ struct Half {
     );
 }
 
-#[cfg(feature = "java")]
 #[test]
 fn java_renames_object_methods_and_the_members_of_structs() {
     assert_declares(
@@ -297,7 +271,6 @@ fn java_renames_object_methods_and_the_members_of_structs() {
     );
 }
 
-#[cfg(feature = "rust")]
 #[test]
 fn rust_renames_the_associated_functions_of_views() {
     assert_declares(
@@ -315,7 +288,6 @@ fn rust_renames_the_associated_functions_of_views() {
     );
 }
 
-#[cfg(feature = "go")]
 #[test]
 fn go_renames_the_binary_marshaling_methods_fields_and_the_methods_that_vet_checks() {
     let schema = "\
@@ -375,7 +347,6 @@ table Encodings {
     );
 }
 
-#[cfg(feature = "cpp")]
 #[test]
 fn cpp_renames_the_members_of_structs_and_fields_structs_and_keywords() {
     assert_declares(
@@ -404,7 +375,6 @@ fn cpp_renames_the_members_of_structs_and_fields_structs_and_keywords() {
 /// in an initializer, so both take a `_`, where other keywords are escaped in
 /// backticks. A message or table holds its bytes and position, and makes its
 /// reader, in properties whose names start with a `_`, which no field's does.
-#[cfg(feature = "swift")]
 #[test]
 fn swift_renames_serialize_and_self() {
     let schema = "\
@@ -468,7 +438,6 @@ struct Frame {
     );
 }
 
-#[cfg(feature = "csharp")]
 #[test]
 fn csharp_renames_the_members_of_readers_fields_and_structs_and_their_own_names() {
     assert_declares(
@@ -526,7 +495,6 @@ fn csharp_renames_the_members_of_readers_fields_and_structs_and_their_own_names(
 /// after its format version does, and the `Has<Field>` property of a field
 /// that may be missing takes one where it would clash with another field's
 /// property, or with its reader's name, which C# reserves
-#[cfg(feature = "csharp")]
 #[test]
 fn csharp_renames_first_versions_and_the_properties_that_tell_whether_a_table_holds_a_field() {
     assert_generates(
@@ -549,7 +517,6 @@ fn csharp_renames_first_versions_and_the_properties_that_tell_whether_a_table_ho
 /// C++'s enum values take a `_` after a keyword or a macro, as fields do, but
 /// keep the names of the members that the generated code declares, since an
 /// enum class declares nothing beside its values
-#[cfg(feature = "cpp")]
 #[test]
 fn cpp_renames_enum_values_named_after_keywords_and_macros_only() {
     assert_generates(

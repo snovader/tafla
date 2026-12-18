@@ -7,7 +7,6 @@
 //! README.md's "Command" describes.
 //!
 //! ```
-//! # #[cfg(feature = "python")] {
 //! use tafla_gen::cli::Command;
 //!
 //! let arguments = ["python", "point.tafla", "--out", "generated"];
@@ -20,7 +19,6 @@
 //! let generated = generation.generate(|_schema| Ok(b"message Point { x: float64; }".to_vec()));
 //! assert!(generated.errors.is_empty());
 //! assert_eq!(generated.file_sets[0][0].path, "point.py");
-//! # }
 //! ```
 
 use std::collections::hash_map::Entry;
@@ -151,7 +149,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, String
     let target = Target::from_name(&target_name).ok_or_else(|| {
         let targets: Vec<_> = Target::names().collect();
         format!(
-            "unknown target `{target_name}`: this build generates {}",
+            "unknown target `{target_name}`: the targets are {}",
             targets.join(", ")
         )
     })?;
@@ -169,7 +167,6 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Parsed, String
     }
     // Each schema's Go is a package of its own, and the files of two
     // packages can't share a directory
-    #[cfg(feature = "go")]
     if target == Target::Go && schemas.len() > 1 {
         return Err(
             "go generates a package of each schema, which needs a directory of its own: \

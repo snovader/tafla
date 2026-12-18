@@ -6,13 +6,11 @@ numeric columns. It runs the workloads of the TypeScript comparison in
 `typescript/benchmarks/`, with the same values, so that the languages'
 numbers compare, `swift run -c release Lists` how tafla-gen's code
 writes and reads lists of strings, as [Lists of strings](#lists-of-strings)
-describes, `swift run -c release Strings` how tafla and the other libraries
-write and read strings, as [Strings](#strings) describes, and
-`swift run -c release Builders` how `TableBuilder` writes
-builders nested in builders, as [Nested builders](#nested-builders)
-describes. It's a package of its own, which depends on the runtime's
-package at `..`, so that the runtime's package depends on none of the
-libraries. Run the commands below from this directory.
+describes, and `swift run -c release Strings` how tafla and the other
+libraries write and read strings, as [Strings](#strings) describes. It's a
+package of its own, which depends on the runtime's package at `..`, so that
+the runtime's package depends on none of the libraries. Run the commands
+below from this directory.
 
 ## Workloads
 
@@ -47,6 +45,28 @@ them:
   of the vector and of the array, whose subscripts read one item.
 - **tafla-gen A/A** reads with the generated getters again, an A/A pair that
   shows the harness's noise.
+
+Three groups after them, **nested writes**, time only tafla's writes of the
+tables nested in the workloads, with the documents' and the vector's values,
+in two ways that write the same bytes. `Sources/Codecs/TaflaCodec.swift`
+holds both:
+
+- **in place**, the reference of these groups, is the tafla codec's
+  `serializeDocument(_:)` and `serializeList(_:)`, which record each nested
+  table among its parent's fields with `setTable(fields:_:)` and
+  `setVector(count:fields:_:)`.
+- **separate builders** makes a `TableBuilder` of each nested table in every
+  call, and nests it in its parent with `setTable(_:alignment:)`, and the
+  vector's items, an array of `NestedTable`s, with `setVector(_:)`.
+
+The groups are **nested writes: document of 100 rows** and **of 100,000
+rows**, whose columns' table is the one nested table, and **nested writes:
+vector of 100 nested tables**, whose items and their pairs are 200 tables
+nested in the root. The small document shows what one nested builder costs,
+the large one the copy of its columns, and the vector the cost of each of
+many. Every language's comparison has these groups and variants, with these
+names. They time what a builder costs, not how often an application nests
+one.
 
 `swift run -c release Encoding` prints each library's encoded sizes and what
 it does with a truncated document, as the other comparisons do. On macOS, the
@@ -186,9 +206,8 @@ used fastest rounds from the previous alternating harness.
   `-disable-llvm-merge-functions-pass`, which would fold the loops that
   differ only in the function that they call, such as those of every codec
   whose bytes are `[UInt8]`, into one that calls each codec's function
-  through a pointer, and the codecs' closures that are alike, such as those
-  that write a tree's nodes in place, into one. Swift has no JIT to share
-  feedback between them. The A/A pair is one specialization run twice, so
+  through a pointer, and the codecs' closures that are alike into one.
+  Swift has no JIT to share feedback between them. The A/A pair is one specialization run twice, so
   it shows the harness's noise rather than the effects of where code lies.
 - Every result is passed to `keep(_:)`, a function of another module that is
   neither inlined nor optimized, as package-benchmark's `blackHole(_:)`, so
@@ -210,6 +229,8 @@ used fastest rounds from the previous alternating harness.
 - Before timing, every codec is checked to read back exactly what it wrote,
   with floats compared by their bits, and to sum column `a` to the same bits,
   and each way of reading tafla's items to sum them to the same bits.
+  tafla's separate builders must write the complete bytes that it writes in
+  place, which must read back as the workload's values.
   `swift test` runs the same checks, in `Tests/CodecsTests`, with the
   workloads' values.
 - The suite is built with `-c release`, SwiftPM's optimized build, which
@@ -228,9 +249,9 @@ swift run -c release Encoding
 ```
 
 For the comparison across processes, build once in `swift/benchmarks/`,
-then run the reporter from `typescript/`. Replace `Comparison` with `Lists`,
-`Strings` or `Builders` for the other suites. Each accepts `--json path`
-to record a single process's rounds and positions. The standalone command
+then run the reporter from `typescript/`. Replace `Comparison` with `Lists`
+or `Strings` for the other suites. Each accepts `--json path` to record a
+single process's rounds and positions. The standalone command
 still prints one process's tables when run without that flag.
 
 ```sh
@@ -261,7 +282,13 @@ with a message, in every suite.
 
 ```sh
 swift run -c release Comparison --run 'document of 100,000 rows'
+swift run -c release Comparison --run '^nested writes'
 ```
+
+The standalone command prints a section of tables for each group's first
+variant, whose ratios are to it: tafla's for the libraries and the item
+reads, and the writes in place for the nested writes. The shared reporter
+does the same.
 
 `swift test -c release` checks that every codec reads back what it wrote, as
 CI does on Linux.
@@ -290,8 +317,8 @@ would change:
 
 ```sh
 swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sources/Codecs \
-    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Strings Sources/Builders \
-    Sources/Encoding Sources/GeneratedTafla Sources/GeneratedLists Sources/GeneratedStrings
+    Sources/Harness Sources/Reporting Sources/Comparison Sources/Lists Sources/Strings Sources/Encoding \
+    Sources/GeneratedTafla Sources/GeneratedLists Sources/GeneratedStrings
 ```
 
 ## Limitations
@@ -324,6 +351,16 @@ swift format lint --strict --recursive Package.swift Tests Sources/Workloads Sou
   it.
 
 ## Results
+
+The nested writes have no published results yet: the run below predates
+them. Time them alone, on a quiet machine, across processes:
+
+```sh
+uptime
+swift build -c release
+cd ../../typescript
+yarn bench:report --processes 5 -- ../swift/benchmarks/.build/release/Comparison --run '^nested writes'
+```
 
 One full run on 2026-12-16, on `main` at f3f5dace, on an Apple M2 Pro with
 32 GB in macOS 27.0.1, with Xcode 27.3's Swift 6.4.4, FlatBuffers 26.12.11,
@@ -818,83 +855,25 @@ checks.
 
 ## Nested builders
 
-`swift run -c release Builders` times how `TableBuilder` writes tables
-nested in tables, many and deep, in two ways: from a builder of each table,
-nested in its parent with `setTable(_:alignment:)` or `setVector(_:)`, and in
-place, with `setTable(fields:_:)` and `setVector(count:fields:_:)`, which
-write the same bytes. Every language's builders suite writes the same
-shapes, with the same values, which `Sources/Codecs/BuilderShapes.swift`
-writes here:
+Until [2112e966](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/swift/benchmarks),
+`swift run -c release Builders` timed `TableBuilder` writing 27 synthetic
+shapes of tables nested in tables, such as chains, trees, padded nesting and
+long vectors, from a builder of each table and in place. The comparison's
+nested writes, which [Workloads](#workloads) describes, replace it: they
+time the same two ways on the workloads that every language's comparison
+writes. That revision keeps the suite, its shapes and their checks, to rerun
+or compare with:
 
-- **chain of 10, 200 and 400 tables**: a table of a string of 100 `c`s
-  and the table before it, as deep as the chain, around a table of the
-  string alone.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout
-  10)**: a node of its level, a uint32, and a vector of `fanout` nodes of the
-  level below, around leaves of a uint32 1, a float64 2 and a string of 20
-  `d`s: 4,096 and 10,000 leaves.
-- **vector of 100,000 tables of a uint32**, each the item's index, and
-  **vector of 5,000 tables of a string**, each a uint32 1 and a string of
-  300 `e`s.
-- **padded nesting of depth 1, 10, 100 and 400**: a table of a uint8 1 and
-  the next, `depth + 1` deep, nested in the root, around a table of a float64
-  array of four 1.5s and 500 uint8 arrays of 200 7s. The float64 array makes
-  every table around it need 8-byte alignment, so each is padded.
+```sh
+git worktree add ../../../tafla-builders 2112e96687102011451342356e8c054a162e21ca
+cd ../../../tafla-builders/swift/benchmarks
+swift run -c release Builders
+```
 
-The shapes of `Sources/Codecs/TableShapes.swift` are the ones that later
-changes to `TableBuilder` must hold, as TypeScript's `table-shapes.ts` writes
-them, apart from three of TypeScript's own. Each nests one table, or a vector
-of tables, in a root of one field, but for the padded document, and is
-written in the same two ways:
-
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of 9s, at
-  the lengths where a builder could switch between copying a value and
-  keeping it.
-- **table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **table of 100 float64 arrays of 1,000**: a uint8 1, then the arrays, each
-  element its index + 0.5, so that the first is padded.
-- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII `s`s.
-- **padded document of 1,000 rows**: a root of a uint8 array of one byte and
-  a document of a uint32, its count of rows, an int32 column and a float64
-  column, which the array before it leaves unaligned, so it's padded.
-- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 `r`s.
-- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
-  float32 array of 124 elements, each its index + 0.25.
-- **table of 20,000 uint32s**: each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
-  whose vector's items, each a uint8 array of 996 bytes, make it far too long.
-  Each way checks that the builder rejects it with
-  `BuildError.tooLong(index:length:offsetType:)` for uint16 offsets, for the
-  root's field at 2,004,004 bytes, and writes no bytes: its length is 0.
-
-A builder is a value, and `setTable(_:alignment:)` and `setVector(_:)`
-take its `NestedTable` by value, so Swift has no rows of builders nested by
-reference, as Rust and C++ have. Each row's ratio is to the builders'.
-Before timing, both ways must write the same bytes, which must read back as
-the shape: each table of a chain and its string, each node of a tree and the
-values of its leaves, each item of a vector, each table of a padded nesting
-and the innermost one's arrays, with the float64 array aligned in place, and
-the values and alignment of the other shapes' fields. `swift test -c release`
-checks the same, and each shape's length. The variants are timed as
-[Method](#method) describes, interleaved, and the suite prints the tables'
-lengths after its report.
-
-The vector of 100,000 tables runs only with `--long`, as in the other
-languages' suites. `--run`, `--rounds`, `--warmup`, `--sample` and `--quick`
-work as they do for the comparison. A `--run` that selects the long shape
-alone fails without `--long`, with a message that says so.
+The nested writes run with the comparison, or alone:
 
 ```sh
 uptime
-swift run -c release Builders
-swift run -c release Builders --long
-swift run -c release Builders --run 'padded'
+swift run -c release Comparison --run '^nested writes'
+swift run -c release Comparison --quick --run '^nested writes'
 ```
-
-A table nested in place is set within a call of its fill closure, inside its
-parent's. On the 512 KiB of a secondary thread, such as those that run
-tests, a release build nests in place 500 deep, but a debug build overflows
-from 200 deep, so the tests check the shapes on a thread of 8 MiB, as the
-main thread has.

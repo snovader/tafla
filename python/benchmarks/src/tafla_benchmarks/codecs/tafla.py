@@ -58,6 +58,21 @@ def serialize_document(input: DocumentInput) -> memoryview:
     return document.bytes()
 
 
+def serialize_document_from_builders(input: DocumentInput) -> memoryview:
+    """Writes the document's bytes as ``serialize_document()`` does, from a
+    builder of the columns of its own, which ``set_table()`` nests"""
+    document = TableBuilder(4, DOCUMENT_LAYOUT)
+    document.set_float64(input.x)
+    document.set_float64(input.y)
+    document.set_string(input.name)
+
+    columns = TableBuilder(4)
+    _set_columns(columns, input)
+    document.set_table(columns)
+
+    return document.bytes()
+
+
 def _set_columns(columns: TableBuilder, input: DocumentInput) -> None:
     columns.set_int64(input.base)
     columns.set_uint32_array(input.keys)
@@ -117,6 +132,26 @@ def _set_item(item: TableBuilder, input: ItemInput) -> None:
 def _set_pair(pair: TableBuilder, input: ItemInput) -> None:
     pair.set_float32(input.first)
     pair.set_float32(input.second)
+
+
+def serialize_list_from_builders(input: ListInput) -> memoryview:
+    """Writes the list's bytes as ``serialize_list()`` does, from a builder of
+    each item and of its pair, which ``set_table()`` and ``set_vector()``
+    nest: 201 builders in all"""
+    items: list[TableBuilder] = []
+    for item_input in input.items:
+        pair = TableBuilder(2)
+        _set_pair(pair, item_input)
+
+        item = TableBuilder(2)
+        item.set_float32(item_input.value)
+        item.set_table(pair)
+        items.append(item)
+
+    builder = TableBuilder(1)
+    builder.set_vector(items)
+
+    return builder.bytes()
 
 
 def deserialize_list(data: Buffer) -> ListInput:
@@ -185,6 +220,16 @@ def deserialize_sample(data: Buffer) -> SampleInput:
         reader.get_float32(2 * SIZEOF_32),
     )
 
+
+DOCUMENT_FROM_BUILDERS = Workload(
+    serialize_document_from_builders, deserialize_document
+)
+"""The document written from a builder of each table, which the nested writes
+compare with the codec's, recorded in place"""
+
+LIST_FROM_BUILDERS = Workload(serialize_list_from_builders, deserialize_list)
+"""The list written from a builder of each table, which the nested writes
+compare with the codec's, recorded in place"""
 
 TAFLA = Codec(
     name="tafla",

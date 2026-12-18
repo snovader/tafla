@@ -9,12 +9,48 @@ struct BenchmarkResult {
 }
 
 /// Prints the fastest call of each benchmark, and its ratio to the first
-/// variant's, which `reference` names, the median call's distance from it,
-/// and then the bytes and allocations of a call, as tables of Markdown
-func report(_ results: [BenchmarkResult], reference: String) {
-    let columns = columns(of: results)
+/// variant's, the median call's distance from it, and then the bytes and
+/// allocations of a call, as tables of Markdown: a section of tables for each
+/// first variant, such as tafla, or the writes in place of the nested writes,
+/// with the columns of its own benchmarks
+func report(_ results: [BenchmarkResult]) {
+    let counted = results.contains { $0.measurements.contains { $0.allocated != nil } }
+    for (index, section) in sections(of: results).enumerated() {
+        if index > 0 {
+            print("")
+        }
+        report(section, allocations: counted)
+    }
 
-    // The builders', rather than the builders's
+    if !counted {
+        print("\nAllocations aren't counted on this platform.")
+    }
+}
+
+/// The benchmarks of each first variant, in its first benchmark's order
+func sections(of results: [BenchmarkResult]) -> [[BenchmarkResult]] {
+    var references: [String] = []
+    var sections: [[BenchmarkResult]] = []
+    for result in results {
+        let reference = result.measurements[0].name
+        if let index = references.firstIndex(of: reference) {
+            sections[index].append(result)
+        } else {
+            references.append(reference)
+            sections.append([result])
+        }
+    }
+
+    return sections
+}
+
+/// Prints a section's tables, whose benchmarks have the same first variant,
+/// and the bytes and allocations of a call if the platform counts them
+func report(_ results: [BenchmarkResult], allocations: Bool) {
+    let columns = columns(of: results)
+    let reference = results[0].measurements[0].name
+
+    // The vector of strings', rather than the vector of strings's
     let possessive = reference.hasSuffix("s") ? "\(reference)'" : "\(reference)'s"
     print("Fastest call in µs, and its ratio to \(possessive):\n")
     table(results, columns) { measurement, first in
@@ -27,8 +63,7 @@ func report(_ results: [BenchmarkResult], reference: String) {
         String(format: "%+.1f%%", 100 * (measurement.median / measurement.fastest - 1))
     }
 
-    guard results.contains(where: { $0.measurements.contains { $0.allocated != nil } }) else {
-        print("\nAllocations aren't counted on this platform.")
+    guard allocations else {
         return
     }
 

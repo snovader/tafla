@@ -2,8 +2,6 @@ namespace Tafla.Benchmarks.Tests;
 
 // The harness runs each variant once a round, in an order that rotates, so that over whole rotations
 // each variant takes each position, and follows each other variant, equally often.
-// The builder loops write to the same static Sink that RoundTripTests reads.
-[Collection(nameof(Sink))]
 public class HarnessTests
 {
     private static readonly HarnessOptions Options = new(Rounds: 5, WarmupRounds: 0, SampleTime: TimeSpan.FromMilliseconds(0.01), TieringPasses: 0);
@@ -58,13 +56,11 @@ public class HarnessTests
     [Fact]
     public void ReportsABatchAsOneGroupWithTheFirstRowsCopy()
     {
-        var batch = Builders.All(includeLong: false).Where(benchmark => benchmark.Batch == "chain of 10").ToList();
+        var result = Batch.Measure(TwoRows(), Options);
 
-        var result = Batch.Measure(batch, Options);
-
-        Assert.Equal("chain of 10", result.Name);
+        Assert.Equal("batch", result.Name);
         Assert.Equal(
-            [("builders", false), ("builders A/A", true), ("in place", false), ("in place A/A", false)],
+            [("first", false), ("first A/A", true), ("second", false), ("second A/A", false)],
             result.Measurements.Select(measurement => (measurement.Name, measurement.IsCopy))
         );
     }
@@ -75,9 +71,8 @@ public class HarnessTests
         var path = Path.GetTempFileName();
         try
         {
-            var run = Run.Start("builders", Options);
-            var batch = Builders.All(includeLong: false).Where(benchmark => benchmark.Batch == "chain of 10").ToList();
-            var result = Batch.Measure(batch, Options);
+            var run = Run.Start("batch", Options);
+            var result = Batch.Measure(TwoRows(), Options);
             run.Add(result);
             run.Finish(path);
 
@@ -109,6 +104,13 @@ public class HarnessTests
         Assert.Equal(typeof(Run).Module.ModuleVersionId.ToString(), parts[1]);
         Assert.Equal(typeof(TableBuilder).Module.ModuleVersionId.ToString(), parts[2]);
     }
+
+    /// <summary>A batch of two rows, each a variant and its A/A copy, named as the variants of a batch's rows are</summary>
+    private static List<Benchmark> TwoRows() => [Row("first"), Row("second")];
+
+    private static Benchmark Row(string name) => new("batch", name, [Spin(name), Spin($"{name} A/A", isCopy: true)], Batch: "batch");
+
+    private static Variant Spin(string name, bool isCopy = false) => new(name, calls => Thread.SpinWait(checked((int)calls)), () => true, isCopy);
 
     private static Variant[] Variants(int count) =>
         [.. Enumerable.Range(0, count).Select(index => new Variant(index.ToString(System.Globalization.CultureInfo.InvariantCulture), calls => Thread.SpinWait(checked((int)calls)), () => true))];

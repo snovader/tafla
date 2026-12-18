@@ -4,10 +4,9 @@
 own, `yarn bench:compare` compares the package with other JavaScript libraries,
 `yarn bench:strings` compares how they write and read strings,
 `yarn bench:lists` and `yarn bench:list-layouts` how they write and read lists
-of strings, `yarn bench:builders` times `TableBuilder` writing tables of nested
-tables, and `yarn bench:presence` times optional fields and fields that later
-versions append. Run them from `typescript/`. `yarn bench:report` prints the
-tables of another language's suite, as [Reporting](#reporting) describes.
+of strings, and `yarn bench:presence` times optional fields and fields that
+later versions append. Run them from `typescript/`. `yarn bench:report` prints
+the tables of another language's suite, as [Reporting](#reporting) describes.
 
 ## Getters and setters
 
@@ -133,6 +132,26 @@ records extension, which `new Packr()` enables, already packs the vector's items
 as their keys once and then their values, so its two shapes are about the same
 size.
 
+Three groups, the **nested writes**, come after all the others and time only
+tafla's writes of the documents of 100 and 100,000 rows and of the vector of 100
+nested tables, in two ways that write the same bytes:
+
+- **in place** is the tafla codec's `serialize()`, which records each nested
+  table among its parent's fields with `setTableInPlace()` or
+  `setVectorInPlace()`. Each ratio compares with it.
+- **separate builders**, in `comparison/codecs/tafla.ts`, creates a
+  `TableBuilder` for each nested table in each call, the document's columns or
+  each item and its pair, and nests it in its parent with `setTable()`, or nests
+  the items, from an array of their own, with `setVector()`.
+
+They time a nested table with a builder of its own: one for the small document,
+one beside the copies of the large document's columns, and 200 for the vector,
+whose 100 items each hold a pair. Before timing, the suite checks that the
+separate builders write the bytes that are written in place, and that tafla
+reads the inputs back from them, the items' float32s by their bits. Both
+variants run the builder's code with the type feedback that the `number[]`
+groups before them leave.
+
 ### Libraries
 
 | Library               | Why it's comparable                                                                                               |
@@ -200,6 +219,7 @@ within 2% of the harness's on most of them, and the median ratio was 0.999.
 ```sh
 uptime
 yarn bench:compare --rounds 41
+yarn bench:compare --filter '^nested writes' --rounds 41
 ```
 
 `--rounds` sets the least rounds (31 by default), `--warmup-rounds` the warm-up
@@ -234,6 +254,8 @@ other processes makes even the fastest round unreliable.
   readers, objects of their own that the builder codec doesn't create.
 
 ### Results
+
+These runs predate the nested writes, which have no published results yet.
 
 Runs on 2026-12-16 of `main` at f3f5dace, on an Apple M2 Pro with 32 GB in macOS
 27.0.1, with Node 26.15.0 (V8 14.6) and Node 27.0.0-alpha (V8 15.6) in turn.
@@ -928,163 +950,35 @@ Layouts, read the last string:
 
 ## Nested builders
 
-`yarn bench:builders` times `TableBuilder` writing tables of nested tables, in
-the shapes that every language's suite of nested builders writes, with the same
-values. Each shape is written in two ways, which write the same bytes:
-
-- **builders**: a `TableBuilder` for each nested table, nested in the next with
-  `setTable()` or `setVector()`.
-- **in place**: each nested table recorded among its parent's fields with
-  `setTableInPlace()` or `setVectorInPlace()`, by a `fill` that records the
-  tables in it in the same way.
-
-The shapes, in `builders/shapes.ts`:
-
-- **chain of 10, 200 and 400 tables**: a table of a string of 100 bytes of
-  ASCII, then that many tables, each of the same string and the table before it.
-  The last of them is the root.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**:
-  each node above the leaves holds a `uint32`, its level, and a vector of
-  `fanout` nodes of the level below, and each leaf a `uint32`, 1, a `float64`,
-  2.0, and a string of 20 bytes. The root is the node of level `depth`, above
-  4,096 and 10,000 leaves.
-- **vector of 100,000 tables of a uint32**: a root of one field, a vector of
-  tables of one `uint32` each, the item's index.
-- **vector of 5,000 tables of a string**: a root of one field, a vector of
-  tables each of a `uint32`, 1, and a string of 300 bytes.
-- **padded nesting of depth 1, 10, 100 and 400**: a root of one field, the table
-  of level `depth`. Each level's table holds a `uint8`, 1, and the table of the
-  level below, and level 0's the innermost table, of a `float64` array of four
-  1.5s and 500 `uint8` arrays of 200 bytes of 7. The `float64` array makes every
-  table around it need 8-byte alignment, so each of them is padded.
-
-The shapes of `builders/table-shapes.ts` are the ones that later changes to
-`TableBuilder` must hold, where a builder that wrote each field when it was set
-was slower than one that records them. Each nests one table, or a vector of
-tables, in a root of one field, but for the padded document, and is written in
-the same two ways:
-
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes of
-  9, at the sizes where a builder could switch between copying a value and
-  keeping it.
-- **table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **table of 100 float64 arrays of 1,000**: a `uint8`, 1, then the arrays, each
-  element its index + 0.5, so that the first is padded.
-- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
-- **padded document of 1,000 rows**: a root of a `uint8` array of one byte and a
-  document of a `uint32`, its count of rows, an `int32` column and a `float64`
-  column, which the array before it leaves unaligned, so it's padded.
-- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **vector of 5,000 tables of 32 B**: each item a `uint32`, its index, and a
-  string of 16 bytes.
-- **vector of 1,000 tables of 512 B**: each item a `uint32`, its index, and a
-  `float32` array of 124 elements.
-- **table of 20,000 uint32s**: each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of `uint16` offsets,
-  whose vector's items, each a `uint8` array of 996 bytes, make it about 2 MB,
-  far too long. Each way checks that the builder rejects it, for the root's
-  field at 2,004,004 bytes.
-
-Three are TypeScript's own, for what V8 makes of the builder's state:
-
-- **vector of 8 records, interleaved**: the builders set each field of all 8
-  records, alive at once, before the next field. Each record is a `uint8`, a
-  `uint16`, a `uint32`, an `int32`, a `float64` and a string of 16 bytes.
-- **record after an abandoned builder**: before each way writes the record, a
-  builder of another is dropped with half its fields set.
-- **table of 100 int32s held as doubles**: values that are integers, from an
-  array whose elements V8 holds as doubles.
-
-TypeScript's builders don't tell a borrowed nested builder from a moved one,
-which Rust's and C++'s suites time apart. Before timing, the suite checks that
-each shape's two ways write the same bytes, of the length that every language's
-suite writes, and reads the table back: the chain's strings and depth, the
-values and count of a tree's leaves, a vector's count and items, and the padded
-nesting's depth, the alignment of its `float64` array and the innermost table's
-arrays, and the values and alignment of the other shapes' fields. It checks only
-the shapes that `--filter` selects, so that the others' callbacks don't reach
-the builder before the selected ones are timed. It prints each table's size
-after the groups.
-
-The vector of 100,000 tables is the long shape, which the suite times only when
-`--long` asks for it.
-
-benk times the groups as it times the comparison, and adds an A/A copy of
-**builders** to each. The suite takes the comparison's options, which
-[Running](#running) lists, and `--long`.
+The comparison's three nested writes, which [Comparison](#comparison) describes,
+time `TableBuilder` writing nested tables in place and with a builder for each,
+on the documents and the vector of nested tables that every codec writes. A
+ratio of **separate builders** above 1 is the time that its builders add to the
+writes in place. Every language's comparison has the same groups, by the same
+names. Run them alone, after checking the load, in several processes, since a
+ratio varies more between processes than within one, as [Reporting](#reporting)
+describes, and time them without the heap bytes, as
+[Comparing two builds](#comparing-two-builds) describes:
 
 ```sh
 uptime
-yarn bench:builders --rounds 41
-yarn bench:builders --long --rounds 41
+yarn bench:compare --filter '^nested writes' --rounds 41 --no-heap --processes 5
+yarn bench:compare --filter '^nested writes' --rounds 41
 ```
 
-### Results
+The first command gives the times and each ratio's range over the processes, and
+the second each call's bytes on the heap and in array buffers.
 
-One run of each command on 2026-12-16, of `main` at f3f5dace, on an Apple M2 Pro
-with 32 GB in macOS 27.0.1, with Node 26.15.0 and with Node 27.0.0-alpha. Other
-processes kept the 1-minute load average at 2.4 to 2.6 on the 10 cores. The
-table gives each group's median round, as benk reports, with the ratio of **in
-place** to **builders**. The A/A copies of **builders** were within 0.98 to 1.02
-times their variants with Node 26, but for the `float64` arrays and the rejected
-vector, at 0.92 and 1.07 times, and within 0.99 to 1.04 times with Node 27, but
-for the rejected vector, at 1.12 times. The vector of 100,000 tables is from the
-run with `--long`, and the other shapes from the run without it.
-
-| Shape                                      | builders, Node 26 | in place, Node 26 | builders, Node 27 | in place, Node 27 |
-| ------------------------------------------ | ----------------: | ----------------: | ----------------: | ----------------: |
-| chain of 10 tables                         |           1.31 µs |   1.65 µs (1.24×) |           1.33 µs |   1.61 µs (1.21×) |
-| chain of 200 tables                        |           23.7 µs |   27.5 µs (1.21×) |           22.8 µs |   26.7 µs (1.15×) |
-| chain of 400 tables                        |           46.3 µs |   55.2 µs (1.20×) |           44.9 µs |   52.4 µs (1.16×) |
-| deep tree (depth 12, fanout 2)             |            814 µs |    891 µs (1.11×) |            808 µs |    758 µs (0.94×) |
-| wide tree (depth 4, fanout 10)             |           1.24 ms |   1.24 ms (0.99×) |           1.32 ms |   1.15 ms (0.86×) |
-| vector of 5,000 tables of a string         |            790 µs |    762 µs (0.96×) |            945 µs |    886 µs (0.95×) |
-| padded nesting of depth 1                  |           28.6 µs |   29.4 µs (1.03×) |           27.1 µs |   27.0 µs (1.01×) |
-| padded nesting of depth 10                 |           28.9 µs |   31.7 µs (1.09×) |           27.7 µs |   28.0 µs (1.02×) |
-| padded nesting of depth 100                |           34.5 µs |   38.4 µs (1.12×) |           33.4 µs |   36.3 µs (1.08×) |
-| padded nesting of depth 400                |           54.3 µs |   63.7 µs (1.19×) |           53.2 µs |   61.4 µs (1.14×) |
-| table of 1,000 uint8 arrays of 63 B        |           54.4 µs |   56.0 µs (1.03×) |           50.6 µs |   51.0 µs (1.01×) |
-| table of 1,000 uint8 arrays of 255 B       |           57.7 µs |   59.9 µs (1.03×) |           53.4 µs |   53.4 µs (1.00×) |
-| table of 100 int16 arrays of 1,000         |           12.2 µs |   12.8 µs (1.02×) |           11.0 µs |   11.3 µs (1.03×) |
-| table of 100 float64 arrays of 1,000       |           36.4 µs |   33.0 µs (0.97×) |           33.0 µs |   33.8 µs (1.02×) |
-| table of 2,000 strings of 63 B             |            206 µs |    211 µs (1.01×) |            220 µs |    221 µs (1.00×) |
-| table of 2,000 strings of 64 B             |            178 µs |    180 µs (1.01×) |            201 µs |    201 µs (1.01×) |
-| table of 2,000 strings of 255 B            |            234 µs |    235 µs (1.00×) |            241 µs |    242 µs (1.01×) |
-| table of 2,000 strings of 256 B            |            217 µs |    216 µs (1.01×) |            222 µs |    224 µs (1.00×) |
-| padded document of 1,000 rows              |           1.43 µs |   1.53 µs (1.07×) |           1.84 µs |   1.87 µs (1.03×) |
-| table of 16 strings of 8 B                 |            863 ns |    915 ns (1.06×) |            822 ns |    865 ns (1.06×) |
-| table of 100 strings of 8 B                |           4.35 µs |   4.54 µs (1.04×) |           4.24 µs |   4.19 µs (1.00×) |
-| table of 20,000 strings of 8 B             |            867 µs |    868 µs (1.00×) |            791 µs |    793 µs (1.01×) |
-| vector of 5,000 tables of 32 B             |            625 µs |    535 µs (0.85×) |            581 µs |    497 µs (0.86×) |
-| vector of 1,000 tables of 512 B            |            107 µs |   90.0 µs (0.84×) |            107 µs |   86.9 µs (0.82×) |
-| table of 20,000 uint32s                    |            292 µs |    274 µs (1.01×) |            238 µs |    241 µs (1.01×) |
-| rejected vector of 2,000 tables of 1,000 B |           33.4 µs |   28.1 µs (0.86×) |           30.0 µs |   21.4 µs (0.71×) |
-| vector of 8 records, interleaved           |           1.80 µs |   1.79 µs (1.00×) |           1.73 µs |   1.66 µs (0.95×) |
-| record after an abandoned builder          |            390 ns |    429 ns (1.09×) |            405 ns |    418 ns (1.03×) |
-| table of 100 int32s held as doubles        |           1.59 µs |   1.75 µs (1.11×) |           1.58 µs |   1.63 µs (1.03×) |
-| vector of 100,000 tables of a uint32       |           5.68 ms |   2.73 ms (0.47×) |           5.05 ms |   2.41 ms (0.46×) |
-
-- Recording the items of a vector in place takes 0.82 to 0.86 times the time of
-  a builder for each, for vectors of 1,000 and 5,000 tables of 32 and 512 B, and
-  0.47 times for 100,000 tables of a `uint32`, 0.46 times with Node 27. The
-  vector of 5,000 tables of a string and the trees take 0.96 to 1.11 times as
-  long with Node 26, and 0.86 to 0.95 times with Node 27.
-- A chain of tables nested one in the next takes 1.15 to 1.24 times as long in
-  place, and the padded nesting of depth 100 and 400 1.08 to 1.19 times.
-- Tables of arrays, and of strings of 63 bytes or more, in a root of one field
-  take as long either way, within 3%.
-- Against the figures of 2026-12-11, of `main` at e7e36534 with Node 26.13.0,
-  the chains, whose tables each hold a string of 100 bytes, are written in 0.62
-  to 0.76 times the time, and the tables of 2,000 strings of 63 to 256 bytes in
-  0.75 to 0.86 times, since `TableBuilder` writes longer strings with `Buffer`'s
-  methods in Node. With Node 26, the table of 20,000 `uint32`s took 1.15 to 1.22
-  times as long, and the tables of strings of 8 bytes 1.06 to 1.12 times. Timed
-  in processes of their own, e7e36534 and f3f5dace wrote the `uint32`s, the
-  padded document, the trees and the vector of 100,000 tables as fast as each
-  other, within 3%, under each Node, and Node 26.15.0 took 1.15 times Node
-  26.13.0's time for the `uint32`s. The padded document of 1,000 rows took 1.84
-  to 1.87 µs in Node 27's process, where processes of either commit took 1.12 to
-  1.31 µs or 1.6 to 1.9 µs, so its row in Node 27 compares with nothing.
+Until 2026-12-18, `yarn bench:builders` timed 30 synthetic shapes of nested
+tables in a suite of its own: chains and trees of tables, vectors of up to
+100,000 tables, nestings padded to depth 400, tables of arrays and strings at
+the lengths where a builder could copy or keep them, and three shapes of what V8
+makes of the builder's state. Its code, its method and its results of 2026-12-16
+remain at
+[the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/typescript/benchmarks).
+The core tests check what it checked before timing: that a table recorded in
+place writes the bytes of the builders that it replaces, or fails as they do, in
+`core/test/table-builder.test.ts`.
 
 ## Optional fields and versions
 

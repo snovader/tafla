@@ -5,10 +5,10 @@ that encode small tables and numeric columns, in pyperf benchmarks. It runs the
 workloads of the TypeScript comparison in `typescript/benchmarks/`, with the
 same values, so that the languages' numbers compare.
 `python -m tafla_benchmarks.lists` times how tafla-gen's code writes and reads
-lists of strings, as [Lists of strings](#lists-of-strings) describes, and
-`python -m tafla_benchmarks.builders` how `TableBuilder` writes tables nested
-in tables, as [Nested builders](#nested-builders) describes. Run the
-commands below from `python/`.
+lists of strings, as [Lists of strings](#lists-of-strings) describes, and the
+comparison's nested writes how `TableBuilder` writes tables nested in tables,
+as [Nested builders](#nested-builders) describes. Run the commands below from
+`python/`.
 
 ## Workloads
 
@@ -50,6 +50,33 @@ of its own, and `item_access.py` holds them:
   it, and the array's as `Struct("<fff")` iterates over them.
 - **tafla-gen A/A** reads with the getters again, an A/A pair that shows the
   harness's noise.
+
+Three more groups, last, time only tafla's writes of the documents and of
+the vector of nested tables, in two ways that write the same bytes, so that
+they show what nesting a builder of each table costs:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  documents' arrays, with their table of columns nested in the document.
+- **nested writes: vector of 100 nested tables**: the vector, whose 100 items
+  each nest a table of two float32s, 201 tables with the root.
+
+Their variants are named after their way of writing, as every language's
+comparison names them:
+
+- **in place** is tafla's codec, which records nested tables in place with
+  `set_table_in_place()` and `set_vector_in_place()`. Its ratios compare
+  with it.
+- **separate builders** creates a builder of each table in each call, the
+  root's included, and nests them with `set_table()`, and the vector's items,
+  in a list of their own, with `set_vector()`, as `codecs/tafla.py`'s
+  `serialize_document_from_builders()` and `serialize_list_from_builders()`
+  do.
+- **in place A/A** is tafla's codec again, an A/A pair that shows the
+  harness's noise.
+
+Before timing, separate builders check that they write the bytes of tafla's
+codec, and that tafla's reader reads them back as the input's values, with
+floats compared by their bits.
 
 `python -m tafla_benchmarks.encoding` prints each library's encoded sizes and
 what it does with a truncated document, as the TypeScript comparison does, and
@@ -222,10 +249,12 @@ two sets of 4 differed by 0.7%.
 - `tafla` uses its native classes where they're installed, as they are in
   the development environment, so the tafla and tafla-gen codecs time them.
   Each run invokes the suite a third time with `TAFLA_PUREPYTHON=1`, for
-  those two codecs alone, which `--inherit-environ TAFLA_PUREPYTHON` passes
-  on to the workers. Their names don't say which classes they used, so those
-  values go to a file of their own, `results-pure.json`, with a report of
-  its own.
+  those two codecs and the nested writes alone, which `--inherit-environ
+  TAFLA_PUREPYTHON` passes on to the workers. Their names don't say which
+  classes they used, so those values go to a file of their own,
+  `results-pure.json`, with a report of its own. Each worker records the
+  classes that it imported in its run's metadata, as `tafla_implementation`,
+  which the report prints.
 - Every deserialization creates the same dataclasses from the values it read,
   from positional arguments, which took 65 ns for the fixed-size record,
   against 190 ns from keywords.
@@ -253,17 +282,24 @@ uptime
 for order in "" --reverse; do
     uv run --python 3.14+gil python -m tafla_benchmarks --processes 5 --append results.json $order
     PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run --python 3.14+gil python -m tafla_benchmarks --codec protobuf --processes 5 --append results.json $order
-    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks --codec '^tafla' --inherit-environ TAFLA_PUREPYTHON --processes 5 --append results-pure.json $order
+    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks --codec '^(tafla|in place|separate builders)' --inherit-environ TAFLA_PUREPYTHON --processes 5 --append results-pure.json $order
 done
 uv run --python 3.14+gil python -m tafla_benchmarks.report results.json
 uv run --python 3.14+gil python -m tafla_benchmarks.report results-pure.json
 uv run --python 3.14+gil python -m tafla_benchmarks.allocation
 PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec protobuf
-TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec '^tafla'
+TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --codec '^(tafla|in place|separate builders)'
 ```
 
-The full run takes about 28 minutes, and the allocation reports about half a
-minute, of which CI runs the first two. `--append` adds to an existing file,
+The pure-Python classes' invocations select the nested writes' variants by
+name, with tafla's codecs, so that every run times each of them once with
+each implementation. The report prints the nested writes in a table of their
+own, with their ratios to in place's, and none for results without in
+place's values, such as those of `--codec separate`.
+
+The full run took about 28 minutes before the nested writes added 18
+benchmarks to its 170, and the allocation reports take about half a minute,
+of which CI runs the first two. `--append` adds to an existing file,
 so remove the last run's `results.json` and `results-pure.json` first.
 `--filter <regex>` runs only the groups whose name matches, and `--reverse`
 runs each group's codecs in reverse order. pyperf's own options apply too, and
@@ -271,7 +307,7 @@ its commands read the results: `python -m pyperf stats results.json`
 describes each benchmark's values, for example.
 
 A quick run of one worker per benchmark, which calls each operation once,
-checks that every benchmark works in about 21 seconds, most of which its 110
+checks that every benchmark works in about 21 seconds, most of which its 119
 workers spend starting and importing numpy. CI runs it after the round-trip
 test, on Python 3.14. Its numbers mean little.
 
@@ -285,6 +321,14 @@ in `tafla_benchmarks.allocation`. Pure protobuf's quick run, which CI runs too:
 
 ```sh
 PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python uv run python -m tafla_benchmarks --codec protobuf --debug-single-value --quiet
+```
+
+The nested writes alone, quickly, with the native classes and with the
+pure-Python ones:
+
+```sh
+uv run python -m tafla_benchmarks --filter '^nested writes' --debug-single-value --quiet
+TAFLA_PUREPYTHON=1 uv run python -m tafla_benchmarks --filter '^nested writes' --inherit-environ TAFLA_PUREPYTHON --debug-single-value --quiet
 ```
 
 ## Generated code
@@ -451,6 +495,8 @@ classes:
 
 Every deserialization includes creating the workload's dataclasses, which the
 codecs share.
+
+The nested writes were added after this run, and have no results here yet.
 
 tafla's and tafla-gen's codecs with each implementation of tafla's classes, in
 the same run: fastest value in µs per call. tafla-gen's ratio is to tafla's
@@ -776,196 +822,41 @@ strings' ratio to its time with the native classes:
 
 ## Nested builders
 
-`python -m tafla_benchmarks.builders` times how `TableBuilder` writes tables
-nested in tables, in the shapes and with the values of every language's
-suite of nested builders, which `builder_shapes.py` writes. Each shape is
-written in two ways: from a builder per table, each nested in the next with
-`set_table()` or `set_vector()`, and in place, with `set_table_in_place()`
-or `set_vector_in_place()` and a fill for each table. Both ways write the
-same bytes, and each row ends with the root's `bytes()`.
-
-- **Chain of 10, 200 and 400 builders**: a table of a string of 100 `c`s,
-  and that many tables each of the string and the table before, the last of
-  which is the root.
-- **Deep tree (depth 12, fanout 2) and wide tree (depth 4, fanout 10)**: a
-  node of level d holds d, as a uint32, and a vector of its children, nodes
-  of level d − 1, and a leaf, at level 0, holds a uint32 of 1, a float64 of
-  2.0 and a string of 20 `d`s: 4,096 and 10,000 leaves.
-- **Vector of 100,000 builders of a uint32**: a root of a vector of tables,
-  each of its index as a uint32.
-- **Vector of 5,000 builders of a string**: a root of a vector of tables, each
-  of a uint32 of 1 and a string of 300 `e`s.
-- **Padded nesting of depth 1, 10, 100 and 400**: a root of a table of
-  each level, from the depth down to 0, each of a uint8 of 1 and the table of
-  the level below, around a table of an array of four float64s of 1.5 and 500
-  arrays of 200 bytes of 7. The float64s make every table around them need
-  8-byte alignment, so each is padded.
-
-The shapes of `table_shapes.py` are the ones that later changes to
-`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
-root, written in the same two ways, and each row's name ends in "from
-builders" or "in place". The vector of 5,000 tables of 32 B is written a
-third way too, from bytes, which only Python's suite has:
-
-- **Table of 1,000 uint8 arrays of 63 B and of 255 B**: arrays of bytes of 9,
-  at the sizes where a builder could switch between copying a value and
-  keeping it.
-- **Table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **Table of 100 float64 arrays of 1,000**: a uint8 of 1, then the arrays,
-  each element its index + 0.5, so that the first is padded.
-- **Table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII `s`s.
-- **Padded document of 1,000 rows**: a root of a uint8 array of one byte and
-  a document of a uint32, its count of rows, an int32 column and a float64
-  column, which the array before it leaves unaligned, so it's padded.
-- **Table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **Vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 `r`s. From bytes, each item is the bytes that its builder
-  wrote before the row is timed, nested with `set_vector()`.
-- **Vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
-  float32 array of 124 elements, each its index + 0.25.
-- **Table of 20,000 uint32s**: each its index.
-- **Rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
-  and items of them, each of a uint8 array of 996 bytes of 9, which make
-  the table too long for its offsets. Each way checks that the builder
-  rejects the vector with its `ValueError` of a table too long for uint16
-  offsets, for the root's field at 2,004,004 bytes, and returns no bytes.
-
-Python has one way of nesting a builder, where Rust and C++ also nest one by
-reference, so it has no rows by reference. `TableBuilder` is the same
-pure-Python class with either implementation, which writes through the
-native or the pure-Python `TableWriter`.
-
-Before timing, each row checks that it reads back its shape's values with
-`TableReader`: each table of a chain and its string, each node's level and
-children and each leaf's values, each item of a vector, each level of the
-nesting and the innermost arrays, with the float64s aligned, and the values
-of the other shapes' fields, with their float64s and the padded document
-aligned. Each row written in place checks that it writes the bytes of the
-shape's builders too. `tests/test_builders.py` checks every row, the longest
-included.
-
-`TableBuilder` writes nested tables in `bytes()` at any depth: it recurses,
-and writes a table nested too deep for that again in a loop. Tables recorded
-in place recurse through their fills, in two Python frames per level, so
-under CPython's default recursion limit of 1,000 a chain of them reaches 497
-tables, and padded nesting a depth of 494, before raising `RecursionError`.
-The deepest rows, of 400, recurse in both ways at the default limit.
-
-The suite runs as the comparison does, as [Method](#method) describes, with
-the options of the lists suite, and a row's variant is named after the
-classes it times: `tafla` for the native ones and `tafla (pure)` with
-`TAFLA_PUREPYTHON` set, which the suite passes on to its workers. A run of
-each, appended to one file, gives both variants of every row. The longest
-rows, the vectors of 100,000 tables, run only with `--long`. Each row has
-one variant, so `--reverse` runs the rows themselves in reverse order, where
-the comparison's and the lists suite's reverse each group's codecs:
+The comparison's three nested writes, which [Workloads](#workloads)
+describes, time `TableBuilder` writing nested tables in place and from a
+builder of each, on the documents and the vector of nested tables that every
+codec writes. A ratio of **separate builders** above 1 is the time that its
+builders add to the writes in place. Every language's comparison has the same
+groups, by the same names. `TableBuilder` is Python with either
+implementation of tafla's classes, and writes through the native or the
+pure-Python `TableWriter`, so time both, each in a file of its own, as
+[Method](#method) describes, after checking the load:
 
 ```sh
 uptime
 for order in "" --reverse; do
-    uv run --python 3.14+gil python -m tafla_benchmarks.builders --long --processes 5 --append builders.json $order
-    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.builders --long --processes 5 --append builders.json $order
+    uv run --python 3.14+gil python -m tafla_benchmarks --filter '^nested writes' --processes 5 --append nested.json $order
+    TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks --filter '^nested writes' --inherit-environ TAFLA_PUREPYTHON --processes 5 --append nested-pure.json $order
 done
-uv run --python 3.14+gil python -m tafla_benchmarks.report --builders builders.json
+uv run --python 3.14+gil python -m tafla_benchmarks.report nested.json
+uv run --python 3.14+gil python -m tafla_benchmarks.report nested-pure.json
+uv run --python 3.14+gil python -m tafla_benchmarks.allocation --filter '^nested writes'
+TAFLA_PUREPYTHON=1 uv run --python 3.14+gil python -m tafla_benchmarks.allocation --filter '^nested writes'
 ```
 
-The report gives each row's fastest value, and the pure-Python classes' ratio
-to the native ones'. The full run takes about 17 minutes. A quick run of one
-worker per row, without the longest rows, checks that every row works in a few
-seconds, which CI runs too:
+The full run's commands time them too.
 
-```sh
-uv run python -m tafla_benchmarks.builders --debug-single-value --quiet
-```
-
-### Results
-
-One full run on 2026-12-16, of `main` at f3f5dac, on the machine and Python
-of the comparison's [results](#results), through the machine's benchmark
-lock. Its 1,320 worker runs took 17 minutes, while other processes kept the
-1-minute load average between 1.5 and 3.2 on the 10 cores, with a median of
-2.1. pyperf's mean was within 5% of the fastest value for 106 of the 110
-benchmarks. The others are the native classes' vector of 100,000 builders,
-at 5%, and the tables of 100 float64 arrays: the native classes' at 8% and
-11%, and the pure-Python classes' in place at 5%, whose two runs' fastest
-values differed by 4.1%, where the others' differed by 0.6% at the median.
-
-Fastest value in µs per call, and the pure-Python classes' ratio to the
-native ones':
-
-| Benchmark | tafla | tafla (pure) |
-| --- | ---: | ---: |
-| chain of 10 builders | 10.6 | 15.7 (1.48×) |
-| chain of 10 tables in place | 8.334 | 13.2 (1.58×) |
-| chain of 200 builders | 204.5 | 291.2 (1.42×) |
-| chain of 200 tables in place | 161.5 | 243.4 (1.51×) |
-| chain of 400 builders | 408.0 | 577.2 (1.41×) |
-| chain of 400 tables in place | 334.8 | 489.6 (1.46×) |
-| deep tree (depth 12, fanout 2) of builders | 12072.1 | 16709.3 (1.38×) |
-| deep tree (depth 12, fanout 2) in place | 8922.9 | 13631.6 (1.53×) |
-| wide tree (depth 4, fanout 10) of builders | 16065.4 | 22616.2 (1.41×) |
-| wide tree (depth 4, fanout 10) in place | 11788.6 | 18516.0 (1.57×) |
-| vector of 100,000 builders of a uint32 | 93925.8 | 121605.2 (1.29×) |
-| vector of 100,000 tables of a uint32 in place | 55368.7 | 80256.1 (1.45×) |
-| vector of 5,000 builders of a string | 5309.8 | 7898.5 (1.49×) |
-| vector of 5,000 tables of a string in place | 3751.2 | 6281.1 (1.67×) |
-| padded nesting of depth 1 from builders | 238.8 | 742.0 (3.11×) |
-| padded nesting of depth 1 in place | 238.7 | 738.4 (3.09×) |
-| padded nesting of depth 10 from builders | 247.9 | 752.2 (3.03×) |
-| padded nesting of depth 10 in place | 246.1 | 752.7 (3.06×) |
-| padded nesting of depth 100 from builders | 338.9 | 875.8 (2.58×) |
-| padded nesting of depth 100 in place | 317.1 | 852.4 (2.69×) |
-| padded nesting of depth 400 from builders | 644.9 | 1282.1 (1.99×) |
-| padded nesting of depth 400 in place | 561.8 | 1197.5 (2.13×) |
-| table of 1,000 uint8 arrays of 63 B from builders | 475.2 | 1468.1 (3.09×) |
-| table of 1,000 uint8 arrays of 63 B in place | 473.6 | 1470.8 (3.11×) |
-| table of 1,000 uint8 arrays of 255 B from builders | 478.7 | 1478.4 (3.09×) |
-| table of 1,000 uint8 arrays of 255 B in place | 478.2 | 1474.5 (3.08×) |
-| table of 100 int16 arrays of 1,000 from builders | 56.1 | 109.3 (1.95×) |
-| table of 100 int16 arrays of 1,000 in place | 55.3 | 108.8 (1.97×) |
-| table of 100 float64 arrays of 1,000 from builders | 69.8 | 121.9 (1.75×) |
-| table of 100 float64 arrays of 1,000 in place | 69.3 | 122.6 (1.77×) |
-| table of 2,000 strings of 63 B from builders | 439.8 | 881.2 (2.00×) |
-| table of 2,000 strings of 63 B in place | 441.6 | 874.3 (1.98×) |
-| table of 2,000 strings of 64 B from builders | 431.7 | 861.5 (2.00×) |
-| table of 2,000 strings of 64 B in place | 433.9 | 860.7 (1.98×) |
-| table of 2,000 strings of 255 B from builders | 451.2 | 891.7 (1.98×) |
-| table of 2,000 strings of 255 B in place | 449.3 | 886.8 (1.97×) |
-| table of 2,000 strings of 256 B from builders | 452.9 | 897.4 (1.98×) |
-| table of 2,000 strings of 256 B in place | 451.5 | 890.6 (1.97×) |
-| padded document of 1,000 rows from builders | 3.551 | 6.334 (1.78×) |
-| padded document of 1,000 rows in place | 3.263 | 6.042 (1.85×) |
-| table of 16 strings of 8 B from builders | 4.526 | 8.140 (1.80×) |
-| table of 16 strings of 8 B in place | 4.280 | 7.836 (1.83×) |
-| table of 100 strings of 8 B from builders | 21.5 | 43.0 (2.01×) |
-| table of 100 strings of 8 B in place | 21.2 | 42.8 (2.02×) |
-| table of 20,000 strings of 8 B from builders | 5070.8 | 9324.3 (1.84×) |
-| table of 20,000 strings of 8 B in place | 4993.4 | 9196.7 (1.84×) |
-| vector of 5,000 tables of 32 B from builders | 5258.3 | 7701.4 (1.46×) |
-| vector of 5,000 tables of 32 B in place | 3670.1 | 6035.5 (1.64×) |
-| vector of 5,000 tables of 32 B from bytes | 495.1 | 938.9 (1.90×) |
-| vector of 1,000 tables of 512 B from builders | 1170.2 | 1959.5 (1.67×) |
-| vector of 1,000 tables of 512 B in place | 907.1 | 1656.4 (1.83×) |
-| table of 20,000 uint32s from builders | 4929.8 | 7387.0 (1.50×) |
-| table of 20,000 uint32s in place | 4877.8 | 7386.1 (1.51×) |
-| rejected vector of 2,000 tables of 1,000 B from builders | 1467.3 | 2016.7 (1.37×) |
-| rejected vector of 2,000 tables of 1,000 B in place | 956.8 | 1481.7 (1.55×) |
-
-- Tables recorded in place take 0.59–0.82 times the time of a builder for
-  each, with the native classes: 0.79–0.82 for the chains, 0.73–0.74 for
-  the trees, 0.59–0.78 for the vectors, and 0.65 for the vector that the
-  builder rejects. With the pure-Python classes, they take 0.66–0.85 times.
-- The shapes of one table, of arrays or strings, take the same time in
-  either way, within 1.5%. The padded document and the table of 16
-  strings, whose roots hold little else, take 0.92–0.96 times.
-- Padded nesting costs 0.24 ms at depth 1, for its 500 arrays of 200 B, and
-  0.64 ms from builders at depth 400, or 1.0 µs for each level, and 0.8 µs
-  in place.
-- The vector of 5,000 tables of 32 B takes 0.50 ms from the bytes that its
-  builders wrote before, against 5.3 ms from the builders, each created in
-  the timed call, and 3.7 ms in place.
-- The pure-Python classes take 1.3–1.8 times as long as the native ones
-  where `TableBuilder`'s own Python does most of the work, as for chains,
-  trees and vectors of small tables, 1.5–2.0 times for tables of strings
-  and of large arrays, and 3.1 times for the tables of 1,000 small
-  arrays, and the padded nesting's 500 at depth 1.
+Until 2026-12-18, `python -m tafla_benchmarks.builders` timed 55 synthetic
+rows of nested tables in a suite of its own, with each implementation of
+tafla's classes: chains and trees of tables, vectors of up to 100,000
+tables, nestings padded to depth 400, tables of arrays and strings at the
+lengths where a builder could copy or keep them, and a vector that the
+builder rejects. Its code, its method and its results of 2026-12-16 remain
+at
+[the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/python/benchmarks).
+The tests in `core/tests/` check what it checked before timing: that tables
+recorded in place write the bytes of the builders that they replace, or raise
+as they raise, in tables of every offset type and in chains 3,000 deep, that
+nested tables start at a multiple of their alignment, and that a vector whose
+items make the table too long once recorded is rejected, as its builders
+are.

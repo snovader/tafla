@@ -129,6 +129,31 @@ public final class Codecs {
     }
 
     /**
+     * Serializes the input as {@link #serializeChecked} does, after checking also that the workload
+     * writes every byte that the reference writes, so that two ways of writing the same table are
+     * timed only if they write the same table.
+     *
+     * @throws IllegalStateException if either reads back something else, or they write other bytes
+     */
+    public static <T> byte[] serializeAsChecked(Workload<T> workload, Workload<T> reference, T input) {
+        var expected = serializeChecked(reference, input);
+        var bytes = serializeChecked(workload, input);
+
+        if (!Arrays.equals(bytes, expected)) {
+            throw new IllegalStateException(
+                String.format(
+                    "%s wrote other bytes than %s for %s",
+                    workload.getClass().getName(),
+                    reference.getClass().getName(),
+                    input
+                )
+            );
+        }
+
+        return bytes;
+    }
+
+    /**
      * Serializes the input after checking that the workload reads back exactly what it wrote, so
      * that a broken codec isn't timed.
      *

@@ -120,9 +120,8 @@ public class RoundTripTests
     public void EveryBenchmarkChecksWhatItsVariantsStore()
     {
         // Each variant's call once, and its check of what the call stored, as the program runs them
-        // before timing, of the comparison, of the strings, of the lists of strings and of the nested
-        // builders, whose every way of writing a shape must write the bytes of its builders
-        var suites = Comparison.All().Concat(StringTables.All()).Concat(StringLists.All()).Concat(Builders.All(includeLong: true));
+        // before timing, of the comparison, of the strings and of the lists of strings
+        var suites = Comparison.All().Concat(StringTables.All()).Concat(StringLists.All());
         foreach (var benchmark in suites)
         {
             Comparison.Check(benchmark);
@@ -143,6 +142,37 @@ public class RoundTripTests
     }
 
     [Fact]
+    public void NestedWritesEndTheComparisonWithInPlaceFirst()
+    {
+        var all = Comparison.All();
+        var writes = all.Where(benchmark => benchmark.Group == Comparison.Writes);
+
+        Assert.Equal(
+            [
+                ("nested writes: document of 100 rows", "in place, in place A/A, separate builders"),
+                ("nested writes: document of 100,000 rows", "in place, in place A/A, separate builders"),
+                ("nested writes: vector of 100 nested tables", "in place, in place A/A, separate builders, in place with state"),
+            ],
+            writes.Select(benchmark => (benchmark.Name, string.Join(", ", benchmark.Variants.Select(variant => variant.Name))))
+        );
+        Assert.Equal(Comparison.Writes, all[^1].Group);
+    }
+
+    [Fact]
+    public void ChecksOfNestedWritesFailForOtherBytes()
+    {
+        var benchmark = Comparison.All().First(benchmark => benchmark.Name == "nested writes: vector of 100 nested tables");
+        foreach (var variant in benchmark.Variants)
+        {
+            Sink.Clear();
+            variant.Loop(1);
+            Sink.Bytes![^1] ^= 1;
+
+            Assert.False(variant.Check());
+        }
+    }
+
+    [Fact]
     public void ChecksOfListsOfStringsFailForWrongResults()
     {
         var benchmark = StringLists.All().First(benchmark => benchmark.Name == "10 × 16 chars of ASCII: deserialize");
@@ -151,19 +181,6 @@ public class RoundTripTests
         Sink.Clear();
         variant.Loop(1);
         Sink.Strings![^1] = "";
-
-        Assert.False(variant.Check());
-    }
-
-    [Fact]
-    public void ChecksOfNestedBuildersFailForOtherBytes()
-    {
-        var benchmark = Builders.All(includeLong: false).First(benchmark => benchmark.Name == "chain of 10 tables in place");
-        var variant = benchmark.Variants[0];
-
-        Sink.Clear();
-        variant.Loop(1);
-        Sink.Bytes![^1] ^= 1;
 
         Assert.False(variant.Check());
     }

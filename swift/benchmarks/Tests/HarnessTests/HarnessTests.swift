@@ -54,7 +54,7 @@ struct HarnessTests {
         benchmarks.add("record", "base") { calls in
             for i in 0..<calls { keep(i) }
         }
-        try run(benchmarks, suite: "comparison", arguments: arguments, reference: "base")
+        try run(benchmarks, suite: "comparison", arguments: arguments)
 
         let data = try Data(contentsOf: file)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])

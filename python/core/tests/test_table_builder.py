@@ -844,6 +844,38 @@ class TestTablesInPlace(unittest.TestCase):
         builder.set_vector_in_place(range(253), fill, fields=0)
         self.assertEqual(len(builder.bytes()), 255)
 
+    def test_rejects_items_that_make_the_table_too_long_once_recorded(
+        self,
+    ) -> None:
+        """Items of a uint32 each, 5 bytes with their offset, and their ends
+        make a table of uint8 offsets of 43 of them 260 bytes long, which their
+        builders make too, though their count alone fits. The builder is left
+        as it was, and holds 42 of them."""
+        layout = TableLayout(offset_type="uint8")
+
+        def fill(item: TableBuilder, value: int) -> None:
+            item.set_uint32(value)
+
+        def item_builder(value: int) -> TableBuilder:
+            item = TableBuilder(1, layout)
+            fill(item, value)
+            return item
+
+        builders = TableBuilder(1, layout)
+        with self.assertRaises(BuildError) as from_builders:
+            builders.set_vector([item_builder(value) for value in range(43)])
+
+        builder = TableBuilder(1, layout)
+        with self.assertRaises(BuildError) as in_place:
+            builder.set_vector_in_place(range(43), fill, fields=1)
+
+        self.assertEqual(str(in_place.exception), str(from_builders.exception))
+        self.assertEqual(in_place.exception.kind, BuildErrorKind.TOO_LONG)
+        builder.set_vector_in_place(range(42), fill, fields=1)
+        builders.set_vector([item_builder(value) for value in range(42)])
+        self.assertEqual(bytes(builder.bytes()), bytes(builders.bytes()))
+        self.assertEqual(len(builder.bytes()), 254)
+
     def test_raises_for_values_that_give_other_than_their_length(self) -> None:
         class Shrinking(list[float]):
             @override

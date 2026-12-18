@@ -104,6 +104,42 @@ func (Tafla) SerializeDocument(document workloads.Document) ([]byte, error) {
 	return builder.Bytes()
 }
 
+// SerializeDocumentFromBuilders writes the document as SerializeDocument
+// does, the same bytes, but from separate builders: its columns from a
+// builder of their own, which the document's builder nests with SetTable().
+// The comparison's nested writes time it against SerializeDocument.
+func (Tafla) SerializeDocumentFromBuilders(document workloads.Document) ([]byte, error) {
+	builder, err := tafla.NewTableBuilder(4, documentLayout)
+	if err != nil {
+		return nil, err
+	}
+	columns, err := tafla.NewTableBuilder(4, tafla.TableLayout{})
+	if err != nil {
+		return nil, err
+	}
+
+	err = errors.Join(
+		columns.SetInt64(document.Base),
+		columns.SetUint32Array(document.Keys),
+		columns.SetFloat32Array(document.A),
+		columns.SetFloat32Array(document.B),
+	)
+	if err != nil {
+		return nil, err
+	}
+	err = errors.Join(
+		builder.SetFloat64(document.X),
+		builder.SetFloat64(document.Y),
+		builder.SetString(document.Name),
+		builder.SetTable(columns),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return builder.Bytes()
+}
+
 func (Tafla) DeserializeDocument(bytes []byte) (workloads.Document, error) {
 	reader := tafla.NewTableReader(bytes, documentLayout)
 	offsets := reader.Uint32Offsets()
@@ -239,6 +275,54 @@ func setListItem(table tafla.Item, item workloads.Item) error {
 			return errors.Join(pair.SetFloat32(item.First), pair.SetFloat32(item.Second))
 		}),
 	)
+}
+
+// SerializeListFromBuilders writes the vector of nested tables as
+// SerializeList does, the same bytes, but from separate builders: each item
+// and its pair from builders of their own, the pair nested in its item with
+// SetTable(), and the items, from a slice of their own, in the root with
+// SetVector(). The comparison's nested writes time it against SerializeList.
+func (Tafla) SerializeListFromBuilders(list workloads.List) ([]byte, error) {
+	builder, err := tafla.NewTableBuilder(1, tafla.TableLayout{})
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]tafla.NestedTable, len(list.Items))
+	for index, item := range list.Items {
+		table, err := listItemBuilder(item)
+		if err != nil {
+			return nil, err
+		}
+		items[index] = table
+	}
+	if err := builder.SetVector(items...); err != nil {
+		return nil, err
+	}
+
+	return builder.Bytes()
+}
+
+// listItemBuilder returns a builder of an item of the vector, which nests a
+// builder of its pair
+func listItemBuilder(item workloads.Item) (*tafla.TableBuilder, error) {
+	table, err := tafla.NewTableBuilder(2, tafla.TableLayout{})
+	if err != nil {
+		return nil, err
+	}
+	pair, err := tafla.NewTableBuilder(2, tafla.TableLayout{})
+	if err != nil {
+		return nil, err
+	}
+
+	if err := errors.Join(pair.SetFloat32(item.First), pair.SetFloat32(item.Second)); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(table.SetFloat32(item.Value), table.SetTable(pair)); err != nil {
+		return nil, err
+	}
+
+	return table, nil
 }
 
 func (Tafla) DeserializeList(bytes []byte) (workloads.List, error) {

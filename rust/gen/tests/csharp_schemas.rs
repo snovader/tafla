@@ -5,8 +5,6 @@
 //! of strings that a message's `StringCursor` encodes. `TAFLA_GEN_UPDATE=1`
 //! rewrites them.
 
-#![cfg(feature = "csharp")]
-
 mod common;
 
 use std::fs;

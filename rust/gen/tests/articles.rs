@@ -2,8 +2,6 @@
 //! by how the name sounds: a single letter by the letter's name, and any other
 //! name by its first sounds.
 
-#![cfg(any(feature = "python", feature = "typescript"))]
-
 use tafla_gen::{Options, Target, compile};
 
 const SCHEMA: &str = "\
@@ -35,7 +33,6 @@ fn generate(target: &str) -> String {
     files.into_iter().map(|file| file.contents).collect()
 }
 
-#[cfg(feature = "python")]
 #[test]
 fn python_names_each_struct_after_its_article() {
     let code = generate("python");
@@ -55,7 +52,6 @@ fn python_names_each_struct_after_its_article() {
     assert!(!code.contains("a ``Item``"), "{code}");
 }
 
-#[cfg(feature = "typescript")]
 #[test]
 fn typescript_names_each_declaration_after_its_article() {
     for target in ["typescript", "javascript"] {

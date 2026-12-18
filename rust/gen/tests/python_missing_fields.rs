@@ -6,8 +6,6 @@
 //! every item. These cover chains, diamonds and cycles of tables, declared in
 //! either order, beside tables that hold no such field.
 
-#![cfg(feature = "python")]
-
 use std::fmt::Write as _;
 
 use tafla_gen::{Options, Target, compile};
