@@ -1,6 +1,8 @@
 """Prints the fastest value of each benchmark in pyperf's results, and its ratio
 to tafla's, as a Markdown table, after the machine and load they were measured
-with. Run it with ``python -m tafla_benchmarks.report results.json``, and with
+with, and the nested writes in a table of their own, with ratios to the
+codec's writes in place. Run it with
+``python -m tafla_benchmarks.report results.json``, and with
 ``--lists`` for the lists suite's results, whose ratios are to the vector of
 strings', or ``--builders`` for the builders suite's, whose ratios are to the
 native classes'."""
@@ -15,7 +17,7 @@ from tafla_benchmarks.builders import NATIVE, PURE_PYTHON, builder_groups
 from tafla_benchmarks.codecs import CODEC_NAMES, STRUCT, TAFLA
 from tafla_benchmarks.item_access import ACCESSES
 from tafla_benchmarks.lists import LIST_CODECS, STRINGS, list_groups
-from tafla_benchmarks.suite import Group, groups
+from tafla_benchmarks.suite import IN_PLACE, NESTED_WRITERS, Group, groups
 
 # The codecs, protobuf's pure-Python implementation included, which runs in
 # processes of its own, and the ways of reading tafla's items that aren't codecs
@@ -49,7 +51,6 @@ def main() -> None:
     timings = _timings(suite)
 
     _print_environment(suite)
-    print()
     if args.lists:
         codecs = [codec.name for codec in LIST_CODECS]
         _print_table(timings, list_groups(), codecs, STRINGS.name)
@@ -57,7 +58,9 @@ def main() -> None:
         rows = builder_groups(long=True)
         _print_table(timings, rows, [NATIVE, PURE_PYTHON], NATIVE)
     else:
-        _print_table(timings, groups(), _CODEC_NAMES, TAFLA.name)
+        suite_groups = groups()
+        _print_table(timings, suite_groups, _CODEC_NAMES, TAFLA.name)
+        _print_table(timings, suite_groups, list(NESTED_WRITERS), IN_PLACE)
     print()
     _print_mean_spread(timings)
 
@@ -85,6 +88,10 @@ def _print_environment(suite: pyperf.BenchmarkSuite) -> None:
         f"Python {metadata.get('python_version')}, {metadata.get('python_build')} "
         f"build, on {metadata.get('platform')} with {metadata.get('cpu_count')} CPUs"
     )
+    implementations = {run.get_metadata().get("tafla_implementation") for run in runs}
+    implementations.discard(None)
+    if implementations:
+        print(f"tafla's classes: {', '.join(sorted(map(str, implementations)))}")
     print(
         f"{len(runs)} worker runs from {start:%Y-%m-%d %H:%M} to {end:%H:%M}; "
         f"1-minute load average {min(loads):.1f} to {max(loads):.1f}, "
@@ -99,8 +106,13 @@ def _print_table(
     reference_name: str,
 ) -> None:
     """Prints the fastest value of each benchmark in µs, and its ratio to the
-    reference codec's"""
+    reference codec's, where the results have it, after an empty line, unless
+    the results have none of the codecs"""
     codecs = [name for name in codec_names if any(c == name for _, c in timings)]
+    if not codecs:
+        return
+
+    print()
     print("| Benchmark | " + " | ".join(codecs) + " |")
     print("| --- | " + " | ".join("---:" for _ in codecs) + " |")
 
