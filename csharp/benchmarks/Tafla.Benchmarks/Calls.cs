@@ -278,6 +278,100 @@ internal readonly struct ReadLastString<TCodec>(byte[] bytes, string last) : ICa
     public bool Check() => Sink.Text == last;
 }
 
+/// <summary>
+/// One of tafla's ways of writing a workload's nested tables, a variant of the comparison's nested
+/// writes, which <see cref="NestedWrites"/> lists.
+/// </summary>
+internal interface ITaflaWrite<TInput>
+{
+    /// <summary>The variant's name in the report: the way of writing.</summary>
+    static abstract string Name { get; }
+
+    static abstract byte[] Write(TInput input);
+}
+
+/// <summary>
+/// Writes the document in one of tafla's ways, whose bytes must be <paramref name="expected"/>, those
+/// of <see cref="TaflaCodec.SerializeDocument"/>, and read back as the document.
+/// </summary>
+internal readonly struct WriteDocument<TWrite>(Document document, byte[] expected) : ICall
+    where TWrite : struct, ITaflaWrite<Document>
+{
+    public string Name => TWrite.Name;
+
+    public void Call() => Sink.Bytes = TWrite.Write(document);
+
+    public bool Check() =>
+        Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && default(TaflaCodec).DeserializeDocument(bytes).Same(document);
+}
+
+/// <summary>
+/// Writes the vector of nested tables in one of tafla's ways, whose bytes must be
+/// <paramref name="expected"/>, those of <see cref="TaflaCodec.SerializeList"/>, and read back as the list.
+/// </summary>
+internal readonly struct WriteList<TWrite>(ItemList list, byte[] expected) : ICall
+    where TWrite : struct, ITaflaWrite<ItemList>
+{
+    public string Name => TWrite.Name;
+
+    public void Call() => Sink.Bytes = TWrite.Write(list);
+
+    public bool Check() =>
+        Sink.Bytes is { } bytes && bytes.AsSpan().SequenceEqual(expected) && default(TaflaCodec).DeserializeList(bytes).Same(list);
+}
+
+/// <summary>
+/// The variants of the comparison's nested writes: <see cref="TaflaCodec"/>'s writers of the document
+/// and of the vector, which record the nested tables in place, those that nest a builder of each, and
+/// for the vector, those that record them in place with the lambdas' state.
+/// </summary>
+internal static class NestedWrites
+{
+    /// <summary>Each nested table recorded in place, by a lambda that captures what it sets: the reference</summary>
+    public const string InPlace = "in place";
+
+    /// <summary>A builder of each nested table, which its parent copies</summary>
+    public const string SeparateBuilders = "separate builders";
+
+    /// <summary>Each nested table recorded in place, by a <see langword="static"/> lambda passed its state</summary>
+    public const string InPlaceWithState = "in place with state";
+
+    internal readonly struct DocumentInPlace : ITaflaWrite<Document>
+    {
+        public static string Name => InPlace;
+
+        public static byte[] Write(Document document) => default(TaflaCodec).SerializeDocument(document);
+    }
+
+    internal readonly struct DocumentFromBuilders : ITaflaWrite<Document>
+    {
+        public static string Name => SeparateBuilders;
+
+        public static byte[] Write(Document document) => TaflaCodec.SerializeDocumentFromBuilders(document);
+    }
+
+    internal readonly struct ListInPlace : ITaflaWrite<ItemList>
+    {
+        public static string Name => InPlace;
+
+        public static byte[] Write(ItemList list) => default(TaflaCodec).SerializeList(list);
+    }
+
+    internal readonly struct ListFromBuilders : ITaflaWrite<ItemList>
+    {
+        public static string Name => SeparateBuilders;
+
+        public static byte[] Write(ItemList list) => TaflaCodec.SerializeListFromBuilders(list);
+    }
+
+    internal readonly struct ListWithState : ITaflaWrite<ItemList>
+    {
+        public static string Name => InPlaceWithState;
+
+        public static byte[] Write(ItemList list) => TaflaCodec.SerializeListWithState(list);
+    }
+}
+
 /// <summary>One of tafla's reads of <see cref="TaflaReads"/> or <see cref="TaflaGenReads"/>, which sums what it reads.</summary>
 internal readonly struct Read<TRead>(byte[] bytes, double sum) : ICall
     where TRead : struct, ITaflaRead
