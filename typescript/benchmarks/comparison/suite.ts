@@ -1,5 +1,6 @@
 import { bench, type Group } from '@snovader/benk';
 import type { Codec, Workload } from './codecs/codec.ts';
+import { separateBuilders, tafla } from './codecs/tafla.ts';
 import { sumItem, writeItems, type ItemAccess } from './item-access.ts';
 import {
     documentInput,
@@ -11,12 +12,14 @@ import {
     SAMPLE,
     type DocumentInput,
     type DocumentOutput,
+    type ItemInput,
     type ListInput
 } from './workloads.ts';
 
 /**
- * Runs every workload through every codec with benk, and reads the items of
- * tafla's vector and array of structs with each of `accesses`. Then prints
+ * Runs every workload through every codec with benk, reads the items of
+ * tafla's vector and array of structs with each of `accesses`, and writes
+ * tafla's nested tables in place and with separate builders. Then prints
  * each codec's encoded sizes, and what it does with a truncated document,
  * in the process that prints the tables. `args` are benk's command-line
  * options.
@@ -31,6 +34,7 @@ export async function runSuite(
 
     checkRoundTrips(codecs, documents, list);
     checkItemAccess(accesses, list);
+    checkNestedWrites(documents, list);
 
     const groups = suiteGroups(codecs, accesses, documents, list);
 
@@ -44,9 +48,11 @@ export async function runSuite(
 }
 
 /**
- * The groups of every workload and way of reading items. The groups with
- * typed-array inputs come first, since `number[]` inputs change the type
- * feedback of the code they share.
+ * The groups of every workload and way of reading items, and then the
+ * nested writes. The groups with typed-array inputs come first, since
+ * `number[]` inputs change the type feedback of the code they share. The
+ * nested writes come after them, appended to the suite's groups, and both of
+ * their variants run the builder's code with that feedback.
  */
 function suiteGroups(
     codecs: Codec[],
@@ -98,7 +104,45 @@ function suiteGroups(
                 c => c.document,
                 documentNumbers(input)
             )
-        )
+        ),
+        ...nestedWriteGroups(documents, list)
+    ];
+}
+
+/**
+ * tafla's document and vector of nested tables, written in place, as the
+ * tafla codec writes them, which every ratio compares with, and with a
+ * separate builder for each nested table. Each variant has a callback of its
+ * own, so that the two writes don't share a call site.
+ */
+function nestedWriteGroups(
+    documents: DocumentInput[],
+    list: ListInput
+): Group[] {
+    return [
+        ...documents.map((input, i) => ({
+            name: `nested writes: document of ${DOCUMENT_ROWS[i].toLocaleString('en-US')} rows`,
+            variants: [
+                {
+                    name: 'in place',
+                    run: () => tafla.document.serialize(input)
+                },
+                {
+                    name: 'separate builders',
+                    run: () => separateBuilders.document(input)
+                }
+            ]
+        })),
+        {
+            name: `nested writes: vector of ${LIST_ITEMS} nested tables`,
+            variants: [
+                { name: 'in place', run: () => tafla.list.serialize(list) },
+                {
+                    name: 'separate builders',
+                    run: () => separateBuilders.list(list)
+                }
+            ]
+        }
     ];
 }
 
@@ -342,6 +386,55 @@ function checkItemAccess(accesses: ItemAccess[], list: ListInput): void {
                 `${access.name} didn't sum the items: ${sums.join(', ')}`
             );
         }
+    }
+}
+
+/**
+ * Checks that the separate builders write the same bytes as tafla's writes
+ * in place, and that tafla reads the inputs back from those bytes, so that
+ * neither is timed while it skips or corrupts part of the work
+ */
+function checkNestedWrites(documents: DocumentInput[], list: ListInput): void {
+    for (const input of documents) {
+        const inPlace = tafla.document.serialize(input);
+        assertBytes('document', separateBuilders.document(input), inPlace);
+        assertDocument('tafla', input, tafla.document.deserialize(inPlace));
+    }
+
+    const inPlace = tafla.list.serialize(list);
+    assertBytes('list', separateBuilders.list(list), inPlace);
+    assertItems(tafla.list.deserialize(inPlace).items, list.items);
+}
+
+function assertBytes(
+    name: string,
+    actual: Uint8Array,
+    expected: Uint8Array
+): void {
+    const valid =
+        actual.length === expected.length &&
+        actual.every((byte, i) => byte === expected[i]);
+
+    if (!valid) {
+        throw new Error(
+            `The separate builders didn't write the bytes of the ${name} that tafla writes in place`
+        );
+    }
+}
+
+/** Checks the items' float32s by their bits, in order */
+function assertItems(actual: ItemInput[], expected: ItemInput[]): void {
+    const valid =
+        actual.length === expected.length &&
+        expected.every(
+            ({ value, first, second }, i) =>
+                Object.is(actual[i].value, value) &&
+                Object.is(actual[i].first, first) &&
+                Object.is(actual[i].second, second)
+        );
+
+    if (!valid) {
+        throw new Error("tafla didn't read back the list's items");
     }
 }
 

@@ -133,6 +133,26 @@ records extension, which `new Packr()` enables, already packs the vector's items
 as their keys once and then their values, so its two shapes are about the same
 size.
 
+Three groups, the **nested writes**, come after all the others and time only
+tafla's writes of the documents of 100 and 100,000 rows and of the vector of 100
+nested tables, in two ways that write the same bytes:
+
+- **in place** is the tafla codec's `serialize()`, which records each nested
+  table among its parent's fields with `setTableInPlace()` or
+  `setVectorInPlace()`. Each ratio compares with it.
+- **separate builders**, in `comparison/codecs/tafla.ts`, creates a
+  `TableBuilder` for each nested table in each call, the document's columns or
+  each item and its pair, and nests it in its parent with `setTable()`, or nests
+  the items, from an array of their own, with `setVector()`.
+
+They time a nested table with a builder of its own: one for the small document,
+one beside the copies of the large document's columns, and 200 for the vector,
+whose 100 items each hold a pair. Before timing, the suite checks that the
+separate builders write the bytes that are written in place, and that tafla
+reads the inputs back from them, the items' float32s by their bits. Both
+variants run the builder's code with the type feedback that the `number[]`
+groups before them leave.
+
 ### Libraries
 
 | Library               | Why it's comparable                                                                                               |
@@ -200,6 +220,7 @@ within 2% of the harness's on most of them, and the median ratio was 0.999.
 ```sh
 uptime
 yarn bench:compare --rounds 41
+yarn bench:compare --filter '^nested writes' --rounds 41
 ```
 
 `--rounds` sets the least rounds (31 by default), `--warmup-rounds` the warm-up
@@ -234,6 +255,8 @@ other processes makes even the fastest round unreliable.
   readers, objects of their own that the builder codec doesn't create.
 
 ### Results
+
+These runs predate the nested writes, which have no published results yet.
 
 Runs on 2026-12-16 of `main` at f3f5dace, on an Apple M2 Pro with 32 GB in macOS
 27.0.1, with Node 26.15.0 (V8 14.6) and Node 27.0.0-alpha (V8 15.6) in turn.
