@@ -52,7 +52,7 @@ target_compile_definitions(tafla_benchmark_report PRIVATE
     TAFLA_PLATFORM="${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_VERSION}"
     TAFLA_ARCH="${CMAKE_SYSTEM_PROCESSOR}")
 
-foreach(program comparison strings encoding allocation lists builders)
+foreach(program comparison strings encoding allocation lists)
     add_executable(tafla_${program} src/${program}.cpp)
     target_link_libraries(tafla_${program} PRIVATE tafla_benchmarks_common tafla_benchmark_report)
 endforeach()
