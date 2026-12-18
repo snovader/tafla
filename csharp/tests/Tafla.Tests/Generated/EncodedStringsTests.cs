@@ -259,25 +259,22 @@ public class EncodedStringsTests
             new() { Id = 2, Name = new string('é', 70), Label = new string('b', 30) },
         ];
         var expected = fields.Select(value => PresenceTests.Describe(value).Bytes()).ToArray();
+
+        AssertConcurrentWrites(fields, expected, Rounds, static value => value.Serialize());
+    }
+
+    /// <summary>
+    /// Writes each of <paramref name="fields"/> <paramref name="rounds"/> times on a thread of its own,
+    /// with every thread started at once, and checks that each write is the message at its index in
+    /// <paramref name="expected"/>
+    /// </summary>
+    internal static void AssertConcurrentWrites<T>(T[] fields, byte[][] expected, int rounds, Func<T, byte[]> serialize)
+    {
+        Assert.Equal(fields.Length, expected.Length);
         var differing = new int[fields.Length];
 
         using var start = new Barrier(fields.Length);
-        var threads = fields
-            .Select(
-                (value, index) =>
-                    new Thread(() =>
-                    {
-                        start.SignalAndWait();
-                        for (var round = 0; round < Rounds; round++)
-                        {
-                            if (!value.Serialize().AsSpan().SequenceEqual(expected[index]))
-                            {
-                                differing[index]++;
-                            }
-                        }
-                    })
-            )
-            .ToArray();
+        var threads = fields.Select((value, index) => new Thread(() => WriteRounds(value, index))).ToArray();
 
         foreach (var thread in threads)
         {
@@ -290,6 +287,18 @@ public class EncodedStringsTests
         }
 
         Assert.All(differing, count => Assert.Equal(0, count));
+
+        void WriteRounds(T value, int index)
+        {
+            start.SignalAndWait();
+            for (var round = 0; round < rounds; round++)
+            {
+                if (!serialize(value).AsSpan().SequenceEqual(expected[index]))
+                {
+                    differing[index]++;
+                }
+            }
+        }
     }
 
     /// <summary>Returns the message that <paramref name="serializeInto"/> writes into bytes longer than any that the tests write</summary>
