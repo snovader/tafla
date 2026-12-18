@@ -248,6 +248,7 @@ class _Parser:
         self.status = status
         self.tokens = self._tokenize(text)
         self.position = 0
+        self.skipping = 0
 
     def _tokenize(self, text: str) -> list[tuple[str, str]]:
         tokens = []
@@ -288,16 +289,28 @@ class _Parser:
     def expression(self) -> Any:
         left = self.conjunction()
         while self.accept("||"):
-            right = self.conjunction()
+            right = (
+                self.skipped(self.conjunction) if truthy(left) else self.conjunction()
+            )
             left = left if truthy(left) else right
         return left
 
     def conjunction(self) -> Any:
         left = self.equality()
         while self.accept("&&"):
-            right = self.equality()
+            right = self.equality() if truthy(left) else self.skipped(self.equality)
             left = right if truthy(left) else left
         return left
+
+    def skipped(self, parse: Callable[[], Any]) -> None:
+        """Parses an operand that `&&` or `||` doesn't evaluate, as GitHub
+        doesn't, so that its errors, such as fromJSON() of a missing output,
+        don't count."""
+        self.skipping += 1
+        try:
+            parse()
+        finally:
+            self.skipping -= 1
 
     def equality(self) -> Any:
         left = self.comparison()
@@ -353,6 +366,8 @@ class _Parser:
         if self.accept("("):
             return self.call(value)
         if value not in self.contexts:
+            if self.skipping:
+                return None
             raise ExpressionError(f"unknown context {value!r} in {self.text!r}")
         return self.contexts[value]
 
@@ -370,6 +385,11 @@ class _Parser:
             return True if key == "always" else bool(self.status[key])
         if key not in _FUNCTIONS:
             raise ExpressionError(f"unsupported function {name}() in {self.text!r}")
+        if self.skipping:
+            try:
+                return _FUNCTIONS[key](*arguments)
+            except ExpressionError, TypeError, ValueError:
+                return None
         return _FUNCTIONS[key](*arguments)
 
     def postfix(self, value: Any) -> Any:

@@ -12,12 +12,14 @@ from typing import Any
 
 import yaml
 from checks import check
-from expressions import evaluate
+from expressions import evaluate, interpolate_value, to_string
 from harness import (
     Repository,
     git,
+    needs_of,
     run_step,
     simulate_job,
+    simulate_workflow,
     step_by,
     steps_using,
     temporary_directory,
@@ -105,76 +107,186 @@ def changes_outputs(repository: Repository, fixtures: dict[str, Any]) -> list[st
         called = "all_paths" in (
             ((workflow.get("on") or {}).get("workflow_call") or {}).get("inputs") or {}
         )
-        for output, expression in outputs.items():
-            failures += _check_output(name, output, str(expression), filters, called)
+        failures += _check_outputs(name, outputs, list(filters), called)
     return failures
 
 
-def _check_output(
-    workflow: str,
-    output: str,
-    expression: str,
-    filters: dict[str, list[str]],
-    called: bool,
+def _check_outputs(
+    workflow: str, outputs: dict[str, Any], filters: list[str], called: bool
 ) -> list[str]:
-    body = expression.strip().removeprefix("${{").removesuffix("}}")
-    cases = [(None, "false", "false"), (None, "true", "true")]
+    """Evaluates every output with no filter set, every filter set, and each
+    filter set alone, so that an output that reads another's filter fails:
+    each output is 'true' exactly when its own filter is, and in a call that
+    sets all_paths."""
+    cases: list[tuple[str, dict[str, str], dict[str, Any]]] = [
+        ("no filter", dict.fromkeys(filters, "false"), {}),
+        ("every filter", dict.fromkeys(filters, "true"), {}),
+    ]
+    cases += [
+        (f"only {name}", {other: str(other == name).lower() for other in filters}, {})
+        for name in filters
+    ]
     if called:
-        cases.append((True, "false", "true"))
-    failures = []
-    for all_paths, filtered, wanted in cases:
-        contexts = {
-            "inputs": {"all_paths": all_paths} if all_paths is not None else {},
-            "steps": {"filter": {"outputs": dict.fromkeys(filters, filtered)}},
-        }
-        value = evaluate(body, contexts)
-        if value != wanted:
-            failures.append(
-                f"{workflow}: changes output {output} is {value!r} with all_paths {all_paths} and filter "
-                f"{filtered}, rather than {wanted!r}"
+        cases.append(
+            ("all_paths", dict.fromkeys(filters, "false"), {"all_paths": True})
+        )
+
+    failures = [
+        f"{workflow}: the output {output!r} isn't named after a filter"
+        for output in outputs
+        if output not in filters
+    ]
+    for label, values, inputs in cases:
+        actual = changes_outputs_for(outputs, values, inputs)
+        for output, value in actual.items():
+            wanted = (
+                "true"
+                if inputs.get("all_paths") or values.get(output) == "true"
+                else "false"
             )
+            if value != wanted:
+                failures.append(
+                    f"{workflow}: changes output {output} is {value!r} with {label}, "
+                    f"rather than {wanted!r}"
+                )
     return failures
 
 
-def result_job(workflow: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
-    """The job that reports the workflow's required result: the one that
-    runs always, after the others."""
-    for job_id, job in workflow["jobs"].items():
-        if str(job.get("if", "")).replace(" ", "") in ("always()", "${{always()}}"):
-            return job_id, job
-    return None
+def changes_outputs_for(
+    outputs: dict[str, Any], filter_values: dict[str, str], inputs: dict[str, Any]
+) -> dict[str, str]:
+    """A changes job's outputs, given its filter's outputs and the inputs."""
+    contexts = {"inputs": inputs, "steps": {"filter": {"outputs": filter_values}}}
+    return {
+        output: to_string(interpolate_value(str(expression), contexts))
+        for output, expression in outputs.items()
+    }
+
+
+@check("job-selection")
+def job_selection(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
+    """The jobs that each fixture's change runs in a pull request: its paths
+    through the paths filter, the changes job's outputs and each job's if."""
+    failures = []
+    for case in fixtures["job-selection"]["cases"]:
+        workflow = repository.workflow(case["workflow"])
+        ran = selected_jobs(workflow, case["paths"])
+        wanted = set(case["runs"])
+        where = f"{case['workflow']}, {case['name']}"
+        failures += [
+            f"{where}: runs {job}, which the fixture doesn't expect"
+            for job in sorted(ran - wanted)
+        ]
+        failures += [
+            f"{where}: skips {job}, which the fixture expects to run"
+            for job in sorted(wanted - ran)
+        ]
+    return failures
+
+
+def selected_jobs(workflow: dict[str, Any], paths: list[str]) -> set[str]:
+    """The work jobs that a pull request of the paths runs: neither the
+    planner nor the jobs that run always to report on the others."""
+    filters = path_filters(workflow) or {}
+    values = {
+        name: str(any(name in planned_outputs(filters, path) for path in paths)).lower()
+        for name in filters
+    }
+    outputs = changes_outputs_for(
+        workflow["jobs"]["changes"].get("outputs", {}), values, {}
+    )
+    results = simulate_workflow(
+        workflow,
+        github={"event_name": "pull_request", "ref": "refs/pull/1/merge"},
+        inputs={},
+        outputs={"changes": outputs},
+        results={"changes": "success"},
+    )
+    return {
+        job_id
+        for job_id, result in results.items()
+        if result != "skipped"
+        and job_id != "changes"
+        and not runs_always(workflow["jobs"][job_id])
+    }
+
+
+def runs_always(job: dict[str, Any]) -> bool:
+    return "always()" in str(job.get("if", "")).replace(" ", "")
 
 
 @check("aggregate")
 def aggregate(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
-    """Each required result waits on every other job of its workflow, and
-    passes or fails as the fixtures' results of those jobs say it should."""
+    """Each required result, found by its name, waits on every other job of
+    its workflow but its documented observers, and passes or fails as the
+    fixtures' results of those jobs say it should. An observer never blocks
+    the run, observes every job that the result waits on, and the result
+    doesn't wait on it."""
     cases = fixtures["aggregate"]["cases"]
-    names = fixtures["aggregate"]["workflows"]
     failures = []
     with temporary_directory("aggregate") as temp:
-        for file, check_name in names.items():
+        for file, spec in fixtures["aggregate"]["workflows"].items():
+            spec = {"result": spec} if isinstance(spec, str) else spec
             workflow = repository.workflow(file)
-            found = result_job(workflow)
-            if found is None:
+            jobs = workflow["jobs"]
+            found = [
+                job_id
+                for job_id, job in jobs.items()
+                if job.get("name") == spec["result"]
+            ]
+            if len(found) != 1:
                 failures.append(
-                    f"{file}: no job runs always() to report {check_name!r}"
+                    f"{file}: {len(found)} jobs are named {spec['result']!r}, rather than one"
                 )
                 continue
-            job_id, job = found
-            if job.get("name") != check_name:
-                failures.append(
-                    f"{file}: the result job is named {job.get('name')!r}, not {check_name!r}"
-                )
-            needs = job.get("needs", [])
-            needs = [needs] if isinstance(needs, str) else needs
-            missing = sorted(set(workflow["jobs"]) - {job_id} - set(needs))
-            failures += [
-                f"{file}: {check_name!r} doesn't wait on the job {other}"
-                for other in missing
-            ]
+            job_id = found[0]
+            observers = spec.get("observers", [])
+            failures += _check_result_job(file, spec["result"], job_id, jobs, observers)
+            for observer in observers:
+                failures += _check_observer(file, observer, job_id, jobs, observers)
             for case in cases:
-                failures += _check_aggregate_case(file, job, needs, case, temp)
+                failures += _check_aggregate_case(
+                    file, jobs[job_id], needs_of(jobs[job_id]), case, temp
+                )
+    return failures
+
+
+def _check_result_job(
+    file: str, name: str, job_id: str, jobs: dict[str, Any], observers: list[str]
+) -> list[str]:
+    needs = set(needs_of(jobs[job_id]))
+    failures = (
+        [] if runs_always(jobs[job_id]) else [f"{file}: {name!r} doesn't run always()"]
+    )
+    failures += [
+        f"{file}: {name!r} doesn't wait on the job {other}"
+        for other in sorted(set(jobs) - {job_id} - set(observers) - needs)
+    ]
+    failures += [
+        f"{file}: {name!r} waits on the observer {observer}, which must not decide it"
+        for observer in sorted(needs & set(observers))
+    ]
+    return failures
+
+
+def _check_observer(
+    file: str, observer: str, result: str, jobs: dict[str, Any], observers: list[str]
+) -> list[str]:
+    if observer not in jobs:
+        return [f"{file}: the fixture's observer {observer} isn't a job"]
+    job = jobs[observer]
+    failures = []
+    if job.get("continue-on-error") is not True:
+        failures.append(
+            f"{file}: the observer {observer} can fail the run, without continue-on-error"
+        )
+    if not runs_always(job):
+        failures.append(f"{file}: the observer {observer} doesn't run always()")
+    work = set(jobs) - {result} - set(observers)
+    failures += [
+        f"{file}: the observer {observer} doesn't observe the job {other}"
+        for other in sorted(work - set(needs_of(job)))
+    ]
     return failures
 
 

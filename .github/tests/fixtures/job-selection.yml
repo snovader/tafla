@@ -1,0 +1,81 @@
+# Changes that a pull request makes, and the work jobs of a workflow that
+# each must run: its paths through the paths filter, the changes job's
+# outputs and each job's if. Neither the planner nor a job that runs always
+# to report is listed. A change of a runtime, a generator, a benchmark or the
+# reporter alone, or of several, runs different jobs, so that an output that
+# reads another's filter shows here.
+cases:
+  - workflow: csharp.yml
+    name: a runtime change
+    paths: [csharp/src/Tafla/TableReader.cs]
+    runs: [formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
+
+  - workflow: csharp.yml
+    name: a generator change
+    paths: [rust/gen/src/main.rs]
+    runs: [gen-package]
+
+  - workflow: csharp.yml
+    name: a change to the tests' generated C#
+    paths: [csharp/tests/names/Names.cs]
+    runs: [formatting, test, big-endian, package, gen-package, benchmark, x86, arm, fuzz]
+
+  - workflow: go.yml
+    name: a runtime change
+    paths: [go/table_reader.go]
+    runs: [formatting, lint, test, architectures, fuzz, benchmark]
+
+  - workflow: go.yml
+    name: a change to the benchmarks' reporter alone
+    paths: [typescript/benchmarks/report/main.ts]
+    runs: [benchmark]
+
+  - workflow: go.yml
+    name: no change of Go's
+    paths: [README.md]
+    runs: []
+
+  - workflow: rust.yml
+    name: a runtime change
+    paths: [rust/core/src/lib.rs]
+    runs: [formatting, lint, test, miri, i686, arm64, benchmark, wasm, pypi]
+
+  - workflow: rust.yml
+    name: a generator change
+    paths: [rust/gen/src/main.rs]
+    runs: [formatting, lint, test, wasm, pypi]
+
+  - workflow: rust.yml
+    name: a benchmark change
+    paths: [rust/benchmarks/src/workloads.rs]
+    runs: [formatting, lint, test, benchmark, wasm, pypi]
+
+  - workflow: typescript.yml
+    name: a runtime change
+    paths: [typescript/core/source/elements.ts]
+    runs: [verify, test, generator, benchmark]
+
+  - workflow: typescript.yml
+    name: a generator change
+    paths: [rust/gen/src/main.rs]
+    runs: [generator]
+
+  - workflow: typescript.yml
+    name: a runtime and a generator change
+    paths: [typescript/core/source/elements.ts, rust/gen/src/main.rs]
+    runs: [verify, test, generator, benchmark]
+
+  - workflow: java.yml
+    name: a runtime change
+    paths: [java/core/src/main/java/io/github/snovader/tafla/Elements.java]
+    runs: [build, benchmark]
+
+  - workflow: java.yml
+    name: a change to the shared benchmark schemas
+    paths: [benchmarks/schemas/workloads.tafla]
+    runs: [build, benchmark]
+
+  - workflow: python.yml
+    name: a change to the Rust runtime, which the native classes build
+    paths: [rust/core/src/lib.rs]
+    runs: [verify, msrv, test, package, benchmark]

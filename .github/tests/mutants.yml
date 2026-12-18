@@ -138,3 +138,33 @@
   replace: '    directory: "/csharp"'
   with: '    directory: "/c-sharp"'
   check: dependency-config
+
+- name: a manual dry run that publishes from main
+  file: .github/workflows/release.yml
+  replace: 'if [[ "$REF" == refs/heads/main && "$DRY_RUN" == false ]]; then'
+  with: 'if [[ "$REF" == refs/heads/main ]]; then'
+  check: dispatch-plan
+
+- name: a manual dry run that runs the publish jobs
+  file: .github/workflows/release.yml
+  replace: 'if [[ "$REF" == refs/heads/main && "$DRY_RUN" == false ]]; then'
+  with: 'if [[ "$REF" == refs/heads/main ]]; then'
+  check: release-jobs
+
+- name: a manual run that takes any version
+  file: .github/workflows/release.yml
+  replace: 'if [[ "$own" != "$VERSION" ]]; then'
+  with: 'if false; then'
+  check: dispatch-plan
+
+- name: C#'s runtime and generator outputs reading each other's filter
+  file: .github/workflows/csharp.yml
+  replace: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}"
+  with: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}"
+  check: changes-outputs
+
+- name: C#'s runtime change running only the generator's package
+  file: .github/workflows/csharp.yml
+  replace: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}"
+  with: "      csharp: ${{ inputs.all_paths && 'true' || steps.filter.outputs.gen }}\n      gen: ${{ inputs.all_paths && 'true' || steps.filter.outputs.csharp }}"
+  check: job-selection
