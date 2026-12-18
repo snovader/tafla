@@ -457,8 +457,10 @@ const THREAD_STACK: usize = 2 << 20;
 
 /// Deeper than a debug build wrote nested builders, at 940 levels, or
 /// dropped them, at 5,500, on [`THREAD_STACK`] before they were written into
-/// their bytes when set
-const DEEP: usize = 10_000;
+/// their bytes when set. Miri, which interprets each level hundreds of times
+/// slower, nests them past twice `TableBuilder::MAX_IN_PLACE_DEPTH`, so that
+/// they're still written into their bytes more than once.
+const DEEP: usize = if cfg!(miri) { 1_200 } else { 10_000 };
 
 /// Runs `run` on a thread of [`THREAD_STACK`] bytes of stack, where a stack
 /// overflow aborts the tests
