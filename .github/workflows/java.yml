@@ -64,6 +64,9 @@ jobs:
               - ".github/workflows/java.yml"
               - "conformance/**"
               - "java/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suite's code is generated
+              - "benchmarks/schemas/**"
               # The generator, whose WebAssembly module java/gen's jar runs,
               # and the schemas and golden files that its tests generate
               - "rust/Cargo.*"
@@ -76,6 +79,9 @@ jobs:
             benchmark:
               - ".github/workflows/java.yml"
               - "java/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suites' code is generated
+              - "benchmarks/schemas/**"
 
   build:
     name: Build (Java ${{ matrix.java_version }})

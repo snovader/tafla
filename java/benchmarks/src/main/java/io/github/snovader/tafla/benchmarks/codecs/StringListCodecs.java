@@ -8,7 +8,7 @@ import java.util.*;
 
 /**
  * The lists suite's encodings of a list of strings, which the code that tafla-gen generates from
- * {@code src/main/tafla/lists.tafla} writes and reads: the vector of strings of {@code StringList},
+ * the repository's {@code benchmarks/schemas/lists.tafla} writes and reads: the vector of strings of {@code StringList},
  * the vector of tables of one string each of {@code NameList}, which is how a schema holds a list
  * of strings without a vector of strings, and an A/A copy of the first, whose times differ from it
  * only by the measurement's noise.

@@ -63,6 +63,9 @@ jobs:
               - ".github/workflows/swift.yml"
               - "conformance/**"
               - "swift/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suite's code is generated
+              - "benchmarks/schemas/**"
               # The manifest at the repository's root, from which SwiftPM
               # resolves the package, and which the formatting check lints
               - "Package.swift"

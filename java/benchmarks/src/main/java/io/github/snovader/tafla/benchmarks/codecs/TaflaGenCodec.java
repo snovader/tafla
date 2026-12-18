@@ -17,10 +17,11 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * The code that tafla-gen generates from {@code src/main/tafla/workloads.tafla}, and from
- * {@code src/main/tafla/strings.tafla} for the strings suite's table, which writes each message's
- * table in one call with a {@code TableSizer} and a {@code TableWriter}, rather than nesting
- * {@code TableBuilder}s, and reads it with the generated getters.
+ * The code that tafla-gen generates from the repository's {@code
+ * benchmarks/schemas/workloads.tafla}, and from {@code benchmarks/schemas/strings.tafla} for the
+ * strings suite's table, which writes each message's table in one call with a {@code TableSizer}
+ * and a {@code TableWriter}, rather than nesting {@code TableBuilder}s, and reads it with the
+ * generated getters.
  *
  * <p>The generated code writes from records of each table's fields and of the structs, which
  * {@code serialize()} creates from the workloads' inputs in each call, as the protobuf codec
@@ -176,7 +177,7 @@ public final class TaflaGenCodec {
 
     /**
      * The table of 16 string fields, written and read by the code that tafla-gen generates from
-     * {@code src/main/tafla/strings.tafla}
+     * the repository's {@code benchmarks/schemas/strings.tafla}
      */
     private static final class StringTables implements Workload<List<String>> {
         @Override

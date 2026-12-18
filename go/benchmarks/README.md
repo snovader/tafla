@@ -138,8 +138,8 @@ comparison uses its counterpart:
   shares the bytes. The array of structs is written with `encoding/binary` into a slice, which the
   builder takes with `SetStructArray()`, and read from `GetStructArray()`'s
   bytes with `encoding/binary`.
-- **tafla-gen** is the code that tafla-gen generates from `workloads.tafla`,
-  in `generated/tafla/`. A message's `MarshalBinary()` writes it into bytes
+- **tafla-gen** is the code that tafla-gen generates from the repository's
+  `benchmarks/schemas/workloads.tafla`, in `generated/tafla/`. A message's `MarshalBinary()` writes it into bytes
   of its exact length, in one allocation, and lays out the fields whose sizes
   the schema fixes itself, as it lays out structs. The record, whose only
   other field is a string, it writes into the bytes that
@@ -544,13 +544,13 @@ which [Lists of strings](#lists-of-strings) times:
   with `Uint32Offsets()`, as the comparison's codec reads the record. Its
   strings share the bytes. The harness adds **tafla A/A**, the same codec
   again, an A/A pair that shows the harness's noise.
-- **tafla-gen**'s code of `strings.tafla`, in `generated/strings/`, writes
+- **tafla-gen**'s code of the repository's `benchmarks/schemas/strings.tafla`,
+  which every strings suite shares, in `generated/strings/`, writes
   the same table from its generated fields, which the codec creates in each
   call, with `MarshalBinary()`, which counts it with a `TableSizer` and writes
   it with a `TableWriter` into bytes of its exact length, and reads it whole,
   with the generated `Fields()`, which reads each string as `GetString()`
-  does. `strings.tafla` is a copy of the other strings suites' schema. Both
-  write the same bytes, which the tests check.
+  does. Both write the same bytes, which the tests check.
 - **FlatBuffers** writes a vector of strings with `CreateString()`, from a
   new `Builder`, with the functions that `flatc --go` generates from
   `schemas/strings.fbs`, `table Strings { items: [string]; }`, and reads each
@@ -784,9 +784,9 @@ of ASCII and of 8 characters of 3 bytes in UTF-8, nine lists in all. They're
 three of the TypeScript suite's eight kinds of string, which every language
 times, with the strings of `typescript/benchmarks/strings/lists/shapes.ts`:
 `stringlists/` ports its generator, and its test checks the strings against
-those that the TypeScript suite generates. The code is generated from
-`lists.tafla`, a copy of the TypeScript suite's schema, into
-`generated/lists/`, and writes each list in two ways:
+those that the TypeScript suite generates. The code is generated from the
+repository's `benchmarks/schemas/lists.tafla`, which every lists suite
+shares, into `generated/lists/`, and writes each list in two ways:
 
 - **tafla-gen `[string]`**, the vector of strings, whose items are the
   strings' UTF-8. `StringListFields` holds the strings as they are, and its

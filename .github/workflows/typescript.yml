@@ -68,6 +68,9 @@ jobs:
               - "oxfmt.config.ts"
               - "conformance/**"
               - "typescript/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suite's code is generated
+              - "benchmarks/schemas/**"
             # @tafla/gen, which runs the generator's WebAssembly module, and
             # the generator, the schemas and the golden files that its tests
             # generate

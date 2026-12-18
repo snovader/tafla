@@ -48,6 +48,9 @@ jobs:
               - ".github/workflows/cpp.yml"
               - "conformance/**"
               - "cpp/**"
+              # The benchmarks' shared schemas, of the workloads, strings
+              # and lists, from which the suite's code is generated
+              - "benchmarks/schemas/**"
 
   formatting:
     name: Formatting

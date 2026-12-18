@@ -85,7 +85,7 @@ generated_code = false
 dotnet_diagnostic.CA1716.severity = none
 
 [benchmarks/Tafla.Benchmarks/Generated/{TaflaGen,Lists,Strings}/**.cs]
-# The benchmarks' copies of tafla-gen's code, of their workloads.tafla, lists.tafla and strings.tafla,
+# The benchmarks' copies of tafla-gen's code, of the repository's benchmarks/schemas/,
 # which the build's analyzers and CI's whitespace check check as they check the tests' copies
 generated_code = false
 

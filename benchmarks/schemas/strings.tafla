@@ -1,6 +1,6 @@
 // The strings suites' table, which tafla-gen's code writes and reads as the
-// suites' hand-built TableBuilder codecs do. Every strings suite has a copy
-// of this schema, which rust/gen/tests/benchmarks.rs keeps the same.
+// suites' hand-built TableBuilder codecs do. Every strings suite's code is
+// generated from this schema, as rust/gen/tests/benchmarks.rs checks.
 
 /// A table of 16 strings, so that a call spends its time on their UTF-8
 message Strings {
