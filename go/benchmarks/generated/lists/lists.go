@@ -76,18 +76,14 @@ func (t StringList) Fields() (StringListFields, error) {
 //
 //go:noinline
 func (t StringList) checkedFields() (StringListFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields StringListFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	value0, err := t.Items()
 	if err != nil {
 		return StringListFields{}, err
 	}
-	strings0, err := reader.GetStringVector(position)
-	if err != nil {
-		return StringListFields{}, err
-	}
-	if fields.Items, err = strings0.Strings(); err != nil {
+	if fields.Items, err = value0.Strings(); err != nil {
 		return StringListFields{}, err
 	}
 
@@ -214,23 +210,19 @@ func (t NameList) Fields() (NameListFields, error) {
 //
 //go:noinline
 func (t NameList) checkedFields() (NameListFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields NameListFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
+	value0, err := t.Items()
 	if err != nil {
 		return NameListFields{}, err
 	}
-	vector0, err := reader.GetVector(position)
-	if err != nil {
-		return NameListFields{}, err
-	}
-	fields.Items = make([]NameFields, 0, vector0.Len())
-	for bytes, err := range vector0.ItemsInPlace() {
+	fields.Items = make([]NameFields, 0, value0.Len())
+	for table, err := range value0.All() {
 		if err != nil {
 			return NameListFields{}, err
 		}
-		item, err := (Name{bytes: bytes}).Fields()
+		item, err := table.Fields()
 		if err != nil {
 			return NameListFields{}, err
 		}
@@ -326,14 +318,10 @@ func (t Name) Fields() (NameFields, error) {
 //
 //go:noinline
 func (t Name) checkedFields() (NameFields, error) {
-	reader := tafla.NewTableReader(t.bytes, tafla.TableLayout{})
 	var fields NameFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, t.position, t.position)
-	if err != nil {
-		return NameFields{}, err
-	}
-	if fields.Value, err = reader.GetString(position); err != nil {
+	if fields.Value, err = t.Value(); err != nil {
 		return NameFields{}, err
 	}
 

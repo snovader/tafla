@@ -274,6 +274,21 @@ first commits, for code built from its source before the release.
   every test and lint had to hold in each of the eight builds. An unknown
   target's error now reads "the targets are" rather than "this build
   generates" before the list of targets.
+- Generated Go's `Fields()` of a message of `uint8` or `uint16` offsets
+  reads on the fast path that a message of `uint32` offsets and a table
+  read on, rather than through `readFields()`, a reader of every field that
+  checked each read. In Go 1.27 on an Apple M2 Pro, `Fields()` of the
+  schemas' messages of narrow offsets takes 0.20 to 0.55 of the time:
+  `schemas/fixed_fields.tafla`'s `Header` 5.4 ns rather than 15.6, `Pixel`
+  2.3 rather than 11.2, and `Strip` 9.0 rather than 20.2, and
+  `schemas/layouts.tafla`'s `Uint8OffsetsVersioned` and
+  `Uint16OffsetsSized` 12.9 and 13.2 rather than 23.5 and 24.1. Where a
+  read on the fast path fails, `checkedFields()` reads each field through
+  its getter, and a nested table through that table's own
+  `checkedFields()`, rather than through `readFields()`, which is gone. It
+  returns the same values, and the same error, the getters' first. Messages
+  of `uint32` offsets, and the Go comparison suite's rows, take the same
+  time.
 - Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
   `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
   which still includes the whole runtime. A translation unit that writes
