@@ -308,10 +308,11 @@ first commits, for code built from its source before the release.
   `BuildError::TooDeep` for one deeper, before its fill runs, and leave the
   builder as it was. Each builder keeps its depth in its padding, so it's
   48 bytes as before, and `InPlaceTable` its level, and only the setters of
-  nested tables check them. The Builders suite's chains and trees take
-  1.00–1.04 times as long, beside an A/A pair of 0.98–1.03. A chain of
-  builders 16,000 deep, which is now written into its bytes every 512
-  tables, takes 1.6 times as long, and one 1,000 deep 1.02 times.
+  nested tables check them. The suite of nested builders, before its
+  removal, timed its chains and trees at 1.00–1.04 times as long, beside an
+  A/A pair of 0.98–1.03. A chain of builders 16,000 deep, which is now
+  written into its bytes every 512 tables, takes 1.6 times as long, and one
+  1,000 deep 1.02 times.
 - `TableBuilder::set_str_vector()` and `TableBuilder::set_vector()` reject
   strings or items whose bytes sum past `u64::MAX`, such as strings that
   share their bytes, with `BuildError::TooLong`, and leave the builder as it

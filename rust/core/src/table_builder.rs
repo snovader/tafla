@@ -144,9 +144,13 @@ impl<'a> TableBuilder<'a> {
     /// release build and 1,474 KiB in a debug one, on Apple silicon, when
     /// each was a builder of a layout with a header, which is written into
     /// bytes of its own, and 115 KiB and 1,106 KiB without one: within the
-    /// 2 MiB that Rust gives a spawned thread by default. It allows the 401
-    /// tables of the benchmarks' deepest chains, which every language
-    /// writes from builders and in place.
+    /// 2 MiB that Rust gives a spawned thread by default. It's eight times
+    /// the 64 tables that tafla-gen lets a schema nest in place, which
+    /// leaves room for tables nested through vectors, which a schema
+    /// doesn't limit, and for callers that record tables in place by
+    /// recursion of their own. When it was chosen, every language's
+    /// benchmarks of nested builders, since removed, nested chains of 401
+    /// tables, from builders and in place.
     pub const MAX_IN_PLACE_DEPTH: usize = 512;
 
     /// Starts a table of `fields` fields in `layout`, which its readers must
@@ -917,7 +921,8 @@ impl<'b, 'a> Recording<'b, 'a> {
     /// counted of it
     // Inlined into the caller's recursion, as LLVM inlined it before
     // `InPlaceTable` held its level. Called out of line, it recorded a
-    // chain of 400 tables in place in 18.4 µs rather than 15.0 µs.
+    // chain of 400 tables in place in 18.4 µs rather than 15.0 µs, in the
+    // suite of nested builders that `benchmarks/` had then.
     #[allow(clippy::inline_always)]
     #[inline(always)]
     fn record_table<E, F>(
