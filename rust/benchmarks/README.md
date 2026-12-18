@@ -9,7 +9,10 @@ compare, and a comparison of how the crates write and read strings, which
 [lists of strings](#lists-of-strings) times a vector of strings against a
 vector of tables of one string each, and its suite of
 [nested builders](#nested-builders) times how `TableBuilder` writes tables
-nested in one another. Run the commands below from `rust/`.
+nested in one another. The comparison ends with the
+[nested writes](#nested-writes), which time tafla's ways of nesting the
+document's columns and the vector's items. Run the commands below from
+`rust/`.
 
 ## Workloads
 
@@ -184,10 +187,11 @@ benchmarks, which take more than a millisecond per call, start from one call
 and take up to 2 s, as Criterion warns. The report doesn't use Criterion's
 confidence intervals, so its bootstrap resamples 1,000 times rather than
 100,000. The `report` binary then prints each benchmark's fastest
-sample, per call, and its ratio to tafla's, as the other languages'
-comparisons report the fastest round, since load from other processes only
-slows samples down. It prints the median sample too, which load moves away
-from the fastest.
+sample, per call, and its ratio to tafla's, or in the
+[nested writes](#nested-writes) to the writer in place's, as the other
+languages' comparisons report the fastest round, since load from other
+processes only slows samples down. It prints the median sample too, which
+load moves away from the fastest.
 
 - Every codec is a type of its own, and each benchmark's loop is compiled for
   its codec, so nothing is shared between their loops; Rust has no JIT
@@ -990,6 +994,75 @@ deserialize groups, with a way that read each string with
 `StringVector::iter()`, which the suite doesn't keep: `to_vec()` read lists
 of ASCII in 0.34–0.92 times its time, and lists of 3 bytes in 0.86–0.90
 times.
+
+## Nested writes
+
+The comparison's last three groups time how tafla writes the tables nested
+in two of its workloads, with the group names that every language's
+comparison gives them:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  document, with its columns in a nested table.
+- **nested writes: vector of 100 nested tables**: the vector's 100 items and
+  their 100 pairs, 201 tables with the root.
+
+Each group writes its workload in three ways, which
+`src/codecs/tafla/nested_writes.rs` holds:
+
+- **in place**: the tafla codec's `serialize()`, which records every nested
+  table in its parent's builder with `set_table_with()` and
+  `set_vector_with()`. The others' ratios are to its time.
+- **separate builders**, as every language names its builders: every
+  nested table from a `TableBuilder` of its own, moved into its parent: the
+  columns with `set_table(columns)`, each pair into its item with
+  `set_table(pair)`, and the items, in a `Vec`, with `set_vector(items)`.
+- **borrowed builders**, which Rust and C++ add: the same builders,
+  borrowed, with `set_table(&columns)`, `set_table(&pair)` and
+  `set_vector(items.iter())`. The pairs are built first, into a `Vec` that
+  the items borrow, and both `Vec`s live until the root is written.
+
+Every call builds the root, its nested tables and the `Vec`s that attach
+them, and writes the root with `into_bytes()`, so each way times all of its
+own work; only the input is prepared beforehand. The ways time their calls
+as the comparison's other writes do, in the same loop with the same black
+boxes. Before timing, each way must write exactly the bytes that the writer
+in place writes, and read back as the input, floats by their bits, through
+the tafla codec's reader, which checks the document's version. `cargo test`
+runs the same checks in `tests/round_trip.rs`, and the `allocation` binary
+counts the ways' calls after them.
+
+Criterion names each benchmark `<group>/<variant>`, as
+`nested writes: vector of 100 nested tables/separate builders`, and keeps its
+results in a directory whose name replaces the `:`, as
+`nested writes_ vector of 100 nested tables/separate builders`; its
+`benchmark.json` holds the names as they are. The report prints the nested
+writes in a table of their own, with each way's ratio to the writer in
+place's time, whatever order they ran in. A run filtered to leave the writer
+in place out prints its group without ratios.
+
+Criterion's directory keeps the last results of every benchmark that has run,
+and the report reads all of them, so a filtered run reports the benchmarks it
+left out as an earlier run left them. Give a run whose report matters a
+directory of its own, by an absolute path, since `cargo bench` runs the
+benchmarks from `benchmarks/` and `cargo run` the report from `rust/`:
+
+```sh
+uptime
+export CRITERION_HOME="$PWD/target/criterion-nested-writes"
+rm -rf "$CRITERION_HOME"
+for round in 1 2 3; do
+  cargo bench -p tafla-benchmarks --bench comparison -- 'nested writes' --save-baseline "round-$round"
+done
+cargo run -p tafla-benchmarks --bin report -- --markdown --baseline round-1 --baseline round-2 --baseline round-3
+cargo run --release -p tafla-benchmarks --bin allocation
+```
+
+Criterion runs the three ways one after another in each round, as
+[Method](#method) describes, rather than interleaved, and the groups have no
+A/A pair, as the comparison's other writes don't, so compare the rounds'
+fastest samples with each other before reading a ratio. These groups
+have no published results yet: run them on a quiet machine, as the
+comparison's [Results](#results) were, before quoting their times.
 
 ## Nested builders
 
