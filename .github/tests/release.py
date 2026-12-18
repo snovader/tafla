@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from checks import check
-from expressions import ExpressionError, interpolate
+from expressions import ExpressionError, evaluate_condition, interpolate
 from harness import (
     Repository,
     StepResult,
@@ -48,14 +48,14 @@ def own_version(repository: Repository, package: str) -> str:
 
 def run_dispatch_plan(
     repository: Repository,
+    workflow: dict[str, Any],
     inputs: dict[str, Any],
     ref: str,
     temp: Path,
 ) -> StepResult:
     """The release's plan of a manual run, its own step run in the checkout,
     whose version script it reads, with the run's inputs and ref."""
-    release = repository.workflow("release.yml")
-    step = step_by(release["jobs"]["plan"], id="dispatch")
+    step = step_by(workflow["jobs"]["plan"], id="dispatch")
     contexts = {
         "inputs": {key: _input(value) for key, value in inputs.items()},
         "github": {"ref": ref, "event_name": "workflow_dispatch"},
@@ -68,11 +68,37 @@ def _input(value: Any) -> Any:
     return str(value).lower() if isinstance(value, bool) else value
 
 
-def dispatch_inputs(repository: Repository, inputs: dict[str, Any]) -> dict[str, Any]:
-    """A fixture's inputs of a manual run, its version `own` resolved."""
-    if inputs.get("version") == "own":
-        return {**inputs, "version": own_version(repository, inputs["package"])}
-    return dict(inputs)
+def dispatch_inputs(
+    repository: Repository, workflow: dict[str, Any], inputs: dict[str, Any]
+) -> dict[str, Any]:
+    """A fixture's inputs of a manual run as the run gets them: its version
+    `own` resolved, and each input that it leaves out taking the workflow's
+    default, or as GitHub gives an input that has none, false for a boolean
+    and an empty string otherwise."""
+    definitions = repository.workflow("release.yml")["on"]["workflow_dispatch"][
+        "inputs"
+    ]
+    resolved = {
+        name: definition.get(
+            "default", False if definition.get("type") == "boolean" else ""
+        )
+        for name, definition in definitions.items()
+    }
+    resolved.update(inputs)
+    if resolved.get("version") == "own":
+        resolved["version"] = own_version(repository, resolved["package"])
+    return resolved
+
+
+def plan_steps_run(workflow: dict[str, Any], github: dict[str, Any]) -> dict[str, bool]:
+    """Whether each of the plan job's two planning steps runs on an event."""
+    plan = workflow["jobs"]["plan"]
+    return {
+        step_id: evaluate_condition(
+            step_by(plan, id=step_id).get("if"), {"github": github}
+        )
+        for step_id in ("dispatch", "pull_request")
+    }
 
 
 @check("dispatch-plan")
@@ -81,29 +107,34 @@ def dispatch_plan(repository: Repository, fixtures: dict[str, Any]) -> list[str]
     publishes only from main without a dry run, builds otherwise, and rejects
     a version that isn't MAJOR.MINOR.PATCH or isn't the package's own."""
     fixture = fixtures["dispatch-plan"]
+    workflow = repository.workflow("release.yml")
     failures = []
     with temporary_directory("dispatch") as temp:
         for package in fixture["packages"]:
             for case in fixture["cases"]:
                 if package in case.get("except", []):
                     continue
-                failures += _check_dispatch_case(repository, package, case, temp)
+                failures += _check_dispatch_case(
+                    repository, workflow, package, case, temp
+                )
     return failures
 
 
 def _check_dispatch_case(
-    repository: Repository, package: str, case: dict[str, Any], temp: Path
+    repository: Repository,
+    workflow: dict[str, Any],
+    package: str,
+    case: dict[str, Any],
+    temp: Path,
 ) -> list[str]:
-    inputs = dispatch_inputs(
-        repository,
-        {"package": package, "version": case["version"], "dry_run": case["dry_run"]},
-    )
+    given = {"package": package, "version": case["version"]}
+    if "dry_run" in case:
+        given["dry_run"] = case["dry_run"]
+    inputs = dispatch_inputs(repository, workflow, given)
     step_temp = Path(tempfile.mkdtemp(dir=temp))
-    result = run_dispatch_plan(repository, inputs, case["ref"], step_temp)
-    where = (
-        f"dispatch plan, {package} {inputs['version']} dry_run={case['dry_run']} "
-        f"on {case['ref']}"
-    )
+    result = run_dispatch_plan(repository, workflow, inputs, case["ref"], step_temp)
+    dry_run = case.get("dry_run", "default")
+    where = f"dispatch plan, {package} {inputs['version']} dry_run={dry_run} on {case['ref']}"
     if case["expect"] == "reject":
         return (
             []
@@ -134,25 +165,31 @@ def simulate_release(
     workflow: dict[str, Any],
     scenario: dict[str, Any],
     temp: Path,
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Each release job's result in a scenario, and the plan job's outputs.
-    A pull request's plan step gives the fixture's outputs, which the
-    release-plan check derives from changes; a manual run's plan step is run.
-    The plan job exports them as its `outputs` map them, the other step's
-    being empty."""
-    inputs = scenario.get("inputs", {})
+) -> tuple[dict[str, str], dict[str, str], dict[str, Any]]:
+    """Each release job's result in a scenario, the plan job's outputs, and
+    the inputs of a manual run. A pull request's plan step gives the
+    fixture's outputs, which the release-plan check derives from changes; a
+    manual run's plan step is run. Each step gives outputs only if its `if`
+    lets it run, and the plan job exports them as its `outputs` map them."""
     ref = scenario.get("ref", "refs/heads/main")
+    github = {"event_name": scenario["event"], "ref": ref}
+    runs = plan_steps_run(workflow, github)
+    inputs: dict[str, Any] = {}
     results: dict[str, str] = {}
-    steps = {"dispatch": {"outputs": {}}, "pull_request": {"outputs": {}}}
+    steps: dict[str, dict[str, Any]] = {
+        "dispatch": {"outputs": {}},
+        "pull_request": {"outputs": {}},
+    }
     if scenario["event"] == "workflow_dispatch":
-        inputs = dispatch_inputs(repository, inputs)
-        plan = run_dispatch_plan(
-            repository, inputs, ref, Path(tempfile.mkdtemp(dir=temp))
-        )
-        steps["dispatch"]["outputs"] = plan.outputs
-        if plan.exit_code != 0:
-            results["plan"] = "failure"
-    else:
+        inputs = dispatch_inputs(repository, workflow, scenario.get("inputs", {}))
+        if runs["dispatch"]:
+            plan = run_dispatch_plan(
+                repository, workflow, inputs, ref, Path(tempfile.mkdtemp(dir=temp))
+            )
+            steps["dispatch"]["outputs"] = plan.outputs
+            if plan.exit_code != 0:
+                results["plan"] = "failure"
+    elif runs["pull_request"]:
         steps["pull_request"]["outputs"] = {
             key: _output(value) for key, value in scenario["plan"].items()
         }
@@ -160,13 +197,13 @@ def simulate_release(
     outputs = plan_outputs(workflow, steps)
     simulated = simulate_workflow(
         workflow,
-        github={"event_name": scenario["event"], "ref": ref},
+        github=github,
         inputs=inputs,
         outputs={"plan": outputs},
         results=results,
         fails=scenario.get("fails", []),
     )
-    return simulated, outputs
+    return simulated, outputs, inputs
 
 
 def plan_outputs(
@@ -205,14 +242,65 @@ def release_jobs(repository: Repository, fixtures: dict[str, Any]) -> list[str]:
     failures = []
     with temporary_directory("release-jobs") as temp:
         for scenario in fixtures["release-jobs"]["scenarios"]:
+            where = f"release, {scenario['name']}"
+            failures += _check_plan_steps(workflow, scenario, where)
             try:
-                results, outputs = simulate_release(
+                results, outputs, inputs = simulate_release(
                     repository, workflow, scenario, temp
                 )
             except (ExpressionError, ValueError) as error:
-                return [f"release jobs: {error}"]
+                failures.append(f"{where}: {error}")
+                continue
             failures += _compare_jobs(workflow, scenario, results, outputs)
+            # A plan that fails, rejecting the version, exports none
+            if results.get("plan") != "failure":
+                failures += _compare_versions(scenario, outputs, inputs, where)
     return failures
+
+
+def _check_plan_steps(
+    workflow: dict[str, Any], scenario: dict[str, Any], where: str
+) -> list[str]:
+    """A manual run plans with the dispatch step and a pull request with its
+    own, the other step skipped."""
+    github = {
+        "event_name": scenario["event"],
+        "ref": scenario.get("ref", "refs/heads/main"),
+    }
+    runs = plan_steps_run(workflow, github)
+    expected = {
+        "dispatch": scenario["event"] == "workflow_dispatch",
+        "pull_request": scenario["event"] == "pull_request",
+    }
+    return [
+        f"{where}: the plan step {step_id} {'runs' if runs[step_id] else 'is skipped'}"
+        for step_id in expected
+        if runs[step_id] != expected[step_id]
+    ]
+
+
+def _compare_versions(
+    scenario: dict[str, Any],
+    outputs: dict[str, str],
+    inputs: dict[str, Any],
+    where: str,
+) -> list[str]:
+    """The plan job exports a manual run's version as the Go module's and the
+    Swift package's, which their tags and builds take, and a pull request's
+    plan step's versions as it gives them."""
+    if scenario["event"] == "workflow_dispatch":
+        expected = {"go_version": inputs["version"], "swift_version": inputs["version"]}
+    else:
+        expected = {
+            key: _output(scenario["plan"][key])
+            for key in ("go_version", "swift_version")
+            if key in scenario["plan"]
+        }
+    return [
+        f"{where}: the plan exports {key} {outputs.get(key)!r}, rather than {value!r}"
+        for key, value in expected.items()
+        if outputs.get(key) != value
+    ]
 
 
 def _compare_jobs(
