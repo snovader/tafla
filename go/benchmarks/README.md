@@ -9,9 +9,8 @@ numbers compare. It's a module of its own, which requires the runtime from
 commands below from this directory. `go run ./cmd/strings` compares how the
 same libraries write and read tables of strings, which [Strings](#strings)
 describes, `go run ./cmd/lists` how tafla-gen's code writes and reads lists
-of strings, which [Lists of strings](#lists-of-strings) describes, and
-`go run ./cmd/nesting`
-how `TableBuilder` writes tables nested in one another, which
+of strings, which [Lists of strings](#lists-of-strings) describes. The
+comparison's nested writes time how `TableBuilder` writes nested tables, which
 [Nested tables](#nested-tables) describes.
 
 ## Workloads
@@ -274,15 +273,8 @@ yarn bench:report --processes 3 --out runs -- /tmp/tafla-comparison -run 'docume
 yarn bench:report runs/*.json
 ```
 
-The nested writes run alone with `-run '^nested writes'`, after checking the
-load, in 5 processes, since a ratio varies more between processes than
-within one:
-
-```sh
-uptime
-go -C ../go/benchmarks build -o /tmp/tafla-comparison ./cmd/comparison
-yarn bench:report -- /tmp/tafla-comparison -run '^nested writes'
-```
+[Nested tables](#nested-tables) gives the commands that run the nested
+writes alone.
 
 `-run` takes a regular expression of the benchmarks to run, `-rounds`,
 `-warmup` and `-sample` change the method, and `-quick` runs every benchmark
@@ -901,81 +893,32 @@ beside its UTF-8, and the vector of tables 12.
 
 ## Nested tables
 
-`go run ./cmd/nesting` times how tafla's `TableBuilder` writes tables nested
-in one another, in two ways: from **builders**, a builder for every table,
-which its parent's builder nests with `SetTable()` or `SetVector()`, and
-**in place**, with the root's builder alone, which records each nested table
-among its own fields with `SetTableFunc()` or `SetVectorFunc()`. Both ways
-write the same bytes. Every language's suite of nested builders writes these
-shapes, with the same values, which `nesting/` holds:
-
-- **chain of 10, 200 and 400 tables**: each of a string of 100 characters
-  of ASCII and then the table before it, the first around an innermost table
-  of the string alone. The last is the root.
-- **deep tree (depth 12, fanout 2)** and **wide tree (depth 4, fanout 10)**,
-  of 4,096 and 10,000 leaves: a node holds its level as a uint32 and then a
-  vector of `fanout` nodes of the level below it, and a leaf, of level 0, a
-  uint32 of 1, a float64 of 2 and a string of 20 characters. The root is the
-  node of level `depth`.
-- **vector of 100,000 tables of a uint32**: a root of a vector of tables,
-  each of its index as a uint32.
-- **vector of 5,000 tables of a string**: a root of a vector of tables, each
-  of a uint32 of 1 and a string of 300 characters.
-- **padded nesting of depth 1, 10, 100 and 400**: a root of a table of
-  level `depth`, of which each holds a uint8 of 1 and then the table of the
-  level below it, or for level 0 an innermost table of an array of four
-  float64s and 500 arrays of 200 bytes. The float64s make every table around
-  them need padding to a multiple of 8.
-
-The shapes after them, in `nesting/table_shapes.go` and
-`nesting/vector_shapes.go`, are the ones that later changes to
-`TableBuilder` must hold. Each nests one table, or a vector of tables, in a
-root of one field, but for the padded document, and is written in the same
-two ways:
-
-- **table of 1,000 uint8 arrays of 63 B** and **of 255 B**: arrays of bytes
-  of 9, at the sizes where a builder could switch between copying a value
-  and keeping it.
-- **table of 100 int16 arrays of 1,000**: each element its index − 500.
-- **table of 100 float64 arrays of 1,000**: a uint8 of 1, then the arrays,
-  each element its index + 0.5, so that the first is padded.
-- **table of 2,000 strings of 63, 64, 255 and 256 B**: strings of ASCII.
-- **padded document of 1,000 rows**: a root of a uint8 array of one byte
-  and a document of a uint32, its count of rows, an int32 column and a
-  float64 column, which the array before it leaves unaligned, so it's
-  padded.
-- **table of 16, 100 and 20,000 strings of 8 B**: many short strings.
-- **vector of 5,000 tables of 32 B**: each item a uint32, its index, and a
-  string of 16 bytes.
-- **vector of 1,000 tables of 512 B**: each item a uint32, its index, and a
-  float32 array of 124 elements.
-- **table of 20,000 uint32s**: each its index.
-- **rejected vector of 2,000 tables of 1,000 B**: a root of uint16 offsets,
-  whose vector's items, each a uint8 array of 996 bytes, make it far too long.
-  Each way checks that the builder rejects it with `TooLong`, for the root's
-  field at 2,004,004 bytes, and writes no bytes.
-
-Go's builders don't distinguish nesting a builder by reference from moving
-it, so the rows of other languages' suites that write builders by reference
-have no counterpart here. Before timing, both ways must write the same bytes
-of each shape, which must read back with `TableReader` as the shape: how deep
-its tables nest, the items of each vector, the fields of each table, the
-alignment of its float64 arrays and every value. The method is the
-comparison's, with its harness and its options, and the report is the
-comparison's tables, with the in-place way's ratio to the builders'.
-
-The vector of 100,000 tables of a uint32 takes longest, and runs only with
-`-long`:
+The comparison's three nested writes, which [Workloads](#workloads)
+describes, time `TableBuilder` writing nested tables in place and with a
+builder for each, on the documents and the vector of nested tables that every
+codec writes. A ratio of **separate builders** above 1 is the time that its
+builders add to the writes in place, and its allocations are the builders,
+the slice of the items and its copy. Every language's comparison has the same
+groups, by the same names. Run them alone, after checking the load, in
+several processes, since a ratio varies more between processes than within
+one, from `typescript/`:
 
 ```sh
 uptime
-go -C ../go/benchmarks build -o /tmp/tafla-nesting ./cmd/nesting
-yarn bench:report -- /tmp/tafla-nesting
-yarn bench:report -- /tmp/tafla-nesting -long
-yarn bench:report -- /tmp/tafla-nesting -long -run 'vector of'
+go -C ../go/benchmarks build -o /tmp/tafla-comparison ./cmd/comparison
+yarn bench:report -- /tmp/tafla-comparison -run '^nested writes'
 ```
 
-With the long shape, the run took about 15 seconds before the shapes that
-later changes to `TableBuilder` must hold were added, which make it longer.
-`-quick` runs each benchmark briefly, as CI does, but skips the long shape
-unless `-long` is given too.
+Until 2026-12-18, `go run ./cmd/nesting` timed 28 synthetic shapes of nested
+tables in a suite of its own: chains and trees of tables, vectors of up to
+100,000 tables, nestings padded to depth 400, tables of arrays and strings at
+the lengths where a builder could copy or keep them, and a vector too long
+for its table. Its code and its method remain at
+[the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/go/benchmarks).
+The runtime's tests check what it checked before timing: in
+`go/tests/table_builder_test.go`, that tables recorded in place write the
+bytes of their builders, or fail as they do, that tables nested 2,000 deep
+read back and allocate in proportion to their table both ways, and that a
+vector too long for its table is rejected with its length, and in
+`go/tests/format_test.go`, that arrays start at a multiple of their
+alignment from the start of their table, nested or not.
