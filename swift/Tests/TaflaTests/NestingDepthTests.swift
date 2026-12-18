@@ -17,7 +17,9 @@ import Testing
 // rather than overflow the stack. Each test nests tables on a thread of
 // 512 KiB, a secondary thread's stack on Apple platforms, in an exit test,
 // so that a table that overflows the stack fails the test rather than
-// stopping the run. AddressSanitizer's frames take several times the stack,
+// stopping the run. An exit test's closure captures nothing, which Swift 6.2
+// doesn't allow, so each calls its check with the argument written out.
+// AddressSanitizer's frames take several times the stack,
 // and on macOS, its runtime stops an exit test's process, which it isn't
 // loaded into first, so under it, the tests run in this process on a stack of
 // 8 MiB.
@@ -31,23 +33,24 @@ struct NestingDepthTests {
     func nestedBuildersAreWrittenAtAnyDepth(vector: Bool) async {
         if addressSanitized {
             checkNestedBuilders(vector: vector)
+        } else if vector {
+            await #expect(processExitsWith: .success) { checkNestedBuilders(vector: true) }
         } else {
-            await #expect(processExitsWith: .success, "vector: \(vector)") { [vector] in
-                checkNestedBuilders(vector: vector)
-            }
+            await #expect(processExitsWith: .success) { checkNestedBuilders(vector: false) }
         }
     }
 
     // A table recorded in place one level too deep fails before its closure
-    // runs, so the closures, which recurse, go no deeper either
+    // runs, so the closures, which recurse, go no deeper either, and leaves
+    // the builder to finish the table that it was recording
     @Test(arguments: [false, true])
     func tablesRecordedInPlaceAreRejectedPastTheLimit(vector: Bool) async {
         if addressSanitized {
             checkRejectsRecordingInPlace(vector: vector)
+        } else if vector {
+            await #expect(processExitsWith: .success) { checkRejectsRecordingInPlace(vector: true) }
         } else {
-            await #expect(processExitsWith: .success, "vector: \(vector)") { [vector] in
-                checkRejectsRecordingInPlace(vector: vector)
-            }
+            await #expect(processExitsWith: .success) { checkRejectsRecordingInPlace(vector: false) }
         }
     }
 
@@ -58,10 +61,10 @@ struct NestingDepthTests {
     func buildersNestedInTablesRecordedInPlaceAreWrittenAtAnyDepth(vector: Bool) async {
         if addressSanitized {
             checkBuildersInPlace(vector: vector)
+        } else if vector {
+            await #expect(processExitsWith: .success) { checkBuildersInPlace(vector: true) }
         } else {
-            await #expect(processExitsWith: .success, "vector: \(vector)") { [vector] in
-                checkBuildersInPlace(vector: vector)
-            }
+            await #expect(processExitsWith: .success) { checkBuildersInPlace(vector: false) }
         }
     }
 }
@@ -88,6 +91,18 @@ private func checkRejectsRecordingInPlace(vector: Bool) {
     }
 
     #expect(throws: BuildError.tooDeep(depth: TableBuilder.maxDepth + 1)) { try result.get() }
+
+    let pastLimit = onSmallStack { () -> (ran: Bool, error: BuildError?, bytes: [UInt8]?) in
+        let attempt = Attempt()
+        let bytes = try? recordInPlace(depth: TableBuilder.maxDepth, vector: vector, innermost: .oneTooDeep(attempt))
+            .bytes()
+        return (attempt.ran, attempt.error, bytes)
+    }
+    #expect(!pastLimit.ran)
+    #expect(pastLimit.error == .tooDeep(depth: TableBuilder.maxDepth + 1))
+    #expect(pastLimit.bytes != nil)
+    #expect(
+        pastLimit.bytes == onSmallStack { try? recordInPlace(depth: TableBuilder.maxDepth, vector: vector).bytes() })
 }
 
 private func checkBuildersInPlace(vector: Bool) {
@@ -98,10 +113,12 @@ private func checkBuildersInPlace(vector: Bool) {
             else { return (nil, nil) }
 
             return (
-                try? recordInPlace(depth: TableBuilder.maxDepth, vector: vector, innermost: .builder(innermost))
-                    .bytes(),
-                try? recordInPlace(depth: TableBuilder.maxDepth, vector: vector, innermost: .bytes(innermostBytes))
-                    .bytes()
+                try? recordInPlace(
+                    depth: TableBuilder.maxDepth, vector: vector, innermost: .table(.builder(innermost))
+                ).bytes(),
+                try? recordInPlace(
+                    depth: TableBuilder.maxDepth, vector: vector, innermost: .table(.bytes(innermostBytes))
+                ).bytes()
             )
         }
 
@@ -192,24 +209,37 @@ private func nestBytes(depth: Int, vector: Bool) throws(BuildError) -> [UInt8] {
     return bytes
 }
 
-/// A table of `depth` tables recorded in place, one within another, as
-/// `chain(depth:vector:)` builds them, in vectors of one item if `vector`,
-/// with `innermost` nested in the innermost if it's given
+/// What the innermost table recorded in place sets as its second field
+private enum Innermost {
+    /// An absent field
+    case absent
+    /// A nested table
+    case table(NestedTable)
+    /// An absent field, after it tries to record a table in place in it,
+    /// which `attempt` records
+    case oneTooDeep(Attempt)
+}
+
+/// Whether the closure of a table recorded in place ran, and what recording
+/// it threw
+private final class Attempt {
+    var ran = false
+    var error: BuildError?
+}
+
+/// A table of `depth` tables recorded in place, one within another, at
+/// least 2, as `chain(depth:vector:)` builds them, in vectors of one item if
+/// `vector`, with `innermost` in the innermost
 private func recordInPlace(
     depth: Int,
     vector: Bool,
-    innermost: NestedTable? = nil
+    innermost: Innermost = .absent
 ) throws(BuildError) -> TableBuilder {
+    precondition(depth >= 2, "The table records at least one in place")
     var builder = try TableBuilder(fields: 2)
     try builder.setUInt8(UInt8(truncatingIfNeeded: depth))
 
-    if depth == 1 {
-        if let innermost {
-            try builder.setTable(innermost, alignment: .four)
-        } else {
-            try builder.setAbsent()
-        }
-    } else if vector {
+    if vector {
         try builder.setVector(count: 1, fields: 2) { _, item throws(BuildError) in
             try fill(&item, depth: depth - 1, vector: true, innermost: innermost)
         }
@@ -225,16 +255,12 @@ private func fill(
     _ table: inout TableBuilder.Item,
     depth: Int,
     vector: Bool,
-    innermost: NestedTable?
+    innermost: Innermost
 ) throws(BuildError) {
     try table.setUInt8(UInt8(truncatingIfNeeded: depth))
 
     if depth == 1 {
-        if let innermost {
-            try table.setTable(innermost, alignment: .four)
-        } else {
-            try table.setAbsent()
-        }
+        try setInnermost(&table, innermost, vector: vector)
     } else if vector {
         try table.setVector(count: 1, fields: 2) { _, item throws(BuildError) in
             try fill(&item, depth: depth - 1, vector: true, innermost: innermost)
@@ -243,6 +269,26 @@ private func fill(
         try table.setTable(fields: 2) { nested throws(BuildError) in
             try fill(&nested, depth: depth - 1, vector: false, innermost: innermost)
         }
+    }
+}
+
+private func setInnermost(_ table: inout TableBuilder.Item, _ innermost: Innermost, vector: Bool) throws(BuildError) {
+    switch innermost {
+    case .absent:
+        try table.setAbsent()
+    case .table(let nested):
+        try table.setTable(nested, alignment: .four)
+    case .oneTooDeep(let attempt):
+        do throws(BuildError) {
+            if vector {
+                try table.setVector(count: 1, fields: 2) { _, _ throws(BuildError) in attempt.ran = true }
+            } else {
+                try table.setTable(fields: 2) { _ throws(BuildError) in attempt.ran = true }
+            }
+        } catch {
+            attempt.error = error
+        }
+        try table.setAbsent()
     }
 }
 
