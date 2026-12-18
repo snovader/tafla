@@ -1,6 +1,7 @@
 """The code generated from ``schemas/layouts.tafla``, of the same fields in
-every layout: the longest table that each offset type addresses, beyond the
-properties of every message in ``test_messages.py``."""
+the layouts that the other schemas don't declare: the longest table that
+each offset type addresses, beyond the properties of every message in
+``test_messages.py``."""
 
 import unittest
 

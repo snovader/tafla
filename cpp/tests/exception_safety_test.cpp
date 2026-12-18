@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -396,12 +397,44 @@ TEST(Allocation, AVectorOfUnevenItemsAllocatesInProportionToItsTable) {
     EXPECT_EQ(written, length);
 }
 
-/// Items that make a vector too long throw once every item is recorded, with
-/// the vector's whole length, or what an item throws later, without the
-/// builder keeping their fields: here 30,000 items of 30 strings of 200 bytes,
-/// which make 184 MB in a table of `uint16` offsets. The first item makes it
-/// too long on its own, or, when its strings are empty, fits, and the items
-/// after it make the vector too long.
+/// A vector recorded in place stops at the item that makes its table too
+/// long, without calling `fill` for the items after it, and throws with the
+/// length up to that item: here 10,000 items of an array of 1,000 bytes, in a
+/// table of `uint16` offsets that 45 of them fit in
+TEST(Allocation, AVectorInPlaceStopsAtTheItemThatMakesItTooLong) {
+    const auto layout = TableLayout().with_offset_type(OffsetType::uint16);
+    const std::vector<std::uint8_t> array(1'000);
+
+    TableBuilder builder(1, layout);
+    std::size_t calls = 0;
+    std::optional<BuildError> error;
+    try {
+        builder.set_vector(10'000, 1, [&](std::size_t, TableBuilder::Item& item) {
+            ++calls;
+            item.set_uint8_array(std::span(array));
+        });
+    } catch (const BuildError& thrown) {
+        error = thrown;
+    }
+
+    // The offset, the count and the ends, then 46 items of an offset and an
+    // array of a count and 1,000 bytes
+    const std::uint64_t length = 2 + 2 + (10'000 * 2) + (46 * (2 + 2 + 1'000));
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->kind(), BuildError::Kind::too_long);
+    EXPECT_EQ(error->index(), 0U);
+    EXPECT_EQ(error->length(), length);
+    EXPECT_EQ(calls, 46U);
+    builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
+    EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
+}
+
+/// Items that make a vector too long throw at the item that makes it too
+/// long, with the length up to that item, or what that item throws, without
+/// the builder keeping their fields: here 30,000 items of 30 strings of 200
+/// bytes, which would make 184 MB in a table of `uint16` offsets. The first
+/// item makes it too long on its own, or, when its strings are empty, fits,
+/// and the second makes the vector too long.
 TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
     // What `fill` throws, which no error of the builder's is, so that only it
     // matches
@@ -436,16 +469,18 @@ TEST(Allocation, AVectorOfItemsTooLongThrowsWithoutKeepingThem) {
             FAIL() << "Recording the items allocated more than 1 MiB in all, first empty: " << first_empty;
         }
 
-        // The offset, the count and the ends, then the items of 30 offsets
-        // and 30 strings of a count and 200 bytes, or none in the first
+        // The offset, the count and the ends, then the items up to the one
+        // that makes the table too long, of 30 offsets and 30 strings of a
+        // count and 200 bytes, or none in the first
+        const std::size_t too_long = first_empty ? 1 : 0;
         const std::uint64_t length =
-            2 + 2 + (count * 2) + (count * fields * (2 + 2 + 200)) - (first_empty ? fields * 200 : 0);
+            2 + 2 + (count * 2) + (fields * (2 + 2 + 200)) + (first_empty ? fields * (2 + 2) : 0);
         ASSERT_TRUE(error.has_value()) << "first empty: " << first_empty;
         EXPECT_EQ(error->kind(), BuildError::Kind::too_long) << "first empty: " << first_empty;
         EXPECT_EQ(error->index(), 0U) << "first empty: " << first_empty;
         EXPECT_EQ(error->length(), length) << "first empty: " << first_empty;
 
-        EXPECT_THROW(builder.set_vector(count, fields, fill(count - 1)), CallerError);
+        EXPECT_THROW(builder.set_vector(count, fields, fill(too_long)), CallerError);
         builder.set_vector(0, 0, [](std::size_t, TableBuilder::Item&) {});
         EXPECT_EQ(builder.to_bytes().to_vector(), (std::vector<std::uint8_t>{2, 0, 0, 0}));
     }

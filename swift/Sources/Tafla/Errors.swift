@@ -106,6 +106,10 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
     /// A `TableWriter`'s fields differ from those that its `TableSizer`
     /// added: they wrote `written` of the table's `length` bytes
     case notAsSized(written: Int, length: Int)
+    /// Recording the table in place would make `depth` tables recorded one
+    /// within another, the builder's own included, more than
+    /// ``TableBuilder/maxDepth``
+    case tooDeep(depth: Int)
 
     public var description: String {
         switch self {
@@ -125,6 +129,8 @@ public enum BuildError: Error, Hashable, Sendable, CustomStringConvertible {
             "\(length) bytes aren't a whole number of \(size)-byte structs"
         case .notAsSized(let written, let length):
             "The fields wrote \(written) of the table's \(length) bytes"
+        case .tooDeep(let depth):
+            "\(depth) tables recorded in place one within another are more than the \(TableBuilder.maxDepth) that a builder records"
         }
     }
 }

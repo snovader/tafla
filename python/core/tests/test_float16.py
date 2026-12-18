@@ -125,6 +125,45 @@ WRITES: list[tuple[str, Write, int]] = [
 ]
 
 
+def _builder_floats(values: Any) -> bytes:
+    builder = TableBuilder(1)
+    builder.set_float16_array(values)
+    return bytes(builder.bytes())
+
+
+def _writer_floats(values: Any) -> bytes:
+    writer = TableWriter(1)
+    writer.set_float16_array(0, values)
+    return bytes(writer.bytes())
+
+
+class _ReplacingFloat:
+    """A value that converts to 1.0, as ``float()`` takes it, and replaces the
+    items of the list that holds it after it with 1.0s as it's converted"""
+
+    def __init__(self, values: list[Any]) -> None:
+        self.values = values
+
+    def __float__(self) -> float:
+        self.values[1:] = [1.0] * (len(self.values) - 1)
+        return 1.0
+
+
+class NanOnce:
+    """A real number whose first conversion to a float returns ``nan``, and
+    every later one 1.0"""
+
+    def __init__(self, nan: float) -> None:
+        self.converted = False
+        self.nan = nan
+
+    def __float__(self) -> float:
+        if self.converted:
+            return 1.0
+        self.converted = True
+        return self.nan
+
+
 class TestWrites(unittest.TestCase):
     @given(one_of(floats(), integers(-(2**1000), 2**1000)))
     @example(65520).via("an int of the overflow, which struct rejects")
@@ -153,6 +192,52 @@ class TestWrites(unittest.TestCase):
                 with self.subTest(name, nan=struct.pack(">d", nan).hex()):
                     written = write(nan)[at : at + 2]
                     self.assertEqual(written, bytes([0, 0x7E | sign]))
+
+    def test_writes_nans_as_quiet_nans_when_a_values_conversion_changes_the_list(
+        self,
+    ) -> None:
+        """A value of a type other than ``float`` runs Python code as it's
+        converted, which may change the list that holds it, and the elements
+        after it are then written as they were before or after. Either way,
+        each NaN is written as the quiet NaN of its sign."""
+        writes = [("TableBuilder", _builder_floats), ("TableWriter", _writer_floats)]
+        for nan in NANS:
+            sign = struct.pack("<d", nan)[7] & 0x80
+            for name, serialize in writes:
+                with self.subTest(name, nan=struct.pack(">d", nan).hex()):
+                    values: list[Any] = [nan] * 4
+                    values[0] = _ReplacingFloat(values)
+                    # After the root offset and the count
+                    written = set(struct.iter_unpack("<H", serialize(values)[8:]))
+                    self.assertIn(
+                        written, [{(0x3C00,), ((0x7E | sign) << 8,)}, {(0x3C00,)}]
+                    )
+
+    def test_writes_a_nan_as_the_quiet_nan_when_its_conversion_changes(
+        self,
+    ) -> None:
+        """An array's item that struct packs isn't converted to a float again,
+        so that the NaN that its first conversion returns, with a payload that
+        struct's format e keeps, is written as the quiet NaN, whatever a later
+        one would return"""
+        expected = struct.pack("<3H", 0x4000, 0x7E00, 0x4200)
+        writes = [
+            ("TableBuilder.set_float16_array()", _builder_floats),
+            ("TableWriter.set_float16_array()", _writer_floats),
+        ]
+
+        for container in [list, tuple]:
+            for name, write in writes:
+                with self.subTest(name, container=container.__name__):
+                    values = container([2.0, NanOnce(NANS[2]), 3.0])
+                    self.assertEqual(write(values)[8:], expected)
+
+        # A value that overflows has every value converted again, as array()
+        # converts it, which may write a later conversion, but not a payload
+        either = [struct.pack("<2H", bits, 0x7C00) for bits in (0x7E00, 0x3C00)]
+        for name, write in writes:
+            with self.subTest(name, overflow=65520.0):
+                self.assertIn(write([NanOnce(NANS[2]), 65520.0])[8:], either)
 
     def test_rounds_a_float_once_straight_to_a_float16(self) -> None:
         """A float64 just above halfway between two float16s rounds up, which

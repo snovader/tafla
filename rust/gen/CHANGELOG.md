@@ -257,6 +257,19 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- A message, table, struct or enum can take the name of one of the 14
+  macros of C's headers, such as `EOF`, `NULL`, `NAN` and `SIGINT`, which
+  the checker rejected for every target. Generated C++ names such a type
+  with a `_` after it, as `EOF_`, as it already did, and no other target's
+  code clashes with them.
+- Generated Go writes a schema's docs as they are, each line after `// `,
+  as the other targets write theirs, rather than as gofmt would reformat
+  them, which the generator did with about 700 lines of its own copy of
+  `go/doc/comment`'s parser and printer. The repository's schemas generate
+  the same Go. Docs that gofmt reformats, with indented lines, two backticks
+  or single quotes, runs of blank lines, a line alone between paragraphs or
+  link definitions before other text, generate Go that needs gofmt to pass
+  `gofmt -l`, as the README says.
 - The crate `tafla-gen` has no Cargo feature for each target: every build
   generates every target, as the WebAssembly module and every package of
   tafla-gen already did. A build of one target's generator alone, which a
@@ -266,6 +279,21 @@ first commits, for code built from its source before the release.
   every test and lint had to hold in each of the eight builds. An unknown
   target's error now reads "the targets are" rather than "this build
   generates" before the list of targets.
+- Generated Go's `Fields()` of a message of `uint8` or `uint16` offsets
+  reads on the fast path that a message of `uint32` offsets and a table
+  read on, rather than through `readFields()`, a reader of every field that
+  checked each read. In Go 1.27 on an Apple M2 Pro, `Fields()` of the
+  schemas' messages of narrow offsets takes 0.20 to 0.55 of the time:
+  `schemas/fixed_fields.tafla`'s `Header` 5.4 ns rather than 15.6, `Pixel`
+  2.3 rather than 11.2, and `Strip` 9.0 rather than 20.2, and
+  `schemas/layouts.tafla`'s `Uint8OffsetsVersioned` and
+  `Uint16OffsetsSized` 12.9 and 13.2 rather than 23.5 and 24.1. Where a
+  read on the fast path fails, `checkedFields()` reads each field through
+  its getter, and a nested table through that table's own
+  `checkedFields()`, rather than through `readFields()`, which is gone. It
+  returns the same values, and the same error, the getters' first. Messages
+  of `uint32` offsets, and the Go comparison suite's rows, take the same
+  time.
 - Generated C++ includes `<tafla/generated.hpp>`, the C++ runtime but
   `TableBuilder`, which it doesn't call, rather than `<tafla/tafla.hpp>`,
   which still includes the whole runtime. A translation unit that writes

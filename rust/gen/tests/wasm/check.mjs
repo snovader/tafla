@@ -19,10 +19,11 @@ const DIAGNOSTICS = join(TESTS, 'diagnostics');
 
 /**
  * Where each target's golden files lie: a directory of each example schema
- * under `root`, and `subdirectory` of it when targets share the root, as
+ * under `root`, and `subdirectory` of it when targets share the root, and
+ * the schemas whose code the target keeps, when it keeps only some, as
  * `GOLDEN_ROOTS` in tests/common/mod.rs lists them
  *
- * @type {Record<string, { root: string, subdirectory?: string }>}
+ * @type {Record<string, { root: string, subdirectory?: string, schemas?: string[] }>}
  */
 const GOLDEN_ROOTS = {
     typescript: {
@@ -31,7 +32,8 @@ const GOLDEN_ROOTS = {
     },
     javascript: {
         root: 'typescript/core/test/generated',
-        subdirectory: 'javascript'
+        subdirectory: 'javascript',
+        schemas: ['all_types', 'presence', 'shapes']
     },
     python: { root: 'python/core/tests/generated' },
     java: {
@@ -292,7 +294,10 @@ let compiles = 0;
 for (const schema of namesWith(SCHEMAS, '.tafla')) {
     const source = readFileSync(join(SCHEMAS, `${schema}.tafla`), 'utf8');
 
-    for (const target of Object.keys(GOLDEN_ROOTS)) {
+    for (const [target, { schemas }] of Object.entries(GOLDEN_ROOTS)) {
+        if (schemas !== undefined && !schemas.includes(schema)) {
+            continue;
+        }
         const fileName = `schemas/${schema}.tafla`;
         const { directory, packageName, prefix } = goldenOf(schema, target);
         const response = call(instance, [

@@ -8,246 +8,6 @@ import (
 	tafla "github.com/snovader/tafla/go"
 )
 
-// `uint8` offsets, for tables of up to 255 bytes
-type Uint8Offsets struct {
-	bytes []byte
-}
-
-// NewUint8Offsets reads a [Uint8Offsets] from bytes, which it keeps rather than
-// copying them.
-func NewUint8Offsets(bytes []byte) Uint8Offsets {
-	return Uint8Offsets{bytes: bytes}
-}
-
-// layout returns the layout of a [Uint8Offsets], which its getters read it in
-func (Uint8Offsets) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.WithOffsetType(tafla.Uint8)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8Offsets) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8Offsets) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8Offsets) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint8Offsets] at once, into the
-// [Uint8OffsetsFields] that it's written from, as its getters read them, and
-// its nested tables and the items of its vectors as their Fields() reads them.
-// Its strings, and its arrays and arrays of structs as their Slice() returns
-// them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
-// outside the bytes.
-func (t Uint8Offsets) Fields() (Uint8OffsetsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint8OffsetsFields
-
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint8OffsetsFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint8OffsetsFields are the fields of a [Uint8Offsets], to write.
-type Uint8OffsetsFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint8Offsets] with every field. It fails with a
-// [*tafla.BuildError] if it's longer than its offset type, uint8, addresses.
-func (f Uint8OffsetsFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint8Offsets] with every field to bytes, as
-// [Uint8OffsetsFields.MarshalBinary] writes it, and returns the extended bytes,
-// into their capacity when they have room. It fails as MarshalBinary does.
-func (f Uint8OffsetsFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint8Offsets{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint8` offsets, after the table's length
-type Uint8OffsetsSized struct {
-	bytes []byte
-}
-
-// NewUint8OffsetsSized reads a [Uint8OffsetsSized] from bytes, which it keeps
-// rather than copying them.
-func NewUint8OffsetsSized(bytes []byte) Uint8OffsetsSized {
-	return Uint8OffsetsSized{bytes: bytes}
-}
-
-// layout returns the layout of a [Uint8OffsetsSized], which its getters read it
-// in
-func (Uint8OffsetsSized) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().WithOffsetType(tafla.Uint8)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSized) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSized) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint8OffsetsSized] at once, into the
-// [Uint8OffsetsSizedFields] that it's written from, as its getters read them,
-// and its nested tables and the items of its vectors as their Fields() reads
-// them. Its strings, and its arrays and arrays of structs as their Slice()
-// returns them, share the bytes. It fails with a [*tafla.DecodeError] if a
-// field lies outside the bytes.
-func (t Uint8OffsetsSized) Fields() (Uint8OffsetsSizedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint8OffsetsSizedFields
-
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint8OffsetsSizedFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint8OffsetsSizedFields are the fields of a [Uint8OffsetsSized], to write.
-type Uint8OffsetsSizedFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint8OffsetsSized] with every field. It fails with a
-// [*tafla.BuildError] if it's longer than its offset type, uint8, addresses.
-func (f Uint8OffsetsSizedFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint8OffsetsSized] with every field to bytes, as
-// [Uint8OffsetsSizedFields.MarshalBinary] writes it, and returns the extended
-// bytes, into their capacity when they have room. It fails as MarshalBinary
-// does.
-func (f Uint8OffsetsSizedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint8OffsetsSized{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
 // `uint8` offsets, after the largest version they hold
 type Uint8OffsetsVersioned struct {
 	bytes []byte
@@ -324,31 +84,68 @@ func (t Uint8OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // if a field lies outside the bytes.
 func (t Uint8OffsetsVersioned) Fields() (Uint8OffsetsVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint8OffsetsVersionedFields
 
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint8OffsetsVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
+	table := t.bytes
+	if len(table) < 4 {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
+	position := int(table[1])
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
 	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(table[2])
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint8OffsetsVersionedFields{}, err
+	position = int(table[3])
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint8OffsetsVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint8OffsetsVersioned] as its getters
+// read them, for the error of the first field that fails, where Fields' own
+// reads fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint8OffsetsVersioned) checkedFields() (Uint8OffsetsVersionedFields, error) {
+	var fields Uint8OffsetsVersionedFields
+	var err error
+
+	if fields.Id, err = t.Id(); err != nil {
 		return Uint8OffsetsVersionedFields{}, err
 	}
-	fields.Values = array2.Slice()
+
+	if fields.Name, err = t.Name(); err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+
+	value2, err := t.Values()
+	if err != nil {
+		return Uint8OffsetsVersionedFields{}, err
+	}
+	fields.Values = value2.Slice()
 
 	return fields, nil
 }
@@ -374,270 +171,6 @@ func (f Uint8OffsetsVersionedFields) MarshalBinary() ([]byte, error) {
 // MarshalBinary does.
 func (f Uint8OffsetsVersionedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer, err := tafla.NewTableSizer(3, Uint8OffsetsVersioned{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint8` offsets, after the table's length and version zero
-type Uint8OffsetsSizedVersioned struct {
-	bytes []byte
-}
-
-// Uint8OffsetsSizedVersionedFormatVersion is the version of the format, which
-// the header carries and [NewUint8OffsetsSizedVersioned] checks.
-const Uint8OffsetsSizedVersionedFormatVersion uint32 = 0
-
-// NewUint8OffsetsSizedVersioned reads a [Uint8OffsetsSizedVersioned] from
-// bytes, which it keeps rather than copying them. It fails with a
-// [*tafla.DecodeError] if bytes are in another format version.
-func NewUint8OffsetsSizedVersioned(bytes []byte) (Uint8OffsetsSizedVersioned, error) {
-	version, err := Uint8OffsetsSizedVersionedVersionOf(bytes)
-	if err != nil {
-		return Uint8OffsetsSizedVersioned{}, err
-	}
-	if version != Uint8OffsetsSizedVersionedFormatVersion {
-		return Uint8OffsetsSizedVersioned{}, tafla.NewUnsupportedVersionError(version, Uint8OffsetsSizedVersionedFormatVersion)
-	}
-
-	return Uint8OffsetsSizedVersioned{bytes: bytes}, nil
-}
-
-// Uint8OffsetsSizedVersionedVersionOf returns the format version in the header
-// of bytes, without checking it, so that an application can choose the reader
-// of that version. It fails with a [*tafla.DecodeError] if the header doesn't
-// fit in bytes.
-func Uint8OffsetsSizedVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint8OffsetsSizedVersioned{}.layout()).Version()
-}
-
-// layout returns the layout of a [Uint8OffsetsSizedVersioned], which its
-// getters read it in
-func (Uint8OffsetsSizedVersioned) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().WithVersion(Uint8OffsetsSizedVersionedFormatVersion).WithOffsetType(tafla.Uint8)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSizedVersioned) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSizedVersioned) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint8OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint8OffsetsSizedVersioned] at once, into the
-// [Uint8OffsetsSizedVersionedFields] that it's written from, as its getters
-// read them, and its nested tables and the items of its vectors as their
-// Fields() reads them. Its strings, and its arrays and arrays of structs as
-// their Slice() returns them, share the bytes. It fails with a
-// [*tafla.DecodeError] if a field lies outside the bytes.
-func (t Uint8OffsetsSizedVersioned) Fields() (Uint8OffsetsSizedVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint8OffsetsSizedVersionedFields
-
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint8OffsetsSizedVersionedFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint8OffsetsSizedVersionedFields are the fields of a
-// [Uint8OffsetsSizedVersioned], to write.
-type Uint8OffsetsSizedVersionedFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint8OffsetsSizedVersioned] with every field. It
-// fails with a [*tafla.BuildError] if it's longer than its offset type, uint8,
-// addresses.
-func (f Uint8OffsetsSizedVersionedFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint8OffsetsSizedVersioned] with every field to
-// bytes, as [Uint8OffsetsSizedVersionedFields.MarshalBinary] writes it, and
-// returns the extended bytes, into their capacity when they have room. It fails
-// as MarshalBinary does.
-func (f Uint8OffsetsSizedVersionedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint8OffsetsSizedVersioned{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint16` offsets, for tables of up to 65,535 bytes
-type Uint16Offsets struct {
-	bytes []byte
-}
-
-// NewUint16Offsets reads a [Uint16Offsets] from bytes, which it keeps rather
-// than copying them.
-func NewUint16Offsets(bytes []byte) Uint16Offsets {
-	return Uint16Offsets{bytes: bytes}
-}
-
-// layout returns the layout of a [Uint16Offsets], which its getters read it in
-func (Uint16Offsets) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.WithOffsetType(tafla.Uint16)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16Offsets) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16Offsets) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16Offsets) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint16Offsets] at once, into the
-// [Uint16OffsetsFields] that it's written from, as its getters read them, and
-// its nested tables and the items of its vectors as their Fields() reads them.
-// Its strings, and its arrays and arrays of structs as their Slice() returns
-// them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
-// outside the bytes.
-func (t Uint16Offsets) Fields() (Uint16OffsetsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint16OffsetsFields
-
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint16OffsetsFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint16OffsetsFields are the fields of a [Uint16Offsets], to write.
-type Uint16OffsetsFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint16Offsets] with every field. It fails with a
-// [*tafla.BuildError] if it's longer than its offset type, uint16, addresses.
-func (f Uint16OffsetsFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint16Offsets] with every field to bytes, as
-// [Uint16OffsetsFields.MarshalBinary] writes it, and returns the extended
-// bytes, into their capacity when they have room. It fails as MarshalBinary
-// does.
-func (f Uint16OffsetsFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint16Offsets{}.layout())
 	if err != nil {
 		return nil, err
 	}
@@ -711,31 +244,68 @@ func (t Uint16OffsetsSized) Values() (tafla.ArrayView[uint16], error) {
 // field lies outside the bytes.
 func (t Uint16OffsetsSized) Fields() (Uint16OffsetsSizedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint16OffsetsSizedFields
 
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint16OffsetsSizedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint16OffsetsSizedFields{}, err
+	table := t.bytes
+	if len(table) < 8 {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint16OffsetsSizedFields{}, err
+	position := int(binary.LittleEndian.Uint16(table[2:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
 	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint16OffsetsSizedFields{}, err
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint16(table[4:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint16OffsetsSizedFields{}, err
+	position = int(binary.LittleEndian.Uint16(table[6:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint16OffsetsSizedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint16OffsetsSized] as its getters read
+// them, for the error of the first field that fails, where Fields' own reads
+// fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint16OffsetsSized) checkedFields() (Uint16OffsetsSizedFields, error) {
+	var fields Uint16OffsetsSizedFields
+	var err error
+
+	if fields.Id, err = t.Id(); err != nil {
 		return Uint16OffsetsSizedFields{}, err
 	}
-	fields.Values = array2.Slice()
+
+	if fields.Name, err = t.Name(); err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+
+	value2, err := t.Values()
+	if err != nil {
+		return Uint16OffsetsSizedFields{}, err
+	}
+	fields.Values = value2.Slice()
 
 	return fields, nil
 }
@@ -853,31 +423,68 @@ func (t Uint16OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
 // if a field lies outside the bytes.
 func (t Uint16OffsetsVersioned) Fields() (Uint16OffsetsVersionedFields, error) {
 	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint16OffsetsVersionedFields
 
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint16OffsetsVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
+	table := t.bytes
+	if len(table) < 8 {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
+	position := int(binary.LittleEndian.Uint16(table[2:]))
+	if position < 0 || position > len(table)-4 {
+		return t.checkedFields()
 	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
+	value1 := binary.LittleEndian.Uint32(table[position:])
+
+	position = int(binary.LittleEndian.Uint16(table[4:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
+	}
+	var value2 string
+	var err error
+	if value2, err = reader.GetString(position); err != nil {
+		return t.checkedFields()
 	}
 
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint16OffsetsVersionedFields{}, err
+	position = int(binary.LittleEndian.Uint16(table[6:]))
+	if position < 0 || position > len(table) {
+		return t.checkedFields()
 	}
+	var value3 []uint16
 	array2, err := reader.GetUint16Array(position)
 	if err != nil {
+		return t.checkedFields()
+	}
+	value3 = array2.Slice()
+
+	return Uint16OffsetsVersionedFields{
+		Id:     value1,
+		Name:   value2,
+		Values: value3,
+	}, nil
+}
+
+// checkedFields reads every field of a [Uint16OffsetsVersioned] as its getters
+// read them, for the error of the first field that fails, where Fields' own
+// reads fail. It isn't inlined, which keeps it out of Fields' code.
+//
+//go:noinline
+func (t Uint16OffsetsVersioned) checkedFields() (Uint16OffsetsVersionedFields, error) {
+	var fields Uint16OffsetsVersionedFields
+	var err error
+
+	if fields.Id, err = t.Id(); err != nil {
 		return Uint16OffsetsVersionedFields{}, err
 	}
-	fields.Values = array2.Slice()
+
+	if fields.Name, err = t.Name(); err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+
+	value2, err := t.Values()
+	if err != nil {
+		return Uint16OffsetsVersionedFields{}, err
+	}
+	fields.Values = value2.Slice()
 
 	return fields, nil
 }
@@ -921,318 +528,7 @@ func (f Uint16OffsetsVersionedFields) AppendBinary(bytes []byte) ([]byte, error)
 	return writer.Bytes()
 }
 
-// `uint16` offsets, after the table's length and a version
-type Uint16OffsetsSizedVersioned struct {
-	bytes []byte
-}
-
-// Uint16OffsetsSizedVersionedFormatVersion is the version of the format, which
-// the header carries and [NewUint16OffsetsSizedVersioned] checks.
-const Uint16OffsetsSizedVersionedFormatVersion uint32 = 1
-
-// NewUint16OffsetsSizedVersioned reads a [Uint16OffsetsSizedVersioned] from
-// bytes, which it keeps rather than copying them. It fails with a
-// [*tafla.DecodeError] if bytes are in another format version.
-func NewUint16OffsetsSizedVersioned(bytes []byte) (Uint16OffsetsSizedVersioned, error) {
-	version, err := Uint16OffsetsSizedVersionedVersionOf(bytes)
-	if err != nil {
-		return Uint16OffsetsSizedVersioned{}, err
-	}
-	if version != Uint16OffsetsSizedVersionedFormatVersion {
-		return Uint16OffsetsSizedVersioned{}, tafla.NewUnsupportedVersionError(version, Uint16OffsetsSizedVersionedFormatVersion)
-	}
-
-	return Uint16OffsetsSizedVersioned{bytes: bytes}, nil
-}
-
-// Uint16OffsetsSizedVersionedVersionOf returns the format version in the header
-// of bytes, without checking it, so that an application can choose the reader
-// of that version. It fails with a [*tafla.DecodeError] if the header doesn't
-// fit in bytes.
-func Uint16OffsetsSizedVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint16OffsetsSizedVersioned{}.layout()).Version()
-}
-
-// layout returns the layout of a [Uint16OffsetsSizedVersioned], which its
-// getters read it in
-func (Uint16OffsetsSizedVersioned) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().WithVersion(Uint16OffsetsSizedVersionedFormatVersion).WithOffsetType(tafla.Uint16)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16OffsetsSizedVersioned) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16OffsetsSizedVersioned) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(1)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint16OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := reader.RootOffset(2)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint16OffsetsSizedVersioned] at once, into the
-// [Uint16OffsetsSizedVersionedFields] that it's written from, as its getters
-// read them, and its nested tables and the items of its vectors as their
-// Fields() reads them. Its strings, and its arrays and arrays of structs as
-// their Slice() returns them, share the bytes. It fails with a
-// [*tafla.DecodeError] if a field lies outside the bytes.
-func (t Uint16OffsetsSizedVersioned) Fields() (Uint16OffsetsSizedVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint16OffsetsSizedVersionedFields
-
-	position, err := reader.RootOffset(0)
-	if err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(1); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = reader.RootOffset(2); err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint16OffsetsSizedVersionedFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint16OffsetsSizedVersionedFields are the fields of a
-// [Uint16OffsetsSizedVersioned], to write.
-type Uint16OffsetsSizedVersionedFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint16OffsetsSizedVersioned] with every field. It
-// fails with a [*tafla.BuildError] if it's longer than its offset type, uint16,
-// addresses.
-func (f Uint16OffsetsSizedVersionedFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint16OffsetsSizedVersioned] with every field to
-// bytes, as [Uint16OffsetsSizedVersionedFields.MarshalBinary] writes it, and
-// returns the extended bytes, into their capacity when they have room. It fails
-// as MarshalBinary does.
-func (f Uint16OffsetsSizedVersionedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint16OffsetsSizedVersioned{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint32` offsets, the default, for tables of up to 4 GiB
-type Uint32Offsets struct {
-	bytes []byte
-}
-
-// NewUint32Offsets reads a [Uint32Offsets] from bytes, which it keeps rather
-// than copying them.
-func NewUint32Offsets(bytes []byte) Uint32Offsets {
-	return Uint32Offsets{bytes: bytes}
-}
-
-// layout returns the layout of a [Uint32Offsets], which its getters read it in
-func (Uint32Offsets) layout() tafla.TableLayout {
-	return tafla.TableLayout{}
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32Offsets) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32Offsets) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32Offsets) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint32Offsets] at once, into the
-// [Uint32OffsetsFields] that it's written from, as its getters read them, and
-// its nested tables and the items of its vectors as their Fields() reads them.
-// Its strings, and its arrays and arrays of structs as their Slice() returns
-// them, share the bytes. It fails with a [*tafla.DecodeError] if a field lies
-// outside the bytes.
-func (t Uint32Offsets) Fields() (Uint32OffsetsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-
-	table := t.bytes
-	if len(table) < 12 {
-		return t.checkedFields()
-	}
-
-	position := int(binary.LittleEndian.Uint32(table))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
-
-	position = int(binary.LittleEndian.Uint32(table[4:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
-
-	position = int(binary.LittleEndian.Uint32(table[8:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
-
-	return Uint32OffsetsFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
-}
-
-// checkedFields reads every field of a [Uint32Offsets] as its getters read
-// them, for the error of the first field that fails, where Fields' own reads
-// fail. It isn't inlined, which keeps it out of Fields' code.
-//
-//go:noinline
-func (t Uint32Offsets) checkedFields() (Uint32OffsetsFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 0)
-	if err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 4); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint32OffsetsFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint32OffsetsFields are the fields of a [Uint32Offsets], to write.
-type Uint32OffsetsFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint32Offsets] with every field. It fails with a
-// [*tafla.BuildError] if it's longer than its offset type, uint32, addresses.
-func (f Uint32OffsetsFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint32Offsets] with every field to bytes, as
-// [Uint32OffsetsFields.MarshalBinary] writes it, and returns the extended
-// bytes, into their capacity when they have room. It fails as MarshalBinary
-// does.
-func (f Uint32OffsetsFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint32Offsets{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint32` offsets, after the table's length
+// `uint32` offsets, the default, after the table's length
 type Uint32OffsetsSized struct {
 	bytes []byte
 }
@@ -1333,32 +629,22 @@ func (t Uint32OffsetsSized) Fields() (Uint32OffsetsSizedFields, error) {
 //
 //go:noinline
 func (t Uint32OffsetsSized) checkedFields() (Uint32OffsetsSizedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
 	var fields Uint32OffsetsSizedFields
+	var err error
 
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
+	if fields.Id, err = t.Id(); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+
+	if fields.Name, err = t.Name(); err != nil {
+		return Uint32OffsetsSizedFields{}, err
+	}
+
+	value2, err := t.Values()
 	if err != nil {
 		return Uint32OffsetsSizedFields{}, err
 	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint32OffsetsSizedFields{}, err
-	}
-	fields.Values = array2.Slice()
+	fields.Values = value2.Slice()
 
 	return fields, nil
 }
@@ -1382,388 +668,6 @@ func (f Uint32OffsetsSizedFields) MarshalBinary() ([]byte, error) {
 // does.
 func (f Uint32OffsetsSizedFields) AppendBinary(bytes []byte) ([]byte, error) {
 	sizer, err := tafla.NewTableSizer(3, Uint32OffsetsSized{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint32` offsets, after the largest version they hold
-type Uint32OffsetsVersioned struct {
-	bytes []byte
-}
-
-// Uint32OffsetsVersionedFormatVersion is the version of the format, which the
-// header carries and [NewUint32OffsetsVersioned] checks.
-const Uint32OffsetsVersionedFormatVersion uint32 = 4294967295
-
-// NewUint32OffsetsVersioned reads a [Uint32OffsetsVersioned] from bytes, which
-// it keeps rather than copying them. It fails with a [*tafla.DecodeError] if
-// bytes are in another format version.
-func NewUint32OffsetsVersioned(bytes []byte) (Uint32OffsetsVersioned, error) {
-	version, err := Uint32OffsetsVersionedVersionOf(bytes)
-	if err != nil {
-		return Uint32OffsetsVersioned{}, err
-	}
-	if version != Uint32OffsetsVersionedFormatVersion {
-		return Uint32OffsetsVersioned{}, tafla.NewUnsupportedVersionError(version, Uint32OffsetsVersionedFormatVersion)
-	}
-
-	return Uint32OffsetsVersioned{bytes: bytes}, nil
-}
-
-// Uint32OffsetsVersionedVersionOf returns the format version in the header of
-// bytes, without checking it, so that an application can choose the reader of
-// that version. It fails with a [*tafla.DecodeError] if the header doesn't fit
-// in bytes.
-func Uint32OffsetsVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint32OffsetsVersioned{}.layout()).Version()
-}
-
-// layout returns the layout of a [Uint32OffsetsVersioned], which its getters
-// read it in
-func (Uint32OffsetsVersioned) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.WithVersion(Uint32OffsetsVersionedFormatVersion)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsVersioned) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsVersioned) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsVersioned) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint32OffsetsVersioned] at once, into the
-// [Uint32OffsetsVersionedFields] that it's written from, as its getters read
-// them, and its nested tables and the items of its vectors as their Fields()
-// reads them. Its strings, and its arrays and arrays of structs as their
-// Slice() returns them, share the bytes. It fails with a [*tafla.DecodeError]
-// if a field lies outside the bytes.
-func (t Uint32OffsetsVersioned) Fields() (Uint32OffsetsVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-
-	table := t.bytes
-	if len(table) < 16 {
-		return t.checkedFields()
-	}
-
-	position := int(binary.LittleEndian.Uint32(table[4:]))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
-
-	position = int(binary.LittleEndian.Uint32(table[8:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
-
-	position = int(binary.LittleEndian.Uint32(table[12:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
-
-	return Uint32OffsetsVersionedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
-}
-
-// checkedFields reads every field of a [Uint32OffsetsVersioned] as its getters
-// read them, for the error of the first field that fails, where Fields' own
-// reads fail. It isn't inlined, which keeps it out of Fields' code.
-//
-//go:noinline
-func (t Uint32OffsetsVersioned) checkedFields() (Uint32OffsetsVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsVersionedFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 4)
-	if err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 8); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint32OffsetsVersionedFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint32OffsetsVersionedFields are the fields of a [Uint32OffsetsVersioned], to
-// write.
-type Uint32OffsetsVersionedFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint32OffsetsVersioned] with every field. It fails
-// with a [*tafla.BuildError] if it's longer than its offset type, uint32,
-// addresses.
-func (f Uint32OffsetsVersionedFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint32OffsetsVersioned] with every field to bytes, as
-// [Uint32OffsetsVersionedFields.MarshalBinary] writes it, and returns the
-// extended bytes, into their capacity when they have room. It fails as
-// MarshalBinary does.
-func (f Uint32OffsetsVersionedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint32OffsetsVersioned{}.layout())
-	if err != nil {
-		return nil, err
-	}
-	sizer.AddUint32()
-	sizer.AddString(f.Name)
-	sizer.AddUint16Array(len(f.Values))
-
-	writer, err := sizer.AppendWriter(bytes)
-	if err != nil {
-		return nil, err
-	}
-	writer.SetUint32(0, f.Id)
-	writer.SetString(1, f.Name)
-	writer.SetUint16Array(2, f.Values)
-
-	return writer.Bytes()
-}
-
-// `uint32` offsets, after the table's length and a version
-type Uint32OffsetsSizedVersioned struct {
-	bytes []byte
-}
-
-// Uint32OffsetsSizedVersionedFormatVersion is the version of the format, which
-// the header carries and [NewUint32OffsetsSizedVersioned] checks.
-const Uint32OffsetsSizedVersionedFormatVersion uint32 = 2
-
-// NewUint32OffsetsSizedVersioned reads a [Uint32OffsetsSizedVersioned] from
-// bytes, which it keeps rather than copying them. It fails with a
-// [*tafla.DecodeError] if bytes are in another format version.
-func NewUint32OffsetsSizedVersioned(bytes []byte) (Uint32OffsetsSizedVersioned, error) {
-	version, err := Uint32OffsetsSizedVersionedVersionOf(bytes)
-	if err != nil {
-		return Uint32OffsetsSizedVersioned{}, err
-	}
-	if version != Uint32OffsetsSizedVersionedFormatVersion {
-		return Uint32OffsetsSizedVersioned{}, tafla.NewUnsupportedVersionError(version, Uint32OffsetsSizedVersionedFormatVersion)
-	}
-
-	return Uint32OffsetsSizedVersioned{bytes: bytes}, nil
-}
-
-// Uint32OffsetsSizedVersionedVersionOf returns the format version in the header
-// of bytes, without checking it, so that an application can choose the reader
-// of that version. It fails with a [*tafla.DecodeError] if the header doesn't
-// fit in bytes.
-func Uint32OffsetsSizedVersionedVersionOf(bytes []byte) (uint32, error) {
-	return tafla.NewTableReader(bytes, Uint32OffsetsSizedVersioned{}.layout()).Version()
-}
-
-// layout returns the layout of a [Uint32OffsetsSizedVersioned], which its
-// getters read it in
-func (Uint32OffsetsSizedVersioned) layout() tafla.TableLayout {
-	return tafla.TableLayout{}.Sized().WithVersion(Uint32OffsetsSizedVersionedFormatVersion)
-}
-
-// Id fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsSizedVersioned) Id() (uint32, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
-	if err != nil {
-		return 0, err
-	}
-	return reader.GetUint32(position)
-}
-
-// Name fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsSizedVersioned) Name() (string, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 12)
-	if err != nil {
-		return "", err
-	}
-	return reader.GetString(position)
-}
-
-// Values fails with a [*tafla.DecodeError] if the field lies outside the bytes.
-func (t Uint32OffsetsSizedVersioned) Values() (tafla.ArrayView[uint16], error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 16)
-	if err != nil {
-		return tafla.ArrayView[uint16]{}, err
-	}
-	return reader.GetUint16Array(position)
-}
-
-// Fields reads every field of a [Uint32OffsetsSizedVersioned] at once, into the
-// [Uint32OffsetsSizedVersionedFields] that it's written from, as its getters
-// read them, and its nested tables and the items of its vectors as their
-// Fields() reads them. Its strings, and its arrays and arrays of structs as
-// their Slice() returns them, share the bytes. It fails with a
-// [*tafla.DecodeError] if a field lies outside the bytes.
-func (t Uint32OffsetsSizedVersioned) Fields() (Uint32OffsetsSizedVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-
-	table := t.bytes
-	if len(table) < 20 {
-		return t.checkedFields()
-	}
-
-	position := int(binary.LittleEndian.Uint32(table[8:]))
-	if position < 0 || position > len(table)-4 {
-		return t.checkedFields()
-	}
-	value1 := binary.LittleEndian.Uint32(table[position:])
-
-	position = int(binary.LittleEndian.Uint32(table[12:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value2 string
-	var err error
-	if value2, err = reader.GetString(position); err != nil {
-		return t.checkedFields()
-	}
-
-	position = int(binary.LittleEndian.Uint32(table[16:]))
-	if position < 0 || position > len(table) {
-		return t.checkedFields()
-	}
-	var value3 []uint16
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return t.checkedFields()
-	}
-	value3 = array2.Slice()
-
-	return Uint32OffsetsSizedVersionedFields{
-		Id:     value1,
-		Name:   value2,
-		Values: value3,
-	}, nil
-}
-
-// checkedFields reads every field of a [Uint32OffsetsSizedVersioned] as its
-// getters read them, for the error of the first field that fails, where Fields'
-// own reads fail. It isn't inlined, which keeps it out of Fields' code.
-//
-//go:noinline
-func (t Uint32OffsetsSizedVersioned) checkedFields() (Uint32OffsetsSizedVersionedFields, error) {
-	reader := tafla.NewTableReader(t.bytes, t.layout())
-	var fields Uint32OffsetsSizedVersionedFields
-
-	position, err := tafla.Uint32FieldOffset(t.bytes, 0, 8)
-	if err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Id, err = reader.GetUint32(position); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 12); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-	if fields.Name, err = reader.GetString(position); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-
-	if position, err = tafla.Uint32FieldOffset(t.bytes, 0, 16); err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-	array2, err := reader.GetUint16Array(position)
-	if err != nil {
-		return Uint32OffsetsSizedVersionedFields{}, err
-	}
-	fields.Values = array2.Slice()
-
-	return fields, nil
-}
-
-// Uint32OffsetsSizedVersionedFields are the fields of a
-// [Uint32OffsetsSizedVersioned], to write.
-type Uint32OffsetsSizedVersionedFields struct {
-	Id     uint32
-	Name   string
-	Values []uint16
-}
-
-// MarshalBinary writes a [Uint32OffsetsSizedVersioned] with every field. It
-// fails with a [*tafla.BuildError] if it's longer than its offset type, uint32,
-// addresses.
-func (f Uint32OffsetsSizedVersionedFields) MarshalBinary() ([]byte, error) {
-	return f.AppendBinary(nil)
-}
-
-// AppendBinary appends a [Uint32OffsetsSizedVersioned] with every field to
-// bytes, as [Uint32OffsetsSizedVersionedFields.MarshalBinary] writes it, and
-// returns the extended bytes, into their capacity when they have room. It fails
-// as MarshalBinary does.
-func (f Uint32OffsetsSizedVersionedFields) AppendBinary(bytes []byte) ([]byte, error) {
-	sizer, err := tafla.NewTableSizer(3, Uint32OffsetsSizedVersioned{}.layout())
 	if err != nil {
 		return nil, err
 	}

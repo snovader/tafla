@@ -55,6 +55,7 @@ use crate::model::{
     Added, Definition, Enum, Field, FieldType, Kind, Layout, NESTED_OFFSET_SIZE, OffsetType,
     Presence, Scalar, ScalarValue, Schema, strongly_connected_components,
 };
+use crate::naming::pascal_case;
 
 /// The runtime's module, unless [`Options::runtime`] names another. The
 /// generated code imports it as `tafla`, whatever its path's last element.
@@ -217,12 +218,6 @@ struct Generator<'a> {
     /// one that allocates in proportion to its bytes, however corrupted,
     /// when it's read whole
     readable_whole: Vec<bool>,
-    /// Whether each message or table that `Fields()` reads whole reads its
-    /// fields in `readFields()`, into a pointer, which `readable_into()`
-    /// decides
-    reads_into: Vec<bool>,
-    /// Whether each definition is a table that a field of another holds
-    nested: Vec<bool>,
     /// What the fast path of `Fields()` reads of each table, inline
     fast: Vec<FastReads>,
 }
@@ -331,7 +326,7 @@ enum Member {
     },
 }
 
-/// A read of a field of `Fields()` or `readFields()` at `position`, an
+/// A read of a field on the fast path of `Fields()` at `position`, an
 /// expression, into `member`, which runs `fail`, a statement that returns,
 /// if it fails
 #[derive(Clone, Copy)]
@@ -365,13 +360,10 @@ impl Fast {
 impl<'a> Generator<'a> {
     fn new(schema: &'a Schema) -> Self {
         let readable_whole = readable_whole(schema);
-        let (nested, holds) = nested_tables(schema);
         Generator {
             schema,
             fixed: FixedSizes::new(schema, MAX_LAID_OUT),
-            reads_into: readable_into(schema, &readable_whole, &nested, &holds),
             readable_whole,
-            nested,
             fast: fast_reads(schema),
         }
     }
@@ -417,16 +409,18 @@ impl<'a> Generator<'a> {
         let (laid_out_scalars, wide_offsets) = self.laid_out();
 
         // The scalars that Fields() reads on its fast path, which reads every
-        // offset with binary too
+        // offset wider than a byte with binary too
         let fast_scalars: Vec<Scalar> = (0..definitions.len())
-            .filter(|&index| self.reads_fast(index))
+            .filter(|&index| self.readable_whole[index])
             .flat_map(|index| &definitions[index].fields)
             .filter_map(|field| match field.field_type {
                 FieldType::Scalar(scalar) => Some(scalar),
                 _ => None,
             })
             .collect();
-        let reads_fast = (0..definitions.len()).any(|index| self.reads_fast(index));
+        let wide_fast = (0..definitions.len()).any(|index| {
+            self.readable_whole[index] && offset_type(&definitions[index]) != OffsetType::Uint8
+        });
         let scalars = || {
             struct_scalars
                 .iter()
@@ -435,7 +429,7 @@ impl<'a> Generator<'a> {
         };
 
         let mut standard = Vec::new();
-        if wide_offsets || reads_fast || scalars().any(|scalar| scalar.size() > 1) {
+        if wide_offsets || wide_fast || scalars().any(|scalar| scalar.size() > 1) {
             standard.push("encoding/binary");
         }
         if (0..definitions.len()).any(|index| self.schema.is_item(index)) {
@@ -958,17 +952,12 @@ impl<'a> Generator<'a> {
     }
 
     /// A message's or table's `Fields()`, which reads every field at once
-    /// into the struct of fields that writes it, in one function, rather
-    /// than through a getter's call for each field. A table's reads them in
-    /// `readFields()`, which the `Fields()` of a table that holds it calls
-    /// with its member.
+    /// into the struct of fields that writes it, on its fast path, in one
+    /// function, and its `checkedFields()`, which reads them through its
+    /// getters where a read on the fast path fails, for the getters' error
     fn fields_reader(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let name = &definition.name;
-        let layout = match definition.kind {
-            Kind::Message(layout) => Some(layout),
-            Kind::Table | Kind::Struct(_) => None,
-        };
         let fields_type = format!("{name}Fields");
         let zero = format!("{fields_type}{{}}");
 
@@ -977,96 +966,83 @@ impl<'a> Generator<'a> {
         writer.open(format!(
             "func ({READER} {name}) Fields() ({fields_type}, error) {{"
         ));
-        if self.reads_fast(index) {
-            self.fast_fields(writer, index);
-            writer.close("}");
-            checked_fields(writer, name);
-        }
+        self.fast_fields(writer, index);
+        writer.close("}");
 
-        // A nested table reads its fields into its parent's, in place,
-        // rather than returning a struct of them that its parent copies, and
-        // its own Fields() calls the same function
-        let zero = if self.reads_into[index] {
-            writer.line(format!("var fields {fields_type}"));
-            writer.open(format!(
-                "if err := {READER}.readFields(&fields); err != nil {{"
-            ));
-            writer.line(format!("return {zero}, err"));
-            writer.close("}");
+        checked_fields(writer, name);
+        writer.line(format!("var fields {fields_type}"));
+        writer.line("var err error");
+        let fail = return_error(&zero);
+        for (index, field) in definition.fields.iter().enumerate() {
             writer.blank();
-            writer.line("return fields, nil");
-            writer.close("}");
-
-            writer.blank();
-            let holders = if self.nested[index] {
-                ", which a table that holds it reads into its own"
-            } else {
-                ""
-            };
-            writer.lines(&prose(&[format!(
-                "readFields reads every field of {} into fields, as Fields reads \
-                 them{holders}.",
-                article(name)
-            )]));
-            writer.open(format!(
-                "func ({READER} {name}) readFields(fields *{fields_type}) error {{"
-            ));
-            String::new()
-        } else {
-            zero
-        };
-
-        let offsets: Vec<String> = (0..definition.fields.len())
-            .map(|index| field_offset(layout, index))
-            .collect();
-        if definition
-            .fields
-            .iter()
-            .zip(&offsets)
-            .any(|(field, offset)| reads_with_reader(offset, field.field_type))
-        {
-            writer.line(reader_line(layout));
+            self.checked_field(writer, index, field, &fail);
         }
-        if !zero.is_empty() {
-            writer.line(format!("var fields {fields_type}"));
-        }
-
-        let mut declared_boolean = false;
-        for (index, (field, offset)) in definition.fields.iter().zip(&offsets).enumerate() {
-            writer.blank();
-            if index == 0 {
-                declare_read(writer, "position", offset, &zero);
-            } else {
-                assign_read(writer, "position", offset, &zero);
-            }
-            let read = WholeRead {
-                member: &format!("fields.{}", exported(&field.name)),
-                position: "position",
-                fail: &return_error(&zero),
-            };
-            self.read_whole_field(writer, index, field, &read, &mut declared_boolean);
-        }
-
         writer.blank();
-        if zero.is_empty() {
-            writer.line("return nil");
-        } else {
-            writer.line("return fields, nil");
-        }
+        writer.line("return fields, nil");
         writer.close("}");
     }
 
-    /// The lines of `Fields()`, or a table's `readFields()`, that make a
-    /// field's `read`, and declare `boolean` for the first bool, which
-    /// `declared_boolean` tracks. `index` tells apart the locals of the
+    /// The lines of `checkedFields()` that read a field
+    /// through its getter into its member, returning the getter's error, as
+    /// `fail` does, where it fails. `index` tells apart the locals of the
     /// fields of one function.
+    fn checked_field(&self, writer: &mut CodeWriter, index: usize, field: &Field, fail: &str) {
+        let name = exported(&field.name);
+        let member = format!("fields.{name}");
+        let getter = format!("{READER}.{name}()");
+        let local = format!("value{index}");
+
+        match field.field_type {
+            FieldType::Scalar(_)
+            | FieldType::String
+            | FieldType::Struct(_)
+            | FieldType::Array(Scalar::Uint8) => assign_or(writer, &member, &getter, fail),
+            FieldType::StringVector => {
+                declare_or(writer, &local, &getter, fail);
+                assign_or(writer, &member, &format!("{local}.Strings()"), fail);
+            }
+            FieldType::Array(Scalar::Bool) => {
+                declare_or(writer, &local, &getter, fail);
+                writer.line(format!("{member} = make([]bool, len({local}))"));
+                writer.open(format!("for index, value := range {local} {{"));
+                writer.line(format!("{member}[index] = value != 0"));
+                writer.close("}");
+            }
+            FieldType::Array(_) | FieldType::StructArray(_) => {
+                declare_or(writer, &local, &getter, fail);
+                writer.line(format!("{member} = {local}.Slice()"));
+            }
+            FieldType::Table(_) => {
+                declare_or(writer, &local, &getter, fail);
+                // Not through its Fields(), whose fast path would read it
+                // again, doubling the reads at each level of nesting
+                assign_or(writer, &member, &format!("{local}.checkedFields()"), fail);
+            }
+            FieldType::Vector(table_index) => {
+                let table = &self.schema.definition(table_index).name;
+                declare_or(writer, &local, &getter, fail);
+                writer.line(format!(
+                    "{member} = make([]{table}Fields, 0, {local}.Len())"
+                ));
+                writer.open(format!("for table, err := range {local}.All() {{"));
+                fail_on_error(writer, fail);
+                declare_or(writer, "item", "table.Fields()", fail);
+                writer.line(format!("{member} = append({member}, item)"));
+                writer.close("}");
+            }
+        }
+    }
+
+    /// The lines of the fast path of `Fields()` that make a field's `read`
+    /// through the reader: of a string, an array or a vector of strings,
+    /// which the fast path doesn't read itself. `index` tells apart the
+    /// locals of the fields of one function.
     fn read_whole_field(
         &self,
         writer: &mut CodeWriter,
         index: usize,
         field: &Field,
         read: &WholeRead,
-        declared_boolean: &mut bool,
     ) {
         let WholeRead {
             member,
@@ -1080,33 +1056,6 @@ impl<'a> Generator<'a> {
                 let local = format!("strings{index}");
                 declare_or(writer, &local, &get("GetStringVector"), fail);
                 assign_or(writer, member, &format!("{local}.Strings()"), fail);
-            }
-            FieldType::Scalar(Scalar::Bool) => {
-                if !*declared_boolean {
-                    writer.line("var boolean uint8");
-                    *declared_boolean = true;
-                }
-                assign_or(writer, "boolean", &get("GetUint8"), fail);
-                writer.line(format!("{member} = boolean != 0"));
-            }
-            // Widened from its bits, as its getter widens them
-            FieldType::Scalar(Scalar::Float16) => {
-                let local = format!("bits{index}");
-                declare_or(writer, &local, &get("GetUint16"), fail);
-                writer.line(format!("{member} = tafla.Float16({local}).Float32()"));
-            }
-            FieldType::Scalar(scalar) => {
-                let getter = get(&format!("Get{}", method(scalar)));
-                match self.enumeration(field) {
-                    // The getter returns the enum's integer type, which a
-                    // local holds until it's converted
-                    Some(enumeration) => {
-                        let local = format!("enum{index}");
-                        declare_or(writer, &local, &getter, fail);
-                        writer.line(format!("{member} = {}({local})", enumeration.name));
-                    }
-                    None => assign_or(writer, member, &getter, fail),
-                }
             }
             FieldType::Array(Scalar::Uint8) => {
                 assign_or(writer, member, &get("GetUint8Array"), fail);
@@ -1126,14 +1075,6 @@ impl<'a> Generator<'a> {
                 writer.line(format!("{member} = {local}.Slice()"));
             }
             FieldType::String => assign_or(writer, member, &get("GetString"), fail),
-            FieldType::Struct(struct_index) => {
-                let structure = self.schema.definition(struct_index);
-                let size = structure.struct_layout().size;
-                let local = format!("struct{index}");
-                let getter = format!("reader.GetStruct({}, {size})", among_arguments(position));
-                declare_or(writer, &local, &getter, fail);
-                writer.line(format!("{member} = read{}({local})", structure.name));
-            }
             FieldType::StructArray(struct_index) => {
                 let structure = self.schema.definition(struct_index);
                 let size = structure.struct_layout().size;
@@ -1148,47 +1089,8 @@ impl<'a> Generator<'a> {
                     structure.name
                 ));
             }
-            // In parentheses, since a composite literal in an if statement's
-            // header would start its block
-            // Into the member, in place, as the table's own Fields() reads it
-            FieldType::Table(table_index) => {
-                let table = &self.schema.definition(table_index).name;
-                writer.open(format!(
-                    "if err = ({table}{{bytes: {READER}.bytes, position: {position}}}).readFields(&{member}); err != nil {{"
-                ));
-                writer.line(fail);
-                writer.close("}");
-            }
-            // Each item is read in place, from its bytes and those after it
-            // in the message
-            FieldType::Vector(table_index) => {
-                let table = &self.schema.definition(table_index).name;
-                let local = format!("vector{index}");
-                declare_or(writer, &local, &get("GetVector"), fail);
-                writer.line(format!(
-                    "{member} = make([]{table}Fields, 0, {local}.Len())"
-                ));
-                writer.open(format!("for bytes, err := range {local}.ItemsInPlace() {{"));
-                fail_on_error(writer, fail);
-                let item = format!("({table}{{bytes: bytes}}).Fields()");
-                declare_or(writer, "item", &item, fail);
-                writer.line(format!("{member} = append({member}, item)"));
-                writer.close("}");
-            }
+            _ => unreachable!("the fast path reads the others itself"),
         }
-    }
-
-    /// Whether `Fields()` of the message or table `index` reads on a fast
-    /// path first: one that `Fields()` reads whole, with fields, whose
-    /// offsets are uint32s, as a nested table's are
-    fn reads_fast(&self, index: usize) -> bool {
-        let definition = self.schema.definition(index);
-        let uint32 = match definition.kind {
-            Kind::Message(layout) => layout.offset_type == OffsetType::Uint32,
-            Kind::Table => true,
-            Kind::Struct(_) => false,
-        };
-        uint32 && self.readable_whole[index] && !definition.fields.is_empty()
     }
 
     /// Whether the fast path of a table that holds the table `index` reads it
@@ -1206,7 +1108,9 @@ impl<'a> Generator<'a> {
     /// for the error of the first field that fails. Each offset is compared
     /// with the bytes past its table rather than added to the table's
     /// position, so that no sum overflows an `int` on a 32-bit host, where
-    /// an offset past the largest `int` reads as negative and fails.
+    /// a uint32 offset past the largest `int` reads as negative and fails.
+    /// A message of uint8 or uint16 offsets reads them at their width, and
+    /// holds no nested tables.
     ///
     /// It reads each field, and each field of a nested table that it reads
     /// inline, into a local, and returns them in one composite literal,
@@ -1221,7 +1125,8 @@ impl<'a> Generator<'a> {
     fn fast_fields(&self, writer: &mut CodeWriter, index: usize) {
         let definition = self.schema.definition(index);
         let fail = format!("return {READER}.checkedFields()");
-        let slots = definition.fields.len() * NESTED_OFFSET_SIZE;
+        let offset_size = offset_type(definition).size();
+        let slots = definition.fields.len() * offset_size;
         let mut fast = Fast::new(fail.clone());
 
         let layout = match definition.kind {
@@ -1236,7 +1141,7 @@ impl<'a> Generator<'a> {
         let base = format!("{READER}.position");
         let place = if let Some(layout) = layout {
             // Its fields' offsets follow its header
-            let header = layout.header_slots() * NESTED_OFFSET_SIZE;
+            let header = layout.header_slots() * offset_size;
             writer.line(format!("table := {READER}.bytes"));
             writer.open(format!("if len(table) < {} {{", header + slots));
             writer.line(&fail);
@@ -1298,11 +1203,20 @@ impl<'a> Generator<'a> {
             format!("{base} + position")
         };
 
+        let offset_type = offset_type(definition);
         let mut members = Vec::new();
         for (field_index, field) in definition.fields.iter().enumerate() {
             let name = exported(&field.name);
-            let slot = at(table, slots + field_index * NESTED_OFFSET_SIZE);
-            let read = format!("int(binary.LittleEndian.Uint32({slot}))");
+            let slot = slots + field_index * offset_type.size();
+            let read = match offset_type {
+                OffsetType::Uint8 => format!("int({table}[{slot}])"),
+                OffsetType::Uint16 => {
+                    format!("int(binary.LittleEndian.Uint16({}))", at(table, slot))
+                }
+                OffsetType::Uint32 => {
+                    format!("int(binary.LittleEndian.Uint32({}))", at(table, slot))
+                }
+            };
             writer.blank();
             if fast.declared_position {
                 writer.line(format!("position = {read}"));
@@ -1446,7 +1360,7 @@ impl<'a> Generator<'a> {
                 };
                 // The fast path reads every scalar itself, so none of
                 // these reads declares a boolean
-                self.read_whole_field(writer, fast.locals, field, &read, &mut false);
+                self.read_whole_field(writer, fast.locals, field, &read);
             }
         }
 
@@ -2153,8 +2067,16 @@ fn fields_docs(definition: &Definition) -> Vec<String> {
     docs
 }
 
+/// The offset type of a message, or of a nested table, uint32
+fn offset_type(definition: &Definition) -> OffsetType {
+    match definition.kind {
+        Kind::Message(layout) => layout.offset_type,
+        Kind::Table | Kind::Struct(_) => OffsetType::Uint32,
+    }
+}
+
 /// The start of `checkedFields()`, whose body reads a message's or table's
-/// fields as `Fields()` did before its fast path
+/// fields through its getters
 fn checked_fields(writer: &mut CodeWriter, name: &str) {
     writer.blank();
     writer.lines(&prose(&[format!(
@@ -2213,22 +2135,6 @@ fn reader_line(layout: Option<Layout>) -> String {
     }
 }
 
-/// Whether each definition is a table that a field of another holds, and
-/// whether each holds such a table
-fn nested_tables(schema: &Schema) -> (Vec<bool>, Vec<bool>) {
-    let mut nested = vec![false; schema.definitions.len()];
-    let mut holds = vec![false; schema.definitions.len()];
-    for (index, definition) in schema.definitions.iter().enumerate() {
-        for field in &definition.fields {
-            if let FieldType::Table(table) = field.field_type {
-                nested[table] = true;
-                holds[index] = true;
-            }
-        }
-    }
-    (nested, holds)
-}
-
 /// What the fast path of each table's `Fields()` reads, from those of the
 /// tables nested in it, which the checker keeps from nesting themselves, so
 /// that each is computed once. A vector's items are read in their own loop,
@@ -2268,29 +2174,6 @@ fn fast_reads(schema: &Schema) -> Vec<FastReads> {
     let mut memo = vec![None; schema.definitions.len()];
     (0..schema.definitions.len())
         .map(|index| reads(schema, index, &mut memo))
-        .collect()
-}
-
-/// Whether each message or table that `Fields()` reads whole reads its
-/// fields in `readFields()`, into a pointer, as its own `Fields()` and that of
-/// a table that holds it call it: each nested table, and each message or table
-/// that holds one, but the items of vectors. A struct of fields returned whole
-/// is zeroed and copied by each caller, and on the stack when it doesn't fit
-/// in registers, as the Go comparison's document's columns don't: reading the
-/// document into a pointer, as well as its columns, took 0.92 of the time
-/// that returning it took, in Go 1.27 on an Apple M2 Pro. An item of a vector
-/// that holds a table returns its struct, small enough for registers, which
-/// read the vector of 100 nested tables 2–3% faster than a pointer.
-fn readable_into(
-    schema: &Schema,
-    readable_whole: &[bool],
-    nested: &[bool],
-    holds: &[bool],
-) -> Vec<bool> {
-    (0..schema.definitions.len())
-        .map(|index| {
-            readable_whole[index] && (nested[index] || holds[index] && !schema.is_item(index))
-        })
         .collect()
 }
 
@@ -2643,14 +2526,6 @@ fn fail_on_error(writer: &mut CodeWriter, fail: &str) {
 fn find_field(writer: &mut CodeWriter, offset: &str, zero: &str) {
     writer.line(format!("position, err := {offset}"));
     return_on_error(writer, zero);
-}
-
-/// The lines that assign `value` and the error of `read`, a call that
-/// returns them, returning `zero` and the error if it fails
-fn assign_read(writer: &mut CodeWriter, value: &str, read: &str, zero: &str) {
-    writer.open(format!("if {value}, err = {read}; err != nil {{"));
-    writer.line(return_error(zero));
-    writer.close("}");
 }
 
 /// The lines that declare `local`, of the value of `read`, a call that
@@ -3328,21 +3203,6 @@ fn exported(name: &str) -> String {
     }
 }
 
-/// A `snake_case` name in `PascalCase`, as Go exports it. Like `camelCase`,
-/// it drops the underscores, which the checker keeps names distinct without.
-fn pascal_case(snake: &str) -> String {
-    snake
-        .split('_')
-        .map(|word| {
-            let mut characters = word.chars();
-            characters
-                .next()
-                .map(|first| first.to_ascii_uppercase().to_string() + characters.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
-}
-
 /// "a [Name]" or "an [Name]", the name linked in documentation
 fn article(name: &str) -> String {
     format!("{} [{name}]", indefinite_article(name))
@@ -3353,707 +3213,23 @@ fn go_string(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// The lines of a doc comment of `docs`, as gofmt leaves them: gofmt
-/// reformats the doc comments of top-level declarations, as `go/doc/comment`
-/// parses and prints them, which this follows. It finds the same blocks:
-/// paragraphs, headings, including the old style of a line alone between
-/// paragraphs, code, which is indented and printed after a tab, and lists,
-/// which are indented too, and prints them with gofmt's indentation and
-/// blank lines. In paragraphs, gofmt prints two backticks as “ and two
-/// single quotes as ”, and link definitions, lines of `[text]: url` alone in
-/// a paragraph, after the other blocks. Trailing spaces are trimmed, as in
-/// every comment.
-///
-/// gofmt prints some comments in a form that it would print otherwise again,
-/// such as code after a list, which it reads as the list's again, so the
-/// comment is reformatted until gofmt would leave it as it is.
+/// The lines of a doc comment of `docs`, each line after `// `. gofmt
+/// reformats some doc comments of top-level declarations, as
+/// `go/doc/comment` parses and prints them: indented lines, as code or
+/// lists, two backticks or single quotes, as “ and ”, runs of blank lines,
+/// a line alone between paragraphs, as a heading, and link definitions
+/// before other text. Such docs are written as they are, as every target
+/// writes its docs, and gofmt reformats them, as the README says.
 fn go_doc(docs: &[String]) -> Vec<String> {
-    let mut comment = format_doc(docs);
-    // Each round joins blocks, so a few rounds end it
-    for _ in 0..8 {
-        let text: Vec<String> = comment
-            .iter()
-            .map(|line| {
-                let text = &line[2..];
-                text.strip_prefix(' ').unwrap_or(text).to_owned()
-            })
-            .collect();
-        let again = format_doc(&text);
-        if again == comment {
-            break;
-        }
-        comment = again;
-    }
-    comment
-}
-
-/// The lines of a doc comment of `docs` as gofmt prints them once
-fn format_doc(docs: &[String]) -> Vec<String> {
-    let text = docs.join("\n");
-    let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-    let lines = unindent(&lines);
-    let blocks = parse_blocks(&lines);
-
-    let mut printed = Vec::new();
-    let mut link_definitions = Vec::new();
-    let mut printed_blocks = 0;
-    for block in &blocks {
-        if let Block::Links(definitions) = block {
-            link_definitions.extend(definitions.iter().cloned());
-            continue;
-        }
-        if printed_blocks > 0 && block.blank_before() {
-            printed.push(String::new());
-        }
-        block.print(&mut printed);
-        printed_blocks += 1;
-    }
-
-    if !link_definitions.is_empty() {
-        // Used link definitions first, then the others, which gofmt only
-        // tells apart by the links in the text, as in `[text]`
-        let text_lines = printed.join("\n");
-        let (used, unused): (Vec<_>, Vec<_>) = link_definitions
-            .into_iter()
-            .partition(|(text, _)| text_lines.contains(&format!("[{text}]")));
-        for group in [used, unused] {
-            if group.is_empty() {
-                continue;
-            }
-            printed.push(String::new());
-            for (text, url) in group {
-                printed.push(format!("[{text}]: {url}"));
-            }
-        }
-    }
-
-    printed
-        .into_iter()
-        .map(|line| {
-            let line = line.trim_end();
-            if line.is_empty() {
-                "//".to_owned()
-            } else if line.starts_with('\t') {
-                format!("//{line}")
-            } else {
-                format!("// {line}")
-            }
-        })
-        .collect()
-}
-
-/// A block of a doc comment, as `go/doc/comment` parses it
-enum Block {
-    Paragraph(Vec<String>),
-    Heading(String),
-    Code(Vec<String>),
-    List(List),
-    /// Link definitions, `[text]: url`, which are printed last
-    Links(Vec<(String, String)>),
-}
-
-struct List {
-    /// Whether a blank line came before the list
-    blank_before: bool,
-    /// Whether a blank line came between its items
-    blank_between: bool,
-    /// The number of each item, or `None` in a bullet list, and the lines of
-    /// each of its paragraphs
-    items: Vec<(Option<String>, Vec<Vec<String>>)>,
-}
-
-impl Block {
-    /// Whether gofmt prints a blank line before the block, as it does before
-    /// every block but a list that had none before it, and whose items have
-    /// none between them
-    fn blank_before(&self) -> bool {
-        match self {
-            Self::List(list) => list.blank_before || list.blank_between,
-            _ => true,
-        }
-    }
-
-    fn print(&self, out: &mut Vec<String>) {
-        match self {
-            Self::Paragraph(lines) => out.extend(lines.iter().map(|line| quotes(line))),
-            Self::Heading(text) => out.push(format!("# {text}")),
-            Self::Code(lines) => {
-                for line in lines {
-                    if line.is_empty() {
-                        out.push(String::new());
-                    } else {
-                        out.push(format!("\t{line}"));
-                    }
-                }
-            }
-            Self::List(list) => {
-                for (index, (number, paragraphs)) in list.items.iter().enumerate() {
-                    if index > 0 && list.blank_between {
-                        out.push(String::new());
-                    }
-                    let marker = match number {
-                        Some(number) => format!(" {number}. "),
-                        None => "  - ".to_owned(),
-                    };
-                    for (paragraph, lines) in paragraphs.iter().enumerate() {
-                        if paragraph > 0 {
-                            out.push(String::new());
-                        }
-                        for (line_index, line) in lines.iter().enumerate() {
-                            let prefix = if paragraph == 0 && line_index == 0 {
-                                marker.as_str()
-                            } else {
-                                "    "
-                            };
-                            out.push(format!("{prefix}{}", quotes(line)));
-                        }
-                    }
-                }
-            }
-            Self::Links(_) => {}
-        }
-    }
-}
-
-/// Text as gofmt prints it in a paragraph: with two backticks as “ and two
-/// single quotes as ”, but in runs of three or more backticks
-fn quotes(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("``") {
-            if after.starts_with('`') {
-                let run = rest.len() - rest.trim_start_matches('`').len();
-                out.push_str(&rest[..run]);
-                rest = &rest[run..];
-            } else {
-                out.push('“');
-                rest = after;
-            }
-        } else if let Some(after) = rest.strip_prefix("''") {
-            out.push('”');
-            rest = after;
-        } else {
-            let character = rest.chars().next().unwrap_or_default();
-            out.push(character);
-            rest = &rest[character.len_utf8()..];
-        }
-    }
-    out
-}
-
-fn is_indented(line: &str) -> bool {
-    line.starts_with([' ', '\t'])
-}
-
-fn leading_space(line: &str) -> &str {
-    &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
-}
-
-/// The lines without the space and tabs that they all start with, blank
-/// lines empty, and without leading and trailing blank lines
-fn unindent(lines: &[String]) -> Vec<String> {
-    let is_blank = |line: &String| line.is_empty();
-    let start = lines.iter().position(|line| !is_blank(line));
-    let Some(start) = start else {
-        return Vec::new();
-    };
-    let end = lines
-        .iter()
-        .rposition(|line| !is_blank(line))
-        .unwrap_or(start)
-        + 1;
-    let lines = &lines[start..end];
-
-    let mut prefix = leading_space(&lines[0]).to_owned();
-    for line in &lines[1..] {
-        if !line.is_empty() {
-            let common = prefix
-                .bytes()
-                .zip(leading_space(line).bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
-            prefix.truncate(common);
-        }
-    }
-
-    let mut out: Vec<String> = lines
-        .iter()
-        .map(|line| {
-            let line = line.strip_prefix(prefix.as_str()).unwrap_or(line);
-            if line.trim().is_empty() {
-                String::new()
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect();
-    while out.first().is_some_and(String::is_empty) {
-        out.remove(0);
-    }
-    while out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    out
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SpanKind {
-    Code,
-    Heading,
-    List,
-    OldHeading,
-    Paragraph,
-}
-
-/// The blocks of unindented lines, as `go/doc/comment`'s `Parse` finds them
-fn parse_blocks(lines: &[String]) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut previous_end = 0;
-    for (start, end, kind) in parse_spans(lines) {
-        let span = &lines[start..end];
-        blocks.push(match kind {
-            SpanKind::List => Block::List(parse_list(span, previous_end < start)),
-            SpanKind::Code => Block::Code(unindent(span)),
-            SpanKind::OldHeading => Block::Heading(span[0].trim().to_owned()),
-            SpanKind::Heading => Block::Heading(span[0][1..].trim().to_owned()),
-            SpanKind::Paragraph => match parse_links(span) {
-                Some(definitions) => Block::Links(definitions),
-                None => Block::Paragraph(span.to_vec()),
-            },
-        });
-        previous_end = end;
-    }
-    blocks
-}
-
-/// The spans of lines of each kind, as `go/doc/comment`'s `parseSpans`
-/// finds them, with its heuristics for unindented lists and code
-fn parse_spans(lines: &[String]) -> Vec<(usize, usize, SpanKind)> {
-    let mut spans = Vec::new();
-    let mut index = 0;
-    let mut force_indent = 0;
-
-    'spans: loop {
-        while index < lines.len() && lines[index].is_empty() {
-            index += 1;
-        }
-        if index >= lines.len() {
-            break;
-        }
-
-        let start = index;
-        let mut end;
-        let kind = if index < force_indent || is_indented(&lines[index]) {
-            // Ends before the next unindented line, but for the items of an
-            // unindented list up to the first blank line
-            let mut unindented_list = is_list(&lines[index]) && index < force_indent;
-            index += 1;
-            while index < lines.len()
-                && (lines[index].is_empty()
-                    || index < force_indent
-                    || is_indented(&lines[index])
-                    || (unindented_list && is_list(&lines[index])))
-            {
-                if lines[index].is_empty() {
-                    unindented_list = false;
-                }
-                index += 1;
-            }
-
-            end = index;
-            while end > start && lines[end - 1].is_empty() {
-                end -= 1;
-            }
-            // An unindented closing brace ends a code block that was meant
-            // to be indented
-            if end < lines.len() && lines[end].starts_with('}') {
-                end += 1;
-            }
-
-            if is_list(&lines[start]) {
-                SpanKind::List
-            } else {
-                SpanKind::Code
-            }
-        } else {
-            index += 1;
-            while index < lines.len() && !lines[index].is_empty() && !is_indented(&lines[index]) {
-                index += 1;
-            }
-            end = index;
-
-            // Unindented lines followed by indented ones, without a blank
-            // line, may be the start of a list or code that wasn't indented
-            if index < lines.len() && !lines[index].is_empty() && !is_list(&lines[index]) {
-                if is_list(&lines[index - 1]) {
-                    force_indent = end;
-                    end -= 1;
-                    while end > start && is_list(&lines[end - 1]) {
-                        end -= 1;
-                    }
-                } else if lines[index - 1].ends_with('{') || lines[index - 1].ends_with('\\') {
-                    force_indent = end;
-                    end -= 1;
-                }
-
-                if start == end && force_indent > start {
-                    index = start;
-                    continue 'spans;
-                }
-            }
-
-            if end - start == 1 && is_heading(&lines[start]) {
-                SpanKind::Heading
-            } else if end - start == 1 && is_old_heading(lines, start) {
-                SpanKind::OldHeading
-            } else {
-                SpanKind::Paragraph
-            }
-        };
-
-        spans.push((start, end, kind));
-        index = end;
-    }
-
-    spans
-}
-
-/// Whether a line is a heading of the form `# Text`
-fn is_heading(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    bytes.len() >= 2
-        && bytes[0] == b'#'
-        && (bytes[1] == b' ' || bytes[1] == b'\t')
-        && line.trim() != "#"
-}
-
-/// Whether line `index` is an old-style heading: a line alone between blank
-/// lines, before a paragraph, that starts with a capital letter and ends with
-/// a letter or digit, with no punctuation but parentheses and commas, a `'`
-/// only in `'s`, and a `.` only before other than a space
-fn is_old_heading(lines: &[String], index: usize) -> bool {
-    if index == 0
-        || !lines[index - 1].is_empty()
-        || index + 2 >= lines.len()
-        || !lines[index + 1].is_empty()
-        || !leading_space(&lines[index + 2]).is_empty()
-    {
-        return false;
-    }
-
-    let line = lines[index].trim();
-    let Some(first) = line.chars().next() else {
-        return false;
-    };
-    if !first.is_alphabetic() || !first.is_uppercase() {
-        return false;
-    }
-    let last = line.chars().next_back().unwrap_or(first);
-    if !last.is_alphabetic() && !last.is_numeric() {
-        return false;
-    }
-    if line.contains(|character| ";:!?+*/=[]{}_^°&§~%#@<\">\\".contains(character)) {
-        return false;
-    }
-
-    for (position, _) in line.match_indices('\'') {
-        let after = &line[position + 1..];
-        if after != "s" && !after.starts_with("s ") {
-            return false;
-        }
-    }
-    for (position, _) in line.match_indices('.') {
-        let after = &line[position + 1..];
-        if after.is_empty() || after.starts_with(' ') {
-            return false;
-        }
-    }
-
-    true
-}
-
-/// The number of a list item's marker, or `None` for a bullet, and the rest
-/// of the line, if the line starts with a marker after any indentation
-fn list_marker(line: &str) -> Option<(Option<String>, &str)> {
-    let line = line.trim();
-    let first = line.chars().next()?;
-
-    let (number, rest) = if matches!(first, '•' | '*' | '+' | '-') {
-        (None, &line[first.len_utf8()..])
-    } else if first.is_ascii_digit() {
-        let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let after = &line[digits..];
-        if !after.starts_with(['.', ')']) {
-            return None;
-        }
-        (Some(line[..digits].to_owned()), &after[1..])
-    } else {
-        return None;
-    };
-
-    if !is_indented(rest) || rest.trim().is_empty() {
-        return None;
-    }
-    Some((number, rest))
-}
-
-fn is_list(line: &str) -> bool {
-    list_marker(line).is_some()
-}
-
-/// A list, as `go/doc/comment`'s `list` parses it: an item starts at a line
-/// with a marker of the first item's kind, and its paragraphs are its lines
-/// up to the next marker, split at blank lines
-fn parse_list(lines: &[String], blank_before: bool) -> List {
-    let numbered = list_marker(&lines[0]).is_some_and(|(number, _)| number.is_some());
-    let mut list = List {
-        blank_before,
-        blank_between: false,
-        items: Vec::new(),
-    };
-    let mut text: Vec<String> = Vec::new();
-
-    let flush = |list: &mut List, text: &mut Vec<String>| {
-        if let Some(item) = list.items.last_mut()
-            && !text.is_empty()
-        {
-            item.1.push(std::mem::take(text));
-        }
-        text.clear();
-    };
-
-    for line in lines {
-        let mut line = line.as_str();
-        if let Some((number, rest)) = list_marker(line)
-            && number.is_some() == numbered
-        {
-            flush(&mut list, &mut text);
-            list.items.push((number, Vec::new()));
-            line = rest;
-        }
-        let line = line.trim();
-        if line.is_empty() {
-            list.blank_between = true;
-            flush(&mut list, &mut text);
-            continue;
-        }
-        text.push(line.to_owned());
-    }
-    flush(&mut list, &mut text);
-
-    // An item of several paragraphs is printed with blank lines between
-    // every item, as gofmt prints such a list
-    if list
-        .items
-        .iter()
-        .any(|(_, paragraphs)| paragraphs.len() != 1)
-    {
-        list.blank_between = true;
-    }
-    list
-}
-
-/// The link definitions of a paragraph whose every line is one, as
-/// `[text]: url` with a scheme
-fn parse_links(lines: &[String]) -> Option<Vec<(String, String)>> {
-    lines
-        .iter()
-        .map(|line| {
-            let rest = line.strip_prefix('[')?;
-            let close = rest.find("]:")?;
-            let after = &rest[close + 2..];
-            if after.len() < 2 || !after.starts_with([' ', '\t']) {
-                return None;
-            }
-            let url = after.trim();
-            let scheme = &url[..url.find("://")?];
-            let is_scheme = !scheme.is_empty()
-                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-                && scheme
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
-            is_scheme.then(|| (rest[..close].to_owned(), url.to_owned()))
-        })
+    docs.iter()
+        .flat_map(|line| line.split('\n'))
+        .map(|line| format!("// {line}").trim_end().to_owned())
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Doc comments as the generator writes them, which gofmt leaves as they
-    /// are: each expected comment is gofmt's output of the docs
-    // A table of cases, each a few lines
-    #[allow(clippy::too_many_lines)]
-    #[test]
-    fn test_go_doc_as_gofmt_prints_it() {
-        let cases: [(&[&str], &[&str]); 8] = [
-            // An old-style heading, a line alone between paragraphs
-            (
-                &["A heading test", "", "Header layout", "", "More text."],
-                &[
-                    "// A heading test",
-                    "//",
-                    "// # Header layout",
-                    "//",
-                    "// More text.",
-                ],
-            ),
-            // Unindented list markers, which are text
-            (
-                &[
-                    "Unindented list:",
-                    "- item one",
-                    "- item two",
-                    "1. numbered",
-                    "Text after.",
-                ],
-                &[
-                    "// Unindented list:",
-                    "// - item one",
-                    "// - item two",
-                    "// 1. numbered",
-                    "// Text after.",
-                ],
-            ),
-            // An indented list, and code
-            (
-                &[
-                    "Indented:",
-                    "  - item one",
-                    "  - item two",
-                    "    continued",
-                    "After list.",
-                    "   code line",
-                    "     deeper",
-                    "back to text.",
-                ],
-                &[
-                    "// Indented:",
-                    "//   - item one",
-                    "//   - item two",
-                    "//     continued",
-                    "//",
-                    "// After list.",
-                    "//",
-                    "//\tcode line",
-                    "//\t  deeper",
-                    "//",
-                    "// back to text.",
-                ],
-            ),
-            // Headings, quotes and code after a tab
-            (
-                &[
-                    "# Explicit heading",
-                    "text",
-                    "",
-                    "# Heading",
-                    "",
-                    "Text with ``quotes'' and ```fences``` and 'single'",
-                    "\ttab code",
-                ],
-                &[
-                    "// # Explicit heading",
-                    "// text",
-                    "//",
-                    "// # Heading",
-                    "//",
-                    "// Text with “quotes” and ```fences``` and 'single'",
-                    "//",
-                    "//\ttab code",
-                ],
-            ),
-            // Link definitions, which go last
-            (
-                &[
-                    "Text [link] and `code` and [Name].",
-                    "",
-                    "[link]: https://example.com",
-                    "[other]: https://example.org",
-                    "",
-                    "Last.",
-                ],
-                &[
-                    "// Text [link] and `code` and [Name].",
-                    "//",
-                    "// Last.",
-                    "//",
-                    "// [link]: https://example.com",
-                    "//",
-                    "// [other]: https://example.org",
-                ],
-            ),
-            // Lines that are all indented alike
-            (
-                &["    all indented", "    lines"],
-                &["// all indented", "// lines"],
-            ),
-            // A list of paragraphs, and code after a list, which gofmt reads as
-            // the list's
-            (
-                &[
-                    "A list with paragraphs:",
-                    "",
-                    "  - first",
-                    "",
-                    "    second paragraph",
-                    "  - next",
-                    "",
-                    "1) one",
-                    "   2) two",
-                    "",
-                    "End {",
-                    "    code",
-                    "}",
-                ],
-                &[
-                    "// A list with paragraphs:",
-                    "//",
-                    "//   - first",
-                    "//",
-                    "//     second paragraph",
-                    "//",
-                    "//   - next",
-                    "//",
-                    "// 1) one",
-                    "//",
-                    "//  2. two",
-                    "//",
-                    "//     End {",
-                    "//     code",
-                    "//     }",
-                ],
-            ),
-            // Code that wasn't indented: a function, and a line continued
-            (
-                &[
-                    "Ends with a func:",
-                    "func main() {",
-                    "\tfmt.Println(\"hi\")",
-                    "}",
-                    "And a backslash \\",
-                    "    continued",
-                ],
-                &[
-                    "// Ends with a func:",
-                    "//",
-                    "//\tfunc main() {",
-                    "//\t\tfmt.Println(\"hi\")",
-                    "//\t}",
-                    "//",
-                    "//\tAnd a backslash \\",
-                    "//\t    continued",
-                ],
-            ),
-        ];
-
-        for (docs, expected) in cases {
-            let docs: Vec<String> = docs.iter().map(|&line| line.to_owned()).collect();
-            assert_eq!(go_doc(&docs), expected, "{docs:?}");
-        }
-    }
 
     #[test]
     fn test_package_names() {

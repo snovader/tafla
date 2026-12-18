@@ -24,23 +24,14 @@ final class GeneratedCode {
     private static final boolean UNSIZED = false;
 
     /**
-     * The messages of layouts.tafla, whose fields are the same: each offset type, with and without
-     * the table's length and a version in its header, the largest version that the offset type
-     * holds without the length, and a small one after it
+     * The messages of layouts.tafla, whose fields are the same: those of the layouts that the other
+     * schemas don't declare, with the largest version that the offset type holds
      */
     private static final List<GeneratedMessage> LAYOUTS = List.of(
-        message("layouts.Uint8Offsets", OffsetType.UINT8, UNSIZED),
-        message("layouts.Uint8OffsetsSized", OffsetType.UINT8, SIZED),
         message("layouts.Uint8OffsetsVersioned", OffsetType.UINT8, UNSIZED, version(255)),
-        message("layouts.Uint8OffsetsSizedVersioned", OffsetType.UINT8, SIZED, version(0)),
-        message("layouts.Uint16Offsets", OffsetType.UINT16, UNSIZED),
         message("layouts.Uint16OffsetsSized", OffsetType.UINT16, SIZED),
         message("layouts.Uint16OffsetsVersioned", OffsetType.UINT16, UNSIZED, version(65_535)),
-        message("layouts.Uint16OffsetsSizedVersioned", OffsetType.UINT16, SIZED, version(1)),
-        message("layouts.Uint32Offsets"),
-        message("layouts.Uint32OffsetsSized", OffsetType.UINT32, SIZED),
-        message("layouts.Uint32OffsetsVersioned", version(4_294_967_295L)),
-        message("layouts.Uint32OffsetsSizedVersioned", OffsetType.UINT32, SIZED, version(2))
+        message("layouts.Uint32OffsetsSized", OffsetType.UINT32, SIZED)
     );
 
     /**

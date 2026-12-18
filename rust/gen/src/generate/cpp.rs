@@ -2664,8 +2664,8 @@ fn enumerator(name: &str) -> String {
     }
 }
 
-/// A definition's name, with a `_` after a macro's, which the names of its
-/// fields struct and views start with too
+/// A definition's or an enum's name, with a `_` after a macro's, which the
+/// names of a definition's fields struct and views start with too
 fn type_name(name: &str) -> String {
     if TYPE_MACROS.contains(&name) {
         format!("{name}_")

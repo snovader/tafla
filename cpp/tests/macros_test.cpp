@@ -2,8 +2,8 @@
 // macros that compilers predefine outside strict ISO modes, such as GNU's
 // `linux` and `unix`, and those of C's, glibc's and Windows' headers, such as
 // `EOF`, `major()` and `min()`, which this test defines as those would.
-// The generated code renames fields, enum values and namespaces of their
-// names, and the runtime calls `(std::min)()` rather than `std::min()`.
+// The generated code renames fields, enum values, types and namespaces of
+// their names, and the runtime calls `(std::min)()` rather than `std::min()`.
 
 #include <gtest/gtest.h>
 
@@ -35,6 +35,10 @@
 #include <variant>
 #include <vector>
 
+// The header of `SIGINT`, which the schema names a type after, as it does
+// `EOF` and `NULL`, which <cstdio> and <cstddef> define
+#include <csignal>
+
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): they're what's tested
 #define linux 1
 #define unix 1
@@ -61,9 +65,16 @@ namespace {
 
 namespace generated = linux_::EOF_::schema_Upper::b_c;
 
-TEST(Macros, FieldsNamedAfterMacrosAreWrittenAndRead) {
+// The test fails to compile if the generated code keeps the names of these
+// macros
+#if !defined(EOF) || !defined(NULL) || !defined(SIGINT)
+#error "EOF, NULL and SIGINT are defined by the C headers that this test includes"
+#endif
+
+TEST(Macros, FieldsAndTypesNamedAfterMacrosAreWrittenAndRead) {
     const std::array<float, 2> low{1.5F, -2.0F};
     const std::array<float, 1> high{3.0F};
+    const std::array<generated::NULL_, 2> nulls{{{.x = 0.5}, {.x = 2.5}}};
     const auto bytes =
         generated::MacrosFields{
             .linux_ = 1,
@@ -79,6 +90,8 @@ TEST(Macros, FieldsNamedAfterMacrosAreWrittenAndRead) {
             .far_ = 11,
             .small_ = 12,
             .interface_ = {.min_ = low, .max_ = high},
+            .eof = {.x = 13},
+            .nulls = nulls,
         }
             .serialize();
 
@@ -97,9 +110,11 @@ TEST(Macros, FieldsNamedAfterMacrosAreWrittenAndRead) {
     EXPECT_EQ(macros.small_(), 12);
     EXPECT_EQ(macros.interface_().min_().to_vector(), (std::vector<float>{1.5F, -2.0F}));
     EXPECT_EQ(macros.interface_().max_().to_vector(), (std::vector<float>{3.0F}));
+    EXPECT_EQ(macros.eof().x(), 13);
+    EXPECT_EQ(macros.nulls().to_vector(), (std::vector<generated::NULL_>{{.x = 0.5}, {.x = 2.5}}));
 }
 
-TEST(Macros, EnumValuesNamedAfterMacrosAreTheirIntegers) {
+TEST(Macros, EnumsAndTheirValuesNamedAfterMacrosAreTheirIntegers) {
     static_assert(static_cast<std::uint8_t>(generated::Host::linux_) == 0);
     static_assert(static_cast<std::uint8_t>(generated::Host::unix_) == 1);
     static_assert(static_cast<std::uint8_t>(generated::Host::min_) == 2);
@@ -111,11 +126,14 @@ TEST(Macros, EnumValuesNamedAfterMacrosAreTheirIntegers) {
 
     // A message of only fields of fixed size, which the generated code writes
     // whole rather than through a writer
-    const auto bytes = generated::PlatformFields{.host = generated::Host::interface_}.serialize();
-    TableBuilder builder(1, generated::Platform::LAYOUT);
+    const auto bytes =
+        generated::PlatformFields{.host = generated::Host::interface_, .signal = generated::SIGINT_::abort}.serialize();
+    TableBuilder builder(2, generated::Platform::LAYOUT);
     builder.set_uint8(7);
+    builder.set_uint8(6);
     EXPECT_EQ(bytes, builder.to_bytes());
     EXPECT_EQ(generated::Platform(bytes).host(), generated::Host::interface_);
+    EXPECT_EQ(generated::Platform(bytes).signal(), generated::SIGINT_::abort);
 }
 
 }  // namespace

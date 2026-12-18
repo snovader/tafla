@@ -305,6 +305,33 @@ fn the_cpp_namespace_is_the_package_or_the_schemas_name() {
     }
 }
 
+/// The macros of C's headers, such as `EOF` and `NULL`, are names of only
+/// C++'s generated code, which renames the messages, tables, structs and
+/// enums named after them, so every target generates code for a schema that
+/// declares them
+#[test]
+fn declarations_named_after_c_macros_generate_for_every_target() {
+    let source = "message NAN { eof: EOF; nulls: [NULL]; signal: SIGINT; }\n\
+                  table EOF { x: uint8; }\n\
+                  struct NULL { x: float64; }\n\
+                  enum SIGINT: uint8 { a = 0; }\n";
+
+    for name in Target::names() {
+        let files = generate("macros.tafla", source, name, &Options::default());
+        assert_ne!(files, Vec::new(), "{name}");
+    }
+
+    let header = &generate("macros.tafla", source, "cpp", &Options::default())[0].contents;
+    for declaration in [
+        "class NAN_ {",
+        "class EOF_ {",
+        "struct NULL_ {",
+        "enum class SIGINT_ : std::uint8_t {",
+    ] {
+        assert!(header.contains(declaration), "{declaration}");
+    }
+}
+
 #[test]
 fn the_csharp_namespace_is_the_package_or_the_schemas_name() {
     let namespace = |file_name: &str, package: Option<&str>| {
@@ -542,8 +569,8 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
     // Go writes a message's fields of fixed size itself, with
     // encoding/binary for offsets and scalars wider than a byte, and math
     // for floats, and others with the runtime's writer. Fields() reads those
-    // of a message or table with uint32 offsets itself, with encoding/binary
-    // for every offset, and math for floats, and others with the reader.
+    // itself, with encoding/binary for every offset wider than a byte, and
+    // math for floats, and others with the reader.
     for (source, binary, math) in [
         (
             "message M (offset_type: uint8) { b: bool; s: string; }",
@@ -566,6 +593,20 @@ fn go_imports_encoding_binary_and_math_for_the_fields_that_it_lays_out() {
         assert_eq!(imports("encoding/binary"), binary, "{source}");
         assert_eq!(imports("math"), math, "{source}");
     }
+}
+
+#[test]
+fn go_writes_each_line_of_a_doc_comment_as_a_line_comment() {
+    // As the schema holds it, blank and indented lines too, without the
+    // reformatting of gofmt, which the README describes
+    let source = "/// A point, in two lines\n/// of prose.\n///\n///     an indented line\n\
+                  /// - an item\nmessage Point { x: uint8; }\n";
+
+    let files = generate("point.tafla", source, "go", &Options::default());
+
+    let comment = "\n// A point, in two lines\n// of prose.\n//\n//     an indented line\n\
+                   // - an item\ntype Point struct {\n";
+    assert!(files[0].contents.contains(comment), "{}", files[0].contents);
 }
 
 #[test]
