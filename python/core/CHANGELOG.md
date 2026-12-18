@@ -215,20 +215,21 @@ repository's first commits, for code built from its source before the release.
   slots alone are longer than the offset type addresses, as the constructor
   does for the root's header, rather than `MemoryError` or `OverflowError`
   from allocating them, which differed by the count and the implementation.
-- `TableBuilder` writes tables nested at any depth, with either
-  implementation. It wrote them by recursion, one to five Python frames per
-  level, so under CPython's default recursion limit, writing a chain of 200
-  to 1,000 nested tables, by how they were nested, raised `RecursionError`:
-  nested from builders, copied from builders whose layout has a header, or
-  recorded in place, as tables or as vectors' items. It still recurses,
-  which is CPython's fastest way to write them, and writes a table nested
-  too deep for that again in a loop, which reads the table's buffers again.
-  So a `RecursionError` that a buffer raises as it's written is retried
-  once, as the builder can't tell it from its own. Recording tables in place
-  still recurses through the fills of `set_table_in_place()` and
-  `set_vector_in_place()`, two Python frames per level, so a chain of them
-  raises `RecursionError` as it's recorded, about 500 deep under CPython's
-  default limit.
+- `TableBuilder` writes builders nested at any depth, with either
+  implementation. It wrote nested tables by recursion, one to five Python
+  frames per level, so under CPython's default recursion limit, writing a
+  chain of 200 to 1,000 nested tables, by how they were nested, raised
+  `RecursionError`. It still recurses, which is CPython's fastest way to
+  write them, but at most `TableBuilder.MAX_IN_PLACE_DEPTH`, 128, tables
+  deep, three frames each at most: a builder nested where it would make
+  more tables one within another, its own and those of the table that it's
+  set in counted, is written into its bytes when it's set, which reads its
+  buffers then, and they're copied as they are. Tables recorded in place
+  with `set_table_in_place()` and `set_vector_in_place()`, whose depth is
+  the caller's own recursion through their fills, nest at most that deep,
+  the builder's own table included: one recorded deeper raises
+  `BuildError` of the new kind `BuildErrorKind.TOO_DEEP` before its fill
+  runs, where a chain of them raised `RecursionError` about 500 deep.
 - An array of float16s from a list writes each NaN as the quiet NaN, with
   its sign, when the list changes while it's converted, by another thread
   or by the conversion of one of its values. The pure-Python conversion,

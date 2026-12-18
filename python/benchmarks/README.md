@@ -856,7 +856,7 @@ at
 [the revision before it was removed](https://github.com/snovader/tafla/tree/2112e96687102011451342356e8c054a162e21ca/python/benchmarks).
 The tests in `core/tests/` check what it checked before timing: that tables
 recorded in place write the bytes of the builders that they replace, or raise
-as they raise, in tables of every offset type and in chains 3,000 deep, that
-nested tables start at a multiple of their alignment, and that a vector whose
-items make the table too long once recorded is rejected, as its builders
-are.
+as they raise, in tables of every offset type and in chains as deep as the
+builder records them, that nested tables start at a multiple of their
+alignment, and that a vector whose items make the table too long once
+recorded is rejected, as its builders are.

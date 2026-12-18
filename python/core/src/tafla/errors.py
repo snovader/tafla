@@ -214,6 +214,11 @@ class BuildErrorKind(StrEnum):
     """A field, at ``index``, that makes the table ``length`` bytes, longer
     than ``offset_type`` addresses"""
 
+    TOO_DEEP = "too-deep"
+    """A table recorded in place, as the field at ``index`` or in it, that
+    would nest more tables one within another than ``TableBuilder`` records:
+    ``TableBuilder.MAX_IN_PLACE_DEPTH``, the builder's own included"""
+
     INCOMPLETE = "incomplete"
     """A table written, or nested, with ``fields_set`` of its ``fields``
     set"""
@@ -293,8 +298,9 @@ class BuildError(ValueError):
 
     @property
     def index(self) -> int | None:
-        """The field that makes the table too long, from 0, or ``None`` when
-        a ``TableWriter``, which doesn't count fields, raises the error"""
+        """The field that makes the table too long, or that would record a
+        table in place too deep, from 0, or ``None`` when a ``TableWriter``,
+        which doesn't count fields, raises the error"""
         return self.__index
 
     @property
@@ -359,6 +365,18 @@ class BuildError(ValueError):
             index=index,
             length=length,
             offset_type=offset_type,
+        )
+
+    @classmethod
+    def too_deep(cls, *, index: int, max_depth: int) -> Self:
+        """The error of the field at ``index`` of the table whose fields are
+        recorded, which would record a table in place more than
+        ``max_depth`` tables one within another"""
+        return cls(
+            f"Field {index + 1} would record a table in place more than "
+            f"{max_depth} tables deep",
+            kind=BuildErrorKind.TOO_DEEP,
+            index=index,
         )
 
     @classmethod
