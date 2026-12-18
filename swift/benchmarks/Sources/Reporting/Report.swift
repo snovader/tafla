@@ -50,7 +50,7 @@ func report(_ results: [BenchmarkResult], allocations: Bool) {
     let columns = columns(of: results)
     let reference = results[0].measurements[0].name
 
-    // The builders', rather than the builders's
+    // The vector of strings', rather than the vector of strings's
     let possessive = reference.hasSuffix("s") ? "\(reference)'" : "\(reference)'s"
     print("Fastest call in µs, and its ratio to \(possessive):\n")
     table(results, columns) { measurement, first in

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'hypotes';
 import { ENUMS, LEFT_OUT, MESSAGES, STRUCTS } from './messages.ts';
-import { SCHEMAS, TARGETS, type SchemaName } from './schemas.ts';
+import { heldIn, moduleOf, SCHEMAS, TARGETS, type SchemaName } from './schemas.ts';
 
 // The tables of messages.ts list every message, struct and enum that
 // tafla-gen generates from the example schemas, so that a new one can't be
@@ -44,24 +44,33 @@ function listedOf(schema: SchemaName): Record<string, string[]> {
 }
 
 describe.each(TARGETS)('%s', target => {
-    const schemas = Object.keys(SCHEMAS) as SchemaName[];
+    const modules = (Object.keys(SCHEMAS) as SchemaName[]).flatMap(schema => {
+        const module = moduleOf(schema, target);
+        return module == null ? [] : [{ schema, module }];
+    });
 
-    it.each(schemas)('should list every message, struct and enum of %s', schema => {
-        const listed = listedOf(schema);
-        const exports = exportsOf(schema, SCHEMAS[schema][target]);
+    it.each(modules)(
+        'should list every message, struct and enum of $schema',
+        ({ schema, module }) => {
+            const listed = listedOf(schema);
+            const exports = exportsOf(schema, module);
 
-        for (const names of [listed, exports]) {
-            for (const kind of Object.keys(names)) {
-                names[kind].sort();
+            for (const names of [listed, exports]) {
+                for (const kind of Object.keys(names)) {
+                    names[kind].sort();
+                }
             }
+            expect(exports).toEqual(listed);
         }
-        expect(exports).toEqual(listed);
-    });
+    );
 
-    it.each(ENUMS)('should hold the values that the schema names of $name, as constants', item => {
-        const constants = item.in(target);
+    it.each(heldIn(ENUMS, target))(
+        'should hold the values that the schema names of $name, as constants',
+        item => {
+            const constants = item.in(target);
 
-        expect(constants).toStrictEqual(item.values);
-        expect(Object.isFrozen(constants)).toBe(true);
-    });
+            expect(constants).toStrictEqual(item.values);
+            expect(Object.isFrozen(constants)).toBe(true);
+        }
+    );
 });

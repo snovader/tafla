@@ -474,18 +474,10 @@ message_tests! {
         span => SPAN;
     }
     layouts {
-        uint8_offsets => UINT8_OFFSETS;
-        uint8_offsets_sized => UINT8_OFFSETS_SIZED;
         uint8_offsets_versioned => UINT8_OFFSETS_VERSIONED, versioned;
-        uint8_offsets_sized_versioned => UINT8_OFFSETS_SIZED_VERSIONED, versioned;
-        uint16_offsets => UINT16_OFFSETS;
         uint16_offsets_sized => UINT16_OFFSETS_SIZED;
         uint16_offsets_versioned => UINT16_OFFSETS_VERSIONED, versioned;
-        uint16_offsets_sized_versioned => UINT16_OFFSETS_SIZED_VERSIONED, versioned;
-        uint32_offsets => UINT32_OFFSETS;
         uint32_offsets_sized => UINT32_OFFSETS_SIZED;
-        uint32_offsets_versioned => UINT32_OFFSETS_VERSIONED, versioned;
-        uint32_offsets_sized_versioned => UINT32_OFFSETS_SIZED_VERSIONED, versioned;
     }
     presence {
         record => RECORD, versioned;

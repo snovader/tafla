@@ -19,7 +19,7 @@ public class EncodedStringsTests
 {
     private static readonly Layout RecordLayout = new(Sized: true, Versioned: true, OffsetType.UInt32);
     private static readonly Layout TaggedLayout = new(Sized: true, Versioned: true, OffsetType.UInt8);
-    private static readonly Layout Uint16Layout = new(Sized: false, Versioned: false, OffsetType.UInt16);
+    private static readonly Layout Uint16Layout = new(Sized: true, Versioned: false, OffsetType.UInt16);
 
     /// <summary>
     /// Strings of any UTF-16 code units, lone surrogates among them, which are written as U+FFFD, and
@@ -55,14 +55,14 @@ public class EncodedStringsTests
             Assert.Equal(expected, SerializedInto(fields.SerializeInto));
         });
 
-    /// <summary>uint16 offsets, whose strings' counts are of 2 bytes, before an array of uint16s</summary>
+    /// <summary>uint16 offsets after the table's length, whose strings' counts are of 2 bytes, before an array of uint16s</summary>
     [Fact]
     public void AMessageOfUInt16OffsetsIsWrittenAsTableBuilderWritesIt() =>
         Gen.Select(UInt32s, CodeUnits, ArraysOf(UInt16s, 4))
             .Check(sample =>
             {
                 var (id, name, values) = sample;
-                var fields = new Uint16OffsetsFields { Id = id, Name = name, Values = values };
+                var fields = new Uint16OffsetsSizedFields { Id = id, Name = name, Values = values };
                 var expected = Message(Uint16Layout, Of(id), Of(name), Of(values.Span)).Bytes();
 
                 Assert.Equal(expected, fields.Serialize());
@@ -151,29 +151,29 @@ public class EncodedStringsTests
             ushort[] values = [1, 2, 3];
 
             // A string before an array, and one after fixed fields, which is written whole
-            var fields = new Uint32OffsetsFields { Id = 7, Name = text, Values = values };
+            var fields = new Uint32OffsetsSizedFields { Id = 7, Name = text, Values = values };
             var label = new FixedFields.LabelFields { Text = text };
 
             Assert.Equal(SerializedInto(fields.SerializeInto), fields.Serialize());
             Assert.Equal(SerializedInto(label.SerializeInto), label.Serialize());
-            Assert.Equal(unit == '\ud800' ? new string('�', length) : text, new Uint32Offsets(fields.Serialize()).Name);
+            Assert.Equal(unit == '\ud800' ? new string('�', length) : text, new Uint32OffsetsSized(fields.Serialize()).Name);
         }
     }
 
     /// <summary>
-    /// A name of 21,840 code units of 3 bytes ends a table of uint16 offsets a byte before its limit,
-    /// and a longer one makes it too long: one of up to 21,844, which a scratch has room for, as one
-    /// with more room than a scratch has, which is counted
+    /// A name of 21,839 code units of 3 bytes ends a table of uint16 offsets after its length a byte
+    /// before its limit, and a longer one makes it too long: one of up to 21,844, which a scratch has
+    /// room for, as one with more room than a scratch has, which is counted
     /// </summary>
     [Theory]
-    [InlineData(21_840, false)]
-    [InlineData(21_841, true)]
+    [InlineData(21_839, false)]
+    [InlineData(21_840, true)]
     [InlineData(21_844, true)]
     [InlineData(21_845, true)]
     [InlineData(30_000, true)]
     public void AMessageTooLongForUInt16OffsetsIsRejectedAsWhenItsStringsAreCounted(int length, bool tooLong)
     {
-        var fields = new Uint16OffsetsFields { Id = 1, Name = new string('€', length), Values = default };
+        var fields = new Uint16OffsetsSizedFields { Id = 1, Name = new string('€', length), Values = default };
         Assert.Equal(length <= 21_844, StringScratch.Room(fields.Name, OffsetType.UInt16) <= StringScratch.MaxRoom);
         if (!tooLong)
         {
@@ -193,7 +193,7 @@ public class EncodedStringsTests
             .Check(sample =>
             {
                 var (name, repeats) = sample;
-                var fields = new Uint8OffsetsSizedVersionedFields { Id = 1, Name = string.Concat(Enumerable.Repeat(name, repeats)), Values = default };
+                var fields = new Uint8OffsetsVersionedFields { Id = 1, Name = string.Concat(Enumerable.Repeat(name, repeats)), Values = default };
 
                 var error = AssertThrowsAlike<BuildException>(() => SerializedInto(fields.SerializeInto), () => fields.Serialize());
                 Assert.Equal(BuildErrorKind.TooLong, error.Kind);
@@ -203,7 +203,7 @@ public class EncodedStringsTests
     [Fact]
     public void AMessageIsWrittenAfterOneThatWasRejected()
     {
-        var fields = new Uint8OffsetsFields { Id = 1, Name = "tafla", Values = default };
+        var fields = new Uint8OffsetsVersionedFields { Id = 1, Name = "tafla", Values = default };
         var expected = SerializedInto(fields.SerializeInto);
 
         for (var round = 0; round < 3; round++)

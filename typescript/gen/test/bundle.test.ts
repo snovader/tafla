@@ -17,7 +17,7 @@ interface Recorded {
 
 const SCHEMA = `
 message Point { x: float64; }
-message Versioned (sized, version: 2) { x: float64; }
+message Versioned (sized, version: 0) { x: float64; }
 struct Sample { key: uint32; }
 `;
 
@@ -79,7 +79,7 @@ describe('a bundle of generated code', () => {
             await import(url('schema.js'));
             const { layouts: unbundled } = (await import(url('runtime.js'))) as Recorded;
 
-            expect(bundled).toStrictEqual(['DEFAULT', { sized: true, version: 2 }]);
+            expect(bundled).toStrictEqual(['DEFAULT', { sized: true, version: 0 }]);
             expect(bundled).toStrictEqual(unbundled);
         } finally {
             rmSync(directory, { recursive: true, force: true });

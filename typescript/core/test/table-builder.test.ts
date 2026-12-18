@@ -515,6 +515,35 @@ describe('tables recorded in place', () => {
         expect(builder.bytes()).toHaveLength(MAX_VALUES.uint8);
     });
 
+    it('should reject a vector whose items make the table too long once recorded, as it rejects their builders, and leave the builder as it was', () => {
+        const layout = TableLayout.create({ offsetType: 'uint8' });
+        const fill = (item: TableItem): void => {
+            item.setUint8Array(new Uint8Array(100).fill(9));
+        };
+        const items = [0, 1, 2].map(() => {
+            const item = new TableBuilder(1, layout);
+            fill(item);
+            return item;
+        });
+
+        // The table's offset, the vector's count and 3 ends, and 3 items of
+        // an offset, a count and 100 bytes
+        const error = new BuildError({
+            kind: 'too-long',
+            index: 0,
+            length: 311,
+            offsetType: 'uint8'
+        });
+        const builder = new TableBuilder(1, layout);
+        expect(() => builder.setVector(items)).toThrow(error);
+        expect(() => builder.setVectorInPlace(3, 1, fill)).toThrow(error);
+
+        builder.setVectorInPlace(2, 1, fill);
+        const expected = new TableBuilder(1, layout);
+        expected.setVector(items.slice(0, 2));
+        expect(builder.bytes()).toStrictEqual(expected.bytes());
+    });
+
     it('should reject finalizing or nesting a builder while it records a table in place', () => {
         const builder = new TableBuilder(1);
         const message =

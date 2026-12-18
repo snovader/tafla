@@ -25,7 +25,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Deserialize;
-use tafla_benchmarks::builders::BUILDERS;
 use tafla_benchmarks::codec::Codec;
 use tafla_benchmarks::codecs::{InPlace, Tafla};
 use tafla_benchmarks::lists::{ListCodec, TaflaGenStrings};
@@ -36,16 +35,13 @@ const LAST_RUN: &str = "new";
 
 /// The benchmarks that the others of their group are compared with, which
 /// each suite's groups run first: tafla's codec in the comparisons, the
-/// vector of strings in the lists suite, the builders in the builders suite,
-/// and the writer in place in the nested writes. A group's reference is the
-/// first of these that it has, whatever order its benchmarks ran in, so the
-/// builders suite's groups, which have a way in place too, compare with the
-/// builders. A group that has none, as after a run that filtered it out,
-/// shows no ratios.
-const REFERENCES: [&str; 4] = [
+/// vector of strings in the lists suite, and the writer in place in the
+/// nested writes. A group's reference is the first of these that it has,
+/// whatever order its benchmarks ran in, and a group that has none, as after
+/// a run that filtered it out, shows no ratios.
+const REFERENCES: [&str; 3] = [
     <Tafla as Codec>::NAME,
     <TaflaGenStrings as ListCodec>::NAME,
-    BUILDERS,
     <InPlace as Codec>::NAME,
 ];
 
