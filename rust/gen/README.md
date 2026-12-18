@@ -244,16 +244,16 @@ or read its tables, or a target couldn't generate its code:
   `RawRepresentable` in Swift, `Fields`, the record of a Java class's
   fields, the types of a float16's bits, `F16` in Rust and `Float16Bits` in
   Swift, keywords, such as `None` in Python and `Self` in Rust and Swift,
-  the macros of the C standard library that a C++ header may define, such
-  as `NULL` and `EOF`, and the members that C#'s generated types declare,
-  which a type of the same name can't, such as a struct's `Size` and
-  `Write()`, a record's `ToString()` and the `ToArray()` of the view of an
-  array of `To`s, `FirstVersion`, which a message that reads earlier
-  versions declares, `Enumerator`, which its views nest, and the
-  `SerializeInto()`, `SerializeTo()` and `SerializeCounted()` of a
-  message's fields, which name its reader; C++ and C# name everything else
-  in full, and Swift names `Swift.Range`, so that a schema can declare
-  `Range`.
+  and the members that C#'s generated types declare, which a type of the
+  same name can't, such as a struct's `Size` and `Write()`, a record's
+  `ToString()` and the `ToArray()` of the view of an array of `To`s,
+  `FirstVersion`, which a message that reads earlier versions declares,
+  `Enumerator`, which its views nest, and the `SerializeInto()`,
+  `SerializeTo()` and `SerializeCounted()` of a message's fields, which name
+  its reader; C++ and C# name everything else in full, and Swift names
+  `Swift.Range`, so that a schema can declare `Range`. Go names what it
+  imports by its package, so it adds no names, and C++ renames a type named
+  after a macro of C's headers itself, such as `EOF` to `EOF_`.
   `src/generate/reserved.rs` lists them.
 - A definition's fields have distinct names in `camelCase` too, which
   TypeScript, JavaScript, Java and Swift name them in. It drops the

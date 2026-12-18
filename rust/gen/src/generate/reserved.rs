@@ -7,7 +7,9 @@
 //! Only names that start with a capital letter are listed, since
 //! declarations are `PascalCase`. `tests/diagnostics.rs` checks that every
 //! such name that the code generated from the example schemas imports is
-//! listed.
+//! listed. Go and C++ list none: Go names what it imports by its package,
+//! and C++ names the runtime and the standard library in full, and renames a
+//! type named after a macro of C's headers itself, such as `EOF` to `EOF_`.
 
 /// The runtime's classes that TypeScript and JavaScript import, and the
 /// globals that they read arrays and check indices with
@@ -134,15 +136,6 @@ const RUST: &[&str] = &[
 /// the struct of named fields of a message, table or struct isn't
 const RUST_ENUM: &[&str] = &["Err", "None", "Ok", "Some"];
 
-/// The macros of the C standard library that a name can take, which a header
-/// that C++'s generated code includes may define. C++ names the runtime and
-/// the standard library in full, as `::tafla::` and `std::`, so nothing else
-/// would clash. Platforms define more, such as POSIX's `EPERM` and `SIGHUP`.
-const CPP: &[&str] = &[
-    "BUFSIZ", "EDOM", "EILSEQ", "EOF", "ERANGE", "INFINITY", "NAN", "NULL", "SIGABRT", "SIGFPE",
-    "SIGILL", "SIGINT", "SIGSEGV", "SIGTERM",
-];
-
 /// The names that Swift imports, the runtime's module and its types, the
 /// types of the standard library that it names, which a struct of the same
 /// name would hide, the protocols that its types conform to or suppress,
@@ -220,12 +213,11 @@ const CSHARP: &[&str] = &[
 ];
 
 /// Each target's names, after the names of the targets that use them
-const RESERVED: [(&[&str], &[&str]); 7] = [
+const RESERVED: [(&[&str], &[&str]); 6] = [
     (&["TypeScript", "JavaScript"], TYPESCRIPT),
     (&["Python"], PYTHON),
     (&["Java"], JAVA),
     (&["Rust"], RUST),
-    (&["C++"], CPP),
     (&["Swift"], SWIFT),
     (&["C#"], CSHARP),
 ];

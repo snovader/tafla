@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -23,12 +24,64 @@ enum class Host : std::uint8_t {
     interface_ = 7,
 };
 
+/** A value of `SIGINT_`: one that it names, or any other `std::uint8_t` */
+enum class SIGINT_ : std::uint8_t {
+    interrupt = 2,
+    abort = 6,
+};
+
 class Interface;
+class EOF_;
 class Macros;
 class Platform;
 struct InterfaceFields;
+struct EOF_Fields;
 struct MacrosFields;
 struct PlatformFields;
+
+struct NULL_ {
+    double x{};
+
+    /** The byte length of a `NULL_` */
+    static constexpr std::size_t SIZE = 8;
+
+    /** The alignment of an array of a `NULL_`: its largest scalar's size */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::eight;
+
+    /** Reads a `NULL_` from the start of `bytes`, or throws a `tafla::DecodeError` if they're shorter than `SIZE` */
+    [[nodiscard]] static NULL_ read(std::span<const std::uint8_t> bytes) {
+        if (bytes.size() < SIZE) {
+            ::tafla::throw_out_of_range(0, SIZE, bytes.size());
+        }
+        return from_bytes(bytes.data());
+    }
+
+    /** Reads a `NULL_` from its `SIZE` bytes at `bytes`, such as those of an array of them */
+    [[nodiscard]] static NULL_ from_bytes(const std::uint8_t* bytes) noexcept {
+        return {
+            .x = ::tafla::load_le<double>(bytes),
+        };
+    }
+
+    /** Writes the `SIZE` bytes of a `NULL_` at `bytes_` */
+    void to_bytes(std::uint8_t* bytes_) const noexcept {
+        ::tafla::store_le(bytes_, x);
+    }
+
+    /** Writes `NULL_`s one after another, as an array of them holds them */
+    [[nodiscard]] static std::vector<std::uint8_t> array_to_bytes(std::span<const NULL_> items) {
+        std::vector<std::uint8_t> bytes(items.size() * SIZE);
+        for (std::size_t index = 0; index < items.size(); ++index) {
+            items[index].to_bytes(bytes.data() + index * SIZE);
+        }
+        return bytes;
+    }
+
+    friend bool operator==(const NULL_&, const NULL_&) = default;
+};
+
+/** An array of `NULL_`s, which reads each struct when it's asked for */
+using NULL_Array = ::tafla::StructArray<NULL_>;
 
 class Interface {
 public:
@@ -75,6 +128,56 @@ struct InterfaceFields {
      */
     template <bool Checked>
     TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+};
+
+class EOF_ {
+public:
+    /**
+     * Reads the table at `position` in `bytes`, as its parent's getter finds it. It holds the bytes from the table's
+     * start, which the positions of its decode errors count from.
+     */
+    constexpr EOF_(std::span<const std::uint8_t> bytes, std::size_t position) noexcept
+        : bytes_(position <= bytes.size() ? bytes.subspan(position) : std::span<const std::uint8_t>()) {}
+
+    /**
+     * Reads an empty table, whose getters throw a `tafla::DecodeError`, so that a `std::vector` of them can be sized
+     * before they're read
+     */
+    constexpr EOF_() noexcept = default;
+
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE std::uint8_t x() const;
+
+private:
+    std::span<const std::uint8_t> bytes_;
+};
+
+/** The fields of an `EOF_`, to write */
+struct EOF_Fields {
+    std::uint8_t x{};
+
+    /** The alignment that a parent pads an `EOF_` to: the largest alignment of its arrays and nested tables, or 1 */
+    static constexpr ::tafla::Alignment ALIGNMENT = ::tafla::Alignment::one;
+
+    /** Adds an `EOF_` to its parent's sizer, after the field or vector that holds it */
+    TAFLA_ALWAYS_INLINE void size(::tafla::TableSizer& sizer_) const;
+
+    /**
+     * Writes an `EOF_` where its parent's writer is, after the field or vector that holds it: a `tafla::TableWriter`,
+     * which checks each write, as a generic fields struct's is, or the unchecked writer that a plain fields struct's
+     * `serialize()` writes with
+     */
+    template <bool Checked>
+    TAFLA_ALWAYS_INLINE void write(::tafla::BasicTableWriter<Checked>& writer_) const;
+
+    /** The byte length of an `EOF_` written whole: its offsets and its fields */
+    static constexpr std::size_t SIZE = 5;
+
+    /**
+     * Writes the `SIZE` bytes of an `EOF_`, its offsets and its fields, at `bytes_`, as its parent's writer would after
+     * its offset
+     */
+    void to_bytes(std::uint8_t* bytes_) const noexcept;
 };
 
 class Macros {
@@ -124,6 +227,15 @@ public:
     /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
     [[nodiscard]] TAFLA_ALWAYS_INLINE Interface interface_() const;
 
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE EOF_ eof() const;
+
+    /**
+     * Views the structs, reading each one when it's asked for, and `to_vector()` reads every struct. Throws a
+     * `tafla::DecodeError` if the field or its structs lie outside the bytes.
+     */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE NULL_Array nulls() const;
+
 private:
     std::span<const std::uint8_t> bytes_;
 };
@@ -143,6 +255,8 @@ struct MacrosFields {
     std::uint8_t far_{};
     std::uint8_t small_{};
     InterfaceFields interface_;
+    EOF_Fields eof;
+    std::span<const NULL_> nulls{};
 
     /**
      * Writes a `Macros` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
@@ -157,6 +271,49 @@ struct MacrosFields {
      */
     [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
 };
+
+namespace generic {
+/**
+ * The fields of a `Macros`, to write, as `MacrosFields` holds them, but whose `nulls` can be a view of any items that
+ * convert into its items rather than a span of them
+ */
+template <class T = std::span<const NULL_>>
+struct MacrosFields {
+    std::uint8_t linux_{};
+    std::uint8_t unix_{};
+    std::uint8_t i386_{};
+    std::uint8_t sun_{};
+    std::uint8_t min_{};
+    std::uint8_t max_{};
+    std::uint8_t major_{};
+    std::uint8_t minor_{};
+    std::uint8_t errno_{};
+    std::uint8_t near_{};
+    std::uint8_t far_{};
+    std::uint8_t small_{};
+    InterfaceFields interface_;
+    EOF_Fields eof;
+    /**
+     * A view of `NULL_`s, or of any items that convert into them, such as `std::views::transform()` of the caller's
+     * own: a `std::span` of `NULL_`s unless `T` is another
+     */
+    T nulls{};
+
+    /**
+     * Writes a `Macros` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
+     * `uint32`, addresses
+     */
+    [[nodiscard]] ::tafla::Bytes serialize() const;
+
+    /**
+     * Writes a `Macros` as `serialize()` does, but into the start of `bytes_` rather than into new bytes, and returns
+     * its length, the number of bytes that hold it, leaving the bytes after it as they were. Throws
+     * `std::invalid_argument` if `bytes_` are shorter than it, before writing any of them.
+     */
+    [[nodiscard]] std::size_t serialize_into(std::span<std::uint8_t> bytes_) const;
+};
+
+}  // namespace generic
 
 /**
  * A message of only fields of fixed size, which the generated code writes
@@ -173,6 +330,9 @@ public:
     /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
     [[nodiscard]] TAFLA_ALWAYS_INLINE Host host() const;
 
+    /** Throws a `tafla::DecodeError` if the field lies outside the bytes */
+    [[nodiscard]] TAFLA_ALWAYS_INLINE SIGINT_ signal() const;
+
 private:
     std::span<const std::uint8_t> bytes_;
 };
@@ -180,6 +340,7 @@ private:
 /** The fields of a `Platform`, to write */
 struct PlatformFields {
     Host host{};
+    SIGINT_ signal{};
 
     /**
      * Writes a `Platform` with every field, or throws a `tafla::BuildError` if it's longer than its offset type,
@@ -220,6 +381,30 @@ inline void InterfaceFields::write(::tafla::BasicTableWriter<Checked>& writer_) 
     writer_.set_float32_array(0, min_);
     writer_.set_float32_array(1, max_);
     writer_.end_table(parent_);
+}
+
+inline std::uint8_t EOF_::x() const {
+    const ::tafla::TableReader reader(bytes_, ::tafla::TableLayout());
+    const auto position = reader.field_offset(0, 0);
+    return reader.get_uint8(position);
+}
+
+inline void EOF_Fields::size(::tafla::TableSizer& sizer_) const {
+    const auto parent_ = sizer_.start_table(1);
+    sizer_.add_uint8();
+    sizer_.end_table(parent_);
+}
+
+template <bool Checked>
+inline void EOF_Fields::write(::tafla::BasicTableWriter<Checked>& writer_) const {
+    const auto parent_ = writer_.start_table(1);
+    writer_.set_uint8(0, x);
+    writer_.end_table(parent_);
+}
+
+inline void EOF_Fields::to_bytes(std::uint8_t* bytes_) const noexcept {
+    ::tafla::store_le(bytes_, std::uint32_t{4});
+    ::tafla::store_le(bytes_ + 4, x);
 }
 
 inline std::uint8_t Macros::linux_() const {
@@ -300,8 +485,20 @@ inline Interface Macros::interface_() const {
     return Interface(reader.get_table(position), 0);
 }
 
+inline EOF_ Macros::eof() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(13);
+    return EOF_(reader.get_table(position), 0);
+}
+
+inline NULL_Array Macros::nulls() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(14);
+    return NULL_Array(reader.get_struct_array(position, NULL_::SIZE));
+}
+
 inline ::tafla::Bytes MacrosFields::serialize() const {
-    ::tafla::TableSizer sizer_(13, Macros::LAYOUT);
+    ::tafla::TableSizer sizer_(15, Macros::LAYOUT);
     sizer_.add_uint8();
     sizer_.add_uint8();
     sizer_.add_uint8();
@@ -316,6 +513,9 @@ inline ::tafla::Bytes MacrosFields::serialize() const {
     sizer_.add_uint8();
     sizer_.add_table(InterfaceFields::ALIGNMENT);
     interface_.size(sizer_);
+    sizer_.add_table(EOF_Fields::ALIGNMENT);
+    eof.size(sizer_);
+    sizer_.add_struct_array(nulls.size(), NULL_::SIZE, NULL_::ALIGNMENT);
 
     auto writer_ = sizer_.unchecked_writer();
     writer_.set_uint8(0, linux_);
@@ -332,12 +532,15 @@ inline ::tafla::Bytes MacrosFields::serialize() const {
     writer_.set_uint8(11, small_);
     writer_.set_table(12, InterfaceFields::ALIGNMENT);
     interface_.write(writer_);
+    writer_.set_table(13, EOF_Fields::ALIGNMENT);
+    eof.write(writer_);
+    writer_.set_structs(14, nulls);
 
     return writer_.finish();
 }
 
 inline std::size_t MacrosFields::serialize_into(std::span<std::uint8_t> bytes_) const {
-    ::tafla::TableSizer sizer_(13, Macros::LAYOUT);
+    ::tafla::TableSizer sizer_(15, Macros::LAYOUT);
     sizer_.add_uint8();
     sizer_.add_uint8();
     sizer_.add_uint8();
@@ -352,6 +555,9 @@ inline std::size_t MacrosFields::serialize_into(std::span<std::uint8_t> bytes_) 
     sizer_.add_uint8();
     sizer_.add_table(InterfaceFields::ALIGNMENT);
     interface_.size(sizer_);
+    sizer_.add_table(EOF_Fields::ALIGNMENT);
+    eof.size(sizer_);
+    sizer_.add_struct_array(nulls.size(), NULL_::SIZE, NULL_::ALIGNMENT);
 
     auto writer_ = sizer_.unchecked_writer(bytes_);
     writer_.set_uint8(0, linux_);
@@ -368,6 +574,99 @@ inline std::size_t MacrosFields::serialize_into(std::span<std::uint8_t> bytes_) 
     writer_.set_uint8(11, small_);
     writer_.set_table(12, InterfaceFields::ALIGNMENT);
     interface_.write(writer_);
+    writer_.set_table(13, EOF_Fields::ALIGNMENT);
+    eof.write(writer_);
+    writer_.set_structs(14, nulls);
+
+    return writer_.finish_into();
+}
+
+template <class T>
+inline ::tafla::Bytes generic::MacrosFields<T>::serialize() const {
+    static_assert(::tafla::ViewOf<T, NULL_>);
+
+    ::tafla::TableSizer sizer_(15, Macros::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_table(InterfaceFields::ALIGNMENT);
+    interface_.size(sizer_);
+    sizer_.add_table(EOF_Fields::ALIGNMENT);
+    eof.size(sizer_);
+    sizer_.add_struct_array(std::ranges::size(nulls), NULL_::SIZE, NULL_::ALIGNMENT);
+
+    auto writer_ = sizer_.writer();
+    writer_.set_uint8(0, linux_);
+    writer_.set_uint8(1, unix_);
+    writer_.set_uint8(2, i386_);
+    writer_.set_uint8(3, sun_);
+    writer_.set_uint8(4, min_);
+    writer_.set_uint8(5, max_);
+    writer_.set_uint8(6, major_);
+    writer_.set_uint8(7, minor_);
+    writer_.set_uint8(8, errno_);
+    writer_.set_uint8(9, near_);
+    writer_.set_uint8(10, far_);
+    writer_.set_uint8(11, small_);
+    writer_.set_table(12, InterfaceFields::ALIGNMENT);
+    interface_.write(writer_);
+    writer_.set_table(13, EOF_Fields::ALIGNMENT);
+    eof.write(writer_);
+    writer_.set_structs<NULL_>(14, nulls);
+
+    return writer_.finish();
+}
+
+template <class T>
+inline std::size_t generic::MacrosFields<T>::serialize_into(std::span<std::uint8_t> bytes_) const {
+    static_assert(::tafla::ViewOf<T, NULL_>);
+
+    ::tafla::TableSizer sizer_(15, Macros::LAYOUT);
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_uint8();
+    sizer_.add_table(InterfaceFields::ALIGNMENT);
+    interface_.size(sizer_);
+    sizer_.add_table(EOF_Fields::ALIGNMENT);
+    eof.size(sizer_);
+    sizer_.add_struct_array(std::ranges::size(nulls), NULL_::SIZE, NULL_::ALIGNMENT);
+
+    auto writer_ = sizer_.writer(bytes_);
+    writer_.set_uint8(0, linux_);
+    writer_.set_uint8(1, unix_);
+    writer_.set_uint8(2, i386_);
+    writer_.set_uint8(3, sun_);
+    writer_.set_uint8(4, min_);
+    writer_.set_uint8(5, max_);
+    writer_.set_uint8(6, major_);
+    writer_.set_uint8(7, minor_);
+    writer_.set_uint8(8, errno_);
+    writer_.set_uint8(9, near_);
+    writer_.set_uint8(10, far_);
+    writer_.set_uint8(11, small_);
+    writer_.set_table(12, InterfaceFields::ALIGNMENT);
+    interface_.write(writer_);
+    writer_.set_table(13, EOF_Fields::ALIGNMENT);
+    eof.write(writer_);
+    writer_.set_structs<NULL_>(14, nulls);
 
     return writer_.finish_into();
 }
@@ -378,23 +677,33 @@ inline Host Platform::host() const {
     return static_cast<Host>(reader.get_uint8(position));
 }
 
+inline SIGINT_ Platform::signal() const {
+    const ::tafla::TableReader reader(bytes_, LAYOUT);
+    const auto position = reader.root_offset(1);
+    return static_cast<SIGINT_>(reader.get_uint8(position));
+}
+
 inline ::tafla::Bytes PlatformFields::serialize() const {
-    auto table_ = ::tafla::Bytes::for_overwrite(5);
+    auto table_ = ::tafla::Bytes::for_overwrite(10);
     std::uint8_t* const bytes_ = table_.data();
 
-    ::tafla::store_le(bytes_, std::uint32_t{4});
-    ::tafla::store_le(bytes_ + 4, static_cast<std::uint8_t>(host));
+    ::tafla::store_le(bytes_, std::uint32_t{8});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{9});
+    ::tafla::store_le(bytes_ + 8, static_cast<std::uint8_t>(host));
+    ::tafla::store_le(bytes_ + 9, static_cast<std::uint8_t>(signal));
 
     return table_;
 }
 
 inline std::size_t PlatformFields::serialize_into(std::span<std::uint8_t> given_) const {
-    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 5);
+    std::uint8_t* const bytes_ = ::tafla::room_for_table(given_, 10);
 
-    ::tafla::store_le(bytes_, std::uint32_t{4});
-    ::tafla::store_le(bytes_ + 4, static_cast<std::uint8_t>(host));
+    ::tafla::store_le(bytes_, std::uint32_t{8});
+    ::tafla::store_le(bytes_ + 4, std::uint32_t{9});
+    ::tafla::store_le(bytes_ + 8, static_cast<std::uint8_t>(host));
+    ::tafla::store_le(bytes_ + 9, static_cast<std::uint8_t>(signal));
 
-    return 5;
+    return 10;
 }
 
 }  // namespace linux_::EOF_::schema_Upper::b_c

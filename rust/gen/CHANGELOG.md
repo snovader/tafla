@@ -257,6 +257,11 @@ first commits, for code built from its source before the release.
 
 ### Changed
 
+- A message, table, struct or enum can take the name of one of the 14
+  macros of C's headers, such as `EOF`, `NULL`, `NAN` and `SIGINT`, which
+  the checker rejected for every target. Generated C++ names such a type
+  with a `_` after it, as `EOF_`, as it already did, and no other target's
+  code clashes with them.
 - Generated Go writes a schema's docs as they are, each line after `// `,
   as the other targets write theirs, rather than as gofmt would reformat
   them, which the generator did with about 700 lines of its own copy of
