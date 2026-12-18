@@ -101,7 +101,14 @@ def float16_elements(values: Iterable[float]) -> memoryview[float]:
     # 3.15, where it wrote 1,000 float32s from a list in 11 µs. An item that
     # struct can't pack, or that overflows, takes the array's way, which
     # raises array()'s error for it, or rounds it.
-    if type(values) is list or type(values) is tuple:
+    #
+    # A list is read once, into a tuple, so that the floats checked for NaNs
+    # are the ones packed, whatever another thread does to the list
+    # meanwhile. The call then unpacks the tuple without copying it again,
+    # as it copied the list.
+    if type(values) is list:
+        values = tuple(values)
+    if type(values) is tuple:
         try:
             packed = Struct(f"={len(values)}e").pack(*values)
         except StructError, OverflowError:
