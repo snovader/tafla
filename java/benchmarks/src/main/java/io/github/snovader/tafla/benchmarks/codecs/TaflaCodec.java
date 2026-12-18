@@ -36,6 +36,12 @@ public final class TaflaCodec {
     private static final VarHandle FLOAT32 =
         MethodHandles.byteArrayViewVarHandle(float[].class, ByteOrder.LITTLE_ENDIAN);
 
+    /** The strategy of the codec's own writes, which nest every table in place */
+    public static final String IN_PLACE = "in place";
+
+    /** The strategy of writes that nest every table from a builder of its own */
+    public static final String SEPARATE_BUILDERS = "separate builders";
+
     private TaflaCodec() {}
 
     public static Codec create() {
@@ -48,6 +54,31 @@ public final class TaflaCodec {
             new Samples(),
             new StringTables()
         );
+    }
+
+    /**
+     * {@return new writes of the document by strategy, {@link #IN_PLACE} first, which the nested
+     * writes compare the others with} Each strategy writes the same bytes, and reads them with the
+     * codec's reader.
+     */
+    public static SequencedMap<String, DocumentWorkload> nestedDocumentWrites() {
+        var writes = new LinkedHashMap<String, DocumentWorkload>();
+        writes.put(IN_PLACE, new Documents());
+        writes.put(SEPARATE_BUILDERS, new DocumentsFromBuilders());
+
+        return writes;
+    }
+
+    /**
+     * {@return new writes of the vector of nested tables by strategy, {@link #IN_PLACE} first, as
+     * {@link #nestedDocumentWrites()} returns the document's}
+     */
+    public static SequencedMap<String, Workload<ListInput>> nestedListWrites() {
+        var writes = new LinkedHashMap<String, Workload<ListInput>>();
+        writes.put(IN_PLACE, new Lists());
+        writes.put(SEPARATE_BUILDERS, new ListsFromBuilders());
+
+        return writes;
     }
 
     private static final class Records implements Workload<RecordInput> {
@@ -75,7 +106,7 @@ public final class TaflaCodec {
         }
     }
 
-    private static final class Documents implements DocumentWorkload {
+    private static class Documents implements DocumentWorkload {
         @Override
         public byte[] serialize(DocumentInput input) {
             var document = new TableBuilder(4, DOCUMENT_LAYOUT);
@@ -140,7 +171,7 @@ public final class TaflaCodec {
         }
     }
 
-    private static final class Lists implements Workload<ListInput> {
+    private static class Lists implements Workload<ListInput> {
         @Override
         public byte[] serialize(ListInput input) {
             var items = input.items();
@@ -177,6 +208,63 @@ public final class TaflaCodec {
                 pair.setFloat32(input.first());
                 pair.setFloat32(input.second());
             });
+        }
+    }
+
+    /**
+     * The document written with a builder of its own for the nested table of columns, which
+     * {@link TableBuilder#setTable(TableBuilder)} nests, and read as {@link Documents} reads it
+     */
+    private static final class DocumentsFromBuilders extends Documents {
+        @Override
+        public byte[] serialize(DocumentInput input) {
+            var document = new TableBuilder(4, DOCUMENT_LAYOUT);
+            document.setFloat64(input.x());
+            document.setFloat64(input.y());
+            document.setString(input.name());
+
+            var columns = new TableBuilder(4);
+            columns.setInt64(input.base());
+            columns.setUint32Array(input.keys());
+            columns.setFloat32Array(input.a());
+            columns.setFloat32Array(input.b());
+            document.setTable(columns);
+
+            return document.bytes();
+        }
+    }
+
+    /**
+     * The vector of nested tables written with a builder of its own for each item and for each
+     * item's pair, which {@link TableBuilder#setVector(List)} and
+     * {@link TableBuilder#setTable(TableBuilder)} nest, and read as {@link Lists} reads it
+     */
+    private static final class ListsFromBuilders extends Lists {
+        @Override
+        public byte[] serialize(ListInput input) {
+            var items = input.items();
+
+            var tables = new ArrayList<TableBuilder>(items.size());
+            for (var item : items) {
+                tables.add(itemBuilder(item));
+            }
+
+            var builder = new TableBuilder(1);
+            builder.setVector(tables);
+
+            return builder.bytes();
+        }
+
+        private static TableBuilder itemBuilder(ItemInput input) {
+            var pair = new TableBuilder(2);
+            pair.setFloat32(input.first());
+            pair.setFloat32(input.second());
+
+            var item = new TableBuilder(2);
+            item.setFloat32(input.value());
+            item.setTable(pair);
+
+            return item;
         }
     }
 
