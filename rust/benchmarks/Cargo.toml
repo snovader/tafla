@@ -36,10 +36,6 @@ harness = false
 name = "lists"
 harness = false
 
-[[bench]]
-name = "builders"
-harness = false
-
 [dependencies]
 tafla = { path = "../core" }
 flatbuffers = "26.12.11"

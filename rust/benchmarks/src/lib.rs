@@ -6,11 +6,9 @@
 //! strings, and the `report` and `encoding` binaries print the results and
 //! the encoded sizes.
 //! `benches/lists.rs` times how tafla-gen's code writes and reads lists of
-//! strings, which `lists` holds, and `benches/builders.rs` how
-//! `TableBuilder` writes tables nested in one another, which `builders`
-//! holds. `results` finds where Criterion keeps each suite's results.
+//! strings, which `lists` holds. `results` finds where Criterion keeps each
+//! suite's results.
 
-pub mod builders;
 pub mod check;
 pub mod codec;
 pub mod codecs;
