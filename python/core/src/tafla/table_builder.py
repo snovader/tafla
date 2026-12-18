@@ -119,9 +119,7 @@ class TableBuilder:
     # builder nested in a table at level n adds its own depth to n, and bytes,
     # and builders written already, add none, since they're copied as they
     # are. It's at most MAX_IN_PLACE_DEPTH, since a nested builder that would
-    # make it deeper is written when it's set, and nested as its bytes. An
-    # in-place setter that fails may leave it deeper than the tables that
-    # remain, which only writes a later builder when it's set.
+    # make it deeper is written when it's set, and nested as its bytes.
     __depth: int
     # The table once written: its bytes, and then the reader of them that
     # finalize() returns
@@ -569,6 +567,9 @@ class TableBuilder:
         if level == _MAX_DEPTH:
             raise _too_deep_error(index)
 
+        # Builders that fill nests may deepen the table: a failure restores
+        # the depth, which nests builders set later
+        depth = self.__depth
         parent = (
             self.__records,
             self.__fields,
@@ -587,6 +588,9 @@ class TableBuilder:
                 raise _unset_fields_error(len(table), fields, "the nested table's")
 
             byte_length, alignment = self.__offset, self.__alignment
+        except BaseException:
+            self.__depth = depth
+            raise
         finally:
             (
                 self.__records,
@@ -597,12 +601,14 @@ class TableBuilder:
             self.__level = level
             if self.__written is not None:
                 self.__written = None
+                self.__depth = depth
                 raise _written_in_place_error()
 
         # Padded from its parent's length, as a nested builder is
         offset = self.__offset
         length = offset + (-offset % alignment) + byte_length
         if length > self.__max_length:
+            self.__depth = depth
             raise self.__length_error(index, length)
 
         self.__records.append((_SET_TABLE, alignment, table))
@@ -644,6 +650,9 @@ class TableBuilder:
         if level == _MAX_DEPTH:
             raise _too_deep_error(index)
 
+        # Builders that fill nests may deepen the table: a failure restores
+        # the depth, which nests builders set later
+        depth = self.__depth
         parent = (
             self.__records,
             self.__fields,
@@ -674,6 +683,9 @@ class TableBuilder:
 
             if len(items) != count:
                 raise _count_error(count)
+        except BaseException:
+            self.__depth = depth
+            raise
         finally:
             (
                 self.__records,
@@ -684,10 +696,12 @@ class TableBuilder:
             self.__level = level
             if self.__written is not None:
                 self.__written = None
+                self.__depth = depth
                 raise _written_in_place_error()
 
         length = self.__offset + byte_length
         if length > self.__max_length:
+            self.__depth = depth
             raise self.__length_error(index, length)
 
         self.__records.append((_SET_VECTOR, SIZEOF_8, items))

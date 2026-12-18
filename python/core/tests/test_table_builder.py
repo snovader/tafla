@@ -1298,6 +1298,68 @@ class TestDeepNesting(unittest.TestCase):
                     )
                     self.assertEqual(bytes(inner.bytes()), bytes(expected.bytes()))
 
+    def test_a_failed_in_place_setter_leaves_the_depth_as_it_was(self) -> None:
+        """A table or a vector's item recorded in place that nests a builder
+        ``MAX_IN_PLACE_DEPTH`` deep, and then fails, as its fill raises,
+        leaves a field unset, writes the builder, or makes the table too
+        long, leaves the builder's depth as it was. So nesting the builder,
+        which then holds an array, doesn't write it when it's set, and it's
+        written with the array as it is when it's written."""
+        layout = TableLayout(offset_type="uint16")
+
+        def deep_builder() -> TableBuilder:
+            # Recorded at level 2, it reaches the limit
+            table = TableBuilder(1, layout)
+            table.set_uint16(0)
+            for _ in range(MAX_DEPTH - 3):
+                parent = TableBuilder(1, layout)
+                parent.set_table(table, 1)
+                table = parent
+            return table
+
+        def fill(builder: TableBuilder, failure: str) -> None:
+            builder.set_table(deep_builder(), 1)
+            if failure == "unset":
+                return
+
+            builder.set_uint16(1)
+            if failure == "raises":
+                raise RuntimeError(failure)
+            if failure == "written":
+                builder.bytes()
+
+        def padded(padding: int) -> TableBuilder:
+            builder = TableBuilder(3, layout)
+            builder.set_uint8_array(bytes(padding))
+            return builder
+
+        def record_table(builder: TableBuilder, failure: str) -> None:
+            builder.set_table_in_place(fill, failure, fields=2)
+
+        def record_vector(builder: TableBuilder, failure: str) -> None:
+            builder.set_vector_in_place([failure], fill, fields=2)
+
+        for record in (record_table, record_vector):
+            for failure in ("raises", "unset", "written", "too long"):
+                with self.subTest(setter=record.__name__, failure=failure):
+                    # Leaves room for the fields set after it, but not for the
+                    # recorded table, whose deep builder is 254 bytes long
+                    padding = 65_400 if failure == "too long" else 0
+                    builder = padded(padding)
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        record(builder, failure)
+
+                    values = bytearray(b"\x01")
+                    builder.set_uint8_array(values)
+                    builder.set_uint16(0)
+                    TableBuilder(1, layout).set_table(builder)
+                    values[0] = 2
+
+                    expected = padded(padding)
+                    expected.set_uint8_array(b"\x02")
+                    expected.set_uint16(0)
+                    self.assertEqual(bytes(builder.bytes()), bytes(expected.bytes()))
+
     def test_writes_at_the_limit_within_its_recursion(self) -> None:
         """Writing tables nested as deep as the limit takes at most three
         Python frames for each, which vectors of builders take, whose layout
