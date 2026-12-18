@@ -371,10 +371,8 @@ func (v NameVector) Get(index int) (Name, error) {
 // item that fails doesn't keep the others from being read.
 func (v NameVector) All() iter.Seq2[Name, error] {
 	return func(yield func(Name, error) bool) {
-		for bytes, err := range v.vector.ItemsInPlace() {
-			if !yield(Name{bytes: bytes}, err) {
-				return
-			}
-		}
+		v.vector.ItemsInPlace()(func(bytes []byte, err error) bool {
+			return yield(Name{bytes: bytes}, err)
+		})
 	}
 }

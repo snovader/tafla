@@ -2888,12 +2888,10 @@ fn vector_view(writer: &mut CodeWriter, definition: &Definition) {
     ));
     writer.open(format!("return func(yield func({table}, error) bool) {{"));
     writer.open(format!(
-        "for bytes, err := range {VIEW}.vector.ItemsInPlace() {{"
+        "{VIEW}.vector.ItemsInPlace()(func(bytes []byte, err error) bool {{"
     ));
-    writer.open(format!("if !yield({table}{{bytes: bytes}}, err) {{"));
-    writer.line("return");
-    writer.close("}");
-    writer.close("}");
+    writer.line(format!("return yield({table}{{bytes: bytes}}, err)"));
+    writer.close("})");
     writer.close("}");
     writer.close("}");
 }
