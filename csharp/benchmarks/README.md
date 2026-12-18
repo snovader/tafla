@@ -59,6 +59,38 @@ whose generated getter returns its span:
   `Vector.GetInPlace()` or `GetStructArray()`'s bytes, and **sum every
   item**, in place, with `Vector.ItemsInPlace()` or from the structs' bytes.
 
+Three more benchmarks, the **nested writes**, come last, and time only
+tafla's ways of writing the nested tables of the documents and the vector,
+each into new bytes, as every language's comparison times them, in groups of
+the same names:
+
+- **nested writes: document of 100 rows** and **of 100,000 rows**: the
+  document, whose columns are one nested table, which times the cost of
+  nesting one table, and of copying its columns.
+- **nested writes: vector of 100 nested tables**: the vector, whose 100
+  items each nest a pair, 201 tables with the root, which times what each
+  nested table costs.
+
+Their variants:
+
+- **in place**: the comparison's own tafla writer, `TaflaCodec`'s, which
+  records each nested table in place, by a lambda that captures what it
+  sets. The others are compared with it, and its A/A copy is the group's.
+- **separate builders**: a new `TableBuilder` of each nested table in each
+  call, of the columns, or of every item and its pair, nested with
+  `SetTable(TableBuilder)`, and the items with `SetVector()` of a new array
+  of them as `NestedTable`s, each of which copies the table into its parent.
+- **in place with state**, of the vector alone: each item and its pair
+  recorded in place by the overloads of `SetVector()` and `SetTable()` that
+  pass the lambda its state, the items and the item, so that `static`
+  lambdas allocate no closures.
+
+Every variant must write the bytes of **in place**, which must read back as
+the workload, before timing. The reporter gives the groups a table of their
+own, whose first variant is **in place**, with the column of **in place
+with state** empty for the documents. `--run '^nested writes'` runs them
+alone. The results below predate them.
+
 `dotnet run -c Release --project benchmarks/Tafla.Benchmarks -- encoding`
 prints each library's encoded sizes and what it does with a truncated
 document, as the other comparisons do. The comparison prints the bytes that
@@ -224,7 +256,8 @@ at least 30 rounds.
   that its codec reads back exactly what it wrote, with floats compared by
   their bits, that it reads back every field, that it sums column `a` to
   the same bits, or that it writes into reused bytes, which start as
-  `0xff`, the bytes that it writes into new ones. `dotnet test` runs
+  `0xff`, the bytes that it writes into new ones. Each of the nested writes
+  must write the bytes of its group's **in place**. `dotnet test` runs
   `Tafla.Benchmarks.Tests`, which checks every codec on every workload, every
   benchmark's variants, and the workloads' values.
 
