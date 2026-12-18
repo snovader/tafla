@@ -182,10 +182,10 @@ jobs:
 
       # Shared runners are too noisy for the numbers to mean much; these runs
       # check that the benchmarks work, that every getter and setter reads or
-      # writes the values it should, that every codec in the comparison and
-      # the strings comparison reads back what it wrote, and that the
-      # comparison's separate builders write the bytes of its nested writes
-      # in place
+      # writes the values it should, that every codec in the comparison, the
+      # strings comparison and the lists comparison reads back what it wrote,
+      # that the comparison's separate builders write the bytes of its nested
+      # writes in place, and that tafla-gen's lists write TableBuilder's bytes
       - name: Test the benchmark reporter
         run: yarn test:report
 
@@ -202,6 +202,9 @@ jobs:
       # back what it wrote
       - name: Run strings comparison without Buffer
         run: yarn bench:strings:no-buffer --rounds 3 --sample-ms 0.2
+
+      - name: Run lists comparison
+        run: yarn bench:lists --rounds 3 --sample-ms 0.2
 
   # The check that the main branch's ruleset requires. It passes when every job
   # passed, or was skipped because the change doesn't touch TypeScript.
