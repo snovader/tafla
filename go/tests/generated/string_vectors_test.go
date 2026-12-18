@@ -88,16 +88,19 @@ func TestATagOfInvalidUTF8FailsThatTagOnly(t *testing.T) {
 }
 
 // A message of uint16 offsets whose vector of strings makes it longer than
-// they address fails as TableBuilder fails, naming the vector, with the
+// they address fails as TableBuilder fails, naming its last field, with the
+// length of all its fields, where TableBuilder names the vector, with the
 // length after it
 func TestAVectorOfStringsTooLongForUint16OffsetsFailsAsTableBuilderFails(t *testing.T) {
 	fields := alltypes.NarrowStringVectorsFields{Names: []string{"a", strings.Repeat("b", 65_530)}, Count: 2}
 
-	// Two offsets, the count, two ends and the strings
-	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: 4 + 2 + 4 + 65_531, OffsetType: tafla.Uint16}
-	if _, err := fields.MarshalBinary(); !sameError(err, expected) {
-		t.Errorf("%v rather than %v", err, expected)
+	// Two offsets, the count, two ends, the strings and the uint8
+	sized := &tafla.BuildError{Kind: tafla.TooLong, Index: 1, Length: 4 + 2 + 4 + 65_531 + 1, OffsetType: tafla.Uint16}
+	if _, err := fields.MarshalBinary(); !sameError(err, sized) {
+		t.Errorf("%v rather than %v", err, sized)
 	}
+
+	expected := &tafla.BuildError{Kind: tafla.TooLong, Index: 0, Length: 4 + 2 + 4 + 65_531, OffsetType: tafla.Uint16}
 
 	builder := must(tafla.NewTableBuilder(2, tafla.TableLayout{}.WithOffsetType(tafla.Uint16)))
 	if err := builder.SetStringVector(fields.Names); !sameError(err, expected) {

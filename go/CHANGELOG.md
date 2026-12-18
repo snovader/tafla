@@ -220,6 +220,19 @@ first commits, for code built from its source before the release.
   the same time: code that sets fields on a `*TableBuilder` checks it for
   nil once more, and the functions that fill tables in place no longer copy
   an `Item`'s builder.
+- `TableSizer` checks the table's length once, in `ByteLength()` and its
+  writers, rather than between the root's fields, as Java's and C#'s sizers
+  do. A table too long for its offset type fails with `TooLong` naming the
+  root's last field, with the length of all its fields, rather than the
+  field that made it too long, with the length after it, which
+  `TableBuilder` still names. An array of 0-byte structs fails with
+  `NotWholeStructs` whether or not the table is too long. `AddAbsent()`,
+  which only counted an absent field among the root's, is gone: the sizer
+  adds nothing for an absent field. `AddFields()`, for the generated code,
+  takes only the fields' byte length. tafla-gen's code wrote tables of 16
+  strings in 0.77 to 0.94 of the time, and the document of 100 rows in
+  0.94, and the comparison's other tables in the same time, within the
+  measurement's noise.
 
 ### Fixed
 

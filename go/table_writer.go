@@ -44,22 +44,16 @@ type TableSizer struct {
 	table uint64
 	// The number of the root's fields
 	fields int
-	// The root's fields added so far, the last of which a table too long for
-	// its offsets names
-	rootFields int
 	// The longest table that the offset type addresses, and an int holds
 	maxLength uint64
 	// The layout's offset size, which width returns. It fits in the padding
 	// before failure, so the sizer is no larger for it.
 	offsetSize uint8
-	// The first failure, which ByteLength reports: an array of 0-byte
-	// structs, or the root field at failedIndex that made the table
-	// failedLength bytes, too long. It's kept as values, so that the methods
-	// that add fields, which can fail, are cheap enough to inline.
-	failure      BuildErrorKind
-	failedIndex  int
-	failedLength uint64
-	layout       TableLayout
+	// NotWholeStructs, after an array of 0-byte structs, which ByteLength
+	// reports. It's kept as a value, so that AddStructArray, which can fail,
+	// is cheap enough to inline.
+	failure BuildErrorKind
+	layout  TableLayout
 }
 
 // SizerParent is the table that a nested table or vector item was started
@@ -105,10 +99,12 @@ func (l TableLayout) sizerFailure(fields int) error {
 //
 // It fails with TooLong if the table is too long for its layout's offset
 // type: longer than 255 bytes, 64 KiB or 4 GiB, or than an int on a 32-bit
-// host. The error names the root field that made it too long, and the length
-// that the root's fields up to it make the table, as TableBuilder's setter
-// of the field returns. It fails with NotWholeStructs if an array of 0-byte
-// structs was added, unless a field before it made the table too long.
+// host. Since the sizer checks the length once, with every field added, the
+// error names the root's last field and the length that all the fields make
+// the table, rather than the field that made it too long, which
+// TableBuilder's setters name, as Java's and C#'s sizers do. It fails with
+// NotWholeStructs if an array of 0-byte structs was added, whether or not
+// the table is too long.
 func (s *TableSizer) ByteLength() (int, error) {
 	if s.failure == 0 && s.position <= s.maxLength {
 		return int(s.position), nil
@@ -117,21 +113,13 @@ func (s *TableSizer) ByteLength() (int, error) {
 	return 0, s.failed()
 }
 
-// failed returns the first failure that ByteLength reports, or the error of
-// the last field, which made the table too long
+// failed returns the failure that ByteLength reports
 func (s *TableSizer) failed() error {
-	switch s.failure {
-	case NotWholeStructs:
+	if s.failure == NotWholeStructs {
 		return &BuildError{Kind: NotWholeStructs}
-	case TooLong:
-		return s.tooLong(s.failedIndex, s.failedLength)
-	default:
-		return s.tooLong(max(s.rootFields-1, 0), s.position)
 	}
-}
 
-func (s *TableSizer) tooLong(index int, length uint64) error {
-	return &BuildError{Kind: TooLong, Index: index, Length: length, OffsetType: s.layout.offsetType}
+	return &BuildError{Kind: TooLong, Index: max(s.fields-1, 0), Length: s.position, OffsetType: s.layout.offsetType}
 }
 
 // Writer returns a writer of the table into new bytes of its length, which
@@ -291,12 +279,6 @@ func (s *TableSizer) AddStringVector(values []string) {
 	s.add(stringVectorBytes(values, s.width()))
 }
 
-// AddAbsent adds an absent field, which [TableWriter.SetAbsent] writes: it
-// takes no bytes but its offset, which the table's offsets count. It counts
-// the field among the root's, so that a table too long names the field that
-// made it so, as TableBuilder names it.
-func (s *TableSizer) AddAbsent() { s.add(0) }
-
 // AddStruct adds a struct field of size bytes.
 func (s *TableSizer) AddStruct(size int) {
 	s.add(min(uint64(size), past))
@@ -313,9 +295,7 @@ func (s *TableSizer) AddStructArray(count, size int, alignment Alignment) {
 	}
 	s.addArray(min(byteLength, past), alignment)
 
-	// After addArray, which reports a field before this one that made the
-	// table too long, as TableBuilder's setter of that field does first
-	if size == 0 && s.failure == 0 {
+	if size == 0 {
 		s.failure = NotWholeStructs
 	}
 }
@@ -324,7 +304,6 @@ func (s *TableSizer) AddStructArray(count, size int, alignment Alignment) {
 // whose fields then follow between [TableSizer.StartTable] and
 // [TableSizer.EndTable].
 func (s *TableSizer) AddTable(alignment Alignment) {
-	s.startField()
 	s.position = min(s.position+alignment.padding(s.position-s.table), past)
 }
 
@@ -334,8 +313,8 @@ func (s *TableSizer) AddVector(count int) {
 	s.add(vectorBytes(elements(count), s.width()))
 }
 
-// AddFields adds the first count fields of the table being sized, of
-// byteLength bytes in all after its offsets, whose sizes the schema fixes:
+// AddFields adds the first fields of the table being sized, of byteLength
+// bytes in all after its offsets, whose sizes the schema fixes:
 // scalars, structs, and nested tables of only such fields, which have no
 // padding. [TableWriter.ReserveFields] returns their bytes, which the caller
 // lays them out in. It's called first, after [NewTableSizer] or
@@ -344,15 +323,8 @@ func (s *TableSizer) AddVector(count int) {
 //
 // It's for the code that tafla-gen generates, outside the compatibility
 // promise of the rest of the API: it may change in any release, with the
-// generator. The generator adds the root's fields this way only when they
-// fit after its header. Fields that made it too long would fail as the last
-// of them, rather than as the one that did.
-func (s *TableSizer) AddFields(count, byteLength int) {
-	// Only the root starts at 0, and its first fields follow its header,
-	// which fits
-	if s.table == 0 {
-		s.rootFields += count
-	}
+// generator.
+func (s *TableSizer) AddFields(byteLength int) {
 	s.position = min(s.position+min(uint64(byteLength), past), past)
 }
 
@@ -376,41 +348,20 @@ func (s *TableSizer) AddTableBytes(count, byteLength int) {
 
 // add adds a field of byteLength bytes, without padding
 func (s *TableSizer) add(byteLength uint64) {
-	s.startField()
 	s.position = min(s.position+byteLength, past)
 }
 
 // addArray adds an array of byteLength bytes after its count, padded so
 // that its elements are aligned
 func (s *TableSizer) addArray(byteLength uint64, alignment Alignment) {
-	s.startField()
 	s.position = min(s.position+arrayBytes(s.position-s.table, s.width(), byteLength, alignment), past)
-}
-
-// startField counts a field of the root, after checking the length that the
-// root's fields before it make the table. The length is checked only
-// between the root's fields, so that it's the length after the whole field
-// that made the table too long, as TableBuilder reports it.
-func (s *TableSizer) startField() {
-	// Only the root starts at 0, since a nested table follows the offset of
-	// the field that holds it
-	if s.table != 0 {
-		return
-	}
-
-	// The root's first field starts after the header, which fits, so a
-	// field before this one made the table too long
-	if s.position > s.maxLength && s.failure == 0 {
-		s.failure, s.failedIndex, s.failedLength = TooLong, s.rootFields-1, s.position
-	}
-	s.rootFields++
 }
 
 // width returns the offset size, the width of offsets, lengths and header
 // slots. It reads the size that NewTableSizer stored, rather than calling
-// [OffsetType.Size], which would cost the inliner 6 more in each adder:
-// addArray, at 78, would pass the budget of 80 and no longer inline. The load
-// is also 4 instructions shorter than Size()'s shift, whose count Go checks.
+// [OffsetType.Size], which would cost the inliner 6 more in each adder. The
+// load is also 4 instructions shorter than Size()'s shift, whose count Go
+// checks.
 func (s *TableSizer) width() uint64 {
 	return uint64(s.offsetSize)
 }
@@ -738,7 +689,7 @@ func (w *TableWriter) SetStringVector(index int, values []string) {
 }
 
 // SetAbsent writes field index as absent: an offset of 0 and no value, which
-// [TableSizer.AddAbsent] added. A reader finds it by comparing the field's
+// the sizer adds nothing for. A reader finds it by comparing the field's
 // offset, from [TableReader.RootOffset], with 0, or one from
 // [TableReader.FieldOffset] with the nested table's position, before it
 // reads the field, so only a format whose readers make that check for the

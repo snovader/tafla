@@ -239,5 +239,18 @@ The first release.
   suite's tables recorded in place take 0.71–0.97 of their time on 24 of
   its 26 shapes, and the same on the rest, and from nested builders
   0.77–0.97 on 20 shapes and 0.98–1.01 on the rest.
+- `TableSizer` checks the table's length once, in `byteLength` and
+  `bytes(_:)`, rather than between the root's fields, as Java's and C#'s
+  sizers do. A table too long for its offset type throws `tooLong` naming
+  the root's last field, with the length of all its fields, rather than the
+  field that made it too long, with the length after it, which
+  `TableBuilder` still throws, so the index no longer depends on the absent
+  fields before it either. An array of 0-byte structs throws
+  `notWholeStructs` whether or not the table is too long. tafla-gen's code
+  wrote tables of 16 strings in 0.94 to 0.97 of the time, but those of 8
+  characters in the same time, the document of 100 rows in 0.95 and the
+  vector of 100 nested tables in 0.97, and the comparison's other tables in
+  the same time. The record took 1.03 times as long, with the same machine
+  code at another address.
 
 [Unreleased]: https://github.com/snovader/tafla/commits/main/swift

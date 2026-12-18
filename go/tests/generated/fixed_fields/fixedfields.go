@@ -911,7 +911,7 @@ func (f HeaderFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddFields(2, 3)
+	sizer.AddFields(3)
 	sizer.AddUint8Array(len(f.Values))
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -1208,7 +1208,7 @@ func (f StripFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddFields(2, 12)
+	sizer.AddFields(12)
 	sizer.AddUint16Array(len(f.Values))
 
 	writer, err := sizer.AppendWriter(bytes)
@@ -1637,7 +1637,7 @@ func (f TrackFields) AppendBinary(bytes []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sizer.AddFields(3, 50)
+	sizer.AddFields(50)
 	sizer.AddFloat32Array(len(f.Points))
 	sizer.AddString(f.Name)
 

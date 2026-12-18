@@ -365,6 +365,34 @@ impl Header {
     }
 }
 
+/// Whether the generated code's `written` result is `TableBuilder`'s
+/// `built`: the same bytes, or the same error, but for a table too long for
+/// its offsets. The generated code's sizer checks the length once every field
+/// is added, so it names the last of the table's `fields` fields, and the
+/// length that they all make the table, which is at least the length that
+/// `TableBuilder` reports for the field that it names.
+pub fn written_as_built(
+    written: &Result<Vec<u8>, BuildError>,
+    built: &Result<Vec<u8>, BuildError>,
+    fields: usize,
+) -> bool {
+    match (written, built) {
+        (
+            Err(BuildError::TooLong {
+                index,
+                length,
+                offset_type,
+            }),
+            Err(BuildError::TooLong {
+                length: built_length,
+                offset_type: built_offset_type,
+                ..
+            }),
+        ) => *index == fields - 1 && length >= built_length && offset_type == built_offset_type,
+        _ => written == built,
+    }
+}
+
 /// Writes a table of `values` by hand with `TableBuilder`, as the generated
 /// code writes it: in the header's layout, with nested tables and the tables
 /// of vectors from their builders in the default layout, at their default

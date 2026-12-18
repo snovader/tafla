@@ -58,11 +58,7 @@ pub struct TableSizer {
     /// The start of the table being sized, which arrays are aligned from: 0
     /// for the root, and past its header for the tables nested in it
     table: u64,
-    /// The root's fields added so far, the last of which a table too long
-    /// for its offsets names
-    root_fields: usize,
-    /// The first error: of an array of 0-byte structs, or of the first root
-    /// field that made the table too long
+    /// The error of an array of 0-byte structs
     error: Option<BuildError>,
 }
 
@@ -70,7 +66,7 @@ macro_rules! scalar_adders {
     ($($name:ident($type:ty)),*) => {$(
         #[doc = concat!("Adds a `", stringify!($type), "` field")]
         #[inline]
-        pub fn $name(&mut self) {
+        pub const fn $name(&mut self) {
             self.add(size_of::<$type>() as u64);
         }
     )*};
@@ -80,7 +76,7 @@ macro_rules! array_adders {
     ($($name:ident($type:ty)),*) => {$(
         #[doc = concat!("Adds an array field of `count` `", stringify!($type), "` elements")]
         #[inline]
-        pub fn $name(&mut self, count: usize) {
+        pub const fn $name(&mut self, count: usize) {
             self.add_elements::<$type>(count);
         }
     )*};
@@ -118,7 +114,6 @@ impl TableSizer {
             offset_type: layout.offset_type(),
             position: u64::from(header),
             table: 0,
-            root_fields: 0,
             error: None,
         }
     }
@@ -128,14 +123,13 @@ impl TableSizer {
     /// # Errors
     ///
     /// [`BuildError::TooLong`] if the table is too long for its layout's
-    /// offset type: longer than 255 bytes, 64 KiB or 4 GiB. It names the root
-    /// field that made it too long, and the length that the root's fields up
-    /// to it make the table, as `TableBuilder`'s setter of the field returns.
-    /// It counts only the fields that were added, so the root's absent
-    /// fields before it, which aren't added, make the index it names that
-    /// many fewer than `TableBuilder`'s.
+    /// offset type: longer than 255 bytes, 64 KiB or 4 GiB. Since the sizer
+    /// checks the length once, with every field added, it names the root's
+    /// last field and the length that all the fields make the table, rather
+    /// than the field that made it too long, which `TableBuilder`'s setters
+    /// name, as Java's and C#'s sizers do.
     /// [`BuildError::NotWholeStructs`] if an array of 0-byte structs was
-    /// added, unless a field before it made the table too long.
+    /// added, whether or not the table is too long.
     pub fn byte_length(&self) -> Result<usize, BuildError> {
         if let Some(error) = self.error {
             return Err(error);
@@ -146,7 +140,7 @@ impl TableSizer {
             .filter(|&length| length <= self.offset_type.max_value())
             .and_then(|length| usize::try_from(length).ok())
             .ok_or_else(|| BuildError::TooLong {
-                index: self.root_fields.saturating_sub(1),
+                index: self.fields.saturating_sub(1),
                 length: self.position,
                 offset_type: self.offset_type,
             })
@@ -219,7 +213,7 @@ impl TableSizer {
 
     /// Adds a float16 field, of 2 bytes
     #[inline]
-    pub fn add_f16(&mut self) {
+    pub const fn add_f16(&mut self) {
         self.add(size_of::<F16>() as u64);
     }
 
@@ -240,19 +234,19 @@ impl TableSizer {
     /// Adds an array field of `count` bools, a byte each, which needs no
     /// padding
     #[inline]
-    pub fn add_bool_array(&mut self, count: usize) {
+    pub const fn add_bool_array(&mut self, count: usize) {
         self.add_elements::<u8>(count);
     }
 
     /// Adds a string field, of its UTF-8 bytes
     #[inline]
-    pub fn add_str(&mut self, string: &str) {
+    pub const fn add_str(&mut self, string: &str) {
         self.add(self.width().saturating_add(string.len() as u64));
     }
 
     /// Adds a struct field of `size` bytes
     #[inline]
-    pub fn add_struct(&mut self, size: usize) {
+    pub const fn add_struct(&mut self, size: usize) {
         self.add(size as u64);
     }
 
@@ -276,8 +270,7 @@ impl TableSizer {
     /// whose fields then follow between [`TableSizer::start_table()`] and
     /// [`TableSizer::end_table()`]
     #[inline]
-    pub fn add_table(&mut self, alignment: Alignment) {
-        self.start_field();
+    pub const fn add_table(&mut self, alignment: Alignment) {
         let padding = alignment.length_padding(self.position.wrapping_sub(self.table));
         self.position = self.position.saturating_add(padding);
     }
@@ -285,7 +278,7 @@ impl TableSizer {
     /// Adds a vector of `count` tables, whose fields then follow, each
     /// between [`TableSizer::start_table()`] and [`TableSizer::end_table()`]
     #[inline]
-    pub fn add_vector(&mut self, count: usize) {
+    pub const fn add_vector(&mut self, count: usize) {
         self.add(vector_bytes(count, self.width()));
     }
 
@@ -314,50 +307,27 @@ impl TableSizer {
     }
 
     #[inline]
-    fn add_elements<T: Element>(&mut self, count: usize) {
+    const fn add_elements<T: Element>(&mut self, count: usize) {
         let byte_length = (count as u64).saturating_mul(size_of::<T>() as u64);
         self.add_array(byte_length, T::ALIGNMENT);
     }
 
     /// Adds a field of `byte_length` bytes, without padding
     #[inline]
-    fn add(&mut self, byte_length: u64) {
-        self.start_field();
+    const fn add(&mut self, byte_length: u64) {
         self.position = self.position.saturating_add(byte_length);
     }
 
     /// Adds an array of `byte_length` bytes after its count, padded so that
     /// its elements are aligned
     #[inline]
-    fn add_array(&mut self, byte_length: u64, alignment: Alignment) {
+    const fn add_array(&mut self, byte_length: u64, alignment: Alignment) {
         let head = array_head_bytes(
             self.position.wrapping_sub(self.table),
             self.width(),
             alignment,
         );
         self.add(head.saturating_add(byte_length));
-    }
-
-    /// Counts a field of the root, after checking the length that the root's
-    /// fields before it make the table. The length is checked only between
-    /// the root's fields, so that it's the length after the whole field that
-    /// made the table too long, as `TableBuilder` reports it.
-    #[inline]
-    fn start_field(&mut self) {
-        // Only the root starts at 0, since a nested table follows the offset
-        // of the field that holds it
-        if self.table != 0 {
-            return;
-        }
-
-        if self.error.is_none() && self.position > u64::from(self.offset_type.max_value()) {
-            self.error = Some(BuildError::TooLong {
-                index: self.root_fields.saturating_sub(1),
-                length: self.position,
-                offset_type: self.offset_type,
-            });
-        }
-        self.root_fields = self.root_fields.saturating_add(1);
     }
 
     /// The offset size, the width of offsets, lengths and header slots

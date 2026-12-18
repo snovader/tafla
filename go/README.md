@@ -242,7 +242,11 @@ sizer counts the table's length from its fields, and its writer writes the
 same fields, in the same order, into bytes of that length, without recording
 them first as `TableBuilder` does. `TableSizer.AppendWriter()` writes the table
 after the bytes of a slice, into its capacity when it has room, as `append`
-does, so that a caller can reuse bytes.
+does, so that a caller can reuse bytes. The sizer fails as `TableBuilder`
+does, but checks the table's length once, with every field added, so its
+`TooLong` error names the root's last field and the length of all its
+fields, where the builder's names the field that made the table too long and
+the length after it.
 
 Fields whose sizes the schema fixes, scalars, structs and nested tables of
 only such fields, the generated code lays out itself, at positions that the
@@ -264,22 +268,22 @@ that holds a value, so a struct of fields leaves out every optional field
 that it doesn't set. It holds its value rather than a pointer to it, so that
 a string or a scalar needs no variable of its own to point at, and a slice
 can be present and empty. The generated code writes an absent field with
-`AddAbsent()` and `SetAbsent()`, and its getter returns a scalar's default
-where the table doesn't hold it, and `Has<Field>()` tells whether it does,
-or false after the zero value of any other field.
+`SetAbsent()`, and adds nothing for it to the sizer, and its getter returns
+a scalar's default where the table doesn't hold it, and `Has<Field>()` tells
+whether it does, or false after the zero value of any other field.
 
 `TableWriter` is the target of the generated code, whose calls follow from
 the schema, so it doesn't check them again. Its contract, which the other
 runtimes share:
 
 - Fields are set in index order, each once, as the sizer added them, an
-  absent field with `TableSizer.AddAbsent()` and `TableWriter.SetAbsent()`,
-  which writes its offset of 0 over the bytes that `AppendWriter()` reuses,
-  and each
-  vector item is followed by its `SetItemEnd()`. Fields that the sizer added
-  together are reserved together: a table's first fields with
-  `ReserveFields()`, before any setter, and a nested table with
-  `ReserveTableBytes()`, and the caller writes every byte of them.
+  absent field, which the sizer adds nothing for, with
+  `TableWriter.SetAbsent()`, which writes its offset of 0 over the bytes that
+  `AppendWriter()` reuses, and each vector item is followed by its
+  `SetItemEnd()`. Fields that the sizer added together are reserved
+  together: a table's first fields with `ReserveFields()`, before any
+  setter, and a nested table with `ReserveTableBytes()`, and the caller
+  writes every byte of them.
 - A field index outside its table, or an item outside its vector, writes an
   offset or item end over another slot or field, so the table's bytes are
   undefined. Every write still stays within the table's bytes: one past them

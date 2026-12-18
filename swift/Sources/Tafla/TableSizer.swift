@@ -52,12 +52,7 @@ public struct TableSizer: Sendable {
     /// for the root, and past its header for the tables nested in it
     @usableFromInline
     var table: UInt64 = 0
-    /// The root's fields added so far, the last of which a table too long
-    /// for its offsets names
-    @usableFromInline
-    var rootFields = 0
-    /// The first error: of an array of 0-byte structs, or of the first root
-    /// field that made the table too long
+    /// The error of an array of structs that aren't positive in size
     @usableFromInline
     var failure: BuildError?
 
@@ -91,15 +86,13 @@ public struct TableSizer: Sendable {
     ///
     /// Throws ``BuildError/tooLong(index:length:offsetType:)`` if the table
     /// is too long for its layout's offset type: longer than 255 bytes,
-    /// 64 KiB or 4 GiB, or than an `Int` on a 32-bit host. It names the root
-    /// field that made it too long, and the length that the root's fields up
-    /// to it make the table, as `TableBuilder`'s setter of the field throws.
-    /// It counts only the fields that were added, so the root's absent fields
-    /// before it, which aren't added, make the index that it names that many
-    /// fewer than `TableBuilder`'s.
+    /// 64 KiB or 4 GiB, or than an `Int` on a 32-bit host. Since the sizer
+    /// checks the length once, with every field added, it names the root's
+    /// last field and the length that all the fields make the table, rather
+    /// than the field that made it too long, which `TableBuilder`'s setters
+    /// name, as Java's and C#'s sizers do.
     /// Throws ``BuildError/notWholeStructs(length:size:)`` if an array of
-    /// 0-byte structs was added, unless a field before it made the table too
-    /// long.
+    /// 0-byte structs was added, whether or not the table is too long.
     @inlinable
     public var byteLength: Int {
         get throws(BuildError) {
@@ -108,7 +101,7 @@ public struct TableSizer: Sendable {
             }
             guard position <= maxLength else {
                 try BuildError.throwTooLong(
-                    index: max(rootFields &- 1, 0),
+                    index: max(fieldCount &- 1, 0),
                     length: position,
                     offsetType: layout.offsetType
                 )
@@ -339,9 +332,6 @@ public struct TableSizer: Sendable {
     public mutating func addStructArray(count: Int, size: Int, alignment: Alignment) {
         addArray(byteLength: length(of: count, size: max(size, 0)), alignment: alignment)
 
-        // After the array's field is counted, which reports a field before it
-        // that made the table too long, as TableBuilder's setter of that
-        // field throws first
         if size <= 0 && failure == nil {
             failure = .notWholeStructs(length: 0, size: size)
         }
@@ -353,7 +343,6 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     public mutating func addTable(alignment: Alignment) {
-        startField()
         // Wrapping, since only the remainder matters
         position = saturating(position, plus: alignment.padding(at: position &- table))
     }
@@ -371,7 +360,6 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     mutating func add(_ byteLength: UInt64) {
-        startField()
         position = saturating(position, plus: byteLength)
     }
 
@@ -380,35 +368,12 @@ public struct TableSizer: Sendable {
     @inlinable
     @inline(__always)
     mutating func addArray(byteLength: UInt64, alignment: Alignment) {
-        startField()
-
         // The padding that Field.padding(at:width:) counts for TableBuilder,
         // from a position that may have saturated, so the add saturates and
         // the subtraction wraps, keeping the remainder
         let start = saturating(position, plus: UInt64(layout.offsetSize))
         let padding = alignment.padding(at: start &- table)
         position = saturating(saturating(start, plus: padding), plus: byteLength)
-    }
-
-    /// Counts a field of the root, after checking the length that the root's
-    /// fields before it make the table. The length is checked only between
-    /// the root's fields, so that it's the length after the whole field that
-    /// made the table too long, as `TableBuilder` reports it.
-    @inlinable
-    @inline(__always)
-    mutating func startField() {
-        // Only the root starts at 0, since a nested table follows the offset
-        // of the field that holds it
-        guard table == 0 else {
-            return
-        }
-
-        // The root's first field starts after the header, which fits, so a
-        // field before this one made the table too long
-        if position > maxLength && failure == nil {
-            failure = .tooLong(index: max(rootFields &- 1, 0), length: position, offsetType: layout.offsetType)
-        }
-        rootFields &+= 1
     }
 }
 

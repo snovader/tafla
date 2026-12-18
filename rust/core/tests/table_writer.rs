@@ -46,7 +46,8 @@ proptest! {
 
     /// TableBuilder reports the error of a nested table too long for its
     /// offsets, which the sizer counts as part of the root, so only the
-    /// errors' variants are the same, and the field of the root that fails
+    /// errors' variants are the same. The sizer checks the length once, so
+    /// it names the root's last field.
     #[test]
     fn test_fails_as_table_builder_fails_for_any_table_too_long_for_its_offsets(
         table in in_place_tables(strategy::layouts(select(SHORT_OFFSET_TYPES.to_vec()))),
@@ -60,7 +61,7 @@ proptest! {
             (Err(written), Err(built)) => {
                 prop_assert_eq!(discriminant(&written), discriminant(&built));
                 if let BuildError::TooLong { index, .. } = written {
-                    prop_assert_eq!(Some(index), failing_field(&longer));
+                    prop_assert_eq!(index, longer.fields.len() - 1);
                 }
             }
             (written, built) => prop_assert!(false, "{:?} rather than {:?}", written, built),
@@ -277,16 +278,6 @@ fn unpadded_field() -> impl Strategy<Value = Field> {
         .prop_filter_map("a table of padded fields", move |table| {
             table.fields.into_iter().find(unpadded)
         })
-}
-
-/// The index of the root field that `TableBuilder` fails to set, whether
-/// the root or a table nested in that field is too long
-fn failing_field(table: &Table) -> Option<usize> {
-    let mut builder = table.builder().ok()?;
-    table
-        .fields
-        .iter()
-        .position(|field| field.set(&mut builder).is_err())
 }
 
 /// Sizes and writes the table as [`Table::write()`] does, but for its nested
@@ -564,9 +555,10 @@ fn test_pads_a_struct_array_a_nested_table_and_a_vector_as_table_builder_counts_
 }
 
 #[test]
-fn test_names_the_root_field_that_makes_the_table_too_long_with_the_length_after_it() {
+fn test_names_the_last_root_field_and_the_whole_length_of_a_table_too_long() {
     // A vector of three items of 102 bytes, which is too long for `uint8`
-    // offsets after its second item, and makes the table 314 bytes
+    // offsets after its second item, and makes the table 314 bytes, and 315
+    // with the field after it
     let item = Nested {
         from: Source::Builder,
         table: Table {
@@ -583,13 +575,19 @@ fn test_names_the_root_field_that_makes_the_table_too_long_with_the_length_after
         missing: None,
     };
 
-    let error = BuildError::TooLong {
+    let sized = BuildError::TooLong {
+        index: 2,
+        length: 315,
+        offset_type: OffsetType::Uint8,
+    };
+    assert_eq!(table.write(), Err(sized));
+    // TableBuilder checks each field as it's set
+    let built = BuildError::TooLong {
         index: 1,
         length: 314,
         offset_type: OffsetType::Uint8,
     };
-    assert_eq!(table.write(), Err(error));
-    assert_eq!(table.to_bytes(), Err(error));
+    assert_eq!(table.to_bytes(), Err(built));
 }
 
 #[test]
@@ -627,7 +625,7 @@ fn test_counts_lengths_past_any_usize_without_overflowing() {
     assert!(matches!(
         sizer.writer(),
         Err(BuildError::TooLong {
-            index: 1,
+            index: 2,
             offset_type: OffsetType::Uint32,
             ..
         })

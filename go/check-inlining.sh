@@ -29,7 +29,6 @@ cd "$(dirname "$0")"
 functions='
 (*TableSizer).add
 (*TableSizer).addArray
-(*TableSizer).startField
 (*TableSizer).width
 (*TableSizer).StartTable
 (*TableSizer).EndTable
@@ -45,7 +44,6 @@ functions='
 (*TableSizer).AddFloat32
 (*TableSizer).AddFloat64
 (*TableSizer).AddString
-(*TableSizer).AddAbsent
 (*TableSizer).AddStruct
 (*TableSizer).AddTable
 (*TableSizer).AddVector

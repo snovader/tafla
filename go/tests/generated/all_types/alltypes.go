@@ -1553,7 +1553,7 @@ type KeywordsFields struct {
 // holds it
 func (f *KeywordsFields) size(sizer *tafla.TableSizer) {
 	parent := sizer.StartTable(6)
-	sizer.AddFields(5, 5)
+	sizer.AddFields(5)
 	sizer.AddString(f.Type)
 	sizer.EndTable(parent)
 }
@@ -3912,7 +3912,7 @@ type StepFields struct {
 // holds it
 func (f *StepFields) size(sizer *tafla.TableSizer) {
 	parent := sizer.StartTable(3)
-	sizer.AddFields(2, 25)
+	sizer.AddFields(25)
 	sizer.AddString(f.Name)
 	sizer.EndTable(parent)
 }
